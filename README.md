@@ -36,3 +36,20 @@ If the generator changes, retain the previous generator or add a save
 migration before accepting older saves with the new terrain. Run
 **Project County → Verify Terrain Data** to check cross-tile edits, history,
 and persistence after changes.
+
+## Multiplayer
+
+Open **Multiplayer** and choose **Host map**. Friends on the same network
+or VPN enter the host machine's address and port, then choose **Join map**.
+Use port 7777 unless you need another port. The host may need to allow
+the player through the Windows firewall on that network.
+
+The host owns the shared terrain. Joining downloads its current state.
+Guest strokes are applied by the host and sent to everyone in the
+session. The host controls shared undo, redo, and map saves. The camera
+and brush settings are local to each player. This is a direct connection
+for trusted peers.
+
+Run **Project County → Verify Multiplayer** to test a host and two
+clients over loopback. Future build tools should submit commands to the
+host and replicate the resulting authoritative changes.

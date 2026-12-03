@@ -28,6 +28,7 @@ namespace ProjectCounty.Foundation
         readonly Transform root;
         readonly TerrainMap map;
         readonly Material ground, water;
+        readonly Texture2D surfaceDetail;
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
         readonly List<Tile> stale = new();
@@ -40,6 +41,8 @@ namespace ProjectCounty.Foundation
         {
             this.root=root;this.map=map;
             ground=new Material(Resources.Load<Shader>("CountyLand"));
+            surfaceDetail=MakeSurfaceDetail();
+            ground.SetTexture("_Detail",surfaceDetail);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.Changed+=Invalidate;
         }
@@ -123,8 +126,7 @@ namespace ProjectCounty.Foundation
             AddMesh(node,Land(tile),ground,"Land");
             Mesh ocean=Water(tile);
             if(ocean)AddMesh(node,ocean,water,"Water");
-            if(tile.Level==TerrainMap.Depth && tile.Z*TerrainMap.Spacing>TerrainMap.Start.Z-16000 &&
-                tile.Z*TerrainMap.Spacing<TerrainMap.Start.Z+16000)
+            if(tile.Level>=TerrainMap.Depth-2)
             {
                 Mesh grove=Trees(tile);
                 if(grove)AddMesh(node,grove,ground,"Woodland");
@@ -247,13 +249,46 @@ namespace ProjectCounty.Foundation
             return (h>>8)/16777216f;
         }
 
+        static float SurfaceNoise(float u,float v,int frequency,int seed)
+        {
+            float x=u*frequency,z=v*frequency;
+            int ix=(int)x,iz=(int)z;
+            float sx=x-ix,sz=z-iz;
+            sx=sx*sx*(3-2*sx);sz=sz*sz*(3-2*sz);
+            int right=(ix+1)%frequency, top=(iz+1)%frequency;
+            return Mathf.Lerp(Mathf.Lerp(Roll(ix+seed,iz),Roll(right+seed,iz),sx),
+                Mathf.Lerp(Roll(ix+seed,top),Roll(right+seed,top),sx),sz);
+        }
+
+        static Texture2D MakeSurfaceDetail()
+        {
+            const int size=1024;
+            var detail=new Texture2D(size,size,TextureFormat.RGBA32,true,true) {
+                name="Meadow and rock surface variation",wrapMode=TextureWrapMode.Repeat,
+                filterMode=FilterMode.Trilinear,anisoLevel=8
+            };
+            var pixels=new Color32[size*size];
+            for(int z=0;z<size;z++)
+            for(int x=0;x<size;x++)
+            {
+                float u=(float)x/size,v=(float)z/size;
+                float grass=.47f*SurfaceNoise(u,v,13,4)+.36f*SurfaceNoise(u,v,41,21)+.17f*Roll(x,z);
+                float rock=.62f*SurfaceNoise(u,v,23,58)+.25f*SurfaceNoise(u,v,67,19)+.13f*Roll(z,x+99);
+                float grit=.65f*SurfaceNoise(u,v,100,43)+.35f*Roll(x+240,z);
+                pixels[z*size+x]=new Color32((byte)(255*grass),(byte)(255*rock),(byte)(255*grit),255);
+            }
+            detail.SetPixels32(pixels);
+            detail.Apply(true,true);
+            return detail;
+        }
+
         Mesh Trees(Tile tile)
         {
             var v=new List<Vector3>();var triangles=new List<int>();var colors=new List<Color>();
-            int stride=2;
+            int stride=2*tile.Step;
             double unit=TerrainMap.Spacing*stride;
-            for(int j=0;j<TerrainMap.TileResolution/stride;j++)
-            for(int i=0;i<TerrainMap.TileResolution/stride;i++)
+            for(int j=0;j<TerrainMap.TileResolution/2;j++)
+            for(int i=0;i<TerrainMap.TileResolution/2;i++)
             {
                 int sx=tile.X/stride+i,sz=tile.Z/stride+j;
                 float roll=Roll(sx,sz);
@@ -264,7 +299,7 @@ namespace ProjectCounty.Foundation
                 float h=map.Height(new MapPoint(x,z));
                 if(h<4 || map.Gradient(new MapPoint(x,z)).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
-                float size=6+7*roll, radius=2+2.5f*roll;
+                float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;
                 var tone=Color.Lerp(new Color(.12f,.25f,.14f),new Color(.31f,.43f,.23f),Roll(sx+49,sz));
                 TreeCone(v,triangles,colors,point+Vector3.up*size*.24f,radius,size*.73f,tone);
                 TreeCone(v,triangles,colors,point+Vector3.up*size*.49f,radius*.74f,size*.65f,tone*1.10f);
@@ -296,6 +331,7 @@ namespace ProjectCounty.Foundation
             map.Changed-=Invalidate;
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(water);
+            Object.Destroy(surfaceDetail);
         }
     }
 }

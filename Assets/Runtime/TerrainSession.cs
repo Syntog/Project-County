@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed class TerrainSession : IDisposable
+    {
+        [Serializable] public struct Dab
+        {
+            public double x,z;
+            public float radius,strength,seconds,target;
+            public BrushMode mode;
+        }
+
+        [Serializable] sealed class Message
+        {
+            public int version=1;
+            public string kind;
+            public Dab[] stroke;
+            public TerrainMap.SavedSample[] samples;
+        }
+
+        const int MaxPacket=2*1024*1024;
+        const int BatchSize=4096;
+        sealed class Peer : IDisposable
+        {
+            readonly TcpClient client;
+            readonly BlockingCollection<byte[]> outgoing=new(128);
+            public Peer(TcpClient client) { this.client=client;client.NoDelay=true; }
+            public void Start(Action<byte[]> received,Action disconnected)
+            {
+                NetworkStream stream=client.GetStream();
+                _=Task.Run(()=>{
+                    try
+                    {
+                        using var reader=new BinaryReader(stream,Encoding.UTF8,true);
+                        while(true)
+                        {
+                            int size=reader.ReadInt32();
+                            if(size<1||size>MaxPacket)break;
+                            byte[] bytes=reader.ReadBytes(size);
+                            if(bytes.Length!=size)break;
+                            received(bytes);
+                        }
+                    }
+                    catch(IOException){} catch(ObjectDisposedException){}
+                    finally { Dispose();disconnected(); }
+                });
+                _=Task.Run(()=>{
+                    try
+                    {
+                        using var writer=new BinaryWriter(stream,Encoding.UTF8,true);
+                        foreach(byte[] bytes in outgoing.GetConsumingEnumerable())
+                        { writer.Write(bytes.Length);writer.Write(bytes);writer.Flush(); }
+                    }
+                    catch(IOException){Dispose();} catch(ObjectDisposedException){}
+                });
+            }
+            public void Send(byte[] packet)
+            {
+                try { if(packet.Length>MaxPacket||!outgoing.TryAdd(packet))Dispose(); }
+                catch(InvalidOperationException){}
+            }
+            public void Dispose() { outgoing.CompleteAdding();client.Close(); }
+        }
+
+        readonly TerrainMap map;
+        readonly Action finishStroke;
+        readonly ConcurrentQueue<Action> incoming=new();
+        readonly List<Peer> peers=new();
+        readonly HashSet<Peer> ready=new();
+        TcpListener listener;
+        TcpClient pending;
+        Peer host;
+        int generation;
+        public bool IsHost => listener!=null;
+        public bool IsGuest => host!=null||pending!=null;
+        public bool Ready { get; private set; }
+        public string Status { get; private set; }="Offline";
+        public int Players => IsHost?ready.Count+1:0;
+        public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
+
+        public TerrainSession(TerrainMap map,Action finishStroke)
+        {
+            this.map=map;this.finishStroke=finishStroke;
+            map.Committed+=Publish;
+            map.Reloaded+=PublishSnapshot;
+        }
+
+        public void Host(int port)
+        {
+            Stop();
+            try
+            {
+                listener=new TcpListener(IPAddress.Any,port);
+                listener.Start(8);
+                var socket=listener;
+                int run=generation;
+                Status="Hosting on port "+Port;
+                _=Task.Run(async()=>{
+                    try
+                    {
+                        while(true)
+                        {
+                            TcpClient client=await socket.AcceptTcpClientAsync();
+                            incoming.Enqueue(()=>{
+                                if(run!=generation||peers.Count>=7){client.Close();return;}
+                                var peer=new Peer(client);
+                                peers.Add(peer);
+                                Start(peer,run);
+                            });
+                        }
+                    }
+                    catch(SocketException){} catch(ObjectDisposedException){}
+                });
+            }
+            catch(SocketException error){ Stop();Status=error.Message; }
+        }
+
+        public void Join(string address,int port)
+        {
+            Stop();
+            int run=generation;
+            var client=new TcpClient();
+            pending=client;
+            Status="Connecting…";
+            _=Task.Run(async()=>{
+                try
+                {
+                    Task connecting=client.ConnectAsync(address,port);
+                    if(await Task.WhenAny(connecting,Task.Delay(6500))!=connecting)throw new IOException("Connection timed out");
+                    await connecting;
+                    incoming.Enqueue(()=>{
+                        if(run!=generation){client.Close();return;}
+                        pending=null;
+                        host=new Peer(client);
+                        Start(host,run);
+                        host.Send(Encode(new Message{kind="hello"}));
+                        Status="Receiving host terrain…";
+                    });
+                }
+                catch(Exception error) when (error is SocketException || error is IOException || error is ObjectDisposedException || error is ArgumentException)
+                {
+                    client.Close();
+                    incoming.Enqueue(()=>{if(run==generation){pending=null;Status=error.Message;}});
+                }
+            });
+        }
+
+        void Start(Peer peer,int run)
+        {
+            peer.Start(bytes=>{
+                if(incoming.Count>=256){peer.Dispose();return;}
+                incoming.Enqueue(()=>{if(run==generation) Receive(peer,bytes);});
+            },()=>incoming.Enqueue(()=>{
+                if(run!=generation)return;
+                peers.Remove(peer);ready.Remove(peer);
+                if(peer==host){ host=null;Ready=false;Status="Disconnected from host"; }
+            }));
+        }
+
+        static byte[] Encode(Message message) => Encoding.UTF8.GetBytes(JsonUtility.ToJson(message));
+
+        void Receive(Peer peer,byte[] packet)
+        {
+            try
+            {
+                var message=JsonUtility.FromJson<Message>(Encoding.UTF8.GetString(packet));
+                if(message==null||message.version!=1){peer.Dispose();return;}
+                if(IsHost)
+                {
+                    if(message.kind=="hello"&&ready.Add(peer))
+                    { finishStroke();Snapshot(peer); }
+                    else if(message.kind=="stroke"&&ready.Contains(peer)&&Valid(message.stroke))
+                    {
+                        finishStroke();
+                        map.BeginStroke();
+                        foreach(Dab dab in message.stroke)
+                            map.Dab(new MapPoint(dab.x,dab.z),dab.radius,dab.strength,dab.seconds,dab.mode,dab.target);
+                        map.EndStroke();
+                    }
+                    return;
+                }
+                if(peer!=host)return;
+                if(message.kind=="reset"){ Ready=false;map.ReplaceRemote(); }
+                else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
+                else if(message.kind=="ready"){ Ready=true;Status="Connected to host"; }
+            }
+            catch(ArgumentException){peer.Dispose();}
+        }
+
+        static bool Valid(Dab[] stroke)
+        {
+            if(stroke==null||stroke.Length<1||stroke.Length>32)return false;
+            foreach(Dab dab in stroke)
+                if(!double.IsFinite(dab.x)||!double.IsFinite(dab.z)||dab.x<0||dab.z<0||
+                    dab.x>TerrainMap.Extent||dab.z>TerrainMap.Extent||
+                    !float.IsFinite(dab.radius)||dab.radius<24||dab.radius>1600||
+                    !float.IsFinite(dab.strength)||dab.strength<0||dab.strength>1||
+                    !float.IsFinite(dab.seconds)||dab.seconds<=0||dab.seconds>.16f||
+                    !float.IsFinite(dab.target)||dab.target<TerrainMap.MinHeight||dab.target>TerrainMap.MaxHeight||
+                    (int)dab.mode<0||(int)dab.mode>3)return false;
+            return true;
+        }
+
+        public void SendStroke(List<Dab> stroke)
+        {
+            if(Ready&&host!=null&&stroke.Count>0)
+                host.Send(Encode(new Message{kind="stroke",stroke=stroke.ToArray()}));
+        }
+
+        void Publish(TerrainMap.SavedSample[] cells)
+        {
+            if(!IsHost||ready.Count==0)return;
+            foreach(byte[] packet in Pack(cells))
+                foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        static IEnumerable<byte[]> Pack(TerrainMap.SavedSample[] cells)
+        {
+            for(int offset=0;offset<cells.Length;offset+=BatchSize)
+            {
+                var batch=new TerrainMap.SavedSample[Math.Min(BatchSize,cells.Length-offset)];
+                Array.Copy(cells,offset,batch,0,batch.Length);
+                yield return Encode(new Message{kind="patch",samples=batch});
+            }
+        }
+
+        void PublishSnapshot()
+        {
+            if(IsHost)foreach(Peer peer in ready)Snapshot(peer);
+        }
+
+        void Snapshot(Peer peer)
+        {
+            peer.Send(Encode(new Message{kind="reset"}));
+            foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
+            peer.Send(Encode(new Message{kind="ready"}));
+        }
+
+        public void Pump()
+        {
+            for(int i=0;i<8&&incoming.TryDequeue(out Action action);i++)action();
+        }
+
+        public void Stop()
+        {
+            generation++;
+            listener?.Stop();listener=null;
+            pending?.Close();pending=null;
+            host?.Dispose();host=null;
+            foreach(Peer peer in peers)peer.Dispose();
+            peers.Clear();ready.Clear();
+            Ready=false;Status="Offline";
+        }
+
+        public void Dispose()
+        {
+            Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
+        }
+    }
+}

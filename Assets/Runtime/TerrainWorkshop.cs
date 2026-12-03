@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -12,6 +13,13 @@ namespace ProjectCounty.Foundation
         static readonly Color Warm=new(.98f,.78f,.44f);
         static readonly Color Muted=new(.66f,.75f,.74f);
         readonly TerrainMap map=new();
+        TerrainSession session;
+        readonly List<TerrainSession.Dab> guestStroke=new();
+        bool multiplayerOpen,uiTextFocused;
+        bool guestSculpting;
+        string address="127.0.0.1",portText="7777",networkNotice="";
+        float uiScale=1;
+        Rect sessionButton,networkPanel;
         TerrainTiles tiles;
         Camera cameraView;
         MapPoint focus,origin;
@@ -31,6 +39,7 @@ namespace ProjectCounty.Foundation
         void Awake()
         {
             Application.targetFrameRate=60;
+            session=new TerrainSession(map,FinishStroke);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -83,6 +92,8 @@ namespace ProjectCounty.Foundation
 
         void Update()
         {
+            session.Pump();
+            if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
             Layout();
             ReadInputs();
             UpdateCamera();
@@ -92,20 +103,24 @@ namespace ProjectCounty.Foundation
 
         void Layout()
         {
-            float w=Screen.width,h=Screen.height;
+            uiScale=Mathf.Min(1,Screen.width/960f,Screen.height/570f);
+            float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
             inspector=new Rect(w-300,16,283,editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
+            sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
+            networkPanel=new Rect(banner.x,sessionButton.yMax+4,315,158);
         }
 
         bool OnInterface(Vector2 pointer) =>
-            banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer);
+            banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
+            sessionButton.Contains(pointer)||(multiplayerOpen&&networkPanel.Contains(pointer));
 
         void ReadInputs()
         {
-            bool text=editingHeightText;
+            bool text=editingHeightText||uiTextFocused;
             if(!text)
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
@@ -116,6 +131,7 @@ namespace ProjectCounty.Foundation
                 if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
             }
             Vector2 pointer=new(Input.mousePosition.x,Screen.height-Input.mousePosition.y);
+            pointer/=uiScale;
             bool onInterface=OnInterface(pointer);
             float dt=Time.unscaledDeltaTime;
             bool orbit=Input.GetMouseButton(1), pan=Input.GetMouseButton(2);
@@ -151,6 +167,7 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             if(!editing||onInterface||orbit||pan)return;
+            if(session.IsGuest&&!session.Ready)return;
             if(range>EditDistance)
             {
                 if(Input.GetMouseButtonDown(0)) Notify("Zoom closer to sculpt terrain.");
@@ -168,7 +185,10 @@ namespace ProjectCounty.Foundation
                     Notify("Elevation sampled");
                     return;
                 }
-                map.BeginStroke();sculpting=true;heldSeconds=.045f;
+                guestStroke.Clear();
+                guestSculpting=session.IsGuest;
+                if(!guestSculpting)map.BeginStroke();
+                sculpting=true;heldSeconds=.045f;
             }
             if(!sculpting)return;
             heldSeconds=Mathf.Min(.16f,heldSeconds+dt);
@@ -176,7 +196,13 @@ namespace ProjectCounty.Foundation
             BrushMode mode=brushMode;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Raise) mode=BrushMode.Lower;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Lower&&brushMode==BrushMode.Lower) mode=BrushMode.Raise;
-            map.Dab(point,radius,strength,heldSeconds,mode,targetHeight);
+            if(guestSculpting)
+            {
+                guestStroke.Add(new TerrainSession.Dab{x=point.X,z=point.Z,radius=radius,strength=strength,
+                    seconds=heldSeconds,mode=mode,target=targetHeight});
+                if(guestStroke.Count>=32){session.SendStroke(guestStroke);guestStroke.Clear();}
+            }
+            else map.Dab(point,radius,strength,heldSeconds,mode,targetHeight);
             heldSeconds=0;
         }
 
@@ -231,11 +257,14 @@ namespace ProjectCounty.Foundation
         void FinishStroke()
         {
             if(!sculpting)return;
-            map.EndStroke();
+            if(guestSculpting)session.SendStroke(guestStroke);
+            else map.EndStroke();
+            guestStroke.Clear();
             sculpting=false;
         }
         void History(bool forward)
         {
+            if(session.IsGuest){Notify("The host controls undo and redo");return;}
             if(forward?map.Redo():map.Undo())Notify(forward?"Stroke restored":"Stroke undone");
         }
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
@@ -253,6 +282,7 @@ namespace ProjectCounty.Foundation
 
         void Save()
         {
+            if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
             try { map.Save(SavePath);Notify("Terrain saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
@@ -260,6 +290,7 @@ namespace ProjectCounty.Foundation
         }
         void Load()
         {
+            if(session.IsGuest){Notify("The host loads the shared map");return;}
             FinishStroke();
             try
             {
@@ -303,6 +334,8 @@ namespace ProjectCounty.Foundation
             if(tiles==null)return;
             Styles();
             Layout();
+            Matrix4x4 previous=GUI.matrix;
+            GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
             GUI.Box(banner,GUIContent.none,panel);
             GUI.Label(new Rect(banner.x+14,banner.y+8,banner.width-28,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
             GUI.Label(new Rect(banner.x+12,banner.y+24,banner.width-24,43),"Cedar Coast",title);
@@ -310,7 +343,53 @@ namespace ProjectCounty.Foundation
             DrawToolbar();
             DrawInspector();
             DrawNavigation();
+            DrawMultiplayer();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
+            string focused=GUI.GetNameOfFocusedControl();
+            uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
+            GUI.matrix=previous;
+        }
+
+        void DrawMultiplayer()
+        {
+            string captionText=session.IsHost?"Multiplayer · "+session.Players:session.IsGuest?"Multiplayer · Joined":"Multiplayer";
+            if(GUI.Button(sessionButton,captionText,multiplayerOpen?activeAction:action))
+            { FinishStroke();multiplayerOpen=!multiplayerOpen;GUI.FocusControl(null); }
+            if(!multiplayerOpen)return;
+            GUI.Box(networkPanel,GUIContent.none,panel);
+            float x=networkPanel.x+10,y=networkPanel.y+8;
+            GUI.Label(new Rect(x,y,295,20),session.IsHost?session.Status+" · "+session.Players+" player(s)":session.Status,body);
+            GUI.Label(new Rect(x,y+24,210,18),"Host address",caption);
+            GUI.Label(new Rect(x+221,y+24,70,18),"Port",caption);
+            GUI.SetNextControlName("join-address");
+            address=GUI.TextField(new Rect(x,y+44,212,24),address,255,field);
+            GUI.SetNextControlName("session-port");
+            portText=GUI.TextField(new Rect(x+221,y+44,72,24),portText,5,field);
+            bool running=session.IsGuest||session.IsHost;
+            if(running)
+            {
+                if(GUI.Button(new Rect(x,y+79,293,28),session.IsHost?"Stop hosting":"Disconnect",action))
+                { FinishStroke();session.Stop();networkNotice=""; }
+            }
+            else
+            {
+                bool hostClick=GUI.Button(new Rect(x,y+79,141,28),"Host map",action);
+                bool joinClick=GUI.Button(new Rect(x+151,y+79,142,28),"Join map",action);
+                if(hostClick||joinClick)
+                {
+                    FinishStroke();
+                    GUI.FocusControl(null);
+                    if(!int.TryParse(portText,out int port)||port<1||port>65535)networkNotice="Enter a port between 1 and 65535.";
+                    else if(joinClick&&string.IsNullOrWhiteSpace(address))networkNotice="Enter the host’s address.";
+                    else
+                    {
+                        networkNotice="";
+                        if(hostClick)session.Host(port);
+                        else session.Join(address.Trim(),port);
+                    }
+                }
+            }
+            GUI.Label(new Rect(x,y+119,295,18),networkNotice.Length>0?networkNotice:"Direct connection · trusted LAN or VPN",caption);
         }
 
         void DrawToolbar()
@@ -399,6 +478,7 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             tiles?.Dispose();
+            session?.Dispose();
             Destroy(ringMaterial);Destroy(overview);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
         }
     }

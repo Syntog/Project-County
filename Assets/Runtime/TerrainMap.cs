@@ -38,7 +38,7 @@ namespace ProjectCounty.Foundation
                 MinX<=x+size && MinZ<=z+size && MaxX>=x && MaxZ>=z;
         }
 
-        [Serializable] struct SavedSample { public int x,z; public float height; }
+        [Serializable] public struct SavedSample { public int x,z; public float height; }
         [Serializable] sealed class SaveFile
         {
             public int version, generator;
@@ -56,6 +56,8 @@ namespace ProjectCounty.Foundation
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
         public event Action<SampleArea> Changed;
+        public event Action<SavedSample[]> Committed;
+        public event Action Reloaded;
         public int EditCount => edits.Count;
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
@@ -199,6 +201,7 @@ namespace ProjectCounty.Foundation
                 undo.Add(active);
                 if(undo.Count>48)undo.RemoveAt(0);
                 redo.Clear();
+                Publish(active,false);
             }
             active=null;
         }
@@ -215,7 +218,49 @@ namespace ProjectCounty.Foundation
                 Write(X(key),Z(key),backward?value.before:value.after);
             to.Add(stroke);
             Changed?.Invoke(stroke.Bounds);
+            Publish(stroke,backward);
             return true;
+        }
+
+        void Publish(Stroke stroke,bool backward)
+        {
+            if(Committed==null)return;
+            var samples=new SavedSample[stroke.Samples.Count];
+            int i=0;
+            foreach(var (key,change) in stroke.Samples)
+                samples[i++]=new SavedSample{x=X(key),z=Z(key),height=backward?change.before:change.after};
+            Committed(samples);
+        }
+
+        public SavedSample[] Export()
+        {
+            var samples=new SavedSample[edits.Count];
+            int i=0;
+            foreach(var (key,height) in edits)samples[i++]=new SavedSample{x=X(key),z=Z(key),height=height};
+            return samples;
+        }
+
+        internal void ReplaceRemote()
+        {
+            active=null;
+            undo.Clear();redo.Clear();edits.Clear();
+            Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+        }
+
+        internal void ApplyRemote(SavedSample[] samples)
+        {
+            if(samples.Length==0)return;
+            int minX=Samples,minZ=Samples,maxX=0,maxZ=0;
+            foreach(var sample in samples)
+            {
+                if(sample.x<0||sample.z<0||sample.x>Samples||sample.z>Samples||
+                    !float.IsFinite(sample.height)||sample.height<MinHeight||sample.height>MaxHeight)
+                    throw new ArgumentException("Invalid remote elevation.");
+                Write(sample.x,sample.z,sample.height);
+                minX=Math.Min(minX,sample.x);minZ=Math.Min(minZ,sample.z);
+                maxX=Math.Max(maxX,sample.x);maxZ=Math.Max(maxZ,sample.z);
+            }
+            Changed?.Invoke(new SampleArea(minX,minZ,maxX,maxZ));
         }
 
         public void Save(string path)
@@ -246,6 +291,7 @@ namespace ProjectCounty.Foundation
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+            Reloaded?.Invoke();
         }
     }
 }

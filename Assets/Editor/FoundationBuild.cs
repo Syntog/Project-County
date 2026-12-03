@@ -1,10 +1,14 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using ProjectCounty.Foundation;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 public static class FoundationBuild
 {
@@ -14,6 +18,7 @@ public static class FoundationBuild
     public static void BuildWindows()
     {
         Verify();
+        VerifyMultiplayer();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
@@ -78,5 +83,49 @@ public static class FoundationBuild
     static void Require(bool condition,string message)
     {
         if(!condition)throw new InvalidOperationException(message);
+    }
+
+    [MenuItem("Project County/Verify Multiplayer")]
+    public static void VerifyMultiplayer()
+    {
+        var authoritative=new TerrainMap();
+        var first=new TerrainMap();
+        var second=new TerrainMap();
+        using var server=new TerrainSession(authoritative,authoritative.EndStroke);
+        using var a=new TerrainSession(first,first.EndStroke);
+        using var b=new TerrainSession(second,second.EndStroke);
+        MapPoint point=TerrainMap.Start;
+        float original=authoritative.Height(point);
+        server.Host(0);
+        Require(server.Port>0,"Could not start a local multiplayer listener.");
+        authoritative.BeginStroke();
+        authoritative.Dab(point,100,.7f,.12f,BrushMode.Raise,0);
+        authoritative.EndStroke();
+        float raised=authoritative.Height(point);
+        a.Join("127.0.0.1",server.Port);
+        Wait(()=>a.Ready&&Matches(first,raised),"First client did not receive existing terrain.");
+        b.Join("127.0.0.1",server.Port);
+        Wait(()=>b.Ready&&Matches(second,raised)&&server.Players==3,"Second client did not receive existing terrain.");
+        a.SendStroke(new List<TerrainSession.Dab>{new(){
+            x=point.X,z=point.Z,radius=90,strength=.75f,seconds=.12f,mode=BrushMode.Lower
+        }});
+        Wait(()=>authoritative.Height(point)<raised&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
+            "Client edit did not replicate through the host.");
+        Require(authoritative.Undo(),"Host undo failed.");
+        Wait(()=>Matches(first,raised)&&Matches(second,raised),"Host undo did not replicate.");
+        Require(authoritative.Undo(),"Host could not undo its own terrain edit.");
+        Wait(()=>Matches(first,original)&&Matches(second,original),"Host terrain edit undo did not replicate.");
+        b.Stop();
+        Wait(()=>server.Players==2,"Host did not remove the disconnected player.");
+        Debug.Log("Multiplayer passed: host and two clients, initial state, guest edits, host undo, and disconnect.");
+
+        bool Matches(TerrainMap terrain,float height)=>Mathf.Abs(terrain.Height(point)-height)<.001f;
+        void Wait(Func<bool> condition,string error)
+        {
+            var time=Stopwatch.StartNew();
+            while(!condition()&&time.ElapsedMilliseconds<6000)
+            {server.Pump();a.Pump();b.Pump();Thread.Sleep(10);}
+            Require(condition(),error+" "+server.Status+" / "+a.Status+" / "+b.Status);
+        }
     }
 }
