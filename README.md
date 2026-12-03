@@ -1,0 +1,38 @@
+# Project County · Terrain Workshop
+
+Open this folder in Unity Hub using Unity 6000.2.6f2. Open
+`Assets/Scenes/CedarCoast.unity` and press **Play**. The scene creates the map
+at runtime. A Windows build is available under `Build/Windows` after running
+**Project County → Build Windows Player** in the editor.
+
+## Controls
+
+- Right mouse drag orbits. Middle mouse drag or WASD pans. Scroll to zoom.
+- **Coast** returns to the starter landscape. **Region** or Home fits the
+  full map. Click the overview to jump to another location.
+- At local zoom, choose **Raise**, **Lower**, **Smooth**, or **Flatten** and
+  drag over the ground. Set the radius and strength in the brush panel.
+  Hold Shift to reverse raise or lower. The **Sample** button in Flatten
+  picks an elevation from the ground.
+- **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
+  and redo individual strokes. **Save** and **Load** use a single local
+  terrain save in Unity's application data directory.
+
+## Extending the map
+
+`TerrainMap` owns world coordinates and elevations. Future features should
+store `MapPoint` coordinates in meters and query `Height` or `Gradient`.
+Subscribe to `Changed` for the affected sample bounds. Apply edits through
+the stroke API so they participate in undo and persistence.
+
+`TerrainTiles` generates disposable meshes for the current view. Adjacent
+tiles read the same border samples. Scene transforms are relative to a
+moving render origin, so persistent roads and other feature positions
+should use map coordinates. Water and vegetation rendering share the
+terrain view and can evolve into their own data layers.
+
+The save stores edited elevation samples separately from the base terrain.
+If the generator changes, retain the previous generator or add a save
+migration before accepting older saves with the new terrain. Run
+**Project County → Verify Terrain Data** to check cross-tile edits, history,
+and persistence after changes.

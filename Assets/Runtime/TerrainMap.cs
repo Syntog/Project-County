@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public enum BrushMode { Raise, Lower, Smooth, Flatten }
+
+    public readonly struct MapPoint
+    {
+        public readonly double X, Z;
+        public MapPoint(double x, double z) { X = x; Z = z; }
+        public Vector3 RelativeTo(MapPoint origin, float elevation = 0) =>
+            new((float)(X - origin.X), elevation, (float)(Z - origin.Z));
+    }
+
+    public sealed class TerrainMap
+    {
+        public const int GeneratorVersion = 1;
+        public const double Extent = 1609344;
+        public const int Depth = 12;
+        public const int TileResolution = 32;
+        public const int Samples = (1 << Depth) * TileResolution;
+        public const double Spacing = Extent / Samples;
+        public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
+        const int SaveVersion = 1;
+        static readonly double Mid = Extent / 2;
+        public static MapPoint Start => new(ShoreX(Mid) + 1680, Mid - 870);
+        public static MapPoint LakeCenter => new(ShoreX(Mid) + 4500, Mid + 3700);
+
+        public readonly struct SampleArea
+        {
+            public readonly int MinX, MinZ, MaxX, MaxZ;
+            public SampleArea(int minX,int minZ,int maxX,int maxZ)
+            { MinX=minX; MinZ=minZ; MaxX=maxX; MaxZ=maxZ; }
+            public bool Overlaps(int x,int z,int size) =>
+                MinX<=x+size && MinZ<=z+size && MaxX>=x && MaxZ>=z;
+        }
+
+        [Serializable] struct SavedSample { public int x,z; public float height; }
+        [Serializable] sealed class SaveFile
+        {
+            public int version, generator;
+            public List<SavedSample> samples = new();
+        }
+
+        sealed class Stroke
+        {
+            public readonly Dictionary<long,(float before,float after)> Samples = new();
+            public SampleArea Bounds;
+        }
+
+        readonly Dictionary<long,float> edits = new();
+        readonly List<Stroke> undo = new(), redo = new();
+        readonly List<(int x,int z,float height)> brush = new();
+        Stroke active;
+        public event Action<SampleArea> Changed;
+        public int EditCount => edits.Count;
+        public bool CanUndo => undo.Count > 0;
+        public bool CanRedo => redo.Count > 0;
+
+        public static double ShoreX(double z)
+        {
+            double d=z-Mid;
+            return 702000 + 67500*Math.Sin(d/212000) + 26000*Math.Sin(d/56000+.7) +
+                7350*Math.Sin(d/8250) - 2950*Math.Sin(d/2940) + 370*Math.Sin(d/690);
+        }
+
+        static float Noise(double x,double z,double scale,double salt=0) =>
+            Mathf.PerlinNoise((float)(x/scale+salt),(float)(z/scale+salt*.371));
+
+        static float Hill(double x,double z,double cx,double cz,double rx,double rz,float height)
+        {
+            double dx=(x-cx)/rx, dz=(z-cz)/rz;
+            return height*(float)Math.Exp(-(dx*dx+dz*dz));
+        }
+
+        public static float BaseHeight(double x,double z)
+        {
+            double shore=x-ShoreX(z);
+            shore+=(Noise(x,z,800,32)-.5)*196+(Noise(x,z,170,5)-.5)*34;
+            if(shore < 0)
+                return Mathf.Max(-780, (float)shore*.086f) + Mathf.Clamp01((float)(-shore/2000))*32*Noise(x,z,3100,8);
+            float land = Mathf.SmoothStep(0,1,(float)(shore/2300));
+            float inland = Mathf.SmoothStep(0,1,(float)((shore-13000)/190000));
+            float uplands = 610*Mathf.Pow(Noise(x,z,42000,2),2.5f) + 950*Mathf.Pow(Noise(x,z,146000,28),3.8f);
+            float detail = Noise(x,z,4200,4)*48 + Noise(x,z,1000,14)*30 + Noise(x,z,180,22)*9;
+            MapPoint lake=LakeCenter;
+            float showcase=Hill(x,z,lake.X-1800,lake.Z+2800,1800,2100,260) +
+                Hill(x,z,lake.X+1650,lake.Z-3250,1850,1380,360) +
+                Hill(x,z,lake.X+5100,lake.Z+4500,3400,2300,510);
+            float h=land*(detail+showcase+inland*uplands)+(float)Math.Min(shore*.033,22);
+            double lakeDistance=LakeDistance(x,z);
+            float bed=LakeHeight-12f-Mathf.Clamp01((float)(1-lakeDistance))*31;
+            return Mathf.Lerp(bed,h,Mathf.SmoothStep(0,1,(float)((lakeDistance-.87)/.30)));
+        }
+
+        public static double LakeDistance(double x,double z)
+        {
+            MapPoint lake=LakeCenter;
+            double dx=(x-lake.X)/1550, dz=(z-lake.Z)/965;
+            return Math.Sqrt(dx*dx+dz*dz)+(Noise(x,z,690,22)-.5)*.19;
+        }
+
+        public static float TreeDensity(double x,double z)
+        {
+            return Mathf.SmoothStep(0,1,(Noise(x,z,1370,42)-.36f)*3.3f) *
+                Mathf.SmoothStep(0,1,(Noise(x,z,6900,16)-.26f)*4);
+        }
+
+        static long Key(int x,int z) => ((long)x << 32) | (uint)z;
+        static int X(long key) => (int)(key >> 32);
+        static int Z(long key) => (int)key;
+        static int ClampSample(int value) => Mathf.Clamp(value,0,Samples);
+        public float Sample(int x,int z)
+        {
+            x=ClampSample(x); z=ClampSample(z);
+            return edits.TryGetValue(Key(x,z),out float h) ? h : BaseHeight(x*Spacing,z*Spacing);
+        }
+
+        public float Height(MapPoint point)
+        {
+            double sx=Math.Max(0,Math.Min(Samples,point.X/Spacing)), sz=Math.Max(0,Math.Min(Samples,point.Z/Spacing));
+            int x=(int)sx,z=(int)sz;
+            float tx=(float)(sx-x),tz=(float)(sz-z);
+            return Mathf.Lerp(Mathf.Lerp(Sample(x,z),Sample(x+1,z),tx),Mathf.Lerp(Sample(x,z+1),Sample(x+1,z+1),tx),tz);
+        }
+
+        public Vector2 Gradient(MapPoint point)
+        {
+            return new Vector2(
+                Height(new MapPoint(point.X+Spacing,point.Z))-Height(new MapPoint(point.X-Spacing,point.Z)),
+                Height(new MapPoint(point.X,point.Z+Spacing))-Height(new MapPoint(point.X,point.Z-Spacing))
+            ) / (float)(2*Spacing);
+        }
+
+        public void BeginStroke()
+        {
+            if(active!=null) EndStroke();
+            active=new Stroke();
+        }
+
+        void Write(int x,int z,float value)
+        {
+            long key=Key(x,z);
+            if(value==BaseHeight(x*Spacing,z*Spacing)) edits.Remove(key);
+            else edits[key]=value;
+        }
+
+        public void Dab(MapPoint center,float radius,float strength,float seconds,BrushMode mode,float target)
+        {
+            if(active==null) throw new InvalidOperationException("Begin the terrain stroke before applying a brush.");
+            int x0=ClampSample((int)Math.Ceiling((center.X-radius)/Spacing));
+            int x1=ClampSample((int)Math.Floor((center.X+radius)/Spacing));
+            int z0=ClampSample((int)Math.Ceiling((center.Z-radius)/Spacing));
+            int z1=ClampSample((int)Math.Floor((center.Z+radius)/Spacing));
+            double radiusSquared=radius*radius;
+            brush.Clear();
+            for(int z=z0;z<=z1;z++)
+            for(int x=x0;x<=x1;x++)
+            {
+                double dx=x*Spacing-center.X,dz=z*Spacing-center.Z;
+                double squared=dx*dx+dz*dz;
+                if(squared>=radiusSquared)continue;
+                float weight=Mathf.SmoothStep(1,0,(float)Math.Sqrt(squared/radiusSquared));
+                float original=Sample(x,z);
+                float change;
+                if(mode==BrushMode.Smooth)
+                {
+                    int span=Mathf.Max(1,Mathf.RoundToInt(radius*.12f/(float)Spacing));
+                    float average=(Sample(x-span,z)+Sample(x+span,z)+Sample(x,z-span)+Sample(x,z+span))*.25f;
+                    change=Mathf.Lerp(original,average,1-Mathf.Exp(-strength*seconds*8*weight));
+                }
+                else if(mode==BrushMode.Flatten)
+                    change=Mathf.Lerp(original,target,1-Mathf.Exp(-strength*seconds*7*weight));
+                else
+                    change=original+strength*seconds*weight*(mode==BrushMode.Raise?1:-1)*Mathf.Max(45,radius*.82f);
+                change=Mathf.Clamp(change,MinHeight,MaxHeight);
+                if(change==original)continue;
+                if(active.Samples.TryGetValue(Key(x,z),out var history))original=history.before;
+                active.Samples[Key(x,z)]=(original,change);
+                brush.Add((x,z,change));
+            }
+            if(brush.Count==0)return;
+            foreach(var sample in brush)Write(sample.x,sample.z,sample.height);
+            var area=new SampleArea(x0,z0,x1,z1);
+            var prior=active.Bounds;
+            active.Bounds=active.Samples.Count==brush.Count?area:new SampleArea(
+                Math.Min(x0,prior.MinX),Math.Min(z0,prior.MinZ),Math.Max(x1,prior.MaxX),Math.Max(z1,prior.MaxZ));
+            Changed?.Invoke(area);
+        }
+
+        public void EndStroke()
+        {
+            if(active==null)return;
+            if(active.Samples.Count>0)
+            {
+                undo.Add(active);
+                if(undo.Count>48)undo.RemoveAt(0);
+                redo.Clear();
+            }
+            active=null;
+        }
+
+        public bool Undo() => ApplyHistory(undo,redo,true);
+        public bool Redo() => ApplyHistory(redo,undo,false);
+        bool ApplyHistory(List<Stroke> from,List<Stroke> to,bool backward)
+        {
+            EndStroke();
+            if(from.Count==0)return false;
+            Stroke stroke=from[^1];
+            from.RemoveAt(from.Count-1);
+            foreach(var (key,value) in stroke.Samples)
+                Write(X(key),Z(key),backward?value.before:value.after);
+            to.Add(stroke);
+            Changed?.Invoke(stroke.Bounds);
+            return true;
+        }
+
+        public void Save(string path)
+        {
+            EndStroke();
+            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion };
+            foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
+            string temporary=path+".tmp";
+            File.WriteAllText(temporary,JsonUtility.ToJson(file));
+            if(File.Exists(path))File.Replace(temporary,path,null);
+            else File.Move(temporary,path);
+        }
+
+        public void Load(string path)
+        {
+            SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
+            if(file==null || file.version!=SaveVersion || file.generator!=GeneratorVersion || file.samples==null)
+                throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
+            var replacement=new Dictionary<long,float>(file.samples.Count);
+            foreach(SavedSample sample in file.samples)
+            {
+                if(sample.x<0 || sample.x>Samples || sample.z<0 || sample.z>Samples ||
+                    !float.IsFinite(sample.height) || sample.height<MinHeight || sample.height>MaxHeight)
+                    throw new InvalidDataException("The map save contains an invalid elevation sample.");
+                replacement.Add(Key(sample.x,sample.z),sample.height);
+            }
+            active=null;
+            undo.Clear();redo.Clear();edits.Clear();
+            foreach(var row in replacement)edits.Add(row.Key,row.Value);
+            Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+        }
+    }
+}

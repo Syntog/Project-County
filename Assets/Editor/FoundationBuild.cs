@@ -1,0 +1,82 @@
+using System;
+using System.IO;
+using ProjectCounty.Foundation;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+public static class FoundationBuild
+{
+    const string Scene = "Assets/Scenes/CedarCoast.unity";
+
+    [MenuItem("Project County/Build Windows Player")]
+    public static void BuildWindows()
+    {
+        Verify();
+        var scene=EditorSceneManager.OpenScene(Scene);
+        Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
+            "The runtime terrain workshop is missing from Cedar Coast.");
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide"})
+            Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
+        string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(output));
+        var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
+        Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
+        Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Terrain Data")]
+    public static void Verify()
+    {
+        Require(TerrainMap.Extent==1000*1609.344,"Incorrect region extent.");
+        var terrain=new TerrainMap();
+        int x=(int)(TerrainMap.Start.X/TerrainMap.Spacing/TerrainMap.TileResolution)*TerrainMap.TileResolution;
+        int z=(int)(TerrainMap.Start.Z/TerrainMap.Spacing);
+        var seam=new MapPoint(x*TerrainMap.Spacing,z*TerrainMap.Spacing);
+        float left=terrain.Sample(x-1,z), border=terrain.Sample(x,z), right=terrain.Sample(x+1,z);
+        int events=0;
+        terrain.Changed+=area=>{
+            Require(area.Overlaps(x-32,z-1,32)&&area.Overlaps(x,z-1,32),"Edit did not invalidate both neighbors.");
+            events++;
+        };
+        terrain.BeginStroke();
+        terrain.Dab(seam,180,.85f,.55f,BrushMode.Raise,0);
+        terrain.Dab(seam,180,.85f,.20f,BrushMode.Raise,0);
+        terrain.EndStroke();
+        float raised=terrain.Sample(x,z);
+        Require(terrain.Sample(x-1,z)>left&&raised>border&&terrain.Sample(x+1,z)>right,
+            "The brush failed to raise all sides of a tile boundary.");
+        Require(terrain.Undo()&&terrain.Sample(x-1,z)==left&&terrain.Sample(x,z)==border&&terrain.Sample(x+1,z)==right,
+            "Undo did not restore the original ground.");
+        Require(terrain.Redo()&&terrain.Sample(x,z)==raised,"Redo did not restore a cross-tile stroke.");
+        terrain.BeginStroke();terrain.Dab(seam,180,1,.4f,BrushMode.Lower,0);terrain.EndStroke();
+        Require(terrain.Sample(x,z)<raised,"Lower brush failed.");
+        terrain.BeginStroke();terrain.Dab(seam,180,1,1,BrushMode.Flatten,150);terrain.EndStroke();
+        Require(Mathf.Abs(terrain.Sample(x,z)-150)<1,"Flatten brush failed to approach its target height.");
+        terrain.BeginStroke();terrain.Dab(seam,180,1,.8f,BrushMode.Smooth,0);terrain.EndStroke();
+        Require(events>=7,"Terrain changes were not published.");
+        string save=Path.Combine(Path.GetTempPath(),"County-terrain-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            terrain.Save(save);
+            terrain.Save(save);
+            var reopened=new TerrainMap();
+            reopened.Load(save);
+            Require(reopened.EditCount==terrain.EditCount&&
+                Mathf.Abs(reopened.Sample(x-1,z)-terrain.Sample(x-1,z))<.001f&&
+                Mathf.Abs(reopened.Sample(x,z)-terrain.Sample(x,z))<.001f&&
+                Mathf.Abs(reopened.Sample(x+1,z)-terrain.Sample(x+1,z))<.001f,
+                "Save/load did not preserve elevations across the tile boundary.");
+            var shift=new MapPoint(seam.X-7,seam.Z+10);
+            Require(seam.RelativeTo(shift)==new Vector3(7,0,-10),"Rebasing changed world coordinates.");
+        }
+        finally { if(File.Exists(save))File.Delete(save); }
+        Debug.Log("Terrain foundation passed: extent, seam edits, brush modes, undo/redo, save/load, and coordinate rebasing.");
+    }
+
+    static void Require(bool condition,string message)
+    {
+        if(!condition)throw new InvalidOperationException(message);
+    }
+}
