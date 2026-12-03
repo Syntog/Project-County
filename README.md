@@ -1,5 +1,13 @@
 # Project County · Terrain Workshop
 
+## Play on Windows
+
+Download the repository ZIP from GitHub and extract the entire archive.
+Open `Play Windows` and run `ProjectCounty.exe`. Keep the other files and
+folders alongside the executable. This build runs without the Unity editor.
+
+## Open in Unity
+
 Open this folder in Unity Hub using Unity 6000.2.6f2. Open
 `Assets/Scenes/CedarCoast.unity` and press **Play**. The scene creates the map
 at runtime. A Windows build is available under `Build/Windows` after running
