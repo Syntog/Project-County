@@ -1,0 +1,8 @@
+$ErrorActionPreference = 'Stop'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+if (!(Test-Path -LiteralPath $compiler)) { throw 'The Windows .NET Framework compiler is required.' }
+$source = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Select-Object -ExpandProperty FullName
+$output = Join-Path (Split-Path -Parent $PSScriptRoot) 'ProjectCountyLauncher.exe'
+& $compiler /nologo /optimize+ /target:winexe /platform:anycpu "/out:$output" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll $source
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Write-Output "Launcher built at $output"

@@ -2,9 +2,21 @@
 
 ## Play on Windows
 
-Download the repository ZIP from GitHub and extract the entire archive.
-Open `Play Windows` and run `ProjectCounty.exe`. Keep the other files and
-folders alongside the executable. This build runs without the Unity editor.
+[Download ProjectCountyLauncher.exe](https://raw.githubusercontent.com/Syntog/Project-County/main/ProjectCountyLauncher.exe)
+or extract it from the repository ZIP. Select **Install game** on the first run, then
+use **Play**. The launcher checks GitHub for the newest packaged Windows
+build and updates the per-user installation automatically when the game
+is closed. **Uninstall game** removes that installation and keeps your
+terrain saves. The launcher can play an installed build while offline.
+
+The `Play Windows` folder is also available for standalone play. Keep its
+files and folders alongside `ProjectCounty.exe`.
+
+To rebuild the launcher on Windows, run `Launcher/build.ps1`. To publish a
+game update, rebuild the Unity player and commit the refreshed
+`Play Windows` folder to `main`. The launcher uses the latest commit that
+changed that folder as the build version and displays its commit message
+under **What’s new**.
 
 ## Open in Unity
 
