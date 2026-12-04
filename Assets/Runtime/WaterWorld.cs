@@ -68,6 +68,7 @@ namespace ProjectCounty.Foundation
         readonly ConcurrentQueue<Action> commands=new();
         readonly ConcurrentQueue<(int epoch,WaterFlow.TileKey key)> needed=new();
         readonly ConcurrentDictionary<WaterFlow.TileKey,(int epoch,Surface surface)> finished=new();
+        readonly ConcurrentQueue<WaterFlow.TileKey> finishedOrder=new();
         readonly Queue<WaterFlow.TileKey> sampling=new();
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
@@ -98,7 +99,12 @@ namespace ProjectCounty.Foundation
             solver.SurfaceChanged+=(key,bed,depth)=>{
                 var copy=(float[])depth.Clone();
                 WaterFrame frame=publishFrames?WaterFrame.Pack(key,bed,copy):null;
-                finished[key]=(workerRevision,new Surface(bed,copy,frame));
+                var snapshot=(workerRevision,new Surface(bed,copy,frame));
+                while(true)
+                {
+                    if(finished.TryAdd(key,snapshot)){finishedOrder.Enqueue(key);break;}
+                    if(finished.TryGetValue(key,out var pending)&&finished.TryUpdate(key,snapshot,pending))break;
+                }
             };
             Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
@@ -239,17 +245,15 @@ namespace ProjectCounty.Foundation
                 }
             }
             int accepted=0;
-            if(!finished.IsEmpty)
+            while(accepted<2&&finishedOrder.TryDequeue(out var completed))
             {
-                foreach(var row in finished)
+                if(finished.TryRemove(completed,out var snapshot)&&authoritative&&snapshot.epoch==revision)
                 {
-                    if(finished.TryRemove(row.Key,out var snapshot)&&authoritative&&snapshot.epoch==revision)
-                    {
-                        surfaces[row.Key]=snapshot.surface;Changed?.Invoke(row.Key);
-                        if(snapshot.surface.Frame!=null)Published?.Invoke(snapshot.surface.Frame);
-                    }
-                    if(++accepted>=2||Stopwatch.GetTimestamp()-start>=budget)break;
+                    surfaces[completed]=snapshot.surface;Changed?.Invoke(completed);
+                    if(snapshot.surface.Frame!=null)Published?.Invoke(snapshot.surface.Frame);
                 }
+                accepted++;
+                if(Stopwatch.GetTimestamp()-start>=budget)break;
             }
             if(remotePending.Count==0)return;
             collected.Clear();

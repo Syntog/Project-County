@@ -31,6 +31,7 @@ namespace ProjectCounty.Foundation
             public float[] East, North;
             public byte[] Source;
             public readonly float[] Depth=new float[Count], Change=new float[Count];
+            public float[] Displaced;
             public readonly int[] OceanDistance=new int[Count];
             public readonly long[] OceanArrival=new long[Count];
         }
@@ -40,6 +41,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<TileKey> work=new();
         readonly List<TileKey> batch=new();
         readonly Queue<(TileKey key,Tile tile,int index)> coast=new();
+        readonly (TileKey key,Tile tile,int index,float weight)[] outlets=new (TileKey,Tile,int,float)[4];
         bool coastChanged;
         public int ActiveCount=>awake.Count;
         public long Steps { get; private set; }
@@ -78,6 +80,14 @@ namespace ProjectCounty.Foundation
                     if((tile.Bed[i]<SeaLevel-.012f)!=(bed[i]<SeaLevel-.012f))coastChanged=true;
                     if(BelowSea(tile.East,i)!=BelowSea(east,i)||BelowSea(tile.North,i)!=BelowSea(north,i))coastChanged=true;
                     if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
+                    else
+                    {
+                        float pushed=Math.Min(tile.Depth[i],Math.Max(0,bed[i]-tile.Bed[i]));
+                        if(pushed<=0)continue;
+                        tile.Displaced??=new float[Count];
+                        tile.Displaced[i]+=pushed;
+                        tile.Depth[i]-=pushed;
+                    }
                 }
             }
             if(tile.Bed==null)
@@ -87,7 +97,7 @@ namespace ProjectCounty.Foundation
             }
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
             WakeAdjacent(key);
-            SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
+            if(tile.Displaced==null)SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
         }
 
         public void Pour(TileKey key,int x,int z,float depth)
@@ -114,6 +124,7 @@ namespace ProjectCounty.Foundation
             foreach(TileKey key in batch)
             {
                 Tile tile=tiles[key];
+                ReleaseDisplaced(key,tile);
                 AdvanceCoast(key,tile);
                 for(int z=0;z<Side;z++)
                 for(int x=0;x<Side;x++)
@@ -136,6 +147,53 @@ namespace ProjectCounty.Foundation
                 SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
                 WakeAdjacent(key);
             }
+        }
+
+        void ReleaseDisplaced(TileKey key,Tile tile)
+        {
+            if(tile.Displaced==null)return;
+            for(int i=0;i<Count;i++)
+            {
+                float volume=tile.Displaced[i];
+                if(volume<=0)continue;
+                int x=i%Side,z=i/Side,count=0;
+                float sum=0,head=tile.Bed[i]+tile.Depth[i]+volume;
+                AddOutlet(-1,0);AddOutlet(1,0);AddOutlet(0,-1);AddOutlet(0,1);
+                changed.Add(key);
+                if(count==0){tile.Change[i]+=volume;continue;}
+                for(int j=0;j<count;j++)
+                {
+                    var outlet=outlets[j];
+                    if(outlet.tile.Source[outlet.index]==2)continue;
+                    outlet.tile.Change[outlet.index]+=volume*(outlet.weight/sum);
+                    changed.Add(outlet.key);
+                }
+
+                void AddOutlet(int dx,int dz)
+                {
+                    int a=x+dx,b=z+dz;
+                    TileKey target=key;
+                    Tile to=tile;
+                    if(a<0||a>=Side||b<0||b>=Side)
+                    {
+                        target=new TileKey(key.X+(a<0?-1:a>=Side?1:0),key.Z+(b<0?-1:b>=Side?1:0));
+                        if(!tiles.TryGetValue(target,out to))
+                        {
+                            if(target.Valid&&requested.Add(target))TerrainNeeded?.Invoke(target);
+                            return;
+                        }
+                        a=(a+Side)%Side;b=(b+Side)%Side;
+                    }
+                    int index=b*Side+a;
+                    float edge=dx>0?Edge(tile.East,i):dx<0?Edge(to.East,index):
+                        dz>0?Edge(tile.North,i):Edge(to.North,index);
+                    float gap=head-Math.Max(edge,to.Bed[index]+to.Depth[index]);
+                    if(gap<=Dry||to.Bed[index]>=tile.Bed[i]-.01f)return;
+                    float weight=gap*gap;
+                    sum+=weight;outlets[count++]=(target,to,index,weight);
+                }
+            }
+            tile.Displaced=null;
         }
 
         void RebuildCoast()

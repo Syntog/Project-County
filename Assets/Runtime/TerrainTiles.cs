@@ -265,7 +265,8 @@ namespace ProjectCounty.Foundation
                 {
                     double px=x0+column*unit,pz=z0+row*unit;
                     float depth=Mathf.Max(0,h-TerrainMap.BaseHeight(px,pz));
-                    colors.Add(new Color(1-Mathf.Exp(-depth*.5f),0,0,1));
+                    float coverage=sea?1:(float)((1.18-TerrainMap.LakeDistance(px,pz))*4);
+                    colors.Add(new Color(1-Mathf.Exp(-depth*.5f),coverage,0,1));
                 }
             }
             if(verts.Count==0)return null;

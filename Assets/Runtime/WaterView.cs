@@ -11,18 +11,20 @@ namespace ProjectCounty.Foundation
         const int MaskSide=128;
         const int Side=WaterFlow.Side;
         const int TextureSide=Side+2;
+        const int AtlasColumns=32;
+        const int AtlasSize=AtlasColumns*TextureSide;
         const float ViewRange=22000;
         readonly WaterWorld world;
         readonly TerrainMap terrain;
         readonly Transform root;
         readonly Material dynamicWater,markerMaterial,hullMaterial,cabinMaterial;
-        readonly Texture2D mask;
-        readonly Color32[] maskPixels=new Color32[MaskSide*MaskSide];
+        readonly Texture2D mask,maskDraft,pageUpload,atlas,upload;
+        readonly Color[] maskPixels=new Color[MaskSide*MaskSide];
+        readonly Stack<int> freeSlots=new();
         sealed class TileView
         {
             public GameObject Object;
-            public MeshRenderer Renderer;
-            public Texture2D Texture;
+            public int Slot;
             public readonly Color[] Pixels=new Color[TextureSide*TextureSide];
             public float Uploaded;
         }
@@ -31,7 +33,6 @@ namespace ProjectCounty.Foundation
         readonly HashSet<WaterFlow.TileKey> dirty=new();
         readonly List<WaterFlow.TileKey> removal=new();
         readonly Mesh waterGrid;
-        readonly MaterialPropertyBlock properties=new();
         readonly float[] heights=new float[TextureSide*TextureSide];
         readonly float[] signedDepth=new float[TextureSide*TextureSide];
         readonly GameObject marker,boat;
@@ -53,10 +54,20 @@ namespace ProjectCounty.Foundation
             dynamicWater=new Material(Resources.Load<Shader>("CountyWater"));
             dynamicWater.SetFloat("_DynamicWater",1);
             waterGrid=MakeGrid();
-            mask=new Texture2D(MaskSide,MaskSide,TextureFormat.RGBA32,false,true) {
+            mask=new Texture2D(MaskSide,MaskSide,TextureFormat.RGBAFloat,false,true) {
                 wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point
             };
+            mask.Apply(false,true);
+            maskDraft=new Texture2D(MaskSide,MaskSide,TextureFormat.RGBAFloat,false,true);
+            pageUpload=new Texture2D(1,1,TextureFormat.RGBAFloat,false,true);
+            atlas=new Texture2D(AtlasSize,AtlasSize,TextureFormat.RGBAFloat,false,true) {
+                wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear
+            };
+            atlas.Apply(false,true);
+            upload=new Texture2D(TextureSide,TextureSide,TextureFormat.RGBAFloat,false,true);
+            for(int i=AtlasColumns*AtlasColumns-1;i>=0;i--)freeSlots.Push(i);
             Shader.SetGlobalTexture("_CountyWaterMask",mask);
+            Shader.SetGlobalTexture("_CountyWaterAtlas",atlas);
             markerMaterial=Solid(new Color(.26f,.82f,.96f));
             hullMaterial=Solid(new Color(.13f,.29f,.36f));
             cabinMaterial=Solid(new Color(.89f,.87f,.76f));
@@ -118,14 +129,6 @@ namespace ProjectCounty.Foundation
         {
             search=true;
             dirty.Add(key);
-            var west=new WaterFlow.TileKey(key.X-1,key.Z);
-            var east=new WaterFlow.TileKey(key.X+1,key.Z);
-            var south=new WaterFlow.TileKey(key.X,key.Z-1);
-            var north=new WaterFlow.TileKey(key.X,key.Z+1);
-            if(views.ContainsKey(west))dirty.Add(west);
-            if(views.ContainsKey(east))dirty.Add(east);
-            if(views.ContainsKey(south))dirty.Add(south);
-            if(views.ContainsKey(north))dirty.Add(north);
         }
 
         public void Update(MapPoint focus,MapPoint origin,float range)
@@ -169,15 +172,18 @@ namespace ProjectCounty.Foundation
                 foreach(var key in removal){Remove(key);dirty.Add(key);}
             }
 
-            // One mesh upload per frame, with the nearest pending surface first.
+            // Upload one tile's samples per frame. Neighbors read the same shared atlas entries.
             WaterFlow.TileKey best=default;
             double nearest=reach;
-            bool found=false;
+            bool found=false,missing=false;
             if(search)foreach(var key in dirty)
             {
                 double distance=Distance(key,focus);
-                if(distance>nearest)continue;
+                bool newTile=!views.ContainsKey(key);
+                if(distance>reach||(newTile&&freeSlots.Count==0)||(missing&&!newTile)||
+                    (missing==newTile&&distance>nearest))continue;
                 best=key;nearest=distance;found=true;
+                missing=newTile;
             }
             if(found){dirty.Remove(best);Build(best,origin);}
             else search=false;
@@ -193,25 +199,30 @@ namespace ProjectCounty.Foundation
 
         static Mesh MakeGrid()
         {
-            int k=Side+1;
+            int k=Side+4;
             var points=new Vector3[k*k];
-            var uv=new Vector2[k*k];
-            var indices=new int[Side*Side*6];
+            var indices=new int[(k-1)*(k-1)*6];
             float cell=(float)TerrainMap.Spacing;
             int at=0;
-            for(int z=0;z<=Side;z++)
-            for(int x=0;x<=Side;x++)
+            for(int z=0;z<k;z++)
+            for(int x=0;x<k;x++)
             {
                 int i=z*k+x;
-                points[i]=new Vector3(x*cell,0,z*cell);
-                uv[i]=new Vector2((x+1f)/TextureSide,(z+1f)/TextureSide);
-                if(x==Side||z==Side)continue;
+                points[i]=new Vector3(Coordinate(x)*cell,0,Coordinate(z)*cell);
+                if(x==k-1||z==k-1)continue;
                 indices[at++]=i;indices[at++]=i+k;indices[at++]=i+1;
                 indices[at++]=i+1;indices[at++]=i+k;indices[at++]=i+k+1;
             }
-            return new Mesh{name="Reusable water grid",vertices=points,uv=uv,triangles=indices,
+            return new Mesh{name="Reusable water grid",vertices=points,triangles=indices,
                 bounds=new Bounds(new Vector3(WaterWorld.TileMeters*.5f,1200,WaterWorld.TileMeters*.5f),
-                    new Vector3(WaterWorld.TileMeters,6000,WaterWorld.TileMeters))};
+                    new Vector3(WaterWorld.TileMeters+cell,6000,WaterWorld.TileMeters+cell))};
+
+            float Coordinate(int index)=>index switch
+            {
+                0=>-.5f,1=>0,
+                Side+2=>Side,Side+3=>Side+.5f,
+                _=>index-1.5f
+            };
         }
 
         void UpdateVessel(MapPoint origin)
@@ -273,69 +284,83 @@ namespace ProjectCounty.Foundation
                 bool masksSea=belowSea&&TerrainMap.CoastDistance(x,z)<WaterWorld.TileMeters*1.5;
                 bool masksLake=TerrainMap.LakeDistance(x,z)<1.6;
                 if(!wet&&!masksSea&&!masksLake)return;
+                if(freeSlots.Count==0)return;
                 var item=new GameObject("Water tile",typeof(MeshFilter),typeof(MeshRenderer));
                 item.transform.SetParent(root,false);
                 item.GetComponent<MeshFilter>().sharedMesh=waterGrid;
                 var renderer=item.GetComponent<MeshRenderer>();
                 renderer.sharedMaterial=dynamicWater;
-                var texture=new Texture2D(TextureSide,TextureSide,TextureFormat.RGBAFloat,false,true) {
-                    wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear
-                };
-                view=new TileView{Object=item,Renderer=renderer,Texture=texture};
-                views.Add(key,view);maskDirty=true;
+                view=new TileView{Object=item,Slot=freeSlots.Pop()};
+                views.Add(key,view);
             }
             view.Object.transform.position=Anchor(key,origin);
             for(int z=-1;z<=Side;z++)
             for(int x=-1;x<=Side;x++)
             {
-                ReadCell(key,data,x,z,out float bed,out float depth);
                 int i=(z+1)*TextureSide+x+1;
-                heights[i]=bed+depth;
-                signedDepth[i]=depth>.012f?1-Mathf.Exp(-depth*.5f):-.25f;
+                bool halo=x<0||x>=Side||z<0||z>=Side;
+                if(existing&&halo)
+                {
+                    heights[i]=view.Pixels[i].g;signedDepth[i]=view.Pixels[i].a;
+                    continue;
+                }
+                ReadCell(key,data,x,z,!existing,halo,out float bed,out float depth,out float baseBed,out float baseDepth);
+                float opacity=Coverage(depth);
+                heights[i]=(bed+depth)*opacity;
+                signedDepth[i]=opacity;
+                if(!existing)
+                {
+                    float before=Coverage(baseDepth);
+                    view.Pixels[i]=new Color((baseBed+baseDepth)*before,heights[i],before,opacity);
+                }
             }
             float now=Time.time;
-            float blend=Mathf.Clamp01((now-view.Uploaded)/.105f);
-            for(int z=0;z<TextureSide;z++)
-            for(int x=0;x<TextureSide;x++)
+            float blend=Mathf.Clamp01((now-view.Uploaded)/.11f);
+            if(existing)for(int i=0;i<view.Pixels.Length;i++)
             {
-                int i=z*TextureSide+x;
-                float height=heights[i],depth=signedDepth[i];
-                if(depth<0)
-                {
-                    float sum=0;int count=0;
-                    if(x>0)Accumulate(i-1);
-                    if(x+1<TextureSide)Accumulate(i+1);
-                    if(z>0)Accumulate(i-TextureSide);
-                    if(z+1<TextureSide)Accumulate(i+TextureSide);
-                    if(count>0)height=sum/count;
-                    void Accumulate(int index)
-                    {
-                        if(signedDepth[index]<=0)return;
-                        sum+=heights[index];count++;
-                    }
-                }
                 Color previous=view.Pixels[i];
-                view.Pixels[i]=existing?
-                    new Color(Mathf.Lerp(previous.r,previous.g,blend),height,Mathf.Lerp(previous.b,previous.a,blend),depth):
-                    new Color(height,height,depth,depth);
+                view.Pixels[i]=new Color(Mathf.Lerp(previous.r,previous.g,blend),heights[i],
+                    Mathf.Lerp(previous.b,previous.a,blend),signedDepth[i]);
             }
             view.Uploaded=now;
-            view.Texture.SetPixels(view.Pixels);view.Texture.Apply(false,false);
-            properties.Clear();
-            properties.SetTexture("_WaterField",view.Texture);
-            properties.SetFloat("_WaterUploaded",now);
-            view.Renderer.SetPropertyBlock(properties);
+            upload.SetPixels(view.Pixels);upload.Apply(false,false);
+            Graphics.CopyTexture(upload,0,0,0,0,TextureSide,TextureSide,atlas,0,0,
+                view.Slot%AtlasColumns*TextureSide,view.Slot/AtlasColumns*TextureSide);
+            if(!maskDirty)
+            {
+                int x=key.X-maskX,z=key.Z-maskZ;
+                if(x>=0&&z>=0&&x<MaskSide&&z<MaskSide)
+                {
+                    pageUpload.SetPixel(0,0,new Color(view.Slot+1,view.Uploaded,0,1));
+                    pageUpload.Apply(false,false);
+                    Graphics.CopyTexture(pageUpload,0,0,0,0,1,1,mask,0,0,x,z);
+                }
+            }
         }
 
-        void ReadCell(WaterFlow.TileKey key,WaterWorld.Surface fallback,int x,int z,out float bed,out float depth)
+        static float Coverage(float depth)=>depth>.012f?1-Mathf.Exp(-depth*.5f):0;
+
+        void ReadCell(WaterFlow.TileKey key,WaterWorld.Surface data,int x,int z,bool initial,bool halo,
+            out float bed,out float depth,out float baseBed,out float baseDepth)
         {
-            var data=fallback;
-            if(x<0||x>=Side||z<0||z>=Side)
+            baseBed=0;baseDepth=0;
+            if(initial)
             {
-                var neighbor=new WaterFlow.TileKey(key.X+(x<0?-1:x>=Side?1:0),key.Z+(z<0?-1:z>=Side?1:0));
-                if(world.Surfaces.TryGetValue(neighbor,out var next))
-                {data=next;x=(x+Side)%Side;z=(z+Side)%Side;}
-                else {x=Mathf.Clamp(x,0,Side-1);z=Mathf.Clamp(z,0,Side-1);}
+                int sx=key.X*Side+x,sz=key.Z*Side+z;
+                double px=(sx+.5)*TerrainMap.Spacing,pz=(sz+.5)*TerrainMap.Spacing;
+                byte original=terrain.InitialWater(px,pz);
+                if(original!=0)
+                {
+                    float level=original==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel;
+                    baseBed=(terrain.UneditedSample(Mathf.Clamp(sx+1,0,TerrainMap.Samples),Mathf.Clamp(sz,0,TerrainMap.Samples))+
+                        terrain.UneditedSample(Mathf.Clamp(sx,0,TerrainMap.Samples),Mathf.Clamp(sz+1,0,TerrainMap.Samples)))*.5f;
+                    baseDepth=Mathf.Max(0,level-baseBed);
+                }
+            }
+            if(halo)
+            {
+                bed=baseBed;depth=baseDepth;
+                return;
             }
             int i=z*Side+x;
             bed=data.Bed[i];depth=data.Depth[i];
@@ -344,19 +369,21 @@ namespace ProjectCounty.Foundation
         void RefreshMask()
         {
             Array.Clear(maskPixels,0,maskPixels.Length);
-            foreach(var key in views.Keys)
+            foreach(var (key,view) in views)
             {
                 int x=key.X-maskX,z=key.Z-maskZ;
-                if(x>=0&&z>=0&&x<MaskSide&&z<MaskSide)maskPixels[z*MaskSide+x]=new Color32(255,0,0,255);
+                if(x>=0&&z>=0&&x<MaskSide&&z<MaskSide)
+                    maskPixels[z*MaskSide+x]=new Color(view.Slot+1,view.Uploaded,0,1);
             }
-            mask.SetPixels32(maskPixels);mask.Apply(false,false);maskDirty=false;
+            maskDraft.SetPixels(maskPixels);maskDraft.Apply(false,false);
+            Graphics.CopyTexture(maskDraft,mask);maskDirty=false;
         }
 
         void Remove(WaterFlow.TileKey key)
         {
             TileView view=views[key];
             view.Object.SetActive(false);
-            Object.Destroy(view.Texture);Object.Destroy(view.Object);
+            freeSlots.Push(view.Slot);Object.Destroy(view.Object);
             views.Remove(key);maskDirty=true;
         }
 
@@ -373,7 +400,9 @@ namespace ProjectCounty.Foundation
             Shader.SetGlobalFloat("_CountyWaterMaskEnabled",0);
             Shader.SetGlobalFloat("_CountyWakeEnabled",0);
             Clear();Object.Destroy(root.gameObject);
-            Object.Destroy(mask);Object.Destroy(dynamicWater);Object.Destroy(markerMaterial);
+            Object.Destroy(mask);Object.Destroy(maskDraft);Object.Destroy(pageUpload);
+            Object.Destroy(atlas);Object.Destroy(upload);
+            Object.Destroy(dynamicWater);Object.Destroy(markerMaterial);
             Object.Destroy(hullMaterial);Object.Destroy(cabinMaterial);
             Object.Destroy(sprayMaterial);Object.Destroy(waterGrid);
         }

@@ -78,7 +78,7 @@ namespace ProjectCounty.Foundation
         readonly WaterWorld water;
         const int ProtocolVersion=3;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
-        readonly List<WaterFlow.TileKey> sentWater=new();
+        readonly Queue<WaterFlow.TileKey> waterOrder=new();
         long nextWater;
         readonly ConcurrentQueue<Action> incoming=new();
         readonly List<Peer> peers=new();
@@ -288,7 +288,9 @@ namespace ProjectCounty.Foundation
 
         void QueueWater(WaterFrame frame)
         {
-            if(ready.Count>0)waterUpdates[frame.Key]=frame;
+            if(ready.Count==0)return;
+            if(!waterUpdates.ContainsKey(frame.Key))waterOrder.Enqueue(frame.Key);
+            waterUpdates[frame.Key]=frame;
         }
 
         void SendWaterSnapshot(Peer peer)
@@ -306,6 +308,7 @@ namespace ProjectCounty.Foundation
         public void SyncWater()
         {
             waterUpdates.Clear();
+            waterOrder.Clear();
             foreach(Peer peer in ready)
             {
                 peer.Send(Encode(new Message{kind="water-reset"}));
@@ -360,14 +363,12 @@ namespace ProjectCounty.Foundation
             }
             if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;
             nextWater=start+System.Diagnostics.Stopwatch.Frequency/10;
-            sentWater.Clear();
             var frames=new WaterFrame[Math.Min(waterUpdates.Count,4)];
-            foreach(var (key,frame) in waterUpdates)
+            for(int i=0;i<frames.Length;i++)
             {
-                frames[sentWater.Count]=frame;sentWater.Add(key);
-                if(sentWater.Count==frames.Length)break;
+                var key=waterOrder.Dequeue();
+                waterUpdates.Remove(key,out frames[i]);
             }
-            foreach(var key in sentWater)waterUpdates.Remove(key);
             byte[] update=Encode(new Message{kind="water",water=frames});
             foreach(Peer peer in ready)peer.Send(update);
         }
@@ -382,6 +383,7 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in peers)peer.Dispose();
             peers.Clear();ready.Clear();
             waterUpdates.Clear();
+            waterOrder.Clear();
             if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);
             Ready=false;Status="Offline";

@@ -195,6 +195,20 @@ public static class FoundationBuild
         Require(Mathf.Abs(retained-10)<.001f&&solver.DepthAt(basin,16,15)>0&&solver.ActiveCount==0,
             "A finite inland pour did not conserve volume and settle.");
 
+        float neighborBefore=solver.DepthAt(basin,16,15);
+        var raisedBed=(float[])bed.Clone();
+        raisedBed[15*WaterFlow.Side+15]=5;
+        solver.SetTerrain(basin,raisedBed,source);
+        solver.Tick();
+        Require(solver.DepthAt(basin,15,15)==0&&solver.DepthAt(basin,16,15)>neighborBefore,
+            "Raising submerged terrain did not immediately displace water into a lower cell.");
+        for(int i=0;i<4000&&solver.ActiveCount>0;i++)solver.Tick();
+        retained=0;
+        for(int z=0;z<WaterFlow.Side;z++)for(int x=0;x<WaterFlow.Side;x++)retained+=solver.DepthAt(basin,x,z);
+        Require(Mathf.Abs(retained-10)<.001f&&solver.DepthAt(basin,15,15)==0&&solver.ActiveCount==0,
+            "Displaced water did not settle downhill while conserving volume.");
+        Debug.Log("Displaced water passed: raised terrain sheds water into the basin and the volume is conserved.");
+
         var hostMap=new TerrainMap();
         var guestMap=new TerrainMap();
         using var hostWater=new WaterWorld(hostMap);
