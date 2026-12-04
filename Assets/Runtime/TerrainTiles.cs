@@ -21,7 +21,10 @@ namespace ProjectCounty.Foundation
         sealed class Surface
         {
             public GameObject Root;
+            public MeshFilter Land, Grove;
             public bool Dirty;
+            public bool TreesDirty;
+            public float RefreshTreesAt;
             public int LastUsed;
         }
 
@@ -67,7 +70,20 @@ namespace ProjectCounty.Foundation
             {
                 displayed.Add(tile);
                 var surface=tiles[tile];
-                if(surface.Dirty && budget>0){Build(tile,surface);budget--;}
+                if(surface.Dirty && budget>0)
+                {
+                    Object.Destroy(surface.Land.sharedMesh);
+                    surface.Land.sharedMesh=Land(tile);
+                    surface.Dirty=false;
+                    budget--;
+                }
+                if(surface.TreesDirty&&budget>0&&Time.unscaledTime>=surface.RefreshTreesAt)
+                {
+                    Object.Destroy(surface.Grove.sharedMesh);
+                    surface.Grove.sharedMesh=Trees(tile);
+                    surface.TreesDirty=false;
+                    budget--;
+                }
                 surface.Root.SetActive(true);
             }
             if(frame%60!=0)return;
@@ -116,29 +132,28 @@ namespace ProjectCounty.Foundation
 
         void Build(Tile tile,Surface surface)
         {
-            if(surface.Root)DestroySurface(surface);
             var node=new GameObject("Terrain "+tile.Level+" / "+tile.X+" / "+tile.Z);
             node.SetActive(false);
             node.transform.SetParent(root,false);
             node.transform.localPosition=Anchor(tile);
             surface.Root=node;
             surface.Dirty=false;
-            AddMesh(node,Land(tile),ground,"Land");
+            surface.Land=AddMesh(node,Land(tile),ground,"Land");
             Mesh ocean=Water(tile);
             if(ocean)AddMesh(node,ocean,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
-                Mesh grove=Trees(tile);
-                if(grove)AddMesh(node,grove,ground,"Woodland");
+                surface.Grove=AddMesh(node,Trees(tile),ground,"Woodland");
             }
         }
 
-        static void AddMesh(GameObject parent,Mesh mesh,Material material,string name)
+        static MeshFilter AddMesh(GameObject parent,Mesh mesh,Material material,string name)
         {
             var child=new GameObject(name,typeof(MeshFilter),typeof(MeshRenderer));
             child.transform.SetParent(parent.transform,false);
             child.GetComponent<MeshFilter>().sharedMesh=mesh;
             child.GetComponent<MeshRenderer>().sharedMaterial=material;
+            return child.GetComponent<MeshFilter>();
         }
 
         static void DestroySurface(Surface surface)
@@ -152,7 +167,15 @@ namespace ProjectCounty.Foundation
         void Invalidate(TerrainMap.SampleArea area)
         {
             foreach(var (tile,surface) in tiles)
-                if(area.Overlaps(tile.X-2,tile.Z-2,tile.Size+4))surface.Dirty=true;
+            {
+                if(!area.Overlaps(tile.X-tile.Step,tile.Z-tile.Step,tile.Size+2*tile.Step))continue;
+                surface.Dirty=true;
+                if(surface.Grove)
+                {
+                    surface.TreesDirty=true;
+                    surface.RefreshTreesAt=Time.unscaledTime+.22f;
+                }
+            }
         }
 
         Mesh Land(Tile tile)

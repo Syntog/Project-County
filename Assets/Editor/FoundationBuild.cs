@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using ProjectCounty.Foundation;
@@ -91,9 +90,9 @@ public static class FoundationBuild
         var authoritative=new TerrainMap();
         var first=new TerrainMap();
         var second=new TerrainMap();
-        using var server=new TerrainSession(authoritative,authoritative.EndStroke);
-        using var a=new TerrainSession(first,first.EndStroke);
-        using var b=new TerrainSession(second,second.EndStroke);
+        using var server=new TerrainSession(authoritative);
+        using var a=new TerrainSession(first);
+        using var b=new TerrainSession(second);
         MapPoint point=TerrainMap.Start;
         float original=authoritative.Height(point);
         server.Host(0);
@@ -106,11 +105,16 @@ public static class FoundationBuild
         Wait(()=>a.Ready&&Matches(first,raised),"First client did not receive existing terrain.");
         b.Join("127.0.0.1",server.Port);
         Wait(()=>b.Ready&&Matches(second,raised)&&server.Players==3,"Second client did not receive existing terrain.");
-        a.SendStroke(new List<TerrainSession.Dab>{new(){
-            x=point.X,z=point.Z,radius=90,strength=.75f,seconds=.12f,mode=BrushMode.Lower
-        }});
+        var dab=new TerrainSession.Dab{x=point.X,z=point.Z,radius=280,strength=.75f,seconds=.12f,mode=BrushMode.Lower};
+        a.Sculpt(dab);
         Wait(()=>authoritative.Height(point)<raised&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
-            "Client edit did not replicate through the host.");
+            "Client edit did not replicate before the stroke ended.");
+        float beforeSecondDab=authoritative.Height(point);
+        a.Sculpt(dab);
+        Wait(()=>authoritative.Height(point)<beforeSecondDab&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
+            "Continuing the brush stroke did not replicate.");
+        a.FinishSculpt();
+        server.CloseStroke();
         Require(authoritative.Undo(),"Host undo failed.");
         Wait(()=>Matches(first,raised)&&Matches(second,raised),"Host undo did not replicate.");
         Require(authoritative.Undo(),"Host could not undo its own terrain edit.");

@@ -21,9 +21,9 @@ namespace ProjectCounty.Foundation
 
         [Serializable] sealed class Message
         {
-            public int version=1;
+            public int version;
             public string kind;
-            public Dab[] stroke;
+            public Dab dab;
             public TerrainMap.SavedSample[] samples;
         }
 
@@ -72,13 +72,15 @@ namespace ProjectCounty.Foundation
         }
 
         readonly TerrainMap map;
-        readonly Action finishStroke;
+        const int ProtocolVersion=2;
         readonly ConcurrentQueue<Action> incoming=new();
         readonly List<Peer> peers=new();
         readonly HashSet<Peer> ready=new();
         TcpListener listener;
         TcpClient pending;
         Peer host;
+        Peer remoteStroke;
+        bool localStroke;
         int generation;
         public bool IsHost => listener!=null;
         public bool IsGuest => host!=null||pending!=null;
@@ -87,9 +89,9 @@ namespace ProjectCounty.Foundation
         public int Players => IsHost?ready.Count+1:0;
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
 
-        public TerrainSession(TerrainMap map,Action finishStroke)
+        public TerrainSession(TerrainMap map)
         {
-            this.map=map;this.finishStroke=finishStroke;
+            this.map=map;
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
         }
@@ -161,59 +163,103 @@ namespace ProjectCounty.Foundation
                 incoming.Enqueue(()=>{if(run==generation) Receive(peer,bytes);});
             },()=>incoming.Enqueue(()=>{
                 if(run!=generation)return;
+                if(peer==remoteStroke)CloseStroke();
                 peers.Remove(peer);ready.Remove(peer);
-                if(peer==host){ host=null;Ready=false;Status="Disconnected from host"; }
+                if(peer==host)
+                {
+                    host=null;Ready=false;
+                    if(Status!="Both players need the same game version.")Status="Disconnected from host";
+                }
             }));
         }
 
-        static byte[] Encode(Message message) => Encoding.UTF8.GetBytes(JsonUtility.ToJson(message));
+        static byte[] Encode(Message message)
+        {
+            message.version=ProtocolVersion;
+            return Encoding.UTF8.GetBytes(JsonUtility.ToJson(message));
+        }
 
         void Receive(Peer peer,byte[] packet)
         {
             try
             {
                 var message=JsonUtility.FromJson<Message>(Encoding.UTF8.GetString(packet));
-                if(message==null||message.version!=1){peer.Dispose();return;}
+                if(message==null||message.version!=ProtocolVersion)
+                {
+                    if(peer==host)Status="Both players need the same game version.";
+                    peer.Dispose();return;
+                }
                 if(IsHost)
                 {
-                    if(message.kind=="hello"&&ready.Add(peer))
-                    { finishStroke();Snapshot(peer); }
-                    else if(message.kind=="stroke"&&ready.Contains(peer)&&Valid(message.stroke))
+                    if(message.kind=="hello"&&ready.Add(peer))Snapshot(peer);
+                    else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
+                    else if(message.kind=="dab"&&ready.Contains(peer)&&Valid(message.dab))
                     {
-                        finishStroke();
-                        map.BeginStroke();
-                        foreach(Dab dab in message.stroke)
-                            map.Dab(new MapPoint(dab.x,dab.z),dab.radius,dab.strength,dab.seconds,dab.mode,dab.target);
-                        map.EndStroke();
+                        if(remoteStroke!=peer)
+                        {
+                            CloseStroke();map.BeginStroke();remoteStroke=peer;
+                        }
+                        ApplyDab(message.dab);
                     }
                     return;
                 }
                 if(peer!=host)return;
                 if(message.kind=="reset"){ Ready=false;map.ReplaceRemote(); }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
+                else if(message.kind=="dab"&&Ready&&Valid(message.dab))
+                {
+                    Dab d=message.dab;
+                    map.ReplayDab(new MapPoint(d.x,d.z),d.radius,d.strength,d.seconds,d.mode,d.target);
+                }
                 else if(message.kind=="ready"){ Ready=true;Status="Connected to host"; }
             }
             catch(ArgumentException){peer.Dispose();}
         }
 
-        static bool Valid(Dab[] stroke)
+        static bool Valid(Dab dab) =>
+            double.IsFinite(dab.x)&&double.IsFinite(dab.z)&&dab.x>=0&&dab.z>=0&&
+            dab.x<=TerrainMap.Extent&&dab.z<=TerrainMap.Extent&&
+            float.IsFinite(dab.radius)&&dab.radius>=24&&dab.radius<=1600&&
+            float.IsFinite(dab.strength)&&dab.strength>=0&&dab.strength<=1&&
+            float.IsFinite(dab.seconds)&&dab.seconds>0&&dab.seconds<=.16f&&
+            float.IsFinite(dab.target)&&dab.target>=TerrainMap.MinHeight&&dab.target<=TerrainMap.MaxHeight&&
+            (int)dab.mode>=0&&(int)dab.mode<=3;
+
+        public void Sculpt(Dab dab)
         {
-            if(stroke==null||stroke.Length<1||stroke.Length>32)return false;
-            foreach(Dab dab in stroke)
-                if(!double.IsFinite(dab.x)||!double.IsFinite(dab.z)||dab.x<0||dab.z<0||
-                    dab.x>TerrainMap.Extent||dab.z>TerrainMap.Extent||
-                    !float.IsFinite(dab.radius)||dab.radius<24||dab.radius>1600||
-                    !float.IsFinite(dab.strength)||dab.strength<0||dab.strength>1||
-                    !float.IsFinite(dab.seconds)||dab.seconds<=0||dab.seconds>.16f||
-                    !float.IsFinite(dab.target)||dab.target<TerrainMap.MinHeight||dab.target>TerrainMap.MaxHeight||
-                    (int)dab.mode<0||(int)dab.mode>3)return false;
-            return true;
+            if(IsGuest)
+            {
+                if(Ready&&host!=null)host.Send(Encode(new Message{kind="dab",dab=dab}));
+                return;
+            }
+            if(!localStroke)
+            {
+                CloseStroke();map.BeginStroke();localStroke=true;
+            }
+            ApplyDab(dab);
         }
 
-        public void SendStroke(List<Dab> stroke)
+        void ApplyDab(Dab dab)
         {
-            if(Ready&&host!=null&&stroke.Count>0)
-                host.Send(Encode(new Message{kind="stroke",stroke=stroke.ToArray()}));
+            map.Dab(new MapPoint(dab.x,dab.z),dab.radius,dab.strength,dab.seconds,dab.mode,dab.target);
+            if(ready.Count==0)return;
+            byte[] packet=Encode(new Message{kind="dab",dab=dab});
+            foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        public void FinishSculpt()
+        {
+            if(IsGuest)
+            {
+                if(Ready)host?.Send(Encode(new Message{kind="end"}));
+            }
+            else if(localStroke)CloseStroke();
+        }
+
+        public void CloseStroke()
+        {
+            if(localStroke||remoteStroke!=null)map.EndStroke(false);
+            localStroke=false;remoteStroke=null;
         }
 
         void Publish(TerrainMap.SavedSample[] cells)
@@ -247,11 +293,19 @@ namespace ProjectCounty.Foundation
 
         public void Pump()
         {
-            for(int i=0;i<8&&incoming.TryDequeue(out Action action);i++)action();
+            if(incoming.IsEmpty)return;
+            long start=System.Diagnostics.Stopwatch.GetTimestamp();
+            long budget=System.Diagnostics.Stopwatch.Frequency/250;
+            for(int i=0;i<8&&incoming.TryDequeue(out Action action);i++)
+            {
+                action();
+                if(System.Diagnostics.Stopwatch.GetTimestamp()-start>=budget)break;
+            }
         }
 
         public void Stop()
         {
+            CloseStroke();
             generation++;
             listener?.Stop();listener=null;
             pending?.Close();pending=null;

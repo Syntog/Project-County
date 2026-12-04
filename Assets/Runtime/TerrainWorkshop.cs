@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -14,7 +13,6 @@ namespace ProjectCounty.Foundation
         static readonly Color Muted=new(.66f,.75f,.74f);
         readonly TerrainMap map=new();
         TerrainSession session;
-        readonly List<TerrainSession.Dab> guestStroke=new();
         bool multiplayerOpen,uiTextFocused;
         bool guestSculpting;
         string address="127.0.0.1",portText="7777",networkNotice="";
@@ -23,6 +21,8 @@ namespace ProjectCounty.Foundation
         TerrainTiles tiles;
         Camera cameraView;
         MapPoint focus,origin;
+        MapPoint previousFocus=new(double.NaN,double.NaN);
+        float focusHeight;
         float range=5400,heading=-8,pitch=54,radius=280,strength=.70f,targetHeight=80;
         float heldSeconds,noticeUntil;
         bool contours,editing,picking,sculpting,editingHeightText;
@@ -39,7 +39,7 @@ namespace ProjectCounty.Foundation
         void Awake()
         {
             Application.targetFrameRate=60;
-            session=new TerrainSession(map,FinishStroke);
+            session=new TerrainSession(map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -81,7 +81,12 @@ namespace ProjectCounty.Foundation
         {
             origin=new MapPoint(Math.Round(focus.X/4096)*4096,Math.Round(focus.Z/4096)*4096);
             Quaternion rotation=Quaternion.Euler(pitch,heading,0);
-            Vector3 center=focus.RelativeTo(origin,map.Height(focus));
+            if(focus.X!=previousFocus.X||focus.Z!=previousFocus.Z)
+            {
+                previousFocus=focus;
+                focusHeight=map.Height(focus);
+            }
+            Vector3 center=focus.RelativeTo(origin,focusHeight);
             Vector3 position=center-rotation*Vector3.forward*range;
             var under=new MapPoint(origin.X+position.x,origin.Z+position.z);
             position.y=Mathf.Max(position.y,map.Height(under)+9);
@@ -185,9 +190,7 @@ namespace ProjectCounty.Foundation
                     Notify("Elevation sampled");
                     return;
                 }
-                guestStroke.Clear();
                 guestSculpting=session.IsGuest;
-                if(!guestSculpting)map.BeginStroke();
                 sculpting=true;heldSeconds=.045f;
             }
             if(!sculpting)return;
@@ -196,13 +199,8 @@ namespace ProjectCounty.Foundation
             BrushMode mode=brushMode;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Raise) mode=BrushMode.Lower;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Lower&&brushMode==BrushMode.Lower) mode=BrushMode.Raise;
-            if(guestSculpting)
-            {
-                guestStroke.Add(new TerrainSession.Dab{x=point.X,z=point.Z,radius=radius,strength=strength,
-                    seconds=heldSeconds,mode=mode,target=targetHeight});
-                if(guestStroke.Count>=32){session.SendStroke(guestStroke);guestStroke.Clear();}
-            }
-            else map.Dab(point,radius,strength,heldSeconds,mode,targetHeight);
+            session.Sculpt(new TerrainSession.Dab{x=point.X,z=point.Z,radius=radius,strength=strength,
+                seconds=heldSeconds,mode=mode,target=targetHeight});
             heldSeconds=0;
         }
 
@@ -257,14 +255,13 @@ namespace ProjectCounty.Foundation
         void FinishStroke()
         {
             if(!sculpting)return;
-            if(guestSculpting)session.SendStroke(guestStroke);
-            else map.EndStroke();
-            guestStroke.Clear();
+            session.FinishSculpt();
             sculpting=false;
         }
         void History(bool forward)
         {
             if(session.IsGuest){Notify("The host controls undo and redo");return;}
+            session.CloseStroke();
             if(forward?map.Redo():map.Undo())Notify(forward?"Stroke restored":"Stroke undone");
         }
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
@@ -284,6 +281,7 @@ namespace ProjectCounty.Foundation
         {
             if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
+            session.CloseStroke();
             try { map.Save(SavePath);Notify("Terrain saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
@@ -292,6 +290,7 @@ namespace ProjectCounty.Foundation
         {
             if(session.IsGuest){Notify("The host loads the shared map");return;}
             FinishStroke();
+            session.CloseStroke();
             try
             {
                 if(!File.Exists(SavePath)){Notify("Create a terrain save first");return;}

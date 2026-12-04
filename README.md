@@ -53,8 +53,8 @@ Use port 7777 unless you need another port. The host may need to allow
 the player through the Windows firewall on that network.
 
 The host owns the shared terrain. Joining downloads its current state.
-Guest strokes are applied by the host and sent to everyone in the
-session. The host controls shared undo, redo, and map saves. The camera
+Brush updates stream through the host as you drag. Everyone needs the
+same game build. The host controls shared undo, redo, and map saves. The camera
 and brush settings are local to each player. This is a direct connection
 for trusted peers.
 

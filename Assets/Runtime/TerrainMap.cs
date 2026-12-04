@@ -52,6 +52,7 @@ namespace ProjectCounty.Foundation
         }
 
         readonly Dictionary<long,float> edits = new();
+        readonly Dictionary<long,float> baseSamples = new();
         readonly List<Stroke> undo = new(), redo = new();
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
@@ -118,7 +119,15 @@ namespace ProjectCounty.Foundation
         public float Sample(int x,int z)
         {
             x=ClampSample(x); z=ClampSample(z);
-            return edits.TryGetValue(Key(x,z),out float h) ? h : BaseHeight(x*Spacing,z*Spacing);
+            long key=Key(x,z);
+            return edits.TryGetValue(key,out float h) ? h : BaseSample(key,x,z);
+        }
+
+        float BaseSample(long key,int x,int z)
+        {
+            if(baseSamples.TryGetValue(key,out float height))return height;
+            if(baseSamples.Count>=262144)baseSamples.Clear();
+            return baseSamples[key]=BaseHeight(x*Spacing,z*Spacing);
         }
 
         public float Height(MapPoint point)
@@ -146,18 +155,25 @@ namespace ProjectCounty.Foundation
         void Write(int x,int z,float value)
         {
             long key=Key(x,z);
-            if(value==BaseHeight(x*Spacing,z*Spacing)) edits.Remove(key);
+            if(value==BaseSample(key,x,z)) edits.Remove(key);
             else edits[key]=value;
         }
 
-        public void Dab(MapPoint center,float radius,float strength,float seconds,BrushMode mode,float target)
+        public void Dab(MapPoint center,float radius,float strength,float seconds,BrushMode mode,float target) =>
+            ApplyDab(center,radius,strength,seconds,mode,target,true);
+
+        internal void ReplayDab(MapPoint center,float radius,float strength,float seconds,BrushMode mode,float target) =>
+            ApplyDab(center,radius,strength,seconds,mode,target,false);
+
+        void ApplyDab(MapPoint center,float radius,float strength,float seconds,BrushMode mode,float target,bool record)
         {
-            if(active==null) throw new InvalidOperationException("Begin the terrain stroke before applying a brush.");
+            if(record&&active==null) throw new InvalidOperationException("Begin the terrain stroke before applying a brush.");
             int x0=ClampSample((int)Math.Ceiling((center.X-radius)/Spacing));
             int x1=ClampSample((int)Math.Floor((center.X+radius)/Spacing));
             int z0=ClampSample((int)Math.Ceiling((center.Z-radius)/Spacing));
             int z1=ClampSample((int)Math.Floor((center.Z+radius)/Spacing));
             double radiusSquared=radius*radius;
+            int span=Mathf.Max(1,Mathf.RoundToInt(radius*.12f/(float)Spacing));
             brush.Clear();
             for(int z=z0;z<=z1;z++)
             for(int x=x0;x<=x1;x++)
@@ -170,7 +186,6 @@ namespace ProjectCounty.Foundation
                 float change;
                 if(mode==BrushMode.Smooth)
                 {
-                    int span=Mathf.Max(1,Mathf.RoundToInt(radius*.12f/(float)Spacing));
                     float average=(Sample(x-span,z)+Sample(x+span,z)+Sample(x,z-span)+Sample(x,z+span))*.25f;
                     change=Mathf.Lerp(original,average,1-Mathf.Exp(-strength*seconds*8*weight));
                 }
@@ -180,20 +195,29 @@ namespace ProjectCounty.Foundation
                     change=original+strength*seconds*weight*(mode==BrushMode.Raise?1:-1)*Mathf.Max(45,radius*.82f);
                 change=Mathf.Clamp(change,MinHeight,MaxHeight);
                 if(change==original)continue;
-                if(active.Samples.TryGetValue(Key(x,z),out var history))original=history.before;
-                active.Samples[Key(x,z)]=(original,change);
+                if(record)
+                {
+                    long key=Key(x,z);
+                    if(active.Samples.TryGetValue(key,out var history))original=history.before;
+                    active.Samples[key]=(original,change);
+                }
                 brush.Add((x,z,change));
             }
             if(brush.Count==0)return;
             foreach(var sample in brush)Write(sample.x,sample.z,sample.height);
             var area=new SampleArea(x0,z0,x1,z1);
-            var prior=active.Bounds;
-            active.Bounds=active.Samples.Count==brush.Count?area:new SampleArea(
-                Math.Min(x0,prior.MinX),Math.Min(z0,prior.MinZ),Math.Max(x1,prior.MaxX),Math.Max(z1,prior.MaxZ));
+            if(record)
+            {
+                var prior=active.Bounds;
+                active.Bounds=active.Samples.Count==brush.Count?area:new SampleArea(
+                    Math.Min(x0,prior.MinX),Math.Min(z0,prior.MinZ),Math.Max(x1,prior.MaxX),Math.Max(z1,prior.MaxZ));
+            }
             Changed?.Invoke(area);
         }
 
-        public void EndStroke()
+        public void EndStroke() => EndStroke(true);
+
+        internal void EndStroke(bool publish)
         {
             if(active==null)return;
             if(active.Samples.Count>0)
@@ -201,7 +225,7 @@ namespace ProjectCounty.Foundation
                 undo.Add(active);
                 if(undo.Count>48)undo.RemoveAt(0);
                 redo.Clear();
-                Publish(active,false);
+                if(publish)Publish(active,false);
             }
             active=null;
         }
