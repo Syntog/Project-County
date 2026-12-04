@@ -14,7 +14,6 @@ namespace ProjectCounty.Foundation
         const float Dry=.018f;
         const float FluxScale=.19f;
         const int CoastCellsPerTick=4;
-        const int DrainPasses=9;
 
         public readonly struct TileKey : IEquatable<TileKey>
         {
@@ -32,8 +31,6 @@ namespace ProjectCounty.Foundation
             public float[] East, North;
             public byte[] Source;
             public readonly float[] Depth=new float[Count], Change=new float[Count];
-            public float[] Displaced;
-            public float[] Drain,DrainChange;
             public readonly int[] OceanDistance=new int[Count];
             public readonly long[] OceanArrival=new long[Count];
         }
@@ -42,12 +39,9 @@ namespace ProjectCounty.Foundation
         readonly HashSet<TileKey> requested=new(), awake=new(), changed=new(), scheduled=new();
         readonly Queue<TileKey> work=new();
         readonly List<TileKey> batch=new();
-        readonly HashSet<TileKey> published=new(),drainQueued=new();
-        readonly Queue<TileKey> drainage=new();
         readonly Queue<(TileKey key,Tile tile,int index)> coast=new();
-        readonly (TileKey key,Tile tile,int index,float weight)[] outlets=new (TileKey,Tile,int,float)[4];
         bool coastChanged;
-        public int ActiveCount=>Math.Max(awake.Count,drainage.Count);
+        public int ActiveCount=>awake.Count;
         public long Steps { get; private set; }
         public event Action<TileKey> TerrainNeeded;
         public event Action<TileKey,float[],float[]> SurfaceChanged;
@@ -84,14 +78,7 @@ namespace ProjectCounty.Foundation
                     if((tile.Bed[i]<SeaLevel-.012f)!=(bed[i]<SeaLevel-.012f))coastChanged=true;
                     if(BelowSea(tile.East,i)!=BelowSea(east,i)||BelowSea(tile.North,i)!=BelowSea(north,i))coastChanged=true;
                     if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
-                    else
-                    {
-                        float pushed=Math.Min(tile.Depth[i],Math.Max(0,bed[i]-tile.Bed[i]));
-                        if(pushed<=0)continue;
-                        tile.Displaced??=new float[Count];
-                        tile.Displaced[i]+=pushed;
-                        tile.Depth[i]-=pushed;
-                    }
+                    else tile.Depth[i]=TrimDepth(tile.Depth[i],tile.Bed[i],bed[i]);
                 }
             }
             if(tile.Bed==null)
@@ -101,11 +88,12 @@ namespace ProjectCounty.Foundation
             }
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
             WakeAdjacent(key);
-            QueueDrain(key);
-            QueueDrain(new TileKey(key.X-1,key.Z));QueueDrain(new TileKey(key.X+1,key.Z));
-            QueueDrain(new TileKey(key.X,key.Z-1));QueueDrain(new TileKey(key.X,key.Z+1));
-            if(tile.Displaced==null)SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
+            SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
         }
+
+        // Terrain occupies the space below the existing surface. It cannot lift that surface.
+        internal static float TrimDepth(float depth,float oldBed,float newBed)=>
+            Math.Max(0,depth-Math.Max(0,newBed-oldBed));
 
         public void Pour(TileKey key,int x,int z,float depth)
         {
@@ -121,7 +109,7 @@ namespace ProjectCounty.Foundation
         {
             if(ActiveCount==0&&!coastChanged)return;
             Steps++;
-            batch.Clear();scheduled.Clear();changed.Clear();published.Clear();
+            batch.Clear();scheduled.Clear();changed.Clear();
             if(coastChanged)RebuildCoast();
             for(int i=0;i<tileBudget&&work.Count>0;i++)
             {
@@ -131,7 +119,6 @@ namespace ProjectCounty.Foundation
             foreach(TileKey key in batch)
             {
                 Tile tile=tiles[key];
-                ReleaseDisplaced(key,tile);
                 AdvanceCoast(key,tile);
                 for(int z=0;z<Side;z++)
                 for(int x=0;x<Side;x++)
@@ -143,28 +130,6 @@ namespace ProjectCounty.Foundation
                 Boundary(key,tile,1,0);Boundary(key,tile,0,1);
                 Boundary(key,tile,-1,0);Boundary(key,tile,0,-1);
             }
-            CommitChanges();
-            // Only water moved by a terrain raise gets extra transport passes.
-            for(int pass=0;pass<DrainPasses&&drainage.Count>0;pass++)
-            {
-                int count=Math.Min(tileBudget,drainage.Count);
-                for(int i=0;i<count;i++)
-                {
-                    TileKey key=drainage.Dequeue();
-                    drainQueued.Remove(key);
-                    DrainDownhill(key,tiles[key]);
-                }
-                CommitChanges();
-            }
-            foreach(TileKey key in published)
-            {
-                Tile tile=tiles[key];
-                SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
-            }
-        }
-
-        void CommitChanges()
-        {
             foreach(TileKey key in changed)
             {
                 Tile tile=tiles[key];
@@ -172,125 +137,10 @@ namespace ProjectCounty.Foundation
                 {
                     tile.Depth[i]=Math.Max(0,tile.Depth[i]+tile.Change[i]);
                     tile.Change[i]=0;
-                    if(tile.Drain!=null)
-                    {
-                        tile.Drain[i]=Math.Max(0,Math.Min(tile.Depth[i],tile.Drain[i]+tile.DrainChange[i]));
-                        tile.DrainChange[i]=0;
-                    }
                 }
-                published.Add(key);
+                SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
                 WakeAdjacent(key);
             }
-            changed.Clear();
-        }
-
-        void AddDrain(TileKey key,Tile tile,int index,float volume)
-        {
-            tile.Drain??=new float[Count];
-            tile.DrainChange??=new float[Count];
-            tile.DrainChange[index]+=volume;
-            QueueDrain(key);
-        }
-
-        void QueueDrain(TileKey key)
-        {
-            if(tiles.TryGetValue(key,out Tile tile)&&tile.Drain!=null&&drainQueued.Add(key))
-                drainage.Enqueue(key);
-        }
-
-        void DrainDownhill(TileKey key,Tile tile)
-        {
-            for(int i=0;i<Count;i++)
-            {
-                float amount=tile.Drain[i];
-                if(amount<=.012f){tile.Drain[i]=0;continue;}
-                bool moved=false,waiting=false;
-                float head=tile.Bed[i]+tile.Depth[i];
-                Move(-1,0);Move(1,0);Move(0,-1);Move(0,1);
-                if(moved)QueueDrain(key);
-                else if(!waiting)tile.Drain[i]=0;
-
-                void Move(int dx,int dz)
-                {
-                    if(!TryNeighbor(key,tile,i,dx,dz,out var target,out var to,out int j,out float edge))
-                    {
-                        waiting|=target.Valid;
-                        return;
-                    }
-                    if(to.OceanArrival[j]!=long.MaxValue&&to.OceanArrival[j]>Steps)return;
-                    float gap=head-Math.Max(edge,to.Bed[j]+to.Depth[j]);
-                    float volume=Math.Min(amount*.24f,gap*FluxScale);
-                    if(volume<=.003f)return;
-                    tile.Change[i]-=volume;
-                    tile.DrainChange[i]-=volume;
-                    changed.Add(key);moved=true;
-                    if(to.Source[j]==2)return;
-                    to.Change[j]+=volume;
-                    AddDrain(target,to,j,volume);
-                    changed.Add(target);
-                }
-            }
-        }
-
-        bool TryNeighbor(TileKey key,Tile tile,int index,int dx,int dz,out TileKey target,out Tile to,
-            out int other,out float edge)
-        {
-            int x=index%Side+dx,z=index/Side+dz;
-            target=key;to=tile;other=0;edge=0;
-            if(x<0||x>=Side||z<0||z>=Side)
-            {
-                target=new TileKey(key.X+(x<0?-1:x>=Side?1:0),key.Z+(z<0?-1:z>=Side?1:0));
-                if(!tiles.TryGetValue(target,out to))
-                {
-                    if(target.Valid&&requested.Add(target))TerrainNeeded?.Invoke(target);
-                    return false;
-                }
-                x=(x+Side)%Side;z=(z+Side)%Side;
-            }
-            other=z*Side+x;
-            edge=dx>0?Edge(tile.East,index):dx<0?Edge(to.East,other):
-                dz>0?Edge(tile.North,index):Edge(to.North,other);
-            return true;
-        }
-
-        void ReleaseDisplaced(TileKey key,Tile tile)
-        {
-            if(tile.Displaced==null)return;
-            for(int i=0;i<Count;i++)
-            {
-                float volume=tile.Displaced[i];
-                if(volume<=0)continue;
-                int count=0;
-                float sum=0,head=tile.Bed[i]+tile.Depth[i]+volume;
-                AddOutlet(-1,0);AddOutlet(1,0);AddOutlet(0,-1);AddOutlet(0,1);
-                changed.Add(key);
-                if(count==0)
-                {
-                    tile.Change[i]+=volume;
-                    AddDrain(key,tile,i,volume);
-                    continue;
-                }
-                for(int j=0;j<count;j++)
-                {
-                    var outlet=outlets[j];
-                    if(outlet.tile.Source[outlet.index]==2)continue;
-                    float transfer=volume*(outlet.weight/sum);
-                    outlet.tile.Change[outlet.index]+=transfer;
-                    AddDrain(outlet.key,outlet.tile,outlet.index,transfer);
-                    changed.Add(outlet.key);
-                }
-
-                void AddOutlet(int dx,int dz)
-                {
-                    if(!TryNeighbor(key,tile,i,dx,dz,out var target,out var to,out int index,out float edge))return;
-                    if(to.OceanArrival[index]!=long.MaxValue&&to.OceanArrival[index]>Steps)return;
-                    float gap=head-Math.Max(edge,to.Bed[index]+to.Depth[index]);
-                    if(gap<=Dry||to.Bed[index]>=tile.Bed[i]-.01f)return;
-                    float weight=gap*gap;
-                    sum+=weight;outlets[count++]=(target,to,index,weight);
-                }
-            }
-            tile.Displaced=null;
         }
 
         void RebuildCoast()
@@ -426,7 +276,6 @@ namespace ProjectCounty.Foundation
         public void Clear()
         {
             tiles.Clear();requested.Clear();awake.Clear();changed.Clear();scheduled.Clear();
-            published.Clear();drainQueued.Clear();drainage.Clear();
             work.Clear();batch.Clear();coast.Clear();coastChanged=false;
         }
     }

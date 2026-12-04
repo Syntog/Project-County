@@ -41,6 +41,7 @@ namespace ProjectCounty.Foundation
     public sealed class WaterWorld : IDisposable
     {
         public const float TileMeters=(float)(TerrainMap.Spacing*WaterFlow.Side);
+        internal const float MaxPourVolume=20000;
         public readonly struct Surface
         {
             public readonly float[] Bed,Depth;
@@ -55,7 +56,7 @@ namespace ProjectCounty.Foundation
             public float[] Bed=new float[WaterFlow.Count];
             public readonly float[] East=new float[WaterFlow.Count],North=new float[WaterFlow.Count];
             public byte[] Source=new byte[WaterFlow.Count];
-            public float[] Restore;
+            public float[] Restore,RestoreBed;
             public float[] Initial;
             public readonly float[] Corners=new float[(WaterFlow.Side+1)*(WaterFlow.Side+1)];
             public readonly bool[] Sampled=new bool[(WaterFlow.Side+1)*(WaterFlow.Side+1)];
@@ -73,7 +74,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<WaterFlow.TileKey> sampling=new();
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
-        readonly Dictionary<WaterFlow.TileKey,float[]> restored=new();
+        readonly Dictionary<WaterFlow.TileKey,Surface> restored=new();
         readonly Dictionary<WaterFlow.TileKey,byte[]> sources=new();
         readonly Dictionary<WaterFlow.TileKey,Dictionary<int,float>> pendingPours=new();
         readonly List<WaterFlow.TileKey> collected=new();
@@ -81,28 +82,25 @@ namespace ProjectCounty.Foundation
         SampleJob job;
         volatile bool stopped;
         volatile bool publishFrames;
-        volatile int simulationSpeed=1;
         bool authoritative=true;
         int revision,workerRevision,activeCount;
         long tickCount;
         public int ActiveCount=>Volatile.Read(ref activeCount);
         public long Steps=>Interlocked.Read(ref tickCount);
+        public SimulationClock Clock {get;}
         public IReadOnlyDictionary<WaterFlow.TileKey,Surface> Surfaces=>surfaces;
         public event Action<WaterFlow.TileKey> Changed;
         public event Action Reset;
         public event Action<WaterFrame> Published;
         public bool PublishFrames {set=>publishFrames=value;}
 
-        internal void SetSimulationSpeed(int speed)
-        {
-            if(stopped)return;
-            simulationSpeed=speed;
-            signal.Set();
-        }
+        void WakeWorker()=>signal.Set();
 
-        public WaterWorld(TerrainMap terrain)
+        public WaterWorld(TerrainMap terrain,SimulationClock clock=null)
         {
             this.terrain=terrain;
+            Clock=clock??new SimulationClock();
+            Clock.SpeedChanged+=WakeWorker;
             terrain.Changed+=TerrainEdited;
             solver.TerrainNeeded+=key=>needed.Enqueue((workerRevision,key));
             solver.SurfaceChanged+=(key,bed,depth)=>workerSurfaces[key]=(bed,depth);
@@ -127,25 +125,19 @@ namespace ProjectCounty.Foundation
 
         void Worker()
         {
-            var clock=Stopwatch.StartNew();
+            var deliveryClock=Stopwatch.StartNew();
             double next=0;
-            int lastSpeed=1;
             long nextCapture=0;
             bool wasActive=false;
             try
             {
                 while(!stopped)
                 {
-                    long now=clock.ElapsedMilliseconds;
                     int n=0;
                     while(n++<24&&commands.TryDequeue(out Action action))action();
-                    int speed=simulationSpeed;
-                    double interval=WaterFlow.TickSeconds*1000d/speed;
-                    if(speed!=lastSpeed)
-                    {
-                        next=Math.Min(next,now+interval);
-                        lastSpeed=speed;
-                    }
+                    double now=Clock.Seconds;
+                    int speed=Clock.Speed;
+                    const double interval=WaterFlow.TickSeconds;
                     if(solver.ActiveCount>0&&now>=next)
                     {
                         int catchUp=speed==1?1:4;
@@ -163,14 +155,15 @@ namespace ProjectCounty.Foundation
                     wasActive=active>0;
                     Volatile.Write(ref activeCount,active);
                     // At high speeds, present the latest state without encoding every solver step.
-                    if(workerSurfaces.Count>0&&(speed==1||now>=nextCapture||active==0))
+                    long deliveryTime=deliveryClock.ElapsedMilliseconds;
+                    if(workerSurfaces.Count>0&&(speed==1||deliveryTime>=nextCapture||active==0))
                     {
                         CaptureSurfaces();
-                        nextCapture=now+33;
+                        nextCapture=deliveryTime+33;
                     }
                     if(commands.IsEmpty)
                         signal.WaitOne(active==0?Timeout.Infinite:
-                            Math.Max(1,(int)Math.Ceiling(next-clock.ElapsedMilliseconds)));
+                            Math.Max(1,(int)Math.Ceiling((next-Clock.Seconds)*1000d/Clock.Speed)));
                 }
             }
             finally { signal.Dispose(); }
@@ -216,7 +209,7 @@ namespace ProjectCounty.Foundation
         public void Pour(double x,double z,float cubicMeters)
         {
             if(!authoritative||!double.IsFinite(x)||!double.IsFinite(z)||!float.IsFinite(cubicMeters)||
-                x<0||x>=TerrainMap.Extent||z<0||z>=TerrainMap.Extent||cubicMeters<=0||cubicMeters>20000)return;
+                x<0||x>=TerrainMap.Extent||z<0||z>=TerrainMap.Extent||cubicMeters<=0||cubicMeters>MaxPourVolume)return;
             int gx=(int)(x/TerrainMap.Spacing),gz=(int)(z/TerrainMap.Spacing);
             var key=new WaterFlow.TileKey(gx/WaterFlow.Side,gz/WaterFlow.Side);
             int cx=gx%WaterFlow.Side,cz=gz%WaterFlow.Side;
@@ -244,8 +237,8 @@ namespace ProjectCounty.Foundation
                 if(job==null)
                 {
                     WaterFlow.TileKey key=sampling.Dequeue();queued.Remove(key);
-                    restored.TryGetValue(key,out var depth);
-                    restored.Remove(key);job=new SampleJob{Key=key,Restore=depth};
+                    restored.Remove(key,out var saved);
+                    job=new SampleJob{Key=key,Restore=saved.Depth,RestoreBed=saved.Bed};
                     if(sources.TryGetValue(key,out var profile))
                     {job.Source=profile;job.ReuseSource=true;}
                 }
@@ -264,12 +257,17 @@ namespace ProjectCounty.Foundation
                     current.East[n]=(b+d)*.5f;
                     current.North[n]=(c+d)*.5f;
                     if(!current.ReuseSource)current.Source[n]=terrain.InitialWater(x,z);
-                    if(!current.ReuseSource&&current.Restore==null&&(current.Source[n]==1||current.Source[n]==3))
+                    if(current.Restore!=null)
+                    {
+                        current.Initial??=new float[WaterFlow.Count];
+                        current.Initial[n]=WaterFlow.TrimDepth(current.Restore[n],current.RestoreBed[n],current.Bed[n]);
+                    }
+                    else if(!current.ReuseSource&&(current.Source[n]==1||current.Source[n]==3))
                     {
                         current.Initial??=new float[WaterFlow.Count];
                         float originalBed=(terrain.UneditedSample(sx+1,sz)+terrain.UneditedSample(sx,sz+1))*.5f;
                         float level=current.Source[n]==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel;
-                        current.Initial[n]=Math.Max(0,level-originalBed);
+                        current.Initial[n]=Math.Max(0,level-Math.Max(originalBed,current.Bed[n]));
                     }
                     if(i%16==15&&Stopwatch.GetTimestamp()-start>=budget)break;
                 }
@@ -280,7 +278,7 @@ namespace ProjectCounty.Foundation
                     sources[current.Key]=current.Source;
                     pendingPours.TryGetValue(current.Key,out var pending);pendingPours.Remove(current.Key);
                     Submit(()=>{
-                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Restore??current.Initial,current.East,current.North);
+                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Initial,current.East,current.North);
                         if(pending!=null)foreach(var (index,depth) in pending)
                             solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
                     });
@@ -351,14 +349,16 @@ namespace ProjectCounty.Foundation
             foreach(WaterFrame frame in frames)
             {
                 if(frame==null||!frame.Unpack(out var bed,out var depth))continue;
-                surfaces[frame.Key]=new Surface(bed,depth,frame);Changed?.Invoke(frame.Key);
-                if(authoritative){restored[frame.Key]=depth;Request(frame.Key);}
+                var surface=new Surface(bed,depth,frame);
+                surfaces[frame.Key]=surface;Changed?.Invoke(frame.Key);
+                if(authoritative){restored[frame.Key]=surface;Request(frame.Key);}
             }
         }
 
         public void Dispose()
         {
             terrain.Changed-=TerrainEdited;
+            Clock.SpeedChanged-=WakeWorker;
             stopped=true;
             try {signal.Set();}
             catch(ObjectDisposedException) {}

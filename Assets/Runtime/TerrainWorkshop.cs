@@ -14,6 +14,7 @@ namespace ProjectCounty.Foundation
         static readonly int[] SimulationSpeeds={1,3,5,10};
         static readonly GUIContent[] SimulationLabels={new("1×"),new("3×"),new("5×"),new("10×")};
         readonly TerrainMap map=new();
+        public SimulationClock Clock {get;private set;}
         TerrainSession session;
         WaterWorld water;
         WaterView waterView;
@@ -62,7 +63,8 @@ namespace ProjectCounty.Foundation
             titleArtwork=null;
             Destroy(titleShade);
             titleShade=null;
-            water=new WaterWorld(map);
+            Clock=new SimulationClock();
+            water=new WaterWorld(map,Clock);
             session=new TerrainSession(map,water);
             waterView=new WaterView(transform,water,map);
             focus=TerrainMap.Start;
@@ -234,7 +236,13 @@ namespace ProjectCounty.Foundation
             if(heldSeconds<.048f)return;
             if(waterTool)
             {
-                session.Pour(point,waterRate*heldSeconds);
+                float volume=waterRate*heldSeconds*Clock.Speed;
+                while(volume>WaterWorld.MaxPourVolume)
+                {
+                    session.Pour(point,WaterWorld.MaxPourVolume);
+                    volume-=WaterWorld.MaxPourVolume;
+                }
+                session.Pour(point,volume);
                 heldSeconds=0;
                 return;
             }

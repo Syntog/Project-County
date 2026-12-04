@@ -208,37 +208,33 @@ public static class FoundationBuild
         Require(Mathf.Abs(retained-10)<.001f&&solver.DepthAt(basin,16,15)>0&&solver.ActiveCount==0,
             "A finite inland pour did not conserve volume and settle.");
 
-        float neighborBefore=solver.DepthAt(basin,16,15);
-        var raisedBed=(float[])bed.Clone();
-        raisedBed[15*WaterFlow.Side+15]=5;
-        solver.SetTerrain(basin,raisedBed,source);
-        solver.Tick();
-        Require(solver.DepthAt(basin,15,15)==0&&solver.DepthAt(basin,16,15)>neighborBefore,
-            "Raising submerged terrain did not immediately displace water into a lower cell.");
-        for(int i=0;i<4000&&solver.ActiveCount>0;i++)solver.Tick();
-        retained=0;
-        for(int z=0;z<WaterFlow.Side;z++)for(int x=0;x<WaterFlow.Side;x++)retained+=solver.DepthAt(basin,x,z);
-        Require(Mathf.Abs(retained-10)<.001f&&solver.DepthAt(basin,15,15)==0&&solver.ActiveCount==0,
-            "Displaced water did not settle downhill while conserving volume.");
-        Debug.Log("Displaced water passed: raised terrain sheds water into the basin and the volume is conserved.");
-
         solver.Clear();
-        var spillBed=new float[WaterFlow.Count];
-        var spillVolume=new float[WaterFlow.Count];
-        Array.Fill(spillBed,100);
-        for(int x=4;x<=24;x++)spillBed[row*WaterFlow.Side+x]=10-x*.8f;
-        spillBed[row*WaterFlow.Side+4]=-45;
-        spillVolume[row*WaterFlow.Side+4]=80;
-        solver.SetTerrain(basin,spillBed,source,spillVolume);
-        var spillRaised=(float[])spillBed.Clone();
-        spillRaised[row*WaterFlow.Side+4]=16;
-        solver.SetTerrain(basin,spillRaised,source);
+        var lakeBed=new float[WaterFlow.Count];
+        var lakeDepth=new float[WaterFlow.Count];
+        Array.Fill(lakeBed,140);
+        int center=row*WaterFlow.Side+15;
+        lakeBed[center]=lakeBed[center+1]=110;
+        lakeDepth[center]=lakeDepth[center+1]=12;
+        solver.SetTerrain(basin,lakeBed,source,lakeDepth);
+        var partial=(float[])lakeBed.Clone();
+        partial[center]=117;
+        solver.SetTerrain(basin,partial,source);
+        Require(solver.DepthAt(basin,15,row)==5&&solver.DepthAt(basin,16,row)==12,
+            "Raising a high-altitude lake bed changed the local waterline or removed neighboring water.");
+        var filled=(float[])partial.Clone();
+        filled[center]=123;
+        solver.SetTerrain(basin,filled,source);
         solver.Tick();
-        Require(solver.DepthAt(basin,10,row)>.025f,"Displaced water did not advance several cells in a single tick.");
-        retained=0;
-        for(int x=4;x<=24;x++)retained+=solver.DepthAt(basin,x,row);
-        Require(Mathf.Abs(retained-80)<.001f,"Fast drainage lost water in an enclosed downhill channel.");
-        Debug.Log("Fast drainage passed: released water advanced six cells in one tick and conserved volume.");
+        Require(solver.DepthAt(basin,15,row)==0&&solver.DepthAt(basin,16,row)==12,
+            "Land above the previous waterline held water or displaced it into a neighboring cell.");
+        var raisedOcean=(float[])oceanBed.Clone();
+        raisedOcean[center]=2;
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(ocean,raisedOcean,oceanSource);
+        solver.Tick();
+        Require(solver.DepthAt(ocean,15,row)==0&&Mathf.Abs(solver.DepthAt(ocean,16,row)-4.22f)<.001f,
+            "An ocean cell followed raised land or changed the sea level beside it.");
+        Debug.Log("Raised terrain water passed: the coastal and elevated lake waterlines stayed fixed, and covered cells dried.");
 
         var hostMap=new TerrainMap();
         var guestMap=new TerrainMap();
@@ -267,22 +263,49 @@ public static class FoundationBuild
         finally {if(File.Exists(save))File.Delete(save);}
         Debug.Log("Water multiplayer and save passed: guest pour, host snapshots, and persisted water levels.");
 
+        Require(ReferenceEquals(host.Clock,hostWater.Clock),"The water solver did not use the session's game clock.");
         long normalSteps=MeasureWaterSteps(1),fastSteps=MeasureWaterSteps(10);
         Require(normalSteps is >=3 and <=7&&fastSteps is >=38 and <=62,
             $"The simulation clock produced {normalSteps} steps at 1× and {fastSteps} at 10× in 400 ms.");
         Debug.Log($"Water simulation speed passed: {normalSteps} steps at 1× and {fastSteps} steps at 10× in equal real time.");
 
+        // Flatten a natural lake before the solver has loaded its terrain.
+        host.SetSimulationSpeed(1);
+        MapPoint lake=TerrainMap.LakeCenter;
+        var lakeKey=WaterWorld.TileAt(lake.X,lake.Z);
+        int lakeX=(int)(lake.X/TerrainMap.Spacing)%WaterFlow.Side;
+        int lakeZ=(int)(lake.Z/TerrainMap.Spacing)%WaterFlow.Side;
+        int lakeIndex=lakeZ*WaterFlow.Side+lakeX;
+        Require(!hostWater.Surfaces.ContainsKey(lakeKey)&&hostMap.Height(lake)<TerrainMap.LakeHeight,
+            "The first-edit lake fixture was already loaded or dry.");
+        hostMap.BeginStroke();
+        hostMap.Dab(lake,96,1,1,BrushMode.Flatten,80);
+        hostMap.EndStroke();
+        Wait(()=>CoveredLakeCell(hostWater)&&CoveredLakeCell(guestWater),
+            "Flattening a previously unloaded natural lake did not dry the cell on the host and guest.");
+        Debug.Log("Water flattening passed: a previously unloaded lake dried on the host and guest.");
+
+        bool CoveredLakeCell(WaterWorld water)=>water.Surfaces.TryGetValue(lakeKey,out var cell)&&
+            cell.Bed[lakeIndex]>TerrainMap.LakeHeight&&cell.Depth[lakeIndex]==0;
+
         long MeasureWaterSteps(int speed)
         {
+            double beforeChange=host.Clock.Seconds;
             host.SetSimulationSpeed(speed);
+            double afterChange=host.Clock.Seconds;
+            Require(afterChange>=beforeChange&&afterChange-beforeChange<.20,"A speed change jumped the game clock.");
             host.Pour(fill,15000);
             long start=hostWater.Steps;
             var duration=Stopwatch.StartNew();
+            double gameStart=host.Clock.Seconds;
             while(duration.ElapsedMilliseconds<400)
             {
                 host.Pump();guest.Pump();hostWater.Update();guestWater.Update();
                 Thread.Sleep(8);
             }
+            double elapsedGame=host.Clock.Seconds-gameStart;
+            Require(Math.Abs(elapsedGame-duration.Elapsed.TotalSeconds*speed)<.14,
+                $"The shared game clock did not advance at {speed}×.");
             return hostWater.Steps-start;
         }
 

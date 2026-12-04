@@ -97,11 +97,13 @@ namespace ProjectCounty.Foundation
         public string Status { get; private set; }="Offline";
         public int Players => IsHost?ready.Count+1:0;
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
-        public int SimulationSpeed {get;private set;}=1;
+        public SimulationClock Clock {get;}
+        public int SimulationSpeed=>Clock.Speed;
 
         public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
             this.map=map;this.water=water;
+            Clock=water?.Clock??new SimulationClock();
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
             if(water!=null)water.Published+=QueueWater;
@@ -293,11 +295,7 @@ namespace ProjectCounty.Foundation
 
         static bool ValidSpeed(int speed)=>speed is 1 or 3 or 5 or 10;
 
-        void ApplySimulationSpeed(int speed)
-        {
-            SimulationSpeed=speed;
-            water?.SetSimulationSpeed(speed);
-        }
+        void ApplySimulationSpeed(int speed)=>Clock.SetSpeed(speed);
 
         public void SetSimulationSpeed(int speed)
         {

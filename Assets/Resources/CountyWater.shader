@@ -14,7 +14,8 @@ Shader "County/Water"
             #include "UnityCG.cginc"
 
             float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled;
-            sampler2D _CountyWaterMask, _CountyWaterAtlas;
+            float _CountySimulationTime;
+            sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
             float4 _CountyWaterMaskArea, _CountyWaterOrigin, _CountyVessel;
             static const float TileCells=32;
             static const float AtlasPitch=34;
@@ -46,7 +47,7 @@ Shader "County/Water"
                 float2 atlasTile=float2(fmod(slot,32),floor(slot/32));
                 float2 uv=(atlasTile*AtlasPitch+clamp(sample-tile*TileCells,-1,32)+1.5)/AtlasSize;
                 float4 data=tex2Dlod(_CountyWaterAtlas,float4(uv,0,0));
-                float t=saturate((_Time.y-page.y)/.11);
+                float t=saturate((_CountySimulationTime-page.y)/.11);
                 return lerp(data.rb,data.ga,t);
             }
 
@@ -87,22 +88,17 @@ Shader "County/Water"
                 return float2(travel*fork,travel*wash);
             }
 
-            float BreakerFoam(float2 p,float depth,float t)
+            float BreakerFoam(float depth,float t,float swell,float froth,float depthPerPixel)
             {
-                float along=dot(p,float2(.031,.063));
-                float swell=sin(along+t*.43)+.34*sin(dot(p,float2(-.12,.08))-t*.9);
                 // Crests travel toward decreasing depth, then leave patches of receding froth.
-                float wash=depth*23+t*1.92+swell*1.14;
+                float wash=depth*23+t*1.92+swell*5;
                 float ridge=saturate(.5+.5*cos(wash));
                 float crest=smoothstep(.74,.98,ridge);
                 float wake=smoothstep(.5,.92,.5+.5*cos(wash-1.32))*.45;
-                float bubbles=sin(dot(p,float2(.81,.52))+t*.43+swell)
-                    +sin(dot(p,float2(-.68,1.07))-t*.57)
-                    +.5*sin(dot(p,float2(1.9,.24))+t*.7);
-                float filter=saturate(1-length(fwidth(p))*.2);
-                float lace=lerp(.61,smoothstep(.3,1.45,abs(bubbles)),filter);
+                float lace=smoothstep(.30,.66,froth);
                 float splash=max(crest*(.58+.42*lace),wake*lace);
-                float residue=lace*.29*smoothstep(-.24,.76,swell);
+                splash*=1-smoothstep(.5,2.7,depthPerPixel*23);
+                float residue=lace*.33*smoothstep(.27,.58,swell);
                 return saturate(splash+residue)*(1-smoothstep(.14,.67,depth));
             }
 
@@ -159,18 +155,20 @@ Shader "County/Water"
 
                 float2 p=input.world.xz+_CountyWaterOrigin.xy;
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float detail=saturate(1-distanceToView/16000);
-                float t=_Time.y;
-                float phase1=dot(p,float2(.063,.031))-t*1.28;
-                float phase2=dot(p,float2(-.043,.096))-t*1.89;
-                float phase3=dot(p,float2(.191,.14))-t*2.78;
-                float phase4=dot(p,float2(.42,-.62))-t*3.6;
-                float modulation=.69+.31*sin(dot(p,float2(.010,.019))-t*.18);
-                float2 ripple=float2(1,.48)*(.11*cos(phase1))+
-                    float2(-.46,1)*(.07*cos(phase2))*modulation+
-                    float2(.77,.61)*(.043*cos(phase3))*saturate(1-fwidth(phase3))+
-                    float2(.54,-.8)*(.022*cos(phase4))*saturate(1-fwidth(phase4));
-                float3 normal=normalize(float3(ripple.x*detail,1,ripple.y*detail));
+                float pixelMeters=max(length(ddx(input.world.xz)),length(ddy(input.world.xz)));
+                float t=_CountySimulationTime;
+                float2 direction=float2(.78,.626);
+                float2 across=float2(-direction.y,direction.x);
+                float2 angled=float2(dot(p,direction),dot(p,across));
+                float3 fine=tex2D(_CountyWaterWaves,(p+float2(-2.3,1.1)*t)/43).rgb;
+                float3 swell=tex2D(_CountyWaterWaves,(angled+float2(-3.8,-1.6)*t)/226).rgb;
+                float regional=tex2D(_CountyWaterWaves,(p+t*float2(.8,-1.5))/6800).b;
+                // Screen-space footprint also responds to foreshortening at the horizon.
+                float fineWeight=(1-smoothstep(.32,3.4,pixelMeters))*(1-smoothstep(550,2600,distanceToView));
+                float swellWeight=(1-smoothstep(2,25,pixelMeters))*(1-smoothstep(2600,14500,distanceToView));
+                float2 broadSlope=direction*(swell.r-.5)+across*(swell.g-.5);
+                float2 ripple=(fine.rg-.5)*.23*fineWeight+broadSlope*.19*swellWeight;
+                float3 normal=normalize(float3(ripple.x,1,ripple.y));
                 float3 view=normalize(_WorldSpaceCameraPos-input.world);
                 float fresnel=.038+.62*pow(1-saturate(dot(view,normal)),4.4);
                 float3 shallow=float3(.102,.34,.335);
@@ -180,17 +178,20 @@ Shader "County/Water"
                 float3 sky=lerp(float3(.46,.62,.65),float3(.23,.43,.61),saturate(reflected.y));
                 color=lerp(color,sky,fresnel);
                 float3 halfVector=normalize(view+normalize(float3(-.46,.72,.52)));
-                float glint=pow(saturate(dot(normal,halfVector)),61)*.31*detail;
+                float glint=pow(saturate(dot(normal,halfVector)),48)*.21;
                 color+=glint*float3(1,.9,.72);
-                color+=(sin(phase1)*.006+sin(phase2)*.003)*detail;
+                color+=(regional-.5)*.026+(swell.b-.5)*.014*swellWeight;
                 float shore=0;
+                float depthPerPixel=fwidth(depth);
                 if(depth<.67&&distanceToView<6500)
                 {
                     float coastal=1-smoothstep(1,6,abs(input.world.y-.22));
-                    shore=BreakerFoam(p,depth,t)*lerp(.30,1,coastal)*saturate(1-distanceToView/6500);
+                    float froth=lerp(swell.b,fine.b,fineWeight);
+                    shore=BreakerFoam(depth,t,swell.b,froth,depthPerPixel)*lerp(.30,1,coastal)*
+                        (1-smoothstep(3,28,pixelMeters))*saturate(1-distanceToView/6500);
                 }
                 float2 wakes=Wake(input.world.xz);
-                float foam=(shore+wakes.x*.67+wakes.y*(.32+.13*sin(phase3)))*detail;
+                float foam=shore+(wakes.x*.67+wakes.y*(.25+.25*fine.b))*saturate(1-distanceToView/6500);
                 color=lerp(color,float3(.90,.96,.94),saturate(foam));
                 return float4(color,1);
             }
