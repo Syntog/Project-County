@@ -31,6 +31,8 @@ namespace ProjectCounty.Foundation
         LineRenderer ring;
         Material ringMaterial;
         Texture2D overview,panelTexture,buttonTexture,highlightTexture;
+        Texture2D titleArtwork,titleShade;
+        bool openWorkshop;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         Rect banner,toolbar,inspector,navigation;
         Rect overviewRect;
@@ -39,6 +41,21 @@ namespace ProjectCounty.Foundation
         void Awake()
         {
             Application.targetFrameRate=60;
+            titleArtwork=Resources.Load<Texture2D>("CedarCoastSkyline");
+            titleShade=new Texture2D(128,1,TextureFormat.RGBA32,false) {
+                wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear
+            };
+            for(int x=0;x<128;x++)
+                titleShade.SetPixel(x,0,new Color(.035f,.065f,.08f,.74f*Mathf.Pow(1-x/127f,2.2f)));
+            titleShade.Apply(false,true);
+        }
+
+        void EnterWorkshop()
+        {
+            if(titleArtwork)Resources.UnloadAsset(titleArtwork);
+            titleArtwork=null;
+            Destroy(titleShade);
+            titleShade=null;
             session=new TerrainSession(map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
@@ -97,6 +114,11 @@ namespace ProjectCounty.Foundation
 
         void Update()
         {
+            if(tiles==null)
+            {
+                if(openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
+                return;
+            }
             session.Pump();
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
             Layout();
@@ -330,8 +352,12 @@ namespace ProjectCounty.Foundation
 
         void OnGUI()
         {
-            if(tiles==null)return;
             Styles();
+            if(tiles==null)
+            {
+                DrawTitleScreen();
+                return;
+            }
             Layout();
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
@@ -347,6 +373,24 @@ namespace ProjectCounty.Foundation
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
             GUI.matrix=previous;
+        }
+
+        void DrawTitleScreen()
+        {
+            float width=Screen.width,height=Screen.height;
+            var fullScreen=new Rect(0,0,width,height);
+            GUI.DrawTexture(fullScreen,titleArtwork?titleArtwork:panelTexture,ScaleMode.ScaleAndCrop);
+            GUI.DrawTexture(fullScreen,titleShade);
+            float left=Mathf.Clamp(width*.067f,20,125);
+            float scale=Mathf.Clamp(Mathf.Min(width/1250f,height/700f),.45f,1.6f);
+            float top=Mathf.Max(12,height-173*scale);
+            string label="Project County";
+            int previousSize=title.fontSize;
+            title.fontSize=Mathf.RoundToInt(65*scale);
+            GUI.Label(new Rect(left-4,top,width-left,87*scale),label,title);
+            title.fontSize=previousSize;
+            if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"Enter workshop",activeAction))
+                openWorkshop=true;
         }
 
         void DrawMultiplayer()
@@ -478,6 +522,7 @@ namespace ProjectCounty.Foundation
         {
             tiles?.Dispose();
             session?.Dispose();
+            Destroy(titleShade);
             Destroy(ringMaterial);Destroy(overview);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
         }
     }

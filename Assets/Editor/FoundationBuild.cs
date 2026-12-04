@@ -23,6 +23,7 @@ public static class FoundationBuild
             "The runtime terrain workshop is missing from Cedar Coast.");
         foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
+        Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(output));
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);

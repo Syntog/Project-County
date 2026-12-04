@@ -73,24 +73,25 @@ namespace ProjectCounty.Launcher
             ClientSize = new Size(900,590);
             AutoScaleMode = AutoScaleMode.Dpi;
 
-            var layout = new TableLayoutPanel {
-                Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 2, RowCount = 4
+            var layout = new LauncherBackdrop {
+                Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 3, RowCount = 4
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 196));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 152));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
             Controls.Add(layout);
             var heading = MakeLabel("PROJECT COUNTY  /  LAUNCHER", 12, Mint, true);
             heading.TextAlign = ContentAlignment.MiddleLeft;
             layout.Controls.Add(heading,0,0);
-            layout.SetColumnSpan(heading,2);
+            layout.SetColumnSpan(heading,3);
 
             var panorama = new MapBanner { Dock = DockStyle.Fill, Margin = new Padding(0,0,0,14) };
             layout.Controls.Add(panorama,0,1);
-            layout.SetColumnSpan(panorama,2);
+            layout.SetColumnSpan(panorama,3);
 
             var news = new TableLayoutPanel {
                 Dock = DockStyle.Fill, BackColor = Card, Padding = new Padding(15,10,15,10),
@@ -120,7 +121,8 @@ namespace ProjectCounty.Launcher
             actions.Controls.Add(uninstall,0,2);
             layout.Controls.Add(actions,1,2);
 
-            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+                BackColor = Color.Transparent };
             footer.RowStyles.Add(new RowStyle(SizeType.Absolute,37));
             footer.RowStyles.Add(new RowStyle(SizeType.Absolute,33));
             status = MakeLabel("Checking GitHub…", 11, White, true);
@@ -131,7 +133,7 @@ namespace ProjectCounty.Launcher
             footer.Controls.Add(status,0,0);
             footer.Controls.Add(version,0,1);
             layout.Controls.Add(footer,0,3);
-            layout.SetColumnSpan(footer,2);
+            layout.SetColumnSpan(footer,3);
 
             Shown += async (s,e) => { await Check(true); poll.Start(); };
             poll.Tick += async (s,e) => {
@@ -151,7 +153,7 @@ namespace ProjectCounty.Launcher
         {
             return new Label {
                 Text = value, Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
-                ForeColor = color, Dock = DockStyle.Fill, Margin = new Padding(0)
+                ForeColor = color, BackColor = Color.Transparent, Dock = DockStyle.Fill, Margin = new Padding(0)
             };
         }
 
@@ -259,42 +261,55 @@ namespace ProjectCounty.Launcher
             SetControls();
         }
 
+        sealed class LauncherBackdrop : TableLayoutPanel
+        {
+            readonly Bitmap art;
+
+            public LauncherBackdrop()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                using (var stream = typeof(Program).Assembly.GetManifestResourceStream("ProjectCounty.Launcher.CedarCoastPanorama.jpg"))
+                using (var original = Image.FromStream(stream))
+                    art = new Bitmap(original);
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                Rectangle rect = ClientRectangle;
+                if (rect.Width == 0 || rect.Height == 0) return;
+                Graphics g = e.Graphics;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                float scale = Math.Max(rect.Width/(float)art.Width,rect.Height/(float)art.Height);
+                float w = art.Width*scale, h = art.Height*scale;
+                g.DrawImage(art,new RectangleF((rect.Width-w)*.68f,(rect.Height-h)*.53f,w,h));
+                using (var overlay = new LinearGradientBrush(rect, Color.FromArgb(205,9,21,28),
+                    Color.FromArgb(0,9,21,28),0f))
+                    g.FillRectangle(overlay,rect);
+                using (var shade = new LinearGradientBrush(rect, Color.FromArgb(0,9,21,28),
+                    Color.FromArgb(185,9,21,28),90f))
+                    g.FillRectangle(shade,rect);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) art.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
         sealed class MapBanner : Panel
         {
-            public MapBanner() { DoubleBuffered = true; }
+            public MapBanner() { DoubleBuffered = true; BackColor = Color.Transparent; }
 
             protected override void OnPaint(PaintEventArgs e)
             {
                 base.OnPaint(e);
-                Rectangle rect = ClientRectangle;
-                if (rect.Width == 0 || rect.Height == 0) return;
                 Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var gradient = new LinearGradientBrush(rect, Color.FromArgb(24,53,62),
-                    Color.FromArgb(32,87,79), 20f)) g.FillRectangle(gradient,rect);
-                int right = rect.Width;
-                using (var contour = new Pen(Color.FromArgb(80,116,201,180),1))
-                {
-                    for (int line=0;line<17;line++)
-                    {
-                        PointF[] points = new PointF[30];
-                        for (int i=0;i<points.Length;i++)
-                        {
-                            float t=i/(float)(points.Length-1);
-                            points[i]=new PointF(right*.37f+right*.72f*t,
-                                12+line*9+(float)Math.Sin(t*8+line*.11f)*20+(float)Math.Sin(t*16+line*.19f)*7);
-                        }
-                        g.DrawCurve(contour,points);
-                    }
-                }
-                using (var overlay = new LinearGradientBrush(rect, Color.FromArgb(225,15,31,40),
-                    Color.FromArgb(0,15,31,40),0f)) g.FillRectangle(overlay,rect);
                 using (var kicker = new Font("Segoe UI",12,FontStyle.Bold))
-                    TextRenderer.DrawText(g,"CEDAR COAST",kicker,new Point(20,26),Mint);
+                    TextRenderer.DrawText(g,"CEDAR COAST",kicker,new Point(0,20),Mint);
                 using (var big = new Font("Segoe UI",32,FontStyle.Bold))
-                    TextRenderer.DrawText(g,"Project County",big,new Point(17,45),White);
-                using (var subtitle = new Font("Segoe UI",11))
-                    TextRenderer.DrawText(g,"Regional terrain workshop",subtitle,new Point(20,117),Muted);
+                    TextRenderer.DrawText(g,"Project County",big,new Point(-4,40),White);
             }
         }
     }
