@@ -13,6 +13,10 @@ namespace ProjectCounty.Foundation
         static readonly Color Muted=new(.66f,.75f,.74f);
         readonly TerrainMap map=new();
         TerrainSession session;
+        WaterWorld water;
+        WaterView waterView;
+        bool waterTool;
+        float waterRate=4500;
         bool multiplayerOpen,uiTextFocused;
         bool guestSculpting;
         string address="127.0.0.1",portText="7777",networkNotice="";
@@ -56,7 +60,9 @@ namespace ProjectCounty.Foundation
             titleArtwork=null;
             Destroy(titleShade);
             titleShade=null;
-            session=new TerrainSession(map);
+            water=new WaterWorld(map);
+            session=new TerrainSession(map,water);
+            waterView=new WaterView(transform,water,map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -126,6 +132,8 @@ namespace ProjectCounty.Foundation
             UpdateCamera();
             tiles.Contours=contours;
             tiles.Update(focus,origin,range);
+            water.Update();
+            waterView.Update(focus,origin,range);
         }
 
         void Layout()
@@ -134,7 +142,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,editing?258:101);
+            inspector=new Rect(w-300,16,283,waterTool?240:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
@@ -152,7 +160,7 @@ namespace ProjectCounty.Foundation
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
                 if(Input.GetKeyDown(KeyCode.Escape))
-                { FinishStroke(); editing=false; picking=false; }
+                { FinishStroke(); editing=false; waterTool=false; picking=false; }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
                 if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
@@ -193,15 +201,17 @@ namespace ProjectCounty.Foundation
             UpdateCamera();
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
-            if(!editing||onInterface||orbit||pan)return;
+            waterView.Marker(default,origin,0,0,false);
+            if(!(editing||waterTool)||onInterface||orbit||pan)return;
             if(session.IsGuest&&!session.Ready)return;
             if(range>EditDistance)
             {
-                if(Input.GetMouseButtonDown(0)) Notify("Zoom closer to sculpt terrain.");
+                if(Input.GetMouseButtonDown(0)) Notify(waterTool?"Zoom closer to pour water.":"Zoom closer to sculpt terrain.");
                 return;
             }
             if(!PickGround(out MapPoint point)) return;
-            DrawFootprint(point);
+            if(waterTool)waterView.Marker(point,origin,map.Height(point),Mathf.Clamp(range*.009f,8,46),true);
+            else DrawFootprint(point);
             if(Input.GetMouseButtonDown(0))
             {
                 if(picking)
@@ -218,6 +228,12 @@ namespace ProjectCounty.Foundation
             if(!sculpting)return;
             heldSeconds=Mathf.Min(.16f,heldSeconds+dt);
             if(heldSeconds<.048f)return;
+            if(waterTool)
+            {
+                session.Pour(point,waterRate*heldSeconds);
+                heldSeconds=0;
+                return;
+            }
             BrushMode mode=brushMode;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Raise) mode=BrushMode.Lower;
             if(Input.GetKey(KeyCode.LeftShift)&&mode==BrushMode.Lower&&brushMode==BrushMode.Lower) mode=BrushMode.Raise;
@@ -277,7 +293,7 @@ namespace ProjectCounty.Foundation
         void FinishStroke()
         {
             if(!sculpting)return;
-            session.FinishSculpt();
+            if(!waterTool)session.FinishSculpt();
             sculpting=false;
         }
         void History(bool forward)
@@ -289,7 +305,7 @@ namespace ProjectCounty.Foundation
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
         {
-            FinishStroke();editing=false;
+            FinishStroke();editing=false;waterTool=false;
             focus=new MapPoint(TerrainMap.Extent*.5,TerrainMap.Extent*.5);
             range=MaxDistance;heading=0;pitch=88;Notify("Full region");
         }
@@ -304,7 +320,7 @@ namespace ProjectCounty.Foundation
             if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
             session.CloseStroke();
-            try { map.Save(SavePath);Notify("Terrain saved"); }
+            try { map.Save(SavePath,water.Export());Notify("Terrain and water saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
         }
@@ -316,7 +332,9 @@ namespace ProjectCounty.Foundation
             try
             {
                 if(!File.Exists(SavePath)){Notify("Create a terrain save first");return;}
-                map.Load(SavePath);Notify("Terrain save opened");
+                water.Replace(map.Load(SavePath));
+                session.SyncWater();
+                Notify("Terrain and water loaded");
             }
             catch(Exception error) { Notify("Load failed · "+error.Message); }
         }
@@ -438,18 +456,19 @@ namespace ProjectCounty.Foundation
         void DrawToolbar()
         {
             GUI.Box(toolbar,GUIContent.none,panel);
-            string help=editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
+            string help=waterTool?"Hold left mouse to pour water • Release to stop adding it":
+                editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
                 "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
                 "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
             GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
                 Time.unscaledTime<noticeUntil?notice:help,body);
-            string[] names={"Explore","Raise","Lower","Smooth","Flatten"};
+            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water"};
             float width=(toolbar.width-26)/names.Length;
             for(int i=0;i<names.Length;i++)
             {
-                bool selected=i==0?!editing:editing && (int)brushMode==i-1;
+                bool selected=i==0?!editing&&!waterTool:i==5?waterTool:editing && (int)brushMode==i-1;
                 if(!GUI.Button(new Rect(toolbar.x+10+i*width,toolbar.y+31,width-5,26),names[i],selected?activeAction:action))continue;
-                FinishStroke();picking=false;editing=i!=0;
+                FinishStroke();picking=false;waterTool=i==5;editing=i>0&&i<5;
                 if(editing)brushMode=(BrushMode)(i-1);
             }
         }
@@ -458,6 +477,19 @@ namespace ProjectCounty.Foundation
         {
             GUI.Box(inspector,GUIContent.none,panel);
             float x=inspector.x+13,y=inspector.y+9,w=inspector.width-26;
+            if(waterTool)
+            {
+                GUI.Label(new Rect(x,y,w,20),"WATER SOURCE",caption);
+                GUI.Label(new Rect(x,y+28,w,20),"Flow rate   "+waterRate.ToString("N0")+" m³/s",body);
+                waterRate=GUI.HorizontalSlider(new Rect(x,y+54,w,16),waterRate,300,15000);
+                if(GUI.Button(new Rect(x,y+84,w,27),"Test boat wake",action))ShowWake();
+                if(GUI.Button(new Rect(x,y+121,w,27),"Contour lines",contours?activeAction:action))contours=!contours;
+                string flow=session.IsGuest?"Water simulated by host":water.ActiveCount==0?"Flow solver idle":
+                    water.ActiveCount+" active water tiles";
+                GUI.Label(new Rect(x,y+164,w,20),flow,caption);
+                GUI.Label(new Rect(x,y+190,w,20),"Mesh updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
+                return;
+            }
             GUI.Label(new Rect(x,y,w,20),editing?"TERRAIN BRUSH":"MAP OPTIONS",caption);
             if(editing)
             {
@@ -488,6 +520,16 @@ namespace ProjectCounty.Foundation
             if(GUI.Button(new Rect(x+w*.5f+3,y+53,w*.5f-3,27),"Redo",action))History(true);
             GUI.enabled=true;
             if(editing)GUI.Label(new Rect(x,y+86,w,20),map.EditCount.ToString("N0")+" edited elevation samples",caption);
+        }
+
+        void ShowWake()
+        {
+            FinishStroke();
+            double z=TerrainMap.Start.Z-300;
+            var point=new MapPoint(TerrainMap.ShoreX(z)-690,z);
+            SetFocus(point.X,point.Z);range=720;pitch=42;heading=0;
+            waterView.StartVessel(point);
+            Notify("Boat wake test · Cedar Coast");
         }
 
         void DrawNavigation()
@@ -522,6 +564,8 @@ namespace ProjectCounty.Foundation
         {
             tiles?.Dispose();
             session?.Dispose();
+            waterView?.Dispose();
+            water?.Dispose();
             Destroy(titleShade);
             Destroy(ringMaterial);Destroy(overview);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
         }

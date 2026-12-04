@@ -18,10 +18,11 @@ public static class FoundationBuild
     {
         Verify();
         VerifyMultiplayer();
+        VerifyWater();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
-        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide"})
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
@@ -131,6 +132,82 @@ public static class FoundationBuild
             while(!condition()&&time.ElapsedMilliseconds<6000)
             {server.Pump();a.Pump();b.Pump();Thread.Sleep(10);}
             Require(condition(),error+" "+server.Status+" / "+a.Status+" / "+b.Status);
+        }
+    }
+
+    [MenuItem("Project County/Verify Water")]
+    public static void VerifyWater()
+    {
+        const int row=15;
+        var solver=new WaterFlow();
+        var ocean=new WaterFlow.TileKey(10,10);
+        var basin=new WaterFlow.TileKey(11,10);
+        var oceanBed=new float[WaterFlow.Count];
+        var oceanSource=new byte[WaterFlow.Count];
+        var bed=new float[WaterFlow.Count];
+        var source=new byte[WaterFlow.Count];
+        Array.Fill(oceanBed,-4);Array.Fill(oceanSource,(byte)2);Array.Fill(bed,8);
+        for(int z=12;z<19;z++)for(int x=1;x<9;x++)bed[z*WaterFlow.Side+x]=-2;
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,(float[])bed.Clone(),source);
+        solver.Tick();
+        Require(solver.DepthAt(basin,4,row)==0,"A sealed crater filled without a connection.");
+        long idle=solver.Steps;
+        solver.Tick();
+        Require(solver.Steps==idle,"Stable water kept ticking.");
+        bed[row*WaterFlow.Side]=-2;
+        var clock=Stopwatch.StartNew();
+        solver.SetTerrain(basin,bed,source);
+        solver.Tick();
+        Require(solver.DepthAt(basin,0,row)>0&&solver.DepthAt(basin,4,row)==0,"The breached basin did not fill progressively.");
+        for(int i=0;i<4000&&solver.ActiveCount>0;i++)solver.Tick();
+        Require(solver.DepthAt(basin,4,row)>1.8f&&solver.ActiveCount==0,"The connected basin did not fill and settle.");
+        Debug.Log("Water flow passed: sealed basin, ocean breach, cross-tile flow, idle sleep. Solver work for the entire fixture: "+clock.ElapsedMilliseconds+" ms.");
+
+        solver.Clear();
+        Array.Fill(bed,8);
+        for(int z=11;z<21;z++)for(int x=11;x<21;x++)bed[z*WaterFlow.Side+x]=-1;
+        solver.SetTerrain(basin,bed,source);
+        solver.Pour(basin,15,15,10);
+        for(int i=0;i<4000&&solver.ActiveCount>0;i++)solver.Tick();
+        float retained=0;
+        for(int z=0;z<WaterFlow.Side;z++)for(int x=0;x<WaterFlow.Side;x++)retained+=solver.DepthAt(basin,x,z);
+        Require(Mathf.Abs(retained-10)<.001f&&solver.DepthAt(basin,16,15)>0&&solver.ActiveCount==0,
+            "A finite inland pour did not conserve volume and settle.");
+
+        var hostMap=new TerrainMap();
+        var guestMap=new TerrainMap();
+        using var hostWater=new WaterWorld(hostMap);
+        using var guestWater=new WaterWorld(guestMap);
+        using var host=new TerrainSession(hostMap,hostWater);
+        using var guest=new TerrainSession(guestMap,guestWater);
+        MapPoint fill=TerrainMap.Start;
+        var key=WaterWorld.TileAt(fill.X,fill.Z);
+        host.Host(0);
+        guest.Join("127.0.0.1",host.Port);
+        Wait(()=>guest.Ready,"Water client did not connect.");
+        guest.Pour(fill,2800);
+        Wait(()=>hostWater.Surfaces.TryGetValue(key,out var live)&&Array.Exists(live.Depth,d=>d>.03f)&&
+            guestWater.Surfaces.TryGetValue(key,out var copy)&&Array.Exists(copy.Depth,d=>d>.03f),
+            "Guest pour did not appear on the host and client.");
+        string save=Path.Combine(Path.GetTempPath(),"County-water-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            WaterFrame[] frames=hostWater.Export();
+            hostMap.Save(save,frames);
+            WaterFrame[] reopened=new TerrainMap().Load(save);
+            Require(reopened.Length==frames.Length&&reopened[0].samples==frames[0].samples,
+                "The save did not preserve water levels.");
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
+        Debug.Log("Water multiplayer and save passed: guest pour, host snapshots, and persisted water levels.");
+
+        void Wait(Func<bool> condition,string message)
+        {
+            clock.Restart();
+            while(!condition()&&clock.ElapsedMilliseconds<7000)
+            {host.Pump();guest.Pump();hostWater.Update();guestWater.Update();Thread.Sleep(8);}
+            Require(condition(),message);
         }
     }
 }

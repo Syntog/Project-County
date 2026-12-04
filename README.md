@@ -37,6 +37,15 @@ at runtime. A Windows build is available under `Build/Windows` after running
 - **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
   and redo individual strokes. **Save** and **Load** use a single local
   terrain save in Unity's application data directory.
+- Choose **Water**, aim the floating source ball at a depression, and hold
+  the left mouse button to pour. Releasing stops the source and lets the water
+  settle or spill downhill. Cut a channel below sea level to connect a dry
+  basin to the ocean. **Test boat wake** opens a local ocean demo.
+
+Water flow runs on a background worker and settled tiles stop stepping.
+The host owns the water state in multiplayer. Lakes and channels retain
+their water levels in terrain saves. Run **Project County → Verify Water**
+for the basin, volume conservation, idle, save, and multiplayer checks.
 
 ## Extending the map
 

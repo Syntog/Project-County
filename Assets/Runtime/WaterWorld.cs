@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ProjectCounty.Foundation
+{
+    [Serializable] public sealed class WaterFrame
+    {
+        public int x,z;
+        public string samples;
+        internal WaterFlow.TileKey Key=>new(x,z);
+
+        internal static WaterFrame Pack(WaterFlow.TileKey key,float[] bed,float[] depth)
+        {
+            int length=WaterFlow.Count*sizeof(float);
+            var bytes=new byte[length*2];
+            Buffer.BlockCopy(bed,0,bytes,0,length);
+            Buffer.BlockCopy(depth,0,bytes,length,length);
+            return new WaterFrame{x=key.X,z=key.Z,samples=Convert.ToBase64String(bytes)};
+        }
+
+        internal bool Unpack(out float[] bed,out float[] depth)
+        {
+            bed=null;depth=null;
+            int length=WaterFlow.Count*sizeof(float);
+            if(!Key.Valid||samples==null||samples.Length!=(length*2+2)/3*4)return false;
+            var bytes=new byte[length*2];
+            if(!Convert.TryFromBase64String(samples,bytes,out int size)||size!=bytes.Length)return false;
+            bed=new float[WaterFlow.Count];depth=new float[WaterFlow.Count];
+            Buffer.BlockCopy(bytes,0,bed,0,length);
+            Buffer.BlockCopy(bytes,length,depth,0,length);
+            for(int i=0;i<bed.Length;i++)
+                if(!float.IsFinite(bed[i])||!float.IsFinite(depth[i])||depth[i]<0)return false;
+            return true;
+        }
+    }
+
+    public sealed class WaterWorld : IDisposable
+    {
+        public const float TileMeters=(float)(TerrainMap.Spacing*WaterFlow.Side);
+        public readonly struct Surface
+        {
+            public readonly float[] Bed,Depth;
+            public readonly WaterFrame Frame;
+            public Surface(float[] bed,float[] depth,WaterFrame frame){Bed=bed;Depth=depth;Frame=frame;}
+        }
+
+        sealed class SampleJob
+        {
+            public WaterFlow.TileKey Key;
+            public int Cursor;
+            public float[] Bed=new float[WaterFlow.Count];
+            public byte[] Source=new byte[WaterFlow.Count];
+            public float[] Restore;
+            public float[] Initial;
+        }
+
+        readonly TerrainMap terrain;
+        readonly WaterFlow solver=new();
+        readonly AutoResetEvent signal=new(false);
+        readonly ConcurrentQueue<Action> commands=new();
+        readonly ConcurrentQueue<(int epoch,WaterFlow.TileKey key)> needed=new();
+        readonly ConcurrentDictionary<WaterFlow.TileKey,(int epoch,Surface surface)> finished=new();
+        readonly Queue<WaterFlow.TileKey> sampling=new();
+        readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
+        readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
+        readonly Dictionary<WaterFlow.TileKey,float[]> restored=new();
+        readonly Dictionary<WaterFlow.TileKey,Dictionary<int,float>> pendingPours=new();
+        readonly List<WaterFlow.TileKey> collected=new();
+        readonly Dictionary<WaterFlow.TileKey,WaterFrame> remotePending=new();
+        SampleJob job;
+        volatile bool stopped;
+        bool authoritative=true;
+        int revision,workerRevision,activeCount;
+        long tickCount;
+        public int ActiveCount=>Volatile.Read(ref activeCount);
+        public long Steps=>Interlocked.Read(ref tickCount);
+        public IReadOnlyDictionary<WaterFlow.TileKey,Surface> Surfaces=>surfaces;
+        public event Action<WaterFlow.TileKey> Changed;
+        public event Action Reset;
+        public event Action<WaterFrame> Published;
+
+        public WaterWorld(TerrainMap terrain)
+        {
+            this.terrain=terrain;
+            terrain.Changed+=TerrainEdited;
+            solver.TerrainNeeded+=key=>needed.Enqueue((workerRevision,key));
+            solver.SurfaceChanged+=(key,bed,depth)=>{
+                var copy=(float[])depth.Clone();
+                finished[key]=(workerRevision,new Surface(bed,copy,WaterFrame.Pack(key,bed,copy)));
+            };
+            Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        }
+
+        void Worker()
+        {
+            var clock=Stopwatch.StartNew();
+            long next=0;
+            try
+            {
+                while(!stopped)
+                {
+                    long now=clock.ElapsedMilliseconds;
+                    int n=0;
+                    while(n++<24&&commands.TryDequeue(out Action action))action();
+                    if(solver.ActiveCount>0&&now>=next)
+                    {
+                        solver.Tick(24);
+                        Interlocked.Exchange(ref tickCount,solver.Steps);
+                        next=now+80;
+                    }
+                    Volatile.Write(ref activeCount,solver.ActiveCount);
+                    if(commands.IsEmpty)
+                        signal.WaitOne(solver.ActiveCount==0?Timeout.Infinite:Math.Max(1,(int)(next-clock.ElapsedMilliseconds)));
+                }
+            }
+            finally { signal.Dispose(); }
+        }
+
+        void Submit(Action action)
+        {
+            if(stopped)return;
+            commands.Enqueue(action);signal.Set();
+        }
+
+        public static WaterFlow.TileKey TileAt(double x,double z) =>
+            new(Math.Min(WaterFlow.TileCount-1,(int)(x/TileMeters)),Math.Min(WaterFlow.TileCount-1,(int)(z/TileMeters)));
+
+        void Request(WaterFlow.TileKey key)
+        {
+            if(key.Valid&&queued.Add(key))sampling.Enqueue(key);
+        }
+
+        void TerrainEdited(TerrainMap.SampleArea area)
+        {
+            if(!authoritative)return;
+            // Whole-map replacement is handled by the save/session restore path.
+            if(area.MinX==0&&area.MinZ==0&&area.MaxX==TerrainMap.Samples&&area.MaxZ==TerrainMap.Samples)return;
+            int x0=Math.Max(0,(area.MinX-2)/WaterFlow.Side),x1=Math.Min(WaterFlow.TileCount-1,(area.MaxX+2)/WaterFlow.Side);
+            int z0=Math.Max(0,(area.MinZ-2)/WaterFlow.Side),z1=Math.Min(WaterFlow.TileCount-1,(area.MaxZ+2)/WaterFlow.Side);
+            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)Request(new WaterFlow.TileKey(x,z));
+            for(int z=z0;z<=z1;z++)
+            {
+                var sea=new WaterFlow.TileKey(x0-1,z);
+                if(!known.Contains(sea)&&TerrainMap.CoastDistance((x0-.5)*TileMeters,(z+.5)*TileMeters)<0)
+                    Request(sea);
+            }
+        }
+
+        public void Pour(double x,double z,float cubicMeters)
+        {
+            if(!authoritative||!double.IsFinite(x)||!double.IsFinite(z)||!float.IsFinite(cubicMeters)||
+                x<0||x>=TerrainMap.Extent||z<0||z>=TerrainMap.Extent||cubicMeters<=0||cubicMeters>20000)return;
+            int gx=(int)(x/TerrainMap.Spacing),gz=(int)(z/TerrainMap.Spacing);
+            var key=new WaterFlow.TileKey(gx/WaterFlow.Side,gz/WaterFlow.Side);
+            int cx=gx%WaterFlow.Side,cz=gz%WaterFlow.Side;
+            float depth=cubicMeters/(float)(TerrainMap.Spacing*TerrainMap.Spacing);
+            if(known.Contains(key))
+            {
+                Submit(()=>solver.Pour(key,cx,cz,depth));
+                return;
+            }
+            if(!pendingPours.TryGetValue(key,out var pending))pendingPours[key]=pending=new();
+            int index=cz*WaterFlow.Side+cx;
+            pending.TryGetValue(index,out float accumulated);
+            pending[index]=accumulated+depth;
+            Request(key);
+        }
+
+        public void Update()
+        {
+            long start=Stopwatch.GetTimestamp();
+            long budget=Math.Max(1,Stopwatch.Frequency/2200);
+            for(int i=0;i<8&&needed.TryDequeue(out var request);i++)
+                if(authoritative&&request.epoch==revision&&!known.Contains(request.key))Request(request.key);
+            if(authoritative&&(job!=null||sampling.Count>0))
+            {
+                if(job==null)
+                {
+                    WaterFlow.TileKey key=sampling.Dequeue();queued.Remove(key);
+                    restored.TryGetValue(key,out var depth);
+                    restored.Remove(key);job=new SampleJob{Key=key,Restore=depth};
+                }
+                SampleJob current=job;
+                for(int i=0;i<192&&current.Cursor<WaterFlow.Count;i++)
+                {
+                    int n=current.Cursor++;
+                    int sx=current.Key.X*WaterFlow.Side+n%WaterFlow.Side;
+                    int sz=current.Key.Z*WaterFlow.Side+n/WaterFlow.Side;
+                    double x=(sx+.5)*TerrainMap.Spacing,z=(sz+.5)*TerrainMap.Spacing;
+                    float a=terrain.Sample(sx,sz), b=terrain.Sample(sx+1,sz);
+                    float c=terrain.Sample(sx,sz+1),d=terrain.Sample(sx+1,sz+1);
+                    current.Bed[n]=(a+b+c+d)*.25f;
+                    current.Source[n]=terrain.InitialWater(x,z);
+                    if(current.Restore==null&&(current.Source[n]==1||current.Source[n]==3))
+                    {
+                        current.Initial??=new float[WaterFlow.Count];
+                        float originalBed=(terrain.UneditedSample(sx,sz)+terrain.UneditedSample(sx+1,sz)+
+                            terrain.UneditedSample(sx,sz+1)+terrain.UneditedSample(sx+1,sz+1))*.25f;
+                        float level=current.Source[n]==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel;
+                        current.Initial[n]=Math.Max(0,level-originalBed);
+                    }
+                    if(i%16==15&&Stopwatch.GetTimestamp()-start>=budget)break;
+                }
+                if(current.Cursor==WaterFlow.Count)
+                {
+                    job=null;
+                    known.Add(current.Key);
+                    pendingPours.TryGetValue(current.Key,out var pending);pendingPours.Remove(current.Key);
+                    Submit(()=>{
+                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Restore??current.Initial);
+                        if(pending!=null)foreach(var (index,depth) in pending)
+                            solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
+                    });
+                }
+            }
+            int accepted=0;
+            if(!finished.IsEmpty)
+            {
+                foreach(var row in finished)
+                {
+                    if(finished.TryRemove(row.Key,out var snapshot)&&authoritative&&snapshot.epoch==revision)
+                    {
+                        surfaces[row.Key]=snapshot.surface;Changed?.Invoke(row.Key);
+                        Published?.Invoke(snapshot.surface.Frame);
+                    }
+                    if(++accepted>=2||Stopwatch.GetTimestamp()-start>=budget)break;
+                }
+            }
+            if(remotePending.Count==0)return;
+            collected.Clear();
+            foreach(var (key,frame) in remotePending)
+            {
+                if(frame.Unpack(out var bed,out var depth))
+                {
+                    surfaces[key]=new Surface(bed,depth,frame);Changed?.Invoke(key);
+                }
+                collected.Add(key);
+                if(collected.Count>=2||Stopwatch.GetTimestamp()-start>=budget)break;
+            }
+            foreach(var key in collected)remotePending.Remove(key);
+        }
+
+        public WaterFrame[] Export()
+        {
+            var frames=new WaterFrame[surfaces.Count];
+            int i=0;foreach(var surface in surfaces.Values)frames[i++]=surface.Frame;
+            return frames;
+        }
+
+        public void Receive(WaterFrame frame)
+        {
+            if(!authoritative&&frame!=null&&frame.Key.Valid)remotePending[frame.Key]=frame;
+        }
+
+        public void SetAuthority(bool value)
+        {
+            if(authoritative==value)return;
+            WaterFrame[] snapshot=value?Export():null;
+            authoritative=value;
+            Replace(snapshot);
+        }
+
+        public void Replace(WaterFrame[] frames)
+        {
+            int epoch=++revision;
+            sampling.Clear();queued.Clear();known.Clear();restored.Clear();pendingPours.Clear();job=null;
+            surfaces.Clear();remotePending.Clear();
+            Submit(()=>{solver.Clear();workerRevision=epoch;});
+            Reset?.Invoke();
+            if(frames==null)return;
+            foreach(WaterFrame frame in frames)
+            {
+                if(frame==null||!frame.Unpack(out var bed,out var depth))continue;
+                surfaces[frame.Key]=new Surface(bed,depth,frame);Changed?.Invoke(frame.Key);
+                if(authoritative){restored[frame.Key]=depth;Request(frame.Key);}
+            }
+        }
+
+        public void Dispose()
+        {
+            terrain.Changed-=TerrainEdited;
+            stopped=true;
+            try {signal.Set();}
+            catch(ObjectDisposedException) {}
+        }
+    }
+}

@@ -242,6 +242,7 @@ namespace ProjectCounty.Foundation
         {
             var verts=new List<Vector3>();
             var tris=new List<int>();
+            var colors=new List<Color>();
             float side=(float)(tile.Size*TerrainMap.Spacing);
             const int cells=16;
             float unit=side/cells;
@@ -250,18 +251,26 @@ namespace ProjectCounty.Foundation
             for(int x=0;x<cells;x++)
             {
                 double gx=x0+(x+.5)*unit,gz=z0+(z+.5)*unit;
-                bool sea=gx < TerrainMap.ShoreX(gz)+unit*1.25+1350;
-                bool lake=unit<1000 && TerrainMap.LakeDistance(gx,gz)<1.25+unit/1100;
+                bool sea=TerrainMap.CoastDistance(gx,gz)<unit*.8;
+                bool lake=unit<1000 && TerrainMap.LakeDistance(gx,gz)<1.15+unit/1700;
                 if(!sea&&!lake)continue;
                 float h=sea?.22f:TerrainMap.LakeHeight;
                 int a=verts.Count;
                 verts.Add(new Vector3(x*unit,h,z*unit));verts.Add(new Vector3(x*unit,h,(z+1)*unit));
                 verts.Add(new Vector3((x+1)*unit,h,z*unit));verts.Add(new Vector3((x+1)*unit,h,(z+1)*unit));
+                AddWaterColor(x,z);AddWaterColor(x,z+1);AddWaterColor(x+1,z);AddWaterColor(x+1,z+1);
                 tris.Add(a);tris.Add(a+1);tris.Add(a+2);tris.Add(a+2);tris.Add(a+1);tris.Add(a+3);
+
+                void AddWaterColor(int column,int row)
+                {
+                    double px=x0+column*unit,pz=z0+row*unit;
+                    float depth=Mathf.Max(0,h-TerrainMap.BaseHeight(px,pz));
+                    colors.Add(new Color(Mathf.Clamp01(depth/6),0,0,Mathf.Clamp01(depth*8)));
+                }
             }
             if(verts.Count==0)return null;
             var mesh=new Mesh {name="Water tile"};
-            mesh.SetVertices(verts);mesh.SetTriangles(tris,0);mesh.RecalculateNormals();
+            mesh.SetVertices(verts);mesh.SetColors(colors);mesh.SetTriangles(tris,0);mesh.RecalculateNormals();
             return mesh;
         }
 

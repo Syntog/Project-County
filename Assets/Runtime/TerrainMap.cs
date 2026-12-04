@@ -43,6 +43,7 @@ namespace ProjectCounty.Foundation
         {
             public int version, generator;
             public List<SavedSample> samples = new();
+            public WaterFrame[] water;
         }
 
         sealed class Stroke
@@ -81,8 +82,7 @@ namespace ProjectCounty.Foundation
 
         public static float BaseHeight(double x,double z)
         {
-            double shore=x-ShoreX(z);
-            shore+=(Noise(x,z,800,32)-.5)*196+(Noise(x,z,170,5)-.5)*34;
+            double shore=CoastDistance(x,z);
             if(shore < 0)
                 return Mathf.Max(-780, (float)shore*.086f) + Mathf.Clamp01((float)(-shore/2000))*32*Noise(x,z,3100,8);
             float land = Mathf.SmoothStep(0,1,(float)(shore/2300));
@@ -97,6 +97,17 @@ namespace ProjectCounty.Foundation
             double lakeDistance=LakeDistance(x,z);
             float bed=LakeHeight-12f-Mathf.Clamp01((float)(1-lakeDistance))*31;
             return Mathf.Lerp(bed,h,Mathf.SmoothStep(0,1,(float)((lakeDistance-.87)/.30)));
+        }
+
+        public static double CoastDistance(double x,double z) =>
+            x-ShoreX(z)+(Noise(x,z,800,32)-.5)*196+(Noise(x,z,170,5)-.5)*34;
+
+        public byte InitialWater(double x,double z)
+        {
+            double distance=CoastDistance(x,z);
+            if(distance<0)return distance < -125?(byte)2:(byte)3;
+            if(Math.Abs(x-LakeCenter.X)>2100||Math.Abs(z-LakeCenter.Z)>1400||LakeDistance(x,z)>1.18)return 0;
+            return BaseHeight(x,z)<LakeHeight?(byte)1:(byte)0;
         }
 
         public static double LakeDistance(double x,double z)
@@ -129,6 +140,8 @@ namespace ProjectCounty.Foundation
             if(baseSamples.Count>=262144)baseSamples.Clear();
             return baseSamples[key]=BaseHeight(x*Spacing,z*Spacing);
         }
+
+        internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
 
         public float Height(MapPoint point)
         {
@@ -287,10 +300,10 @@ namespace ProjectCounty.Foundation
             Changed?.Invoke(new SampleArea(minX,minZ,maxX,maxZ));
         }
 
-        public void Save(string path)
+        public void Save(string path,WaterFrame[] water=null)
         {
             EndStroke();
-            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion };
+            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             string temporary=path+".tmp";
             File.WriteAllText(temporary,JsonUtility.ToJson(file));
@@ -298,7 +311,7 @@ namespace ProjectCounty.Foundation
             else File.Move(temporary,path);
         }
 
-        public void Load(string path)
+        public WaterFrame[] Load(string path)
         {
             SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
             if(file==null || file.version!=SaveVersion || file.generator!=GeneratorVersion || file.samples==null)
@@ -316,6 +329,7 @@ namespace ProjectCounty.Foundation
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
             Reloaded?.Invoke();
+            return file.water;
         }
     }
 }

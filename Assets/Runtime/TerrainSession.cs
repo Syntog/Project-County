@@ -25,6 +25,9 @@ namespace ProjectCounty.Foundation
             public string kind;
             public Dab dab;
             public TerrainMap.SavedSample[] samples;
+            public WaterFrame[] water;
+            public double x,z;
+            public float volume;
         }
 
         const int MaxPacket=2*1024*1024;
@@ -72,7 +75,11 @@ namespace ProjectCounty.Foundation
         }
 
         readonly TerrainMap map;
-        const int ProtocolVersion=2;
+        readonly WaterWorld water;
+        const int ProtocolVersion=3;
+        readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
+        readonly List<WaterFlow.TileKey> sentWater=new();
+        long nextWater;
         readonly ConcurrentQueue<Action> incoming=new();
         readonly List<Peer> peers=new();
         readonly HashSet<Peer> ready=new();
@@ -89,11 +96,12 @@ namespace ProjectCounty.Foundation
         public int Players => IsHost?ready.Count+1:0;
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
 
-        public TerrainSession(TerrainMap map)
+        public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
-            this.map=map;
+            this.map=map;this.water=water;
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
+            if(water!=null)water.Published+=QueueWater;
         }
 
         public void Host(int port)
@@ -151,7 +159,7 @@ namespace ProjectCounty.Foundation
                 catch(Exception error) when (error is SocketException || error is IOException || error is ObjectDisposedException || error is ArgumentException)
                 {
                     client.Close();
-                    incoming.Enqueue(()=>{if(run==generation){pending=null;Status=error.Message;}});
+                    incoming.Enqueue(()=>{if(run==generation){pending=null;water?.SetAuthority(true);Status=error.Message;}});
                 }
             });
         }
@@ -168,6 +176,7 @@ namespace ProjectCounty.Foundation
                 if(peer==host)
                 {
                     host=null;Ready=false;
+                    water?.SetAuthority(true);
                     if(Status!="Both players need the same game version.")Status="Disconnected from host";
                 }
             }));
@@ -192,6 +201,8 @@ namespace ProjectCounty.Foundation
                 if(IsHost)
                 {
                     if(message.kind=="hello"&&ready.Add(peer))Snapshot(peer);
+                    else if(message.kind=="pour"&&ready.Contains(peer))
+                        water?.Pour(message.x,message.z,message.volume);
                     else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
                     else if(message.kind=="dab"&&ready.Contains(peer)&&Valid(message.dab))
                     {
@@ -204,8 +215,13 @@ namespace ProjectCounty.Foundation
                     return;
                 }
                 if(peer!=host)return;
-                if(message.kind=="reset"){ Ready=false;map.ReplaceRemote(); }
+                if(message.kind=="reset"){ Ready=false;water?.SetAuthority(false);map.ReplaceRemote();water?.Replace(null); }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
+                else if(message.kind=="water-reset")water?.Replace(null);
+                else if(message.kind=="water"&&message.water!=null&&message.water.Length<=24)
+                {
+                    foreach(WaterFrame frame in message.water)water?.Receive(frame);
+                }
                 else if(message.kind=="dab"&&Ready&&Valid(message.dab))
                 {
                     Dab d=message.dab;
@@ -256,6 +272,42 @@ namespace ProjectCounty.Foundation
             else if(localStroke)CloseStroke();
         }
 
+        public void Pour(MapPoint point,float cubicMeters)
+        {
+            if(IsGuest)
+            {
+                if(Ready)host?.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
+            }
+            else water?.Pour(point.X,point.Z,cubicMeters);
+        }
+
+        void QueueWater(WaterFrame frame)
+        {
+            if(ready.Count>0)waterUpdates[frame.Key]=frame;
+        }
+
+        void SendWaterSnapshot(Peer peer)
+        {
+            if(water==null)return;
+            WaterFrame[] frames=water.Export();
+            for(int i=0;i<frames.Length;i+=16)
+            {
+                var group=new WaterFrame[Math.Min(16,frames.Length-i)];
+                Array.Copy(frames,i,group,0,group.Length);
+                peer.Send(Encode(new Message{kind="water",water=group}));
+            }
+        }
+
+        public void SyncWater()
+        {
+            waterUpdates.Clear();
+            foreach(Peer peer in ready)
+            {
+                peer.Send(Encode(new Message{kind="water-reset"}));
+                SendWaterSnapshot(peer);
+            }
+        }
+
         public void CloseStroke()
         {
             if(localStroke||remoteStroke!=null)map.EndStroke(false);
@@ -288,12 +340,12 @@ namespace ProjectCounty.Foundation
         {
             peer.Send(Encode(new Message{kind="reset"}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
+            SendWaterSnapshot(peer);
             peer.Send(Encode(new Message{kind="ready"}));
         }
 
         public void Pump()
         {
-            if(incoming.IsEmpty)return;
             long start=System.Diagnostics.Stopwatch.GetTimestamp();
             long budget=System.Diagnostics.Stopwatch.Frequency/250;
             for(int i=0;i<8&&incoming.TryDequeue(out Action action);i++)
@@ -301,6 +353,18 @@ namespace ProjectCounty.Foundation
                 action();
                 if(System.Diagnostics.Stopwatch.GetTimestamp()-start>=budget)break;
             }
+            if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;
+            nextWater=start+System.Diagnostics.Stopwatch.Frequency/10;
+            sentWater.Clear();
+            var frames=new WaterFrame[Math.Min(waterUpdates.Count,4)];
+            foreach(var (key,frame) in waterUpdates)
+            {
+                frames[sentWater.Count]=frame;sentWater.Add(key);
+                if(sentWater.Count==frames.Length)break;
+            }
+            foreach(var key in sentWater)waterUpdates.Remove(key);
+            byte[] update=Encode(new Message{kind="water",water=frames});
+            foreach(Peer peer in ready)peer.Send(update);
         }
 
         public void Stop()
@@ -312,12 +376,15 @@ namespace ProjectCounty.Foundation
             host?.Dispose();host=null;
             foreach(Peer peer in peers)peer.Dispose();
             peers.Clear();ready.Clear();
+            waterUpdates.Clear();
+            water?.SetAuthority(true);
             Ready=false;Status="Offline";
         }
 
         public void Dispose()
         {
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
+            if(water!=null)water.Published-=QueueWater;
         }
     }
 }
