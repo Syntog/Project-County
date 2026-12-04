@@ -6,6 +6,7 @@ Shader "County/Water"
         Tags { "RenderType"="Opaque" "Queue"="Geometry+5" "DisableBatching"="True" }
         Pass
         {
+            Offset -1, -1
             CGPROGRAM
             #pragma target 3.0
             #pragma vertex vert
@@ -86,6 +87,25 @@ Shader "County/Water"
                 return float2(travel*fork,travel*wash);
             }
 
+            float BreakerFoam(float2 p,float depth,float t)
+            {
+                float along=dot(p,float2(.031,.063));
+                float swell=sin(along+t*.43)+.34*sin(dot(p,float2(-.12,.08))-t*.9);
+                // Crests travel toward decreasing depth, then leave patches of receding froth.
+                float wash=depth*23+t*1.92+swell*1.14;
+                float ridge=saturate(.5+.5*cos(wash));
+                float crest=smoothstep(.74,.98,ridge);
+                float wake=smoothstep(.5,.92,.5+.5*cos(wash-1.32))*.45;
+                float bubbles=sin(dot(p,float2(.81,.52))+t*.43+swell)
+                    +sin(dot(p,float2(-.68,1.07))-t*.57)
+                    +.5*sin(dot(p,float2(1.9,.24))+t*.7);
+                float filter=saturate(1-length(fwidth(p))*.2);
+                float lace=lerp(.61,smoothstep(.3,1.45,abs(bubbles)),filter);
+                float splash=max(crest*(.58+.42*lace),wake*lace);
+                float residue=lace*.29*smoothstep(-.24,.76,swell);
+                return saturate(splash+residue)*(1-smoothstep(.14,.67,depth));
+            }
+
             Varying vert(Input input)
             {
                 Varying output;
@@ -99,6 +119,9 @@ Shader "County/Water"
                     {
                         field=Surface(cell+float2(1,0),owner)+Surface(cell-float2(1,0),owner)+
                             Surface(cell+float2(0,1),owner)+Surface(cell-float2(0,1),owner);
+                        if(field.y<.0001)
+                            field=Surface(cell+float2(1,1),owner)+Surface(cell+float2(-1,1),owner)+
+                                Surface(cell+float2(1,-1),owner)+Surface(cell-float2(1,1),owner);
                     }
                     position.y=field.y>.0001?field.x/field.y:.22;
                 }
@@ -123,12 +146,10 @@ Shader "County/Water"
                         float2 ghost=FieldSample(floor(cell),owner,Page(owner));
                         clip(.025-ghost.y);
                     }
-                    float2 field=Surface(cell,owner);
-                    depth=field.y;
-                    clip(depth-.025);
-                    float head=field.x/max(depth,.0001);
-                    // Suppress geometry connecting a dry vertex to a high water surface.
-                    clip(max(.32,fwidth(head)*1.2)-abs(input.world.y-head));
+                    // The terrain depth test handles the actual intersection. Comparing
+                    // the mesh height to a second interpolator would cut holes on slopes.
+                    depth=Surface(cell,owner).y;
+                    clip(depth-.012);
                 }
                 else
                 {
@@ -162,11 +183,15 @@ Shader "County/Water"
                 float glint=pow(saturate(dot(normal,halfVector)),61)*.31*detail;
                 color+=glint*float3(1,.9,.72);
                 color+=(sin(phase1)*.006+sin(phase2)*.003)*detail;
-                float breaker=pow(saturate(.5+.5*sin(phase1+depth*9)),9)*modulation;
-                float shore=breaker*(1-smoothstep(.08,.29,depth))*smoothstep(.025,.12,depth);
+                float shore=0;
+                if(depth<.67&&distanceToView<6500)
+                {
+                    float coastal=1-smoothstep(1,6,abs(input.world.y-.22));
+                    shore=BreakerFoam(p,depth,t)*lerp(.30,1,coastal)*saturate(1-distanceToView/6500);
+                }
                 float2 wakes=Wake(input.world.xz);
-                float foam=(shore*.48+wakes.x*.67+wakes.y*(.32+.13*sin(phase3)))*detail;
-                color=lerp(color,float3(.79,.90,.89),saturate(foam));
+                float foam=(shore+wakes.x*.67+wakes.y*(.32+.13*sin(phase3)))*detail;
+                color=lerp(color,float3(.90,.96,.94),saturate(foam));
                 return float4(color,1);
             }
             ENDCG

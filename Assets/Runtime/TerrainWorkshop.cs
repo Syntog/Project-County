@@ -11,6 +11,8 @@ namespace ProjectCounty.Foundation
         static readonly Color Accent=new(.51f,.86f,.75f);
         static readonly Color Warm=new(.98f,.78f,.44f);
         static readonly Color Muted=new(.66f,.75f,.74f);
+        static readonly int[] SimulationSpeeds={1,3,5,10};
+        static readonly GUIContent[] SimulationLabels={new("1×"),new("3×"),new("5×"),new("10×")};
         readonly TerrainMap map=new();
         TerrainSession session;
         WaterWorld water;
@@ -38,7 +40,7 @@ namespace ProjectCounty.Foundation
         Texture2D titleArtwork,titleShade;
         bool openWorkshop;
         GUIStyle panel,title,caption,body,action,activeAction,field;
-        Rect banner,toolbar,inspector,navigation;
+        Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
         string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
 
@@ -145,12 +147,14 @@ namespace ProjectCounty.Foundation
             inspector=new Rect(w-300,16,283,waterTool?240:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
+            simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
             networkPanel=new Rect(banner.x,sessionButton.yMax+4,315,158);
         }
 
         bool OnInterface(Vector2 pointer) =>
             banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
+            simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||(multiplayerOpen&&networkPanel.Contains(pointer));
 
         void ReadInputs()
@@ -386,6 +390,7 @@ namespace ProjectCounty.Foundation
             DrawToolbar();
             DrawInspector();
             DrawNavigation();
+            DrawSimulationSpeed();
             DrawMultiplayer();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
@@ -471,6 +476,23 @@ namespace ProjectCounty.Foundation
                 FinishStroke();picking=false;waterTool=i==5;editing=i>0&&i<5;
                 if(editing)brushMode=(BrushMode)(i-1);
             }
+        }
+
+        void DrawSimulationSpeed()
+        {
+            GUI.Box(simulationControls,GUIContent.none,panel);
+            float x=simulationControls.x+9,y=simulationControls.y;
+            GUI.Label(new Rect(x,y+3,199,14),session.IsGuest?"SIMULATION SPEED · HOST":"SIMULATION SPEED",caption);
+            bool enabled=GUI.enabled;
+            GUI.enabled=enabled&&!session.IsGuest;
+            for(int i=0;i<SimulationSpeeds.Length;i++)
+            {
+                int speed=SimulationSpeeds[i];
+                if(GUI.Button(new Rect(x+i*51,y+20,47,24),SimulationLabels[i],
+                    session.SimulationSpeed==speed?activeAction:action))
+                    session.SetSimulationSpeed(speed);
+            }
+            GUI.enabled=enabled;
         }
 
         void DrawInspector()

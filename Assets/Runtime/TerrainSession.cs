@@ -28,6 +28,7 @@ namespace ProjectCounty.Foundation
             public WaterFrame[] water;
             public double x,z;
             public float volume;
+            public int speed;
         }
 
         const int MaxPacket=2*1024*1024;
@@ -89,12 +90,14 @@ namespace ProjectCounty.Foundation
         Peer remoteStroke;
         bool localStroke;
         int generation;
+        int localSpeed=1;
         public bool IsHost => listener!=null;
         public bool IsGuest => host!=null||pending!=null;
         public bool Ready { get; private set; }
         public string Status { get; private set; }="Offline";
         public int Players => IsHost?ready.Count+1:0;
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
+        public int SimulationSpeed {get;private set;}=1;
 
         public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
@@ -177,6 +180,7 @@ namespace ProjectCounty.Foundation
                 if(peer==host)
                 {
                     host=null;Ready=false;
+                    ApplySimulationSpeed(localSpeed);
                     water?.SetAuthority(true);
                     if(Status!="Both players need the same game version.")Status="Disconnected from host";
                 }
@@ -223,6 +227,7 @@ namespace ProjectCounty.Foundation
                 if(message.kind=="reset"){ Ready=false;water?.SetAuthority(false);map.ReplaceRemote();water?.Replace(null); }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
+                else if(message.kind=="speed"&&ValidSpeed(message.speed))ApplySimulationSpeed(message.speed);
                 else if(message.kind=="water"&&message.water!=null&&message.water.Length<=24)
                 {
                     foreach(WaterFrame frame in message.water)water?.Receive(frame);
@@ -284,6 +289,24 @@ namespace ProjectCounty.Foundation
                 if(Ready)host?.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
             }
             else water?.Pour(point.X,point.Z,cubicMeters);
+        }
+
+        static bool ValidSpeed(int speed)=>speed is 1 or 3 or 5 or 10;
+
+        void ApplySimulationSpeed(int speed)
+        {
+            SimulationSpeed=speed;
+            water?.SetSimulationSpeed(speed);
+        }
+
+        public void SetSimulationSpeed(int speed)
+        {
+            if(IsGuest||!ValidSpeed(speed)||speed==SimulationSpeed)return;
+            localSpeed=speed;
+            ApplySimulationSpeed(speed);
+            if(!IsHost)return;
+            byte[] update=Encode(new Message{kind="speed",speed=speed});
+            foreach(Peer peer in ready)peer.Send(update);
         }
 
         void QueueWater(WaterFrame frame)
@@ -349,6 +372,7 @@ namespace ProjectCounty.Foundation
             peer.Send(Encode(new Message{kind="reset"}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
             SendWaterSnapshot(peer);
+            peer.Send(Encode(new Message{kind="speed",speed=SimulationSpeed}));
             peer.Send(Encode(new Message{kind="ready"}));
         }
 
@@ -384,6 +408,7 @@ namespace ProjectCounty.Foundation
             peers.Clear();ready.Clear();
             waterUpdates.Clear();
             waterOrder.Clear();
+            ApplySimulationSpeed(localSpeed);
             if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);
             Ready=false;Status="Offline";

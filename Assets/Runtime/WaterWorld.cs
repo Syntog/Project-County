@@ -69,6 +69,7 @@ namespace ProjectCounty.Foundation
         readonly ConcurrentQueue<(int epoch,WaterFlow.TileKey key)> needed=new();
         readonly ConcurrentDictionary<WaterFlow.TileKey,(int epoch,Surface surface)> finished=new();
         readonly ConcurrentQueue<WaterFlow.TileKey> finishedOrder=new();
+        readonly Dictionary<WaterFlow.TileKey,(float[] bed,float[] depth)> workerSurfaces=new();
         readonly Queue<WaterFlow.TileKey> sampling=new();
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
@@ -80,6 +81,7 @@ namespace ProjectCounty.Foundation
         SampleJob job;
         volatile bool stopped;
         volatile bool publishFrames;
+        volatile int simulationSpeed=1;
         bool authoritative=true;
         int revision,workerRevision,activeCount;
         long tickCount;
@@ -91,12 +93,26 @@ namespace ProjectCounty.Foundation
         public event Action<WaterFrame> Published;
         public bool PublishFrames {set=>publishFrames=value;}
 
+        internal void SetSimulationSpeed(int speed)
+        {
+            if(stopped)return;
+            simulationSpeed=speed;
+            signal.Set();
+        }
+
         public WaterWorld(TerrainMap terrain)
         {
             this.terrain=terrain;
             terrain.Changed+=TerrainEdited;
             solver.TerrainNeeded+=key=>needed.Enqueue((workerRevision,key));
-            solver.SurfaceChanged+=(key,bed,depth)=>{
+            solver.SurfaceChanged+=(key,bed,depth)=>workerSurfaces[key]=(bed,depth);
+            Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+        }
+
+        void CaptureSurfaces()
+        {
+            foreach(var (key,(bed,depth)) in workerSurfaces)
+            {
                 var copy=(float[])depth.Clone();
                 WaterFrame frame=publishFrames?WaterFrame.Pack(key,bed,copy):null;
                 var snapshot=(workerRevision,new Surface(bed,copy,frame));
@@ -105,14 +121,17 @@ namespace ProjectCounty.Foundation
                     if(finished.TryAdd(key,snapshot)){finishedOrder.Enqueue(key);break;}
                     if(finished.TryGetValue(key,out var pending)&&finished.TryUpdate(key,snapshot,pending))break;
                 }
-            };
-            Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+            }
+            workerSurfaces.Clear();
         }
 
         void Worker()
         {
             var clock=Stopwatch.StartNew();
-            long next=0;
+            double next=0;
+            int lastSpeed=1;
+            long nextCapture=0;
+            bool wasActive=false;
             try
             {
                 while(!stopped)
@@ -120,15 +139,38 @@ namespace ProjectCounty.Foundation
                     long now=clock.ElapsedMilliseconds;
                     int n=0;
                     while(n++<24&&commands.TryDequeue(out Action action))action();
+                    int speed=simulationSpeed;
+                    double interval=WaterFlow.TickSeconds*1000d/speed;
+                    if(speed!=lastSpeed)
+                    {
+                        next=Math.Min(next,now+interval);
+                        lastSpeed=speed;
+                    }
                     if(solver.ActiveCount>0&&now>=next)
                     {
-                        solver.Tick(24);
+                        int catchUp=speed==1?1:4;
+                        if(!wasActive)next=now;
+                        // A Windows timer wake may span several high-speed ticks.
+                        next=Math.Max(next,now-interval*(catchUp-1));
+                        for(int i=0;i<catchUp&&now>=next&&solver.ActiveCount>0;i++)
+                        {
+                            solver.Tick(24);
+                            next+=interval;
+                        }
                         Interlocked.Exchange(ref tickCount,solver.Steps);
-                        next=now+80;
                     }
-                    Volatile.Write(ref activeCount,solver.ActiveCount);
+                    int active=solver.ActiveCount;
+                    wasActive=active>0;
+                    Volatile.Write(ref activeCount,active);
+                    // At high speeds, present the latest state without encoding every solver step.
+                    if(workerSurfaces.Count>0&&(speed==1||now>=nextCapture||active==0))
+                    {
+                        CaptureSurfaces();
+                        nextCapture=now+33;
+                    }
                     if(commands.IsEmpty)
-                        signal.WaitOne(solver.ActiveCount==0?Timeout.Infinite:Math.Max(1,(int)(next-clock.ElapsedMilliseconds)));
+                        signal.WaitOne(active==0?Timeout.Infinite:
+                            Math.Max(1,(int)Math.Ceiling(next-clock.ElapsedMilliseconds)));
                 }
             }
             finally { signal.Dispose(); }
@@ -303,7 +345,7 @@ namespace ProjectCounty.Foundation
             int epoch=++revision;
             sampling.Clear();queued.Clear();known.Clear();restored.Clear();sources.Clear();pendingPours.Clear();job=null;
             surfaces.Clear();remotePending.Clear();
-            Submit(()=>{solver.Clear();workerRevision=epoch;});
+            Submit(()=>{solver.Clear();workerSurfaces.Clear();workerRevision=epoch;});
             Reset?.Invoke();
             if(frames==null)return;
             foreach(WaterFrame frame in frames)

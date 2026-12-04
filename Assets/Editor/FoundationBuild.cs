@@ -107,6 +107,19 @@ public static class FoundationBuild
         Wait(()=>a.Ready&&Matches(first,raised),"First client did not receive existing terrain.");
         b.Join("127.0.0.1",server.Port);
         Wait(()=>b.Ready&&Matches(second,raised)&&server.Players==3,"Second client did not receive existing terrain.");
+        foreach(int speed in new[]{3,5,10,1})
+        {
+            server.SetSimulationSpeed(speed);
+            Wait(()=>a.SimulationSpeed==speed&&b.SimulationSpeed==speed,"Host simulation speed did not reach both guests.");
+        }
+        a.SetSimulationSpeed(10);
+        Require(a.SimulationSpeed==1&&server.SimulationSpeed==1,"A guest changed the host's simulation speed.");
+        server.SetSimulationSpeed(5);
+        b.Stop();
+        Wait(()=>server.Players==2,"Host did not remove the disconnected player.");
+        b.Join("127.0.0.1",server.Port);
+        Wait(()=>b.Ready&&b.SimulationSpeed==5,"A rejoining guest did not receive the host's simulation speed.");
+        server.SetSimulationSpeed(1);
         var dab=new TerrainSession.Dab{x=point.X,z=point.Z,radius=280,strength=.75f,seconds=.12f,mode=BrushMode.Lower};
         a.Sculpt(dab);
         Wait(()=>authoritative.Height(point)<raised&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
@@ -209,6 +222,24 @@ public static class FoundationBuild
             "Displaced water did not settle downhill while conserving volume.");
         Debug.Log("Displaced water passed: raised terrain sheds water into the basin and the volume is conserved.");
 
+        solver.Clear();
+        var spillBed=new float[WaterFlow.Count];
+        var spillVolume=new float[WaterFlow.Count];
+        Array.Fill(spillBed,100);
+        for(int x=4;x<=24;x++)spillBed[row*WaterFlow.Side+x]=10-x*.8f;
+        spillBed[row*WaterFlow.Side+4]=-45;
+        spillVolume[row*WaterFlow.Side+4]=80;
+        solver.SetTerrain(basin,spillBed,source,spillVolume);
+        var spillRaised=(float[])spillBed.Clone();
+        spillRaised[row*WaterFlow.Side+4]=16;
+        solver.SetTerrain(basin,spillRaised,source);
+        solver.Tick();
+        Require(solver.DepthAt(basin,10,row)>.025f,"Displaced water did not advance several cells in a single tick.");
+        retained=0;
+        for(int x=4;x<=24;x++)retained+=solver.DepthAt(basin,x,row);
+        Require(Mathf.Abs(retained-80)<.001f,"Fast drainage lost water in an enclosed downhill channel.");
+        Debug.Log("Fast drainage passed: released water advanced six cells in one tick and conserved volume.");
+
         var hostMap=new TerrainMap();
         var guestMap=new TerrainMap();
         using var hostWater=new WaterWorld(hostMap);
@@ -235,6 +266,25 @@ public static class FoundationBuild
         }
         finally {if(File.Exists(save))File.Delete(save);}
         Debug.Log("Water multiplayer and save passed: guest pour, host snapshots, and persisted water levels.");
+
+        long normalSteps=MeasureWaterSteps(1),fastSteps=MeasureWaterSteps(10);
+        Require(normalSteps is >=3 and <=7&&fastSteps is >=38 and <=62,
+            $"The simulation clock produced {normalSteps} steps at 1× and {fastSteps} at 10× in 400 ms.");
+        Debug.Log($"Water simulation speed passed: {normalSteps} steps at 1× and {fastSteps} steps at 10× in equal real time.");
+
+        long MeasureWaterSteps(int speed)
+        {
+            host.SetSimulationSpeed(speed);
+            host.Pour(fill,15000);
+            long start=hostWater.Steps;
+            var duration=Stopwatch.StartNew();
+            while(duration.ElapsedMilliseconds<400)
+            {
+                host.Pump();guest.Pump();hostWater.Update();guestWater.Update();
+                Thread.Sleep(8);
+            }
+            return hostWater.Steps-start;
+        }
 
         void Wait(Func<bool> condition,string message)
         {
