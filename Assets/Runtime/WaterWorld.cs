@@ -53,9 +53,13 @@ namespace ProjectCounty.Foundation
             public WaterFlow.TileKey Key;
             public int Cursor;
             public float[] Bed=new float[WaterFlow.Count];
+            public readonly float[] East=new float[WaterFlow.Count],North=new float[WaterFlow.Count];
             public byte[] Source=new byte[WaterFlow.Count];
             public float[] Restore;
             public float[] Initial;
+            public readonly float[] Corners=new float[(WaterFlow.Side+1)*(WaterFlow.Side+1)];
+            public readonly bool[] Sampled=new bool[(WaterFlow.Side+1)*(WaterFlow.Side+1)];
+            public bool ReuseSource;
         }
 
         readonly TerrainMap terrain;
@@ -68,11 +72,13 @@ namespace ProjectCounty.Foundation
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
         readonly Dictionary<WaterFlow.TileKey,float[]> restored=new();
+        readonly Dictionary<WaterFlow.TileKey,byte[]> sources=new();
         readonly Dictionary<WaterFlow.TileKey,Dictionary<int,float>> pendingPours=new();
         readonly List<WaterFlow.TileKey> collected=new();
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> remotePending=new();
         SampleJob job;
         volatile bool stopped;
+        volatile bool publishFrames;
         bool authoritative=true;
         int revision,workerRevision,activeCount;
         long tickCount;
@@ -82,6 +88,7 @@ namespace ProjectCounty.Foundation
         public event Action<WaterFlow.TileKey> Changed;
         public event Action Reset;
         public event Action<WaterFrame> Published;
+        public bool PublishFrames {set=>publishFrames=value;}
 
         public WaterWorld(TerrainMap terrain)
         {
@@ -90,7 +97,8 @@ namespace ProjectCounty.Foundation
             solver.TerrainNeeded+=key=>needed.Enqueue((workerRevision,key));
             solver.SurfaceChanged+=(key,bed,depth)=>{
                 var copy=(float[])depth.Clone();
-                finished[key]=(workerRevision,new Surface(bed,copy,WaterFrame.Pack(key,bed,copy)));
+                WaterFrame frame=publishFrames?WaterFrame.Pack(key,bed,copy):null;
+                finished[key]=(workerRevision,new Surface(bed,copy,frame));
             };
             Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
@@ -141,13 +149,20 @@ namespace ProjectCounty.Foundation
             if(area.MinX==0&&area.MinZ==0&&area.MaxX==TerrainMap.Samples&&area.MaxZ==TerrainMap.Samples)return;
             int x0=Math.Max(0,(area.MinX-2)/WaterFlow.Side),x1=Math.Min(WaterFlow.TileCount-1,(area.MaxX+2)/WaterFlow.Side);
             int z0=Math.Max(0,(area.MinZ-2)/WaterFlow.Side),z1=Math.Min(WaterFlow.TileCount-1,(area.MaxZ+2)/WaterFlow.Side);
-            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)Request(new WaterFlow.TileKey(x,z));
             for(int z=z0;z<=z1;z++)
             {
+                double row=(z+.5)*TileMeters;
                 var sea=new WaterFlow.TileKey(x0-1,z);
-                if(!known.Contains(sea)&&TerrainMap.CoastDistance((x0-.5)*TileMeters,(z+.5)*TileMeters)<0)
+                if(!known.Contains(sea)&&TerrainMap.CoastDistance((x0-.5)*TileMeters,row)<0)
                     Request(sea);
+                int anchor=(int)((TerrainMap.ShoreX(row)-220)/TileMeters);
+                if(anchor>=x0-2&&anchor<x0-1)
+                {
+                    var west=new WaterFlow.TileKey(anchor,z);
+                    if(!known.Contains(west))Request(west);
+                }
             }
+            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)Request(new WaterFlow.TileKey(x,z));
         }
 
         public void Pour(double x,double z,float cubicMeters)
@@ -173,7 +188,7 @@ namespace ProjectCounty.Foundation
         public void Update()
         {
             long start=Stopwatch.GetTimestamp();
-            long budget=Math.Max(1,Stopwatch.Frequency/2200);
+            long budget=Math.Max(1,Stopwatch.Frequency/1350);
             for(int i=0;i<8&&needed.TryDequeue(out var request);i++)
                 if(authoritative&&request.epoch==revision&&!known.Contains(request.key))Request(request.key);
             if(authoritative&&(job!=null||sampling.Count>0))
@@ -183,23 +198,28 @@ namespace ProjectCounty.Foundation
                     WaterFlow.TileKey key=sampling.Dequeue();queued.Remove(key);
                     restored.TryGetValue(key,out var depth);
                     restored.Remove(key);job=new SampleJob{Key=key,Restore=depth};
+                    if(sources.TryGetValue(key,out var profile))
+                    {job.Source=profile;job.ReuseSource=true;}
                 }
                 SampleJob current=job;
-                for(int i=0;i<192&&current.Cursor<WaterFlow.Count;i++)
+                for(int i=0;i<384&&current.Cursor<WaterFlow.Count;i++)
                 {
                     int n=current.Cursor++;
                     int sx=current.Key.X*WaterFlow.Side+n%WaterFlow.Side;
                     int sz=current.Key.Z*WaterFlow.Side+n/WaterFlow.Side;
                     double x=(sx+.5)*TerrainMap.Spacing,z=(sz+.5)*TerrainMap.Spacing;
-                    float a=terrain.Sample(sx,sz), b=terrain.Sample(sx+1,sz);
-                    float c=terrain.Sample(sx,sz+1),d=terrain.Sample(sx+1,sz+1);
-                    current.Bed[n]=(a+b+c+d)*.25f;
-                    current.Source[n]=terrain.InitialWater(x,z);
-                    if(current.Restore==null&&(current.Source[n]==1||current.Source[n]==3))
+                    int index=(n/WaterFlow.Side)*(WaterFlow.Side+1)+n%WaterFlow.Side;
+                    float b=Corner(current,index+1,sx+1,sz);
+                    float c=Corner(current,index+WaterFlow.Side+1,sx,sz+1);
+                    float d=Corner(current,index+WaterFlow.Side+2,sx+1,sz+1);
+                    current.Bed[n]=(b+c)*.5f;
+                    current.East[n]=(b+d)*.5f;
+                    current.North[n]=(c+d)*.5f;
+                    if(!current.ReuseSource)current.Source[n]=terrain.InitialWater(x,z);
+                    if(!current.ReuseSource&&current.Restore==null&&(current.Source[n]==1||current.Source[n]==3))
                     {
                         current.Initial??=new float[WaterFlow.Count];
-                        float originalBed=(terrain.UneditedSample(sx,sz)+terrain.UneditedSample(sx+1,sz)+
-                            terrain.UneditedSample(sx,sz+1)+terrain.UneditedSample(sx+1,sz+1))*.25f;
+                        float originalBed=(terrain.UneditedSample(sx+1,sz)+terrain.UneditedSample(sx,sz+1))*.5f;
                         float level=current.Source[n]==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel;
                         current.Initial[n]=Math.Max(0,level-originalBed);
                     }
@@ -209,9 +229,10 @@ namespace ProjectCounty.Foundation
                 {
                     job=null;
                     known.Add(current.Key);
+                    sources[current.Key]=current.Source;
                     pendingPours.TryGetValue(current.Key,out var pending);pendingPours.Remove(current.Key);
                     Submit(()=>{
-                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Restore??current.Initial);
+                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Restore??current.Initial,current.East,current.North);
                         if(pending!=null)foreach(var (index,depth) in pending)
                             solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
                     });
@@ -225,7 +246,7 @@ namespace ProjectCounty.Foundation
                     if(finished.TryRemove(row.Key,out var snapshot)&&authoritative&&snapshot.epoch==revision)
                     {
                         surfaces[row.Key]=snapshot.surface;Changed?.Invoke(row.Key);
-                        Published?.Invoke(snapshot.surface.Frame);
+                        if(snapshot.surface.Frame!=null)Published?.Invoke(snapshot.surface.Frame);
                     }
                     if(++accepted>=2||Stopwatch.GetTimestamp()-start>=budget)break;
                 }
@@ -244,10 +265,19 @@ namespace ProjectCounty.Foundation
             foreach(var key in collected)remotePending.Remove(key);
         }
 
+        float Corner(SampleJob current,int index,int x,int z)
+        {
+            if(current.Sampled[index])return current.Corners[index];
+            current.Sampled[index]=true;
+            return current.Corners[index]=terrain.Sample(x,z);
+        }
+
         public WaterFrame[] Export()
         {
             var frames=new WaterFrame[surfaces.Count];
-            int i=0;foreach(var surface in surfaces.Values)frames[i++]=surface.Frame;
+            int i=0;
+            foreach(var (key,surface) in surfaces)
+                frames[i++]=surface.Frame??WaterFrame.Pack(key,surface.Bed,surface.Depth);
             return frames;
         }
 
@@ -267,7 +297,7 @@ namespace ProjectCounty.Foundation
         public void Replace(WaterFrame[] frames)
         {
             int epoch=++revision;
-            sampling.Clear();queued.Clear();known.Clear();restored.Clear();pendingPours.Clear();job=null;
+            sampling.Clear();queued.Clear();known.Clear();restored.Clear();sources.Clear();pendingPours.Clear();job=null;
             surfaces.Clear();remotePending.Clear();
             Submit(()=>{solver.Clear();workerRevision=epoch;});
             Reset?.Invoke();

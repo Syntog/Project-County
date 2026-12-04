@@ -251,7 +251,7 @@ namespace ProjectCounty.Foundation
             for(int x=0;x<cells;x++)
             {
                 double gx=x0+(x+.5)*unit,gz=z0+(z+.5)*unit;
-                bool sea=TerrainMap.CoastDistance(gx,gz)<unit*.8;
+                bool sea=TerrainMap.CoastDistance(gx,gz)<unit*1.6;
                 bool lake=unit<1000 && TerrainMap.LakeDistance(gx,gz)<1.15+unit/1700;
                 if(!sea&&!lake)continue;
                 float h=sea?.22f:TerrainMap.LakeHeight;
@@ -265,7 +265,7 @@ namespace ProjectCounty.Foundation
                 {
                     double px=x0+column*unit,pz=z0+row*unit;
                     float depth=Mathf.Max(0,h-TerrainMap.BaseHeight(px,pz));
-                    colors.Add(new Color(Mathf.Clamp01(depth/6),0,0,Mathf.Clamp01(depth*8)));
+                    colors.Add(new Color(1-Mathf.Exp(-depth*.5f),0,0,1));
                 }
             }
             if(verts.Count==0)return null;

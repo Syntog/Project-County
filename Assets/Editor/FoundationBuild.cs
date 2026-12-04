@@ -165,6 +165,26 @@ public static class FoundationBuild
         Debug.Log("Water flow passed: sealed basin, ocean breach, cross-tile flow, idle sleep. Solver work for the entire fixture: "+clock.ElapsedMilliseconds+" ms.");
 
         solver.Clear();
+        var end=new WaterFlow.TileKey(12,10);
+        var channel=new float[WaterFlow.Count];
+        var rim=new float[WaterFlow.Count];
+        Array.Fill(channel,8);
+        Array.Fill(rim,float.NegativeInfinity);
+        for(int x=0;x<WaterFlow.Side;x++)channel[row*WaterFlow.Side+x]=-2;
+        rim[row*WaterFlow.Side+6]=2;
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,channel,source,null,(float[])rim.Clone());
+        solver.SetTerrain(end,(float[])channel.Clone(),source);
+        for(int i=0;i<26;i++)solver.Tick();
+        Require(solver.DepthAt(basin,4,row)>1.8f&&solver.DepthAt(end,14,row)==0,
+            "Below-sea cells flooded through an above-sea ridge.");
+        rim[row*WaterFlow.Side+6]=-2;
+        solver.SetTerrain(basin,channel,source,null,rim);
+        for(int i=0;i<20;i++)solver.Tick();
+        Require(solver.DepthAt(end,14,row)>1.8f,"The coastal front took longer than 1.6 seconds to fill the channel fixture.");
+        Debug.Log("Coastal speed passed: rapid front across two tiles, dry behind a closed ridge, and progressive fill after opening it.");
+
+        solver.Clear();
         Array.Fill(bed,8);
         for(int z=11;z<21;z++)for(int x=11;x<21;x++)bed[z*WaterFlow.Side+x]=-1;
         solver.SetTerrain(basin,bed,source);

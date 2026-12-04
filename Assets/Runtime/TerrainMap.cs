@@ -26,8 +26,8 @@ namespace ProjectCounty.Foundation
         public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
         const int SaveVersion = 1;
         static readonly double Mid = Extent / 2;
-        public static MapPoint Start => new(ShoreX(Mid) + 1680, Mid - 870);
-        public static MapPoint LakeCenter => new(ShoreX(Mid) + 4500, Mid + 3700);
+        public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
+        public static MapPoint LakeCenter {get;} = new(ShoreX(Mid) + 4500, Mid + 3700);
 
         public readonly struct SampleArea
         {
@@ -104,7 +104,9 @@ namespace ProjectCounty.Foundation
 
         public byte InitialWater(double x,double z)
         {
-            double distance=CoastDistance(x,z);
+            double distance=x-ShoreX(z);
+            if(Math.Abs(distance)<250)
+                distance+=(Noise(x,z,800,32)-.5)*196+(Noise(x,z,170,5)-.5)*34;
             if(distance<0)return distance < -125?(byte)2:(byte)3;
             if(Math.Abs(x-LakeCenter.X)>2100||Math.Abs(z-LakeCenter.Z)>1400||LakeDistance(x,z)>1.18)return 0;
             return BaseHeight(x,z)<LakeHeight?(byte)1:(byte)0;

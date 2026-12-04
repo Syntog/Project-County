@@ -173,6 +173,7 @@ namespace ProjectCounty.Foundation
                 if(run!=generation)return;
                 if(peer==remoteStroke)CloseStroke();
                 peers.Remove(peer);ready.Remove(peer);
+                if(IsHost&&water!=null)water.PublishFrames=ready.Count>0;
                 if(peer==host)
                 {
                     host=null;Ready=false;
@@ -200,7 +201,11 @@ namespace ProjectCounty.Foundation
                 }
                 if(IsHost)
                 {
-                    if(message.kind=="hello"&&ready.Add(peer))Snapshot(peer);
+                    if(message.kind=="hello"&&ready.Add(peer))
+                    {
+                        if(water!=null)water.PublishFrames=true;
+                        Snapshot(peer);
+                    }
                     else if(message.kind=="pour"&&ready.Contains(peer))
                         water?.Pour(message.x,message.z,message.volume);
                     else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
@@ -377,6 +382,7 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in peers)peer.Dispose();
             peers.Clear();ready.Clear();
             waterUpdates.Clear();
+            if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);
             Ready=false;Status="Offline";
         }

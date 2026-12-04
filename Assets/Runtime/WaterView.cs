@@ -10,6 +10,7 @@ namespace ProjectCounty.Foundation
     {
         const int MaskSide=128;
         const int Side=WaterFlow.Side;
+        const int TextureSide=Side+2;
         const float ViewRange=22000;
         readonly WaterWorld world;
         readonly TerrainMap terrain;
@@ -17,12 +18,22 @@ namespace ProjectCounty.Foundation
         readonly Material dynamicWater,markerMaterial,hullMaterial,cabinMaterial;
         readonly Texture2D mask;
         readonly Color32[] maskPixels=new Color32[MaskSide*MaskSide];
-        readonly Dictionary<WaterFlow.TileKey,MeshFilter> views=new();
+        sealed class TileView
+        {
+            public GameObject Object;
+            public MeshRenderer Renderer;
+            public Texture2D Texture;
+            public readonly Color[] Pixels=new Color[TextureSide*TextureSide];
+            public float Uploaded;
+        }
+
+        readonly Dictionary<WaterFlow.TileKey,TileView> views=new();
         readonly HashSet<WaterFlow.TileKey> dirty=new();
         readonly List<WaterFlow.TileKey> removal=new();
-        readonly Vector3[] vertices=new Vector3[(Side+1)*(Side+1)];
-        readonly Color[] colors=new Color[(Side+1)*(Side+1)];
-        readonly int[] triangles=new int[Side*Side*6];
+        readonly Mesh waterGrid;
+        readonly MaterialPropertyBlock properties=new();
+        readonly float[] heights=new float[TextureSide*TextureSide];
+        readonly float[] signedDepth=new float[TextureSide*TextureSide];
         readonly GameObject marker,boat;
         readonly ParticleSystem spray;
         readonly Material sprayMaterial;
@@ -41,6 +52,7 @@ namespace ProjectCounty.Foundation
             root.SetParent(parent,false);
             dynamicWater=new Material(Resources.Load<Shader>("CountyWater"));
             dynamicWater.SetFloat("_DynamicWater",1);
+            waterGrid=MakeGrid();
             mask=new Texture2D(MaskSide,MaskSide,TextureFormat.RGBA32,false,true) {
                 wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point
             };
@@ -127,7 +139,7 @@ namespace ProjectCounty.Foundation
             {
                 near=local;
                 search=true;
-                foreach(var view in views.Values)view.gameObject.SetActive(local);
+                foreach(var view in views.Values)view.Object.SetActive(local);
                 maskDirty=true;
             }
             Shader.SetGlobalFloat("_CountyWaterMaskEnabled",local?1:0);
@@ -152,7 +164,7 @@ namespace ProjectCounty.Foundation
                 foreach(var (key,view) in views)
                 {
                     if(Distance(key,focus)>reach+1200)removal.Add(key);
-                    else view.transform.position=Anchor(key,origin);
+                    else view.Object.transform.position=Anchor(key,origin);
                 }
                 foreach(var key in removal){Remove(key);dirty.Add(key);}
             }
@@ -178,6 +190,29 @@ namespace ProjectCounty.Foundation
 
         static Vector3 Anchor(WaterFlow.TileKey key,MapPoint origin) =>
             new MapPoint(key.X*(double)WaterWorld.TileMeters,key.Z*(double)WaterWorld.TileMeters).RelativeTo(origin);
+
+        static Mesh MakeGrid()
+        {
+            int k=Side+1;
+            var points=new Vector3[k*k];
+            var uv=new Vector2[k*k];
+            var indices=new int[Side*Side*6];
+            float cell=(float)TerrainMap.Spacing;
+            int at=0;
+            for(int z=0;z<=Side;z++)
+            for(int x=0;x<=Side;x++)
+            {
+                int i=z*k+x;
+                points[i]=new Vector3(x*cell,0,z*cell);
+                uv[i]=new Vector2((x+1f)/TextureSide,(z+1f)/TextureSide);
+                if(x==Side||z==Side)continue;
+                indices[at++]=i;indices[at++]=i+k;indices[at++]=i+1;
+                indices[at++]=i+1;indices[at++]=i+k;indices[at++]=i+k+1;
+            }
+            return new Mesh{name="Reusable water grid",vertices=points,uv=uv,triangles=indices,
+                bounds=new Bounds(new Vector3(WaterWorld.TileMeters*.5f,1200,WaterWorld.TileMeters*.5f),
+                    new Vector3(WaterWorld.TileMeters,6000,WaterWorld.TileMeters))};
+        }
 
         void UpdateVessel(MapPoint origin)
         {
@@ -228,47 +263,71 @@ namespace ProjectCounty.Foundation
         void Build(WaterFlow.TileKey key,MapPoint origin)
         {
             if(!world.Surfaces.TryGetValue(key,out var data))return;
-            if(!views.TryGetValue(key,out MeshFilter filter))
+            bool existing=views.TryGetValue(key,out TileView view);
+            // Dry upland edits are irrelevant to the water renderer.
+            if(!existing)
             {
+                bool wet=false,belowSea=false;
+                for(int i=0;i<WaterFlow.Count;i++){wet|=data.Depth[i]>.012f;belowSea|=data.Bed[i]<WaterFlow.SeaLevel;}
+                double x=(key.X+.5)*WaterWorld.TileMeters,z=(key.Z+.5)*WaterWorld.TileMeters;
+                bool masksSea=belowSea&&TerrainMap.CoastDistance(x,z)<WaterWorld.TileMeters*1.5;
+                bool masksLake=TerrainMap.LakeDistance(x,z)<1.6;
+                if(!wet&&!masksSea&&!masksLake)return;
                 var item=new GameObject("Water tile",typeof(MeshFilter),typeof(MeshRenderer));
                 item.transform.SetParent(root,false);
-                item.GetComponent<MeshRenderer>().sharedMaterial=dynamicWater;
-                filter=item.GetComponent<MeshFilter>();
-                filter.sharedMesh=new Mesh{name="Streamed water"};
-                filter.sharedMesh.MarkDynamic();
-                views.Add(key,filter);maskDirty=true;
+                item.GetComponent<MeshFilter>().sharedMesh=waterGrid;
+                var renderer=item.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial=dynamicWater;
+                var texture=new Texture2D(TextureSide,TextureSide,TextureFormat.RGBAFloat,false,true) {
+                    wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear
+                };
+                view=new TileView{Object=item,Renderer=renderer,Texture=texture};
+                views.Add(key,view);maskDirty=true;
             }
-            filter.transform.position=Anchor(key,origin);
-            int k=Side+1,count=0;
-            float cell=(float)TerrainMap.Spacing;
-            for(int z=0;z<k;z++)
-            for(int x=0;x<k;x++)
+            view.Object.transform.position=Anchor(key,origin);
+            for(int z=-1;z<=Side;z++)
+            for(int x=-1;x<=Side;x++)
             {
-                float head=0,sum=0,ground=0;
-                int wet=0;
-                VertexCell(key,data,x-1,z-1,ref head,ref sum,ref ground,ref wet);
-                VertexCell(key,data,x,z-1,ref head,ref sum,ref ground,ref wet);
-                VertexCell(key,data,x-1,z,ref head,ref sum,ref ground,ref wet);
-                VertexCell(key,data,x,z,ref head,ref sum,ref ground,ref wet);
-                int i=z*k+x;
-                vertices[i]=new Vector3(x*cell,wet>0?head/wet:ground*.25f-.1f,z*cell);
-                colors[i]=new Color(Mathf.Clamp01(sum/24),0,0,Mathf.Clamp01(sum*2));
-                if(x==Side||z==Side)continue;
-                if(data.Depth[z*Side+x]<=.016f)continue;
-                triangles[count++]=i;triangles[count++]=i+k;triangles[count++]=i+1;
-                triangles[count++]=i+1;triangles[count++]=i+k;triangles[count++]=i+k+1;
+                ReadCell(key,data,x,z,out float bed,out float depth);
+                int i=(z+1)*TextureSide+x+1;
+                heights[i]=bed+depth;
+                signedDepth[i]=depth>.012f?1-Mathf.Exp(-depth*.5f):-.25f;
             }
-            Mesh mesh=filter.sharedMesh;
-            mesh.Clear();
-            if(count>0)
+            float now=Time.time;
+            float blend=Mathf.Clamp01((now-view.Uploaded)/.105f);
+            for(int z=0;z<TextureSide;z++)
+            for(int x=0;x<TextureSide;x++)
             {
-                mesh.SetVertices(vertices);mesh.SetColors(colors);
-                mesh.SetIndices(triangles,0,count,MeshTopology.Triangles,0,true);
+                int i=z*TextureSide+x;
+                float height=heights[i],depth=signedDepth[i];
+                if(depth<0)
+                {
+                    float sum=0;int count=0;
+                    if(x>0)Accumulate(i-1);
+                    if(x+1<TextureSide)Accumulate(i+1);
+                    if(z>0)Accumulate(i-TextureSide);
+                    if(z+1<TextureSide)Accumulate(i+TextureSide);
+                    if(count>0)height=sum/count;
+                    void Accumulate(int index)
+                    {
+                        if(signedDepth[index]<=0)return;
+                        sum+=heights[index];count++;
+                    }
+                }
+                Color previous=view.Pixels[i];
+                view.Pixels[i]=existing?
+                    new Color(Mathf.Lerp(previous.r,previous.g,blend),height,Mathf.Lerp(previous.b,previous.a,blend),depth):
+                    new Color(height,height,depth,depth);
             }
+            view.Uploaded=now;
+            view.Texture.SetPixels(view.Pixels);view.Texture.Apply(false,false);
+            properties.Clear();
+            properties.SetTexture("_WaterField",view.Texture);
+            properties.SetFloat("_WaterUploaded",now);
+            view.Renderer.SetPropertyBlock(properties);
         }
 
-        void VertexCell(WaterFlow.TileKey key,WaterWorld.Surface fallback,int x,int z,ref float head,
-            ref float depth,ref float ground,ref int wet)
+        void ReadCell(WaterFlow.TileKey key,WaterWorld.Surface fallback,int x,int z,out float bed,out float depth)
         {
             var data=fallback;
             if(x<0||x>=Side||z<0||z>=Side)
@@ -279,10 +338,7 @@ namespace ProjectCounty.Foundation
                 else {x=Mathf.Clamp(x,0,Side-1);z=Mathf.Clamp(z,0,Side-1);}
             }
             int i=z*Side+x;
-            float d=data.Depth[i],floor=data.Bed[i];
-            ground+=floor;
-            if(d<=.016f)return;
-            head+=floor+d;depth+=d;wet++;
+            bed=data.Bed[i];depth=data.Depth[i];
         }
 
         void RefreshMask()
@@ -298,9 +354,9 @@ namespace ProjectCounty.Foundation
 
         void Remove(WaterFlow.TileKey key)
         {
-            MeshFilter view=views[key];
-            view.gameObject.SetActive(false);
-            Object.Destroy(view.sharedMesh);Object.Destroy(view.gameObject);
+            TileView view=views[key];
+            view.Object.SetActive(false);
+            Object.Destroy(view.Texture);Object.Destroy(view.Object);
             views.Remove(key);maskDirty=true;
         }
 
@@ -319,7 +375,7 @@ namespace ProjectCounty.Foundation
             Clear();Object.Destroy(root.gameObject);
             Object.Destroy(mask);Object.Destroy(dynamicWater);Object.Destroy(markerMaterial);
             Object.Destroy(hullMaterial);Object.Destroy(cabinMaterial);
-            Object.Destroy(sprayMaterial);
+            Object.Destroy(sprayMaterial);Object.Destroy(waterGrid);
         }
     }
 }

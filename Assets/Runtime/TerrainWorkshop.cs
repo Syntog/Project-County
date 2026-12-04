@@ -487,7 +487,7 @@ namespace ProjectCounty.Foundation
                 string flow=session.IsGuest?"Water simulated by host":water.ActiveCount==0?"Flow solver idle":
                     water.ActiveCount+" active water tiles";
                 GUI.Label(new Rect(x,y+164,w,20),flow,caption);
-                GUI.Label(new Rect(x,y+190,w,20),"Mesh updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
+                GUI.Label(new Rect(x,y+190,w,20),"Surface updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
                 return;
             }
             GUI.Label(new Rect(x,y,w,20),editing?"TERRAIN BRUSH":"MAP OPTIONS",caption);
