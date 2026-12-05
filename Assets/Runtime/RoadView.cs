@@ -14,6 +14,8 @@ namespace ProjectCounty.Foundation
         static readonly Color Yellow=new(.96f,.76f,.24f);
         static readonly Color Invalid=new(1,.37f,.24f);
         static readonly Color Caution=new(1,.80f,.36f);
+        static readonly Color CutRock=new(.76f,.65f,.54f);
+        static readonly Color EarthFill=new(.50f,.77f,.60f);
         readonly TerrainMap map;
         readonly Transform root;
         readonly Material pavement,guide;
@@ -32,6 +34,7 @@ namespace ProjectCounty.Foundation
             root.SetParent(parent,false);
             pavement=new Material(Resources.Load<Shader>("CountyRoad"));
             guide=new Material(Resources.Load<Shader>("CountyGuide"));
+            guide.SetInt("_DepthTest",(int)UnityEngine.Rendering.CompareFunction.Always);
             ghost=Create("Interstate blueprint",guide);
             blueprint=new Mesh{name="Road placement preview"};
             blueprint.MarkDynamic();
@@ -64,6 +67,12 @@ namespace ProjectCounty.Foundation
             if(!added)
             {
                 if(meshes.Remove(id,out var view))DestroyView(view.filter);
+                foreach(var connected in map.Roads.Roads.Values)
+                {
+                    if(connected.Road.startRoadId!=id&&connected.Road.endRoadId!=id)continue;
+                    if(meshes.TryGetValue(connected.Road.id,out var remaining))
+                        Build(connected,remaining.anchoring,remaining.filter.sharedMesh,false,Color.white,1);
+                }
                 return;
             }
             var filter=Create("Interstate segment "+id,pavement);
@@ -122,6 +131,7 @@ namespace ProjectCounty.Foundation
             Color medianColor=preview?new Color(tint.r,tint.g,tint.b,.14f):Grass;
             Color line=preview?new Color(tint.r,tint.g,tint.b,.98f):White;
             Color medianLine=preview?line:Yellow;
+            if(preview)Earthwork();
             Strip(-median,0,medianColor);
             Strip(0,median,medianColor);
             for(int side=-1;side<=1;side+=2)
@@ -144,26 +154,86 @@ namespace ProjectCounty.Foundation
             }
             if(preview)
             {
-                float previous=RoadNetwork.Footprint(map,path.Stations[0]);
-                for(int i=1;i<path.Stations.Length;i++)
-                {
-                    var a=path.Stations[i-1];
-                    var b=path.Stations[i];
-                    float width=RoadNetwork.Footprint(map,b);
-                    float center=map.GroundHeight(b.Point);
-                    Color work=b.Height<center-.8f?Caution:line;
-                    work.a=.68f;
-                    for(int side=-1;side<=1;side+=2)
-                    {
-                        Quad(Ground(a,side*previous-lineWidth),Ground(a,side*previous+lineWidth),
-                            Ground(b,side*width-lineWidth),Ground(b,side*width+lineWidth),work);
-                    }
-                    previous=width;
-                }
                 EndCap(path.Stations[0]);EndCap(path.Stations[^1]);
             }
+            Junction(path.Road.startRoadId,path.Stations[0]);
+            Junction(path.Road.endRoadId,path.Stations[^1]);
             Upload(target);
 
+            void Junction(int otherId,RoadNetwork.Station branch)
+            {
+                if(otherId==0||!map.Roads.Roads.TryGetValue(otherId,out var other))return;
+                var join=other.Nearest(branch.Point);
+                bool interior=join.Distance>1&&other.Length-join.Distance>1;
+                if(!interior&&Mathf.Abs(Vector2.Dot(join.Direction,branch.Direction))>.985f)return;
+                float cross=Mathf.Abs(join.Direction.x*branch.Direction.y-join.Direction.y*branch.Direction.x);
+                float halfLength=edge/Mathf.Max(.4f,cross);
+                float begin=Mathf.Max(0,join.Distance-halfLength),end=Mathf.Min(other.Length,join.Distance+halfLength);
+                int steps=Mathf.CeilToInt((end-begin)/6);
+                var a=other.At(begin);
+                Color surface=preview?new Color(tint.r,tint.g,tint.b,.38f):Asphalt;
+                for(int i=1;i<=steps;i++)
+                {
+                    var b=other.At(Mathf.Lerp(begin,end,i/(float)steps));
+                    Quad(Deck(a,-edge),Deck(a,0),Deck(b,-edge),Deck(b,0),surface);
+                    Quad(Deck(a,0),Deck(a,edge),Deck(b,0),Deck(b,edge),surface);
+                    if(preview)
+                    {
+                        Quad(Deck(a,-edge),Deck(a,-edge+lineWidth),Deck(b,-edge),Deck(b,-edge+lineWidth),line);
+                        Quad(Deck(a,edge-lineWidth),Deck(a,edge),Deck(b,edge-lineWidth),Deck(b,edge),line);
+                    }
+                    a=b;
+                }
+
+                Vector3 Deck(RoadNetwork.Station station,float lateral)
+                {
+                    float height=RoadNetwork.Profile(station.Height,Mathf.Max(median,Mathf.Abs(lateral)))+.10f;
+                    return station.Offset(lateral).RelativeTo(at,height);
+                }
+            }
+
+            void Earthwork()
+            {
+                const int bands=6;
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var previousEdge=path.Stations[0];
+                    float previousWidth=RoadNetwork.Footprint(map,previousEdge,side);
+                    var lastRow=new Vector3[bands+1];
+                    var nextRow=new Vector3[bands+1];
+                    FillRow(lastRow,previousEdge,previousWidth,side);
+                    for(int i=1;i<path.Stations.Length;i++)
+                    {
+                        var station=path.Stations[i];
+                        float width=RoadNetwork.Footprint(map,station,side);
+                        FillRow(nextRow,station,width,side);
+                        float change=map.GroundHeight(station.Offset(side*RoadNetwork.DitchOffset))-station.Height+.85f;
+                        Color grading=change>1?CutRock:change<-1?EarthFill:line;
+                        for(int band=0;band<bands;band++)
+                        {
+                            grading.a=Mathf.Abs(change)>1?(band%2==0?.52f:.36f):.16f;
+                            Quad(lastRow[band],lastRow[band+1],nextRow[band],nextRow[band+1],grading);
+                        }
+                        grading.a=.85f;
+                        Quad(Ground(previousEdge,side*previousWidth-lineWidth),Ground(previousEdge,side*previousWidth+lineWidth),
+                            Ground(station,side*width-lineWidth),Ground(station,side*width+lineWidth),grading);
+                        previousEdge=station;
+                        previousWidth=width;
+                        (lastRow,nextRow)=(nextRow,lastRow);
+                    }
+                }
+            }
+
+            void FillRow(Vector3[] row,RoadNetwork.Station station,float width,int side)
+            {
+                for(int i=0;i<row.Length;i++)
+                {
+                    float lateral=Mathf.Lerp(edge,width,i/(float)(row.Length-1));
+                    MapPoint p=station.Offset(side*lateral);
+                    float height=RoadNetwork.GradedHeight(station.Height,lateral,map.GroundHeight(p));
+                    row[i]=p.RelativeTo(at,height+.1f);
+                }
+            }
             void Strip(float left,float right,Color color,float lift=0)
             {
                 for(int i=1;i<path.Stations.Length;i++)
@@ -177,7 +247,7 @@ namespace ProjectCounty.Foundation
             {
                 MapPoint point=station.Offset(lateral);
                 float height=RoadNetwork.Profile(station.Height,lateral)+lift;
-                if(preview)height=Mathf.Max(height+.45f,map.Height(point)+.65f+lift);
+                if(preview)height+=.18f;
                 return point.RelativeTo(at,height);
             }
             Vector3 Ground(RoadNetwork.Station station,float lateral)

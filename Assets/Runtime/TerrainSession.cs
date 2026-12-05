@@ -32,6 +32,7 @@ namespace ProjectCounty.Foundation
             public RoadRecord[] roads;
             public RoadRequest road;
             public int roadId;
+            public int requestId;
             public string roadStatus;
         }
 
@@ -81,7 +82,9 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=4;
+        const int ProtocolVersion=5;
+        readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
+        int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
         readonly Queue<WaterFlow.TileKey> waterOrder=new();
         long nextWater;
@@ -188,6 +191,7 @@ namespace ProjectCounty.Foundation
                 if(peer==host)
                 {
                     host=null;Ready=false;
+                    FailRoadRequests();
                     ApplySimulationSpeed(localSpeed);
                     water?.SetAuthority(true);
                     if(Status!="Both players need the same game version.")Status="Disconnected from host";
@@ -222,8 +226,9 @@ namespace ProjectCounty.Foundation
                         water?.Pour(message.x,message.z,message.volume);
                     else if(message.kind=="road-build"&&ready.Contains(peer))
                     {
-                        bool built=map.Roads.Build(map,message.road,WaterCover,out string error);
-                        peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Interstate built":error}));
+                        bool built=map.Roads.Build(map,message.road,WaterCover,out string error,out int id);
+                        peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Interstate built":error,
+                            roadId=id,requestId=message.requestId}));
                     }
                     else if(message.kind=="road-remove"&&ready.Contains(peer))
                     {
@@ -242,7 +247,8 @@ namespace ProjectCounty.Foundation
                     return;
                 }
                 if(peer!=host)return;
-                if(message.kind=="reset"){ Ready=false;water?.SetAuthority(false);map.ReplaceRemote();water?.Replace(null); }
+                if(message.kind=="reset")
+                { Ready=false;FailRoadRequests();water?.SetAuthority(false);map.ReplaceRemote();water?.Replace(null); }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
                 else if(message.kind=="speed"&&ValidSpeed(message.speed))ApplySimulationSpeed(message.speed);
@@ -252,7 +258,15 @@ namespace ProjectCounty.Foundation
                         if(!map.Roads.Add(road))throw new ArgumentException("Invalid road update.");
                 }
                 else if(message.kind=="road-remove")map.Roads.Remove(message.roadId);
-                else if(message.kind=="road-status"&&message.roadStatus?.Length<=160)RoadStatus?.Invoke(message.roadStatus);
+                else if(message.kind=="road-status")
+                {
+                    if(message.roadStatus?.Length<=160)RoadStatus?.Invoke(message.roadStatus);
+                    if(roadRequests.Remove(message.requestId,out var completed))
+                    {
+                        map.Roads.Roads.TryGetValue(message.roadId,out var path);
+                        completed(path);
+                    }
+                }
                 else if(message.kind=="water"&&message.water!=null&&message.water.Length<=24)
                 {
                     foreach(WaterFrame frame in message.water)water?.Receive(frame);
@@ -335,17 +349,21 @@ namespace ProjectCounty.Foundation
             return source!=0&&map.GroundHeight(point)<(source==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel)-.05f;
         }
 
-        public bool BuildRoad(RoadRequest request)
+        public bool BuildRoad(RoadRequest request,Action<RoadNetwork.Path> completed=null)
         {
             if(IsGuest)
             {
-                if(!Ready)return false;
-                host?.Send(Encode(new Message{kind="road-build",road=request}));
+                if(!Ready||host==null)return false;
+                int requestId=0;
+                if(completed!=null)roadRequests.Add(requestId=++nextRoadRequest,completed);
+                host.Send(Encode(new Message{kind="road-build",road=request,requestId=requestId}));
                 return true;
             }
             CloseStroke();
-            bool built=map.Roads.Build(map,request,WaterCover,out string error);
+            bool built=map.Roads.Build(map,request,WaterCover,out string error,out int id);
             RoadStatus?.Invoke(built?"Interstate built":error);
+            map.Roads.Roads.TryGetValue(id,out var path);
+            completed?.Invoke(path);
             return built;
         }
 
@@ -487,12 +505,19 @@ namespace ProjectCounty.Foundation
             host?.Dispose();host=null;
             foreach(Peer peer in peers)peer.Dispose();
             peers.Clear();ready.Clear();
+            FailRoadRequests();
             waterUpdates.Clear();
             waterOrder.Clear();
             ApplySimulationSpeed(localSpeed);
             if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);
             Ready=false;Status="Offline";
+        }
+
+        void FailRoadRequests()
+        {
+            foreach(var completed in roadRequests.Values)completed(null);
+            roadRequests.Clear();nextRoadRequest=0;
         }
 
         public void Dispose()

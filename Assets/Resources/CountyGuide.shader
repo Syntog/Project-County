@@ -1,5 +1,6 @@
 Shader "County/Guide"
 {
+    Properties { [Enum(UnityEngine.Rendering.CompareFunction)] _DepthTest("Depth test", Float) = 4 }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" }
@@ -7,6 +8,7 @@ Shader "County/Guide"
         {
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
+            ZTest [_DepthTest]
             Cull Off
             CGPROGRAM
             #pragma vertex vert

@@ -126,12 +126,21 @@ public static class FoundationBuild
             nearest=Math.Min(nearest,Math.Sqrt(dx*dx+dz*dz));
         }
         Require(Math.Abs(nearest-68)<.2,"Parallel spacing changed through the curve.");
+        var sourceStation=b.Stations[b.Stations.Length/2];
+        var overOtherRoad=sourceStation.Offset(70);
+        Require(Mathf.Abs(b.SideAt(overOtherRoad)-70)<.5f,"Parallel side selection followed a different nearby road.");
         var crossing=host.PreviewRoad(RoadRequest.Between(At(130,-155),At(130,140),null));
         Require(!crossing.CanBuild&&crossing.Error.Contains("Crossings"),"An at-grade Interstate crossing was accepted.");
         Require(!map.Roads.Plan(map,RoadRequest.Between(At(-200,-145),At(200,-145),null),_=>true).CanBuild,
             "The first road tool accepted an unsupported water crossing.");
 
-        int sampleX=(int)Math.Round(At(130,0).X/TerrainMap.Spacing);
+        var branch=RoadRequest.Between(At(130,8),At(130,-190),null);
+        Require(host.BuildRoad(branch),"A branch to the interior of the main road did not build.");
+        RoadRecord junction=map.Roads.Roads[4].Road;
+        Require(junction.startRoadId==1&&Math.Abs(junction.Start.Z-first.Z)<.01&&
+            Math.Abs(junction.y0-a.Road.y0)<.01,"The branch did not share the through road's centerline elevation.");
+
+        int sampleX=(int)Math.Round(At(61,0).X/TerrainMap.Spacing);
         int sampleZ=(int)Math.Round(first.Z/TerrainMap.Spacing);
         float graded=map.Sample(sampleX,sampleZ);
         string save=Path.Combine(Path.GetTempPath(),"County-roads-"+Guid.NewGuid().ToString("N")+".json");
@@ -140,7 +149,8 @@ public static class FoundationBuild
             map.Save(save);
             var reopened=new TerrainMap();
             reopened.Load(save);
-            Require(reopened.Roads.Roads.Count==3&&reopened.Roads.Roads[3].Road.lateralOffset==68,
+            Require(reopened.Roads.Roads.Count==4&&reopened.Roads.Roads[3].Road.lateralOffset==68&&
+                reopened.Roads.Roads[4].Road.startRoadId==1,
                 "The road layout or parallel spacing did not survive save and load.");
             Require(Mathf.Abs(reopened.Sample(sampleX,sampleZ)-graded)<.001f,"Road grading changed after loading.");
             using var reopenedSession=new TerrainSession(reopened);
@@ -155,12 +165,38 @@ public static class FoundationBuild
         var guestMap=new TerrainMap();
         using var guest=new TerrainSession(guestMap);
         host.Host(0);guest.Join("127.0.0.1",host.Port);
-        Wait(()=>guest.Ready&&guestMap.Roads.Roads.Count==3,"Joining did not receive the existing road network.");
-        Require(guest.BuildRoad(new RoadRequest{parallelTo=2,offset=-68}),"The guest did not send a road request.");
-        Wait(()=>map.Roads.Roads.ContainsKey(4)&&guestMap.Roads.Roads.ContainsKey(4),"The host-approved road did not replicate.");
-        guest.RemoveRoad(4);
-        Wait(()=>!map.Roads.Roads.ContainsKey(4)&&!guestMap.Roads.Roads.ContainsKey(4),"The guest's road removal did not replicate.");
-        Debug.Log("Interstate roads passed: straight, curved, parallel spacing, connected seams, grading removal, saves and multiplayer.");
+        Wait(()=>guest.Ready&&guestMap.Roads.Roads.Count==4,"Joining did not receive the existing road network.");
+        RoadNetwork.Path confirmed=null;
+        Require(guest.BuildRoad(new RoadRequest{parallelTo=2,offset=-68},path=>confirmed=path),
+            "The guest did not send a road request.");
+        Wait(()=>confirmed!=null,"The guest did not receive the authoritative road endpoint.");
+        Require(confirmed.Road.id==5&&Math.Abs(confirmed.Road.lateralOffset+68)<.01f,"Parallel placement on the other side was incorrect.");
+        bool failedConfirmed=false;
+        Require(guest.BuildRoad(branch,path=>failedConfirmed=path==null),"The rejected road request was not sent.");
+        Wait(()=>failedConfirmed,"A rejected placement did not complete the guest's request.");
+        Require(guest.BuildRoad(RoadRequest.Between(junction.End,At(260,-190),null,junction.id)),
+            "The guest did not request a continuation.");
+        Wait(()=>guestMap.Roads.Roads.ContainsKey(6),"The chained branch did not replicate.");
+        Require(guestMap.Roads.Roads[6].Road.startRoadId==junction.id,"Chaining lost the confirmed endpoint.");
+        guest.RemoveRoad(5);
+        Wait(()=>!map.Roads.Roads.ContainsKey(5)&&!guestMap.Roads.Roads.ContainsKey(5),"The guest's road removal did not replicate.");
+
+        var steepMap=new TerrainMap();
+        steepMap.BeginStroke();
+        steepMap.Dab(At(-250,0),1000,1,1.5f,BrushMode.Flatten,80);
+        steepMap.Dab(At(-350,0),105,1,1.5f,BrushMode.Flatten,235);
+        steepMap.Dab(At(-65,0),100,1,1.5f,BrushMode.Flatten,175);
+        steepMap.EndStroke();
+        using var steepSession=new TerrainSession(steepMap);
+        var cut=steepSession.PreviewRoad(RoadRequest.Between(At(-600,0),At(-65,0),null));
+        Require(cut.CanBuild&&cut.Path.GradePercent>8&&cut.Warning!=null,"A steep road or deep cut was blocked.");
+        var hill=steepSession.PreviewRoad(RoadRequest.Between(At(-520,-150),At(-50,-150),At(-620,-12)));
+        Require(hill.CanBuild&&hill.Path.CurveAngle>90&&hill.Warning!=null,"A sharp but drawable turn was blocked.");
+        int cutX=(int)Math.Round(At(-350,0).X/TerrainMap.Spacing);
+        float uncut=steepMap.Sample(cutX,sampleZ);
+        Require(steepSession.BuildRoad(RoadRequest.Between(At(-600,0),At(-65,0),null)),"The deep cut did not build.");
+        Require(uncut-steepMap.Sample(cutX,sampleZ)>45,"The grade did not cut into the hill.");
+        Debug.Log("Interstate roads passed: junctions, chained placement, steep grades, rock cuts, sharp turns, parallel spacing and side selection, saves and multiplayer.");
 
         void Wait(Func<bool> condition,string error)
         {

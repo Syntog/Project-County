@@ -44,10 +44,13 @@ at runtime. A Windows build is available under `Build/Windows` after running
 - Choose **Roads** to place a four-lane rural Interstate. **Straight** uses two
   clicks. **Curved** uses a start, curve control point and end. **Parallel**
   copies the selected segment at the centerline spacing set in the panel.
-  Move to the desired side and click to build. Existing road ends snap.
-  The white blueprint previews pavement and grading limits. Amber signals an advisory and red marks a blocked placement.
-  **Remove** deletes a segment and releases its terrain grading. Press Esc
-  to cancel an in-progress placement.
+  Move to the desired side and click to build. Snap to the centerline
+  anywhere on an existing road. Straight and curved placement continue from
+  the last segment's endpoint. Right-click to cancel an active placement.
+  The blueprint shows pavement, rock cuts in tan, and embankments in green.
+  The cursor box shows the grade and total turn with Interstate recommendations.
+  Amber marks an advisory and red marks a blocked placement.
+  **Remove** deletes a segment and releases its terrain grading.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain
