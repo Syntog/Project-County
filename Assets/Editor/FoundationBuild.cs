@@ -204,6 +204,7 @@ public static class FoundationBuild
         Debug.Log($"Coastal speed passed: front crossed two tiles in {crossTile*WaterFlow.TickSeconds:F2} simulated s, after remaining dry behind the closed ridge.");
         VerifyOceanSurge();
         VerifyWideSurge();
+        VerifyDeepCoast();
 
         solver.Clear();
         Array.Fill(bed,8);
@@ -442,5 +443,71 @@ public static class FoundationBuild
                 depth=Math.Min(depth,solver.DepthAt(new WaterFlow.TileKey(tileX,10+z),cellX,16));
             return depth;
         }
+    }
+
+    static void VerifyDeepCoast()
+    {
+        const int row=16;
+        var ocean=new WaterFlow.TileKey(10,10);
+        var basin=new WaterFlow.TileKey(11,10);
+        var oceanBed=new float[WaterFlow.Count];
+        var oceanSource=new byte[WaterFlow.Count];
+        var source=new byte[WaterFlow.Count];
+        var bed=new float[WaterFlow.Count];
+        Array.Fill(oceanBed,-12);Array.Fill(oceanSource,(byte)2);Array.Fill(bed,8);
+        for(int z=row-6;z<=row+6;z++)
+        for(int x=4;x<=23;x++)bed[z*WaterFlow.Side+x]=-35;
+        for(int x=0;x<4;x++)bed[row*WaterFlow.Side+x]=-1.2f;
+        var solver=new WaterFlow();
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,bed,source);
+        int elapsed=0,arrival=0;
+        while(elapsed<2200&&solver.DepthAt(basin,14,row)<34+WaterFlow.SeaLevel)
+        {
+            solver.Tick(24,Stopwatch.GetTimestamp()+Stopwatch.Frequency/250);
+            elapsed++;
+            if(arrival==0&&solver.DepthAt(basin,14,row)>.05f)arrival=elapsed;
+        }
+        Debug.Log($"Deep coast measurement: throat arrival {arrival*WaterFlow.TickSeconds:F2} s, refill {elapsed*WaterFlow.TickSeconds:F2} s, " +
+            $"far depth {solver.DepthAt(basin,14,row):F2} m.");
+        Require(solver.DepthAt(basin,14,row)>=34+WaterFlow.SeaLevel,
+            "A deep basin took too long to refill through a shallow throat.");
+        Require(arrival>0&&arrival<25,"The leading front did not reach the deep basin promptly.");
+
+        var shelf=new float[WaterFlow.Count];
+        var shelfSource=new byte[WaterFlow.Count];
+        var initial=new float[WaterFlow.Count];
+        var sill=new float[WaterFlow.Count];
+        Array.Fill(shelf,8);Array.Fill(sill,float.NegativeInfinity);
+        for(int x=0;x<=2;x++)
+        {
+            int cell=row*WaterFlow.Side+x;
+            shelf[cell]=-2;
+            initial[cell]=WaterFlow.SeaLevel+2;
+            shelfSource[cell]=3;
+        }
+        var lowered=(float[])shelf.Clone();
+        lowered[row*WaterFlow.Side+2]=-30;
+        solver.Clear();
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,shelf,shelfSource,initial,sill);
+        solver.SetTerrain(basin,lowered,shelfSource,null,sill);
+        Require(Mathf.Abs(solver.DepthAt(basin,2,row)-30-WaterFlow.SeaLevel)<.001f,
+            "An open submerged shelf was pulled down by excavating underneath it.");
+
+        solver.Clear();
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,lowered,shelfSource,initial,sill,originalWater:true);
+        Require(Mathf.Abs(solver.DepthAt(basin,2,row)-30-WaterFlow.SeaLevel)<.001f,
+            "A shelf being sampled for the first time lost its original sea surface.");
+
+        solver.Clear();
+        sill[row*WaterFlow.Side+1]=1;
+        solver.SetTerrain(ocean,oceanBed,oceanSource);
+        solver.SetTerrain(basin,shelf,shelfSource,initial,sill);
+        solver.SetTerrain(basin,lowered,shelfSource,null,sill);
+        Require(Mathf.Abs(solver.DepthAt(basin,2,row)-initial[row*WaterFlow.Side+2])<.001f,
+            "An isolated shelf gained new seawater across a high barrier.");
+        Debug.Log("Deep coast passed: faster refill, fixed open shelf surface, and finite water behind a high sill.");
     }
 }

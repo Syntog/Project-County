@@ -290,7 +290,8 @@ namespace ProjectCounty.Foundation
                     sources[current.Key]=current.Source;
                     pendingPours.TryGetValue(current.Key,out var pending);pendingPours.Remove(current.Key);
                     Submit(()=>{
-                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Initial,current.East,current.North);
+                        solver.SetTerrain(current.Key,current.Bed,current.Source,current.Initial,current.East,current.North,
+                            originalWater:current.Restore==null);
                         if(pending!=null)foreach(var (index,depth) in pending)
                             solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
                     });

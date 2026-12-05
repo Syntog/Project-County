@@ -15,7 +15,10 @@ namespace ProjectCounty.Foundation
         const float Dry=.018f;
         const float FluxScale=.19f;
         const int SurgePasses=16;
+        const int DeepSurgePasses=64;
         const int SurgeCellBudget=12288;
+        const int ShelfReach=18;
+        const float DeepDrawdown=4;
         const float SeaMinimumDepth=.006f;
         const float SeaMinimumHead=.005f;
         const float SurgeMinimumTransfer=.003f;
@@ -47,6 +50,7 @@ namespace ProjectCounty.Foundation
         readonly List<TileKey> batch=new();
         readonly Queue<(TileKey key,Tile tile,int index)> surge=new();
         readonly HashSet<TileKey> published=new();
+        bool deepDrawdown;
         public int ActiveCount=>Math.Max(awake.Count,surge.Count>0?1:0);
         public long Steps { get; private set; }
         public event Action<TileKey> TerrainNeeded;
@@ -63,36 +67,63 @@ namespace ProjectCounty.Foundation
             Wake(new TileKey(key.X,key.Z-1));Wake(new TileKey(key.X,key.Z+1));
         }
 
-        public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null)
+        public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null,
+            bool originalWater=false)
         {
             if(!key.Valid||bed.Length!=Count||source.Length!=Count)return;
             requested.Remove(key);
-            if(!tiles.TryGetValue(key,out Tile tile))
+            bool newTile=!tiles.TryGetValue(key,out Tile tile);
+            if(newTile)
             {
                 tile=new Tile();
                 tiles.Add(key,tile);
-                for(int i=0;i<Count;i++)
-                {
-                    if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
-                    else if(initial!=null)
-                    {
-                        tile.Depth[i]=initial[i];
-                        if(source[i]==3&&initial[i]>0)MarkSeawater(tile,i);
-                    }
-                }
             }
-            else
-            {
-                for(int i=0;i<Count;i++)
-                {
-                    if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
-                    else tile.Depth[i]=TrimDepth(tile.Depth[i],tile.Bed[i],bed[i]);
-                    if(tile.SeaWater!=null&&tile.Depth[i]<=0)tile.SeaWater[i]=false;
-                }
-            }
+            float[] previousBed=tile.Bed;
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
+            for(int i=0;i<Count;i++)
+            {
+                if(source[i]==2)
+                    tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
+                else if(newTile)
+                {
+                    if(initial==null)continue;
+                    tile.Depth[i]=initial[i];
+                    if(source[i]!=3||initial[i]<=Dry)continue;
+                    MarkSeawater(tile,i);
+                    if(originalWater&&SeaLevel-bed[i]-initial[i]>.02f&&HasOpenShelf(key,tile,i))
+                        tile.Depth[i]=SeaLevel-bed[i];
+                }
+                else if(source[i]==3&&tile.SeaWater?[i]==true&&tile.Depth[i]>Dry&&bed[i]<previousBed[i]&&
+                    HasOpenShelf(key,tile,i))
+                    tile.Depth[i]=Math.Max(tile.Depth[i],Math.Min(SeaLevel,previousBed[i]+tile.Depth[i])-bed[i]);
+                else tile.Depth[i]=TrimDepth(tile.Depth[i],previousBed[i],bed[i]);
+                if(tile.SeaWater!=null&&tile.Depth[i]<=0)tile.SeaWater[i]=false;
+            }
             WakeAdjacent(key);
             SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
+        }
+
+        // Verify an open-water connection only for an already-wet natural shelf cell being excavated.
+        // A newly breached or isolated basin still receives water through local transfers.
+        bool HasOpenShelf(TileKey key,Tile tile,int index)
+        {
+            return ReachesOcean(-1,0)||ReachesOcean(1,0)||ReachesOcean(0,-1)||ReachesOcean(0,1);
+
+            bool ReachesOcean(int dx,int dz)
+            {
+                var currentKey=key;
+                var current=tile;
+                int cell=index;
+                for(int i=0;i<ShelfReach;i++)
+                {
+                    if(!TryNeighbor(currentKey,current,cell,dx,dz,out var nextKey,out var next,out int target,out float sill)||
+                        Math.Max(sill,next.Bed[target])>=SeaLevel-SeaMinimumHead)break;
+                    if(next.Source[target]==2)return true;
+                    if(next.Source[target]!=3)break;
+                    currentKey=nextKey;current=next;cell=target;
+                }
+                return false;
+            }
         }
 
         // Terrain occupies the space below the existing surface. It cannot lift that surface.
@@ -115,6 +146,7 @@ namespace ProjectCounty.Foundation
             Steps++;
             batch.Clear();scheduled.Clear();changed.Clear();
             published.Clear();
+            deepDrawdown=false;
             for(int i=0;i<tileBudget&&work.Count>0;i++)
             {
                 TileKey key=work.Dequeue();
@@ -137,7 +169,7 @@ namespace ProjectCounty.Foundation
             // Work on cells reached by actual seawater flux. Keep the ordinary tick
             // rate for inland water and bound the additional work per simulation tick.
             int remaining=SurgeCellBudget;
-            for(int pass=0;pass<SurgePasses&&surge.Count>0&&remaining>0;pass++)
+            for(int pass=0;pass<(deepDrawdown?DeepSurgePasses:SurgePasses)&&surge.Count>0&&remaining>0;pass++)
             {
                 int count=Math.Min(remaining,surge.Count);
                 remaining-=count;
@@ -197,27 +229,54 @@ namespace ProjectCounty.Foundation
         void AdvanceSurge(TileKey key,Tile tile,int index)
         {
             if(tile.Depth[index]<=SeaMinimumDepth||!IsSeawater(tile,index))return;
-            int x=index%Side,z=index/Side;
-            float head=tile.Bed[index]+tile.Depth[index];
             Move(-1,0);Move(1,0);Move(0,-1);Move(0,1);
 
             void Move(int dx,int dz)
             {
-                int nx=x+dx,nz=z+dz;
-                var target=key;
-                var destination=tile;
-                if(nx<0||nx>=Side||nz<0||nz>=Side)
+                if(!TryNeighbor(key,tile,index,dx,dz,out var target,out var destination,out int nextIndex,out float sill))return;
+                if(deepDrawdown)
                 {
-                    target=new TileKey(key.X+dx,key.Z+dz);
-                    if(!tiles.TryGetValue(target,out destination))return;
-                    nx=(nx+Side)%Side;nz=(nz+Side)%Side;
+                    TransferDeep(key,tile,index,target,destination,nextIndex,sill);
+                    return;
                 }
-                int nextIndex=nz*Side+nx;
-                float sill=dx>0?Edge(tile.East,index):dx<0?Edge(destination.East,nextIndex):
-                    dz>0?Edge(tile.North,index):Edge(destination.North,nextIndex);
-                Transfer(key,tile,index,head,target,destination,nextIndex,
+                Transfer(key,tile,index,tile.Bed[index]+tile.Depth[index],target,destination,nextIndex,
                     Math.Max(destination.Bed[nextIndex]+destination.Depth[nextIndex],sill),true);
             }
+        }
+
+        bool TryNeighbor(TileKey key,Tile tile,int index,int dx,int dz,
+            out TileKey target,out Tile destination,out int nextIndex,out float sill)
+        {
+            int nx=index%Side+dx,nz=index/Side+dz;
+            target=key;destination=tile;nextIndex=0;sill=0;
+            if(nx<0||nx>=Side||nz<0||nz>=Side)
+            {
+                target=new TileKey(key.X+dx,key.Z+dz);
+                if(!tiles.TryGetValue(target,out destination))return false;
+                nx=(nx+Side)%Side;nz=(nz+Side)%Side;
+            }
+            nextIndex=nz*Side+nx;
+            sill=dx>0?Edge(tile.East,index):dx<0?Edge(destination.East,nextIndex):
+                dz>0?Edge(tile.North,index):Edge(destination.North,nextIndex);
+            return true;
+        }
+
+        void TransferDeep(TileKey source,Tile from,int i,TileKey target,Tile to,int j,float sill)
+        {
+            bool oceanFrom=from.Source[i]==2,oceanTo=to.Source[j]==2;
+            if(oceanFrom&&oceanTo)return;
+            float fromDepth=from.Depth[i]+from.Change[i],toDepth=to.Depth[j]+to.Change[j];
+            if(fromDepth<=SeaMinimumDepth)return;
+            float head=from.Bed[i]+fromDepth,receivingHead=to.Bed[j]+toDepth;
+            float gap=head-Math.Max(sill,receivingHead);
+            if(gap<=SeaMinimumHead)return;
+            // Solve the next edge against the pending water levels. A deeper drop gets
+            // a stronger discharge, limited by water above the sill and pair equalization.
+            float exchangeLimit=(head-receivingHead)*(oceanFrom||oceanTo?.95f:.49f);
+            float moved=Math.Min(exchangeLimit,gap*.88f);
+            if(!oceanFrom)moved=Math.Min(moved,fromDepth*.78f);
+            if(moved<=.0007f)return;
+            ApplyTransfer(source,from,i,target,to,j,moved,oceanFrom,oceanTo,true);
         }
 
         void Boundary(TileKey key,Tile tile,int dx,int dz)
@@ -277,6 +336,14 @@ namespace ProjectCounty.Foundation
             if(surgePass&&!oceanFrom)capacity=Math.Min(capacity,from.Depth[i]+from.Change[i]);
             float moved=Math.Min(capacity,flux);
             if(moved<=(seaFlow?.0007f:.003f))return;
+            if(seaFlow&&to.Bed[j]<SeaLevel-DeepDrawdown&&to.Bed[j]+to.Depth[j]<SeaLevel-.03f)
+                deepDrawdown=true;
+            ApplyTransfer(source,from,i,target,to,j,moved,oceanFrom,oceanTo,seaFlow);
+        }
+
+        void ApplyTransfer(TileKey source,Tile from,int i,TileKey target,Tile to,int j,float moved,
+            bool oceanFrom,bool oceanTo,bool seaFlow)
+        {
             if(!oceanFrom)AddChange(source,from,i,-moved);
             if(!oceanTo)AddChange(target,to,j,moved);
             if(seaFlow)
