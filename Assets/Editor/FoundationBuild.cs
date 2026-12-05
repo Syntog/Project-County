@@ -36,6 +36,10 @@ public static class FoundationBuild
     public static void Verify()
     {
         Require(TerrainMap.Extent==1000*1609.344,"Incorrect region extent.");
+        for(int row=0;row<=256;row++)
+        for(int column=0;column<=256;column++)
+            Require(float.IsFinite(TerrainMap.BaseHeight(column*TerrainMap.Extent/256,row*TerrainMap.Extent/256)),
+                "A region-scale terrain sample had an invalid elevation.");
         var terrain=new TerrainMap();
         int x=(int)(TerrainMap.Start.X/TerrainMap.Spacing/TerrainMap.TileResolution)*TerrainMap.TileResolution;
         int z=(int)(TerrainMap.Start.Z/TerrainMap.Spacing);
@@ -78,7 +82,7 @@ public static class FoundationBuild
             Require(seam.RelativeTo(shift)==new Vector3(7,0,-10),"Rebasing changed world coordinates.");
         }
         finally { if(File.Exists(save))File.Delete(save); }
-        Debug.Log("Terrain foundation passed: extent, seam edits, brush modes, undo/redo, save/load, and coordinate rebasing.");
+        Debug.Log("Terrain foundation passed: extent, finite elevations, seam edits, brush modes, undo/redo, save/load, and coordinate rebasing.");
     }
 
     static void Require(bool condition,string message)

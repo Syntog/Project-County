@@ -15,6 +15,7 @@ Shader "County/Land"
             #pragma fragment frag
             #include "UnityCG.cginc"
             float _Contours;
+            float4 _CountyLandOrigin;
             sampler2D _Detail;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
@@ -29,18 +30,32 @@ Shader "County/Land"
             }
             fixed4 frag(Varying input):SV_Target
             {
-                float3 normal=normalize(input.normal);
-                float light=.70+.31*saturate(dot(normal,normalize(float3(-.55,.79,.32))));
-                float2 p=input.world.xz;
+                float2 p=input.world.xz+_CountyLandOrigin.xy;
+                float2 local=input.world.xz+_CountyLandOrigin.zw;
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float3 broad=tex2D(_Detail,p/256).rgb;
-                float3 near=tex2D(_Detail,p/16).rgb;
-                float3 fine=tex2D(_Detail,p/2).rgb;
-                float rough=saturate((.93-normal.y)*3.7+(broad.g-.5)*.6);
-                float meadow=.79+broad.r*.42+(near.r-.5)*.30+(fine.b-.5)*.20;
-                float stone=.65+broad.g*.45+near.g*.26+fine.b*.18;
+                float footprint=max(length(ddx(input.world.xz)),length(ddy(input.world.xz)));
+                float3 normal=normalize(lerp(input.normal,float3(0,1,0),smoothstep(70,900,footprint)*.60));
+                float light=.70+.31*saturate(dot(normal,normalize(float3(-.55,.79,.32))));
+                float2 oblique=float2(dot(p,float2(.86,.51)),dot(p,float2(-.51,.86)));
+                float3 region=tex2D(_Detail,oblique/121000).rgb;
+                float3 district=tex2D(_Detail,p/11400).rgb;
+                float3 landscape=tex2D(_Detail,oblique/1900).rgb;
+                float3 broad=tex2D(_Detail,local/256).rgb;
+                float3 near=tex2D(_Detail,local/16).rgb;
+                float3 fine=tex2D(_Detail,local/2).rgb;
+                // Landscape-scale detail remains visible when the meadow and grit footprints disappear.
+                float landscapeWeight=smoothstep(.45,4,footprint)*(1-smoothstep(70,330,footprint));
+                float districtWeight=smoothstep(.8,11,footprint);
+                float regionWeight=smoothstep(32,320,footprint);
+                float grass=(landscape.r-.5)*landscapeWeight*.27+(district.r-.5)*districtWeight*.25+
+                    (region.r-.5)*regionWeight*.36;
+                float rock=(landscape.g-.5)*landscapeWeight*.20+(district.g-.5)*districtWeight*.20+
+                    (region.g-.5)*regionWeight*.24;
+                float rough=saturate((.93-normal.y)*3.7+(broad.g-.5)*.6+rock*.5);
+                float meadow=.79+broad.r*.42+(near.r-.5)*.30+(fine.b-.5)*.20+grass;
+                float stone=.65+broad.g*.45+near.g*.26+fine.b*.18+rock;
                 float3 meadowColor=input.color.rgb*meadow;
-                meadowColor+=float3(.11,.075,.018)*(broad.r-.5);
+                meadowColor+=float3(.11,.075,.018)*(broad.r-.5+grass);
                 float3 stoneColor=lerp(float3(.28,.26,.23),float3(.52,.47,.39),stone);
                 float3 detailColor=lerp(input.color.rgb,lerp(meadowColor,stoneColor,rough),step(.8,input.color.a));
                 float3 rgb=detailColor*light;

@@ -129,7 +129,7 @@ Shader "County/Water"
 
             fixed4 frag(Varying input):SV_Target
             {
-                float depth=input.sample.r;
+                float depth;
                 if(_DynamicWater>.5)
                 {
                     float2 cell=WaterCell(input.world.xz);
@@ -150,7 +150,9 @@ Shader "County/Water"
                 else
                 {
                     if(_CountyWaterMaskEnabled>.5)clip(.5-Page(floor(WaterCell(input.world.xz)/TileCells)).x);
-                    clip(input.sample.g);
+                    // These signed distances interpolate over the same triangles as the land.
+                    clip(min(input.sample.g,input.sample.b));
+                    depth=1-exp(-input.sample.g*.5);
                 }
 
                 float2 p=input.world.xz+_CountyWaterOrigin.xy;

@@ -21,7 +21,10 @@ namespace ProjectCounty.Foundation
         sealed class Surface
         {
             public GameObject Root;
-            public MeshFilter Land, Grove;
+            public MeshFilter Land, Water, Grove;
+            public bool Coast, Ocean, Lake;
+            public (int south,int east,int north,int west) Seams;
+            public (float sw,float se,float nw,float ne) Corners;
             public bool Dirty;
             public bool TreesDirty;
             public float RefreshTreesAt;
@@ -35,6 +38,7 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
         readonly List<Tile> stale = new();
+        readonly List<(Tile tile,double priority)> splits=new();
         MapPoint origin;
         int budget, frame;
         public int VisibleCount => displayed.Count;
@@ -59,10 +63,29 @@ namespace ProjectCounty.Foundation
             budget=5;
             bool moved=origin.X!=renderOrigin.X||origin.Z!=renderOrigin.Z;
             origin=renderOrigin;
+            Shader.SetGlobalVector("_CountyLandOrigin",new Vector4(
+                (float)origin.X,(float)origin.Z,(float)(origin.X%256),(float)(origin.Z%256)));
             if(moved) foreach(var (tile,surface) in tiles)
                 surface.Root.transform.localPosition=Anchor(tile);
+            var rootTile=new Tile(0,0,0);
+            Ensure(rootTile);
             next.Clear();
-            Select(new Tile(0,0,0),focus,distance);
+            splits.Clear();
+            Select(rootTile,focus,distance);
+            if(budget>0&&splits.Count>0)
+            {
+                splits.Sort((a,b)=>a.priority.CompareTo(b.priority));
+                foreach(var (tile,_) in splits)
+                {
+                    if(budget==0)break;
+                    Children(tile,out var a,out var b,out var c,out var d);
+                    Ensure(a);Ensure(b);Ensure(c);Ensure(d);
+                }
+                next.Clear();
+                splits.Clear();
+                Select(rootTile,focus,distance);
+            }
+            bool topologyChanged=!next.SetEquals(displayed);
             foreach(Tile tile in displayed)
                 if(!next.Contains(tile))tiles[tile].Root.SetActive(false);
             displayed.Clear();
@@ -70,16 +93,25 @@ namespace ProjectCounty.Foundation
             {
                 displayed.Add(tile);
                 var surface=tiles[tile];
-                if(surface.Dirty && budget>0)
+                var seams=topologyChanged?NeighborSteps(tile):surface.Seams;
+                var corners=topologyChanged?CornerHeights(tile):surface.Corners;
+                if(!surface.Land.sharedMesh||surface.Seams!=seams||surface.Corners!=corners||(surface.Dirty&&budget>0))
                 {
-                    Object.Destroy(surface.Land.sharedMesh);
-                    surface.Land.sharedMesh=Land(tile);
+                    DestroyGeometry(surface.Land.sharedMesh);
+                    surface.Land.sharedMesh=Land(tile,seams,out var vertices);
+                    if(surface.Water)
+                    {
+                        DestroyGeometry(surface.Water.sharedMesh);
+                        surface.Water.sharedMesh=Water(tile,surface,vertices);
+                    }
+                    surface.Seams=seams;
+                    surface.Corners=CornerHeights(tile);
                     surface.Dirty=false;
                     budget--;
                 }
                 if(surface.TreesDirty&&budget>0&&Time.unscaledTime>=surface.RefreshTreesAt)
                 {
-                    Object.Destroy(surface.Grove.sharedMesh);
+                    DestroyGeometry(surface.Grove.sharedMesh);
                     surface.Grove.sharedMesh=Trees(tile);
                     surface.TreesDirty=false;
                     budget--;
@@ -113,18 +145,68 @@ namespace ProjectCounty.Foundation
             if(!Ensure(tile))return;
             double span=tile.Size*TerrainMap.Spacing;
             double dx=AxisDistance(focus.X,tile.X*TerrainMap.Spacing,span), dz=AxisDistance(focus.Z,tile.Z*TerrainMap.Spacing,span);
-            double threshold=Math.Max(distance*.44,Math.Sqrt(dx*dx+dz*dz)*.68);
+            double away=Math.Sqrt(dx*dx+dz*dz);
+            double threshold=Math.Max(distance*.44,away*.68);
+            var surface=tiles[tile];
+            if(surface.Coast)threshold=Math.Min(threshold,Math.Max(distance*.032,away*.15));
+            if(surface.Lake)threshold=Math.Min(threshold,Math.Max(1600,away*.018));
             if(tile.Level==TerrainMap.Depth || span<=threshold)
             { next.Add(tile);return; }
-            int h=tile.Size/2, level=tile.Level+1;
-            var a=new Tile(tile.X,tile.Z,level);
-            var b=new Tile(tile.X+h,tile.Z,level);
-            var c=new Tile(tile.X,tile.Z+h,level);
-            var d=new Tile(tile.X+h,tile.Z+h,level);
-            if(!Ensure(a)||!Ensure(b)||!Ensure(c)||!Ensure(d))
-            { next.Add(tile);return; }
+            Children(tile,out var a,out var b,out var c,out var d);
+            if(!tiles.ContainsKey(a)||!tiles.ContainsKey(b)||!tiles.ContainsKey(c)||!tiles.ContainsKey(d))
+            {
+                splits.Add((tile,away/Math.Max(400,distance*.4)+tile.Level*.45));
+                next.Add(tile);
+                return;
+            }
             Select(a,focus,distance);Select(b,focus,distance);
             Select(c,focus,distance);Select(d,focus,distance);
+        }
+
+        static void Children(Tile tile,out Tile a,out Tile b,out Tile c,out Tile d)
+        {
+            int h=tile.Size/2,level=tile.Level+1;
+            a=new Tile(tile.X,tile.Z,level);
+            b=new Tile(tile.X+h,tile.Z,level);
+            c=new Tile(tile.X,tile.Z+h,level);
+            d=new Tile(tile.X+h,tile.Z+h,level);
+        }
+
+        (int south,int east,int north,int west) NeighborSteps(Tile tile)
+        {
+            int x=tile.X,z=tile.Z,span=tile.Size,mid=span/2,step=tile.Step;
+            return (Math.Max(step,StepAt(x+mid,z-1)),Math.Max(step,StepAt(x+span,z+mid)),
+                Math.Max(step,StepAt(x+mid,z+span)),Math.Max(step,StepAt(x-1,z+mid)));
+        }
+
+        (float sw,float se,float nw,float ne) CornerHeights(Tile tile)
+        {
+            int x=tile.X,z=tile.Z,span=tile.Size;
+            return (JoinHeight(x,z,tile.Step),JoinHeight(x+span,z,tile.Step),
+                JoinHeight(x,z+span,tile.Step),JoinHeight(x+span,z+span,tile.Step));
+        }
+
+        float JoinHeight(int x,int z,int step)
+        {
+            int largest=Math.Max(Math.Max(StepAt(x-1,z-1),StepAt(x,z-1)),Math.Max(StepAt(x-1,z),StepAt(x,z)));
+            if(largest<=step)return map.Sample(x,z);
+            int dx=x%largest,dz=z%largest;
+            if(dx==0&&dz==0)return map.Sample(x,z);
+            // A corner can lie inside a coarser edge. Its two endpoints may themselves meet a coarser tile.
+            if(dx!=0)return Mathf.Lerp(JoinHeight(x-dx,z,largest),JoinHeight(x-dx+largest,z,largest),dx/(float)largest);
+            return Mathf.Lerp(JoinHeight(x,z-dz,largest),JoinHeight(x,z-dz+largest,largest),dz/(float)largest);
+        }
+
+        int StepAt(int x,int z)
+        {
+            if(x<0||z<0||x>=TerrainMap.Samples||z>=TerrainMap.Samples)return 0;
+            for(int level=TerrainMap.Depth;level>=0;level--)
+            {
+                int size=TerrainMap.Samples>>level;
+                var candidate=new Tile(x/size*size,z/size*size,level);
+                if(next.Contains(candidate))return candidate.Step;
+            }
+            return 0;
         }
 
         Vector3 Anchor(Tile tile) =>
@@ -138,9 +220,22 @@ namespace ProjectCounty.Foundation
             node.transform.localPosition=Anchor(tile);
             surface.Root=node;
             surface.Dirty=false;
-            surface.Land=AddMesh(node,Land(tile),ground,"Land");
-            Mesh ocean=Water(tile);
-            if(ocean)AddMesh(node,ocean,water,"Water");
+            double x=tile.X*TerrainMap.Spacing,z=tile.Z*TerrainMap.Spacing,span=tile.Size*TerrainMap.Spacing;
+            double minShore=double.PositiveInfinity,maxShore=double.NegativeInfinity;
+            for(int i=0;i<=8;i++)
+            {
+                double shore=TerrainMap.ShoreX(z+i*span/8);
+                minShore=Math.Min(minShore,shore);
+                maxShore=Math.Max(maxShore,shore);
+            }
+            // Bound the coastline between samples using its largest possible slope.
+            double margin=320+span*3.3/16;
+            surface.Ocean=x<=maxShore+margin;
+            surface.Coast=surface.Ocean&&x+span>=minShore-margin;
+            MapPoint lake=TerrainMap.LakeCenter;
+            surface.Lake=AxisDistance(lake.X,x,span)<=2000&&AxisDistance(lake.Z,z,span)<=1400;
+            surface.Land=AddMesh(node,null,ground,"Land");
+            if(surface.Ocean||surface.Lake)surface.Water=AddMesh(node,null,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
                 surface.Grove=AddMesh(node,Trees(tile),ground,"Woodland");
@@ -160,15 +255,24 @@ namespace ProjectCounty.Foundation
         {
             surface.Root.SetActive(false);
             foreach(MeshFilter filter in surface.Root.GetComponentsInChildren<MeshFilter>(true))
-                Object.Destroy(filter.sharedMesh);
-            Object.Destroy(surface.Root);
+                DestroyGeometry(filter.sharedMesh);
+            DestroyGeometry(surface.Root);
+        }
+
+        static void DestroyGeometry(Object resource)
+        {
+            if(!resource)return;
+            if(Application.isPlaying)Object.Destroy(resource);
+            else Object.DestroyImmediate(resource);
         }
 
         void Invalidate(TerrainMap.SampleArea area)
         {
             foreach(var (tile,surface) in tiles)
             {
-                if(!area.Overlaps(tile.X-tile.Step,tile.Z-tile.Step,tile.Size+2*tile.Step))continue;
+                var seams=surface.Seams;
+                int border=Math.Max(tile.Step,Math.Max(Math.Max(seams.south,seams.north),Math.Max(seams.east,seams.west)));
+                if(!area.Overlaps(tile.X-border,tile.Z-border,tile.Size+2*border))continue;
                 surface.Dirty=true;
                 if(surface.Grove)
                 {
@@ -178,46 +282,77 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        Mesh Land(Tile tile)
+        Mesh Land(Tile tile,(int south,int east,int north,int west) seams,out Vector3[] vertices)
         {
             int n=TerrainMap.TileResolution,k=n+1,step=tile.Step;
-            int count=k*k, border=4*n;
             float meters=(float)(step*TerrainMap.Spacing);
-            var vertices=new Vector3[count+border];
+            int topCount=k*k;
+            int rimCount=4*n;
+            vertices=new Vector3[topCount+rimCount];
             var normals=new Vector3[vertices.Length];
             var colors=new Color[vertices.Length];
-            var triangles=new int[(n*n+border)*6];
+            var triangles=new int[(n*n+rimCount)*6];
             int at=0;
             for(int z=0;z<k;z++)
             for(int x=0;x<k;x++)
             {
                 int sx=tile.X+x*step,sz=tile.Z+z*step, index=z*k+x;
-                float height=map.Sample(sx,sz);
-                float dx=(map.Sample(sx+step,sz)-map.Sample(sx-step,sz))/(meters*2);
-                float dz=(map.Sample(sx,sz+step)-map.Sample(sx,sz-step))/(meters*2);
+                int horizontal=z==0?seams.south:z==n?seams.north:0;
+                int vertical=x==0?seams.west:x==n?seams.east:0;
+                // Fine edge vertices lie on the exact coarse edge segment, even across several LODs.
+                int stride=Math.Max(step,Math.Max(horizontal,vertical));
+                bool alongX=horizontal>=vertical;
+                int remainder=(alongX?sx:sz)%stride;
+                float height;
+                if(remainder==0||stride==step)
+                    SampleLand(sx,sz,stride,out height,out normals[index],out colors[index]);
+                else
+                {
+                    int ax=alongX?sx-remainder:sx,az=alongX?sz:sz-remainder;
+                    SampleLand(ax,az,stride,out float a,out Vector3 an,out Color ac);
+                    SampleLand(alongX?ax+stride:ax,alongX?az:az+stride,stride,out float b,out Vector3 bn,out Color bc);
+                    a=JoinHeight(ax,az,stride);
+                    b=JoinHeight(alongX?ax+stride:ax,alongX?az:az+stride,stride);
+                    float t=remainder/(float)stride;
+                    height=Mathf.Lerp(a,b,t);
+                    normals[index]=Vector3.Lerp(an,bn,t);
+                    colors[index]=Color.Lerp(ac,bc,t);
+                }
+                if((x==0||x==n)&&(z==0||z==n))height=JoinHeight(sx,sz,step);
                 vertices[index]=new Vector3(x*meters,height,z*meters);
-                normals[index]=new Vector3(-dx,1,-dz).normalized;
-                colors[index]=LandColor(sx*TerrainMap.Spacing,sz*TerrainMap.Spacing,height,normals[index].y);
                 if(x<n && z<n)Quad(triangles,ref at,index,index+k,index+1,index+k+1);
             }
-            var edge=new int[border];
-            for(int i=0;i<n;i++)
+            // A shallow overlap closes sub-pixel raster gaps where one long edge meets several short edges.
+            // Its top edge is shared with the terrain. It never defines the waterline.
+            float overlap=Mathf.Clamp(meters*.006f,.20f,5f);
+            float drop=Mathf.Clamp(meters*.00018f,.003f,.45f);
+            for(int i=0;i<rimCount;i++)
             {
-                edge[i]=i;
-                edge[n+i]=i*k+n;
-                edge[2*n+i]=n*k+n-i;
-                edge[3*n+i]=(n-i)*k;
-            }
-            float depth=Mathf.Max(3,meters*2f);
-            for(int i=0;i<border;i++)
-            {
-                int nextIndex=(i+1)%border;
-                vertices[count+i]=vertices[edge[i]]-Vector3.up*depth;
-                normals[count+i]=normals[edge[i]];
-                colors[count+i]=colors[edge[i]];
-                Quad(triangles,ref at,edge[i],edge[nextIndex],count+i,count+nextIndex);
+                int inner=PerimeterVertex(i),outer=topCount+i;
+                int x=inner%k,z=inner/k;
+                vertices[outer]=vertices[inner]+new Vector3(x==0?-overlap:x==n?overlap:0,-drop,z==0?-overlap:z==n?overlap:0);
+                normals[outer]=normals[inner];
+                colors[outer]=colors[inner];
+                int nextIndex=(i+1)%rimCount;
+                Quad(triangles,ref at,inner,PerimeterVertex(nextIndex),outer,topCount+nextIndex);
             }
             return new Mesh {name="Elevation tile",vertices=vertices,normals=normals,colors=colors,triangles=triangles};
+
+            int PerimeterVertex(int i)
+            {
+                int offset=i%n;
+                return (i/n) switch {0=>offset,1=>offset*k+n,2=>n*k+n-offset,_=>(n-offset)*k};
+            }
+        }
+
+        void SampleLand(int x,int z,int stride,out float height,out Vector3 normal,out Color color)
+        {
+            height=map.Sample(x,z);
+            float distance=(float)(2*stride*TerrainMap.Spacing);
+            float dx=(map.Sample(x+stride,z)-map.Sample(x-stride,z))/distance;
+            float dz=(map.Sample(x,z+stride)-map.Sample(x,z-stride))/distance;
+            normal=new Vector3(-dx,1,-dz).normalized;
+            color=LandColor(x*TerrainMap.Spacing,z*TerrainMap.Spacing,height,normal.y);
         }
 
         static void Quad(int[] indices,ref int at,int a,int b,int c,int d)
@@ -238,41 +373,52 @@ namespace ProjectCounty.Foundation
             return land;
         }
 
-        Mesh Water(Tile tile)
+        Mesh Water(Tile tile,Surface surface,Vector3[] land)
         {
+            int n=TerrainMap.TileResolution,k=n+1;
             var verts=new List<Vector3>();
             var tris=new List<int>();
             var colors=new List<Color>();
-            float side=(float)(tile.Size*TerrainMap.Spacing);
-            const int cells=16;
-            float unit=side/cells;
             double x0=tile.X*TerrainMap.Spacing,z0=tile.Z*TerrainMap.Spacing;
-            for(int z=0;z<cells;z++)
-            for(int x=0;x<cells;x++)
-            {
-                double gx=x0+(x+.5)*unit,gz=z0+(z+.5)*unit;
-                bool sea=TerrainMap.CoastDistance(gx,gz)<unit*1.6;
-                bool lake=unit<1000 && TerrainMap.LakeDistance(gx,gz)<1.15+unit/1700;
-                if(!sea&&!lake)continue;
-                float h=sea?.22f:TerrainMap.LakeHeight;
-                int a=verts.Count;
-                verts.Add(new Vector3(x*unit,h,z*unit));verts.Add(new Vector3(x*unit,h,(z+1)*unit));
-                verts.Add(new Vector3((x+1)*unit,h,z*unit));verts.Add(new Vector3((x+1)*unit,h,(z+1)*unit));
-                AddWaterColor(x,z);AddWaterColor(x,z+1);AddWaterColor(x+1,z);AddWaterColor(x+1,z+1);
-                tris.Add(a);tris.Add(a+1);tris.Add(a+2);tris.Add(a+2);tris.Add(a+1);tris.Add(a+3);
+            if(surface.Ocean)AddPlane(WaterFlow.SeaLevel,true);
+            if(surface.Lake)AddPlane(TerrainMap.LakeHeight,false);
+            if(tris.Count==0)return null;
+            var mesh=new Mesh {name="Water clipped to terrain"};
+            mesh.SetVertices(verts);mesh.SetColors(colors);mesh.SetTriangles(tris,0);
+            return mesh;
 
-                void AddWaterColor(int column,int row)
+            void AddPlane(float level,bool ocean)
+            {
+                int offset=verts.Count;
+                for(int z=0;z<=n;z++)
                 {
-                    double px=x0+column*unit,pz=z0+row*unit;
-                    float depth=Mathf.Max(0,h-TerrainMap.BaseHeight(px,pz));
-                    float coverage=sea?1:(float)((1.18-TerrainMap.LakeDistance(px,pz))*4);
-                    colors.Add(new Color(1-Mathf.Exp(-depth*.5f),coverage,0,1));
+                    double row=z0+land[z*k].z;
+                    double seaEdge=ocean?TerrainMap.ShoreX(row)+320:0;
+                    for(int x=0;x<=n;x++)
+                    {
+                        Vector3 corner=land[z*k+x];
+                        double column=x0+corner.x;
+                        float depth=level-corner.y;
+                        float area=ocean?(float)(seaEdge-column):(float)(1.18-TerrainMap.LakeDistance(column,row));
+                        colors.Add(new Color(0,depth,area,1));
+                        verts.Add(new Vector3(corner.x,level,corner.z));
+                    }
+                }
+                for(int z=0;z<n;z++)
+                for(int x=0;x<n;x++)
+                {
+                    int a=offset+z*k+x,b=a+k,c=a+1,d=b+1;
+                    AddTriangle(a,b,c);
+                    AddTriangle(c,b,d);
                 }
             }
-            if(verts.Count==0)return null;
-            var mesh=new Mesh {name="Water tile"};
-            mesh.SetVertices(verts);mesh.SetColors(colors);mesh.SetTriangles(tris,0);mesh.RecalculateNormals();
-            return mesh;
+
+            void AddTriangle(int a,int b,int c)
+            {
+                Color p=colors[a],q=colors[b],r=colors[c];
+                if(Mathf.Max(p.g,Mathf.Max(q.g,r.g))<=0||Mathf.Max(p.b,Mathf.Max(q.b,r.b))<=0)return;
+                tris.Add(a);tris.Add(b);tris.Add(c);
+            }
         }
 
         static float Roll(int x,int z)

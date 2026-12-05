@@ -87,7 +87,9 @@ namespace ProjectCounty.Foundation
                 return Mathf.Max(-780, (float)shore*.086f) + Mathf.Clamp01((float)(-shore/2000))*32*Noise(x,z,3100,8);
             float land = Mathf.SmoothStep(0,1,(float)(shore/2300));
             float inland = Mathf.SmoothStep(0,1,(float)((shore-13000)/190000));
-            float uplands = 610*Mathf.Pow(Noise(x,z,42000,2),2.5f) + 950*Mathf.Pow(Noise(x,z,146000,28),3.8f);
+            // PerlinNoise can dip below zero. A negative base raised to a fractional power creates a missing vertex.
+            float uplands = 610*Mathf.Pow(Mathf.Max(0,Noise(x,z,42000,2)),2.5f) +
+                950*Mathf.Pow(Mathf.Max(0,Noise(x,z,146000,28)),3.8f);
             float detail = Noise(x,z,4200,4)*48 + Noise(x,z,1000,14)*30 + Noise(x,z,180,22)*9;
             MapPoint lake=LakeCenter;
             float showcase=Hill(x,z,lake.X-1800,lake.Z+2800,1800,2100,260) +
