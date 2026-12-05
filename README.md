@@ -41,6 +41,13 @@ at runtime. A Windows build is available under `Build/Windows` after running
   the left mouse button to pour. Releasing stops the source and lets the water
   settle or spill downhill. Cut a channel below sea level to connect a dry
   basin to the ocean. **Test boat wake** opens a local ocean demo.
+- Choose **Roads** to place a four-lane rural Interstate. **Straight** uses two
+  clicks. **Curved** uses a start, curve control point and end. **Parallel**
+  copies the selected segment at the centerline spacing set in the panel.
+  Move to the desired side and click to build. Existing road ends snap.
+  The white blueprint previews pavement and grading limits. Amber signals an advisory and red marks a blocked placement.
+  **Remove** deletes a segment and releases its terrain grading. Press Esc
+  to cancel an in-progress placement.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain

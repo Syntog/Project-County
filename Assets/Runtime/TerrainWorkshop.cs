@@ -14,10 +14,18 @@ namespace ProjectCounty.Foundation
         static readonly int[] SimulationSpeeds={1,3,5,10};
         static readonly GUIContent[] SimulationLabels={new("1×"),new("3×"),new("5×"),new("10×")};
         readonly TerrainMap map=new();
+        enum RoadMode {Straight,Curved,Parallel,Remove}
         public SimulationClock Clock {get;private set;}
         TerrainSession session;
         WaterWorld water;
         WaterView waterView;
+        RoadView roadView;
+        RoadMode roadMode;
+        bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible;
+        int parallelRoad;
+        float roadSpacing=68,nextRoadPreview;
+        MapPoint roadStart,roadBend,lastRoadCursor;
+        RoadNetwork.Blueprint roadPreview;
         bool waterTool;
         float waterRate=4500;
         bool multiplayerOpen,uiTextFocused;
@@ -66,7 +74,10 @@ namespace ProjectCounty.Foundation
             Clock=new SimulationClock();
             water=new WaterWorld(map,Clock);
             session=new TerrainSession(map,water);
+            session.RoadStatus+=Notify;
+            map.Roads.Reset+=ResetRoadPlacement;
             waterView=new WaterView(transform,water,map);
+            roadView=new RoadView(transform,map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -120,6 +131,7 @@ namespace ProjectCounty.Foundation
             cameraView.transform.SetPositionAndRotation(position,rotation);
             cameraView.nearClipPlane=Mathf.Max(.25f,range*.00045f);
             cameraView.farClipPlane=Mathf.Max(90000,range*3+60000);
+            roadView.MoveOrigin(origin);
         }
 
         void Update()
@@ -146,7 +158,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,waterTool?218:editing?258:101);
+            inspector=new Rect(w-300,16,283,roadTool?244:waterTool?218:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -166,7 +178,11 @@ namespace ProjectCounty.Foundation
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
                 if(Input.GetKeyDown(KeyCode.Escape))
-                { FinishStroke(); editing=false; waterTool=false; picking=false; }
+                {
+                    FinishStroke();
+                    if(roadTool&&(hasRoadStart||parallelRoad!=0))ResetRoadPlacement();
+                    else { editing=false;waterTool=false;roadTool=false;picking=false;ResetRoadPlacement(); }
+                }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
                 if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
@@ -208,14 +224,17 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
-            if(!(editing||waterTool)||onInterface||orbit||pan)return;
-            if(session.IsGuest&&!session.Ready)return;
+            if(!(editing||waterTool||roadTool)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
+            {HideRoadPreview();return;}
             if(range>EditDistance)
             {
-                if(Input.GetMouseButtonDown(0)) Notify(waterTool?"Zoom closer to pour water.":"Zoom closer to sculpt terrain.");
+                HideRoadPreview();
+                if(Input.GetMouseButtonDown(0)) Notify(roadTool?"Zoom closer to place roads.":
+                    waterTool?"Zoom closer to pour water.":"Zoom closer to sculpt terrain.");
                 return;
             }
-            if(!PickGround(out MapPoint point)) return;
+            if(!PickGround(out MapPoint point)){HideRoadPreview();return;}
+            if(roadTool){ReadRoad(point);return;}
             if(waterTool)waterView.Marker(point,origin,map.Height(point),Mathf.Clamp(range*.009f,8,46),true);
             else DrawFootprint(point);
             if(Input.GetMouseButtonDown(0))
@@ -252,6 +271,98 @@ namespace ProjectCounty.Foundation
             session.Sculpt(new TerrainSession.Dab{x=point.X,z=point.Z,radius=radius,strength=strength,
                 seconds=heldSeconds,mode=mode,target=targetHeight});
             heldSeconds=0;
+        }
+
+        void ReadRoad(MapPoint point)
+        {
+            bool place=Input.GetMouseButtonDown(0);
+            float hitRadius=Mathf.Clamp(range*.009f,24,62);
+            var snap=map.Roads.Snap(point);
+            if(roadMode==RoadMode.Remove||(roadMode==RoadMode.Parallel&&parallelRoad==0))
+            {
+                var road=map.Roads.Pick(point,hitRadius,out _);
+                if(road==null){HideRoadPreview();return;}
+                if(place)
+                {
+                    if(roadMode==RoadMode.Remove)session.RemoveRoad(road.Road.id);
+                    else parallelRoad=road.Road.id;
+                    HideRoadPreview();
+                    return;
+                }
+                PreviewRoad(road,point,true,roadMode==RoadMode.Remove);
+                return;
+            }
+            if(roadMode!=RoadMode.Parallel&&!hasRoadStart)
+            {
+                roadView.Anchor(snap,snap.X!=point.X||snap.Z!=point.Z,range);
+                roadPreviewVisible=true;
+                if(place){roadStart=snap;hasRoadStart=true;HideRoadPreview();}
+                return;
+            }
+            bool choosingBend=roadMode==RoadMode.Curved&&!hasRoadBend;
+            RoadRequest request;
+            if(roadMode==RoadMode.Parallel)
+            {
+                if(!map.Roads.Roads.TryGetValue(parallelRoad,out var baseRoad)){ResetRoadPlacement();return;}
+                var middle=baseRoad.At(baseRoad.Length*.5f);
+                double side=(point.Z-middle.Point.Z)*middle.Direction.x-(point.X-middle.Point.X)*middle.Direction.y;
+                var near=map.Roads.Pick(point,RoadNetwork.MaximumSpacing,out float nearbySide);
+                if(near==baseRoad)side=nearbySide;
+                request=new RoadRequest{parallelTo=parallelRoad,offset=side<0?-roadSpacing:roadSpacing};
+            }
+            else request=RoadRequest.Between(roadStart,choosingBend?point:snap,hasRoadBend?roadBend:null);
+            if(place&&choosingBend)
+            {
+                double dx=point.X-roadStart.X,dz=point.Z-roadStart.Z;
+                if(dx*dx+dz*dz<64){Notify("Choose a bend farther from the start.");return;}
+                roadBend=point;hasRoadBend=true;HideRoadPreview();return;
+            }
+            if(place||NeedsRoadPreview(point))
+            {
+                roadPreview=session.PreviewRoad(request);
+                if(roadPreview.Path!=null)
+                    roadView.Preview(roadPreview.Path,choosingBend||roadPreview.CanBuild,roadPreview.Warning!=null,range);
+                else roadView.Anchor(point,false,range);
+                RememberRoadPreview(point);
+            }
+            if(!place)return;
+            if(!roadPreview.CanBuild){Notify(roadPreview.Error);return;}
+            if(session.BuildRoad(request))ResetRoadPlacement();
+        }
+
+        void PreviewRoad(RoadNetwork.Path path,MapPoint point,bool valid,bool warning)
+        {
+            if(!NeedsRoadPreview(point))return;
+            roadPreview=default;
+            roadView.Preview(path,valid,warning,range);
+            RememberRoadPreview(point);
+        }
+
+        bool NeedsRoadPreview(MapPoint point)
+        {
+            double dx=point.X-lastRoadCursor.X,dz=point.Z-lastRoadCursor.Z;
+            return !roadPreviewVisible||(Time.unscaledTime>=nextRoadPreview&&dx*dx+dz*dz>=2.25);
+        }
+
+        void RememberRoadPreview(MapPoint point)
+        {
+            roadPreviewVisible=true;
+            lastRoadCursor=point;
+            nextRoadPreview=Time.unscaledTime+.065f;
+        }
+
+        void HideRoadPreview()
+        {
+            roadView?.Hide();
+            roadPreviewVisible=false;
+        }
+
+        void ResetRoadPlacement()
+        {
+            hasRoadStart=hasRoadBend=false;
+            parallelRoad=0;
+            roadPreview=default;
+            HideRoadPreview();
         }
 
         void SetFocus(double x,double z) =>
@@ -317,13 +428,13 @@ namespace ProjectCounty.Foundation
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
         {
-            FinishStroke();editing=false;waterTool=false;
+            FinishStroke();editing=false;waterTool=false;roadTool=false;ResetRoadPlacement();
             focus=new MapPoint(TerrainMap.Extent*.5,TerrainMap.Extent*.5);
             range=MaxDistance;heading=0;pitch=88;Notify("Full region");
         }
         void ReturnToCoast()
         {
-            FinishStroke();focus=TerrainMap.Start;range=5400;heading=-8;pitch=54;
+            FinishStroke();ResetRoadPlacement();focus=TerrainMap.Start;range=5400;heading=-8;pitch=54;
             Notify("Cedar Coast");
         }
 
@@ -332,7 +443,7 @@ namespace ProjectCounty.Foundation
             if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
             session.CloseStroke();
-            try { map.Save(SavePath,water.Export());Notify("Terrain and water saved"); }
+            try { map.Save(SavePath,water.Export());Notify("Terrain, water, and roads saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
         }
@@ -346,7 +457,7 @@ namespace ProjectCounty.Foundation
                 if(!File.Exists(SavePath)){Notify("Create a terrain save first");return;}
                 water.Replace(map.Load(SavePath));
                 session.SyncWater();
-                Notify("Terrain and water loaded");
+                Notify("Terrain, water, and roads loaded");
             }
             catch(Exception error) { Notify("Load failed · "+error.Message); }
         }
@@ -469,21 +580,32 @@ namespace ProjectCounty.Foundation
         void DrawToolbar()
         {
             GUI.Box(toolbar,GUIContent.none,panel);
-            string help=waterTool?"Hold left mouse to pour water • Release to stop adding it":
+            string help=roadTool?RoadHelp():waterTool?"Hold left mouse to pour water • Release to stop adding it":
                 editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
                 "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
                 "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
             GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
                 Time.unscaledTime<noticeUntil?notice:help,body);
-            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water"};
+            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads"};
             float width=(toolbar.width-26)/names.Length;
             for(int i=0;i<names.Length;i++)
             {
-                bool selected=i==0?!editing&&!waterTool:i==5?waterTool:editing && (int)brushMode==i-1;
+                bool selected=i==0?!editing&&!waterTool&&!roadTool:i==5?waterTool:i==6?roadTool:editing&&(int)brushMode==i-1;
                 if(!GUI.Button(new Rect(toolbar.x+10+i*width,toolbar.y+31,width-5,26),names[i],selected?activeAction:action))continue;
-                FinishStroke();picking=false;waterTool=i==5;editing=i>0&&i<5;
+                FinishStroke();ResetRoadPlacement();picking=false;waterTool=i==5;roadTool=i==6;editing=i>0&&i<5;
                 if(editing)brushMode=(BrushMode)(i-1);
             }
+        }
+
+        string RoadHelp()
+        {
+            if(range>EditDistance)return "Zoom in to place Interstate roads";
+            if(roadMode==RoadMode.Remove)return "Click an Interstate segment to remove it";
+            if(roadMode==RoadMode.Parallel)return parallelRoad==0?"Click an Interstate to use as a guide":
+                "Move to either side • Click to build at the selected spacing • Esc cancels";
+            if(!hasRoadStart)return "Click the starting point • Existing road ends snap";
+            if(roadMode==RoadMode.Curved&&!hasRoadBend)return "Click a curve control point";
+            return "Click to build • Esc cancels";
         }
 
         void DrawSimulationSpeed()
@@ -507,6 +629,7 @@ namespace ProjectCounty.Foundation
         {
             GUI.Box(inspector,GUIContent.none,panel);
             float x=inspector.x+13,y=inspector.y+9,w=inspector.width-26;
+            if(roadTool){DrawRoadInspector(x,y,w);return;}
             if(waterTool)
             {
                 GUI.Label(new Rect(x,y,w,20),"WATER SOURCE",caption);
@@ -552,6 +675,42 @@ namespace ProjectCounty.Foundation
             if(editing)GUI.Label(new Rect(x,y+86,w,20),map.EditCount.ToString("N0")+" edited elevation samples",caption);
         }
 
+        void DrawRoadInspector(float x,float y,float w)
+        {
+            GUI.Label(new Rect(x,y,w,20),"RURAL INTERSTATE",caption);
+            string[] modes={"Straight","Curved","Parallel","Remove"};
+            float half=w*.5f-3;
+            for(int i=0;i<modes.Length;i++)
+            {
+                float bx=x+(i%2)*(half+6),by=y+26+(i/2)*32;
+                if(GUI.Button(new Rect(bx,by,half,26),modes[i],(int)roadMode==i?activeAction:action))
+                {
+                    roadMode=(RoadMode)i;
+                    ResetRoadPlacement();
+                }
+            }
+            if(roadMode==RoadMode.Parallel)
+            {
+                GUI.Label(new Rect(x,y+93,w,19),$"Spacing between centerlines  {roadSpacing:0} m",body);
+                float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+118,w,16),roadSpacing,
+                    RoadNetwork.MinimumSpacing,RoadNetwork.MaximumSpacing));
+                if(spacing!=roadSpacing){roadSpacing=spacing;HideRoadPreview();}
+            }
+            else GUI.Label(new Rect(x,y+97,w,20),"2 lanes each way · 12 ft per lane",body);
+            if(roadPreviewVisible&&roadPreview.Path!=null)
+            {
+                var path=roadPreview.Path;
+                float grade=Mathf.Abs(path.Road.y1-path.Road.y0)*100/path.Length;
+                GUI.Label(new Rect(x,y+147,w,20),$"{path.Length:N0} m  ·  {grade:F1}% grade",body);
+            }
+            string status=roadPreviewVisible?roadPreview.Error??roadPreview.Warning:null;
+            if(!string.IsNullOrEmpty(status))
+            {
+                var wrap=new GUIStyle(body){wordWrap=true,normal={textColor=Warm}};
+                GUI.Label(new Rect(x,y+175,w,48),status,wrap);
+            }
+        }
+
         void ShowWake()
         {
             FinishStroke();
@@ -593,6 +752,8 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             tiles?.Dispose();
+            map.Roads.Reset-=ResetRoadPlacement;
+            roadView?.Dispose();
             session?.Dispose();
             waterView?.Dispose();
             water?.Dispose();

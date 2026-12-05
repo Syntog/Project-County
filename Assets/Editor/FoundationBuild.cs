@@ -19,10 +19,11 @@ public static class FoundationBuild
         Verify();
         VerifyMultiplayer();
         VerifyWater();
+        VerifyRoads();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
-        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray"})
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
@@ -88,6 +89,86 @@ public static class FoundationBuild
     static void Require(bool condition,string message)
     {
         if(!condition)throw new InvalidOperationException(message);
+    }
+
+    [MenuItem("Project County/Verify Interstate Roads")]
+    public static void VerifyRoads()
+    {
+        var map=new TerrainMap();
+        var first=new MapPoint(TerrainMap.ShoreX(TerrainMap.Extent*.5)+17000,TerrainMap.Extent*.5+9500);
+        MapPoint At(double x,double z)=>new(first.X+x,first.Z+z);
+        map.BeginStroke();
+        map.Dab(At(335,0),890,1,1.5f,BrushMode.Flatten,80);
+        map.EndStroke();
+        using var host=new TerrainSession(map);
+        var straight=RoadRequest.Between(At(0,0),At(260,0),null);
+        Require(host.BuildRoad(straight),"A valid straight segment did not build.");
+        var curve=RoadRequest.Between(At(266,6),At(650,125),At(459,0));
+        var curvePreview=host.PreviewRoad(curve);
+        Require(curvePreview.CanBuild,"The gentle extension was rejected: "+curvePreview.Error);
+        Require(host.BuildRoad(curve),"A valid curved segment did not build.");
+        var a=map.Roads.Roads[1];
+        var b=map.Roads.Roads[2];
+        Require(a.Road.End.X==b.Road.Start.X&&a.Road.End.Z==b.Road.Start.Z&&a.Road.y1==b.Road.y0,
+            "A connected curve did not share the endpoint and elevation.");
+        Require(Vector2.Dot(a.Stations[^1].Direction,b.Stations[0].Direction)>.999f,
+            "A connected curve changed direction at the seam.");
+        var parallel=new RoadRequest{parallelTo=2,offset=68};
+        var parallelPreview=host.PreviewRoad(parallel);
+        Require(parallelPreview.CanBuild,"The curved offset was rejected: "+parallelPreview.Error);
+        Require(host.BuildRoad(parallel),"A curved parallel segment did not build.");
+        var offsetPath=map.Roads.Roads[3];
+        var mid=offsetPath.At(offsetPath.Length*.5f).Point;
+        double nearest=double.MaxValue;
+        foreach(var station in b.Stations)
+        {
+            double dx=station.Point.X-mid.X,dz=station.Point.Z-mid.Z;
+            nearest=Math.Min(nearest,Math.Sqrt(dx*dx+dz*dz));
+        }
+        Require(Math.Abs(nearest-68)<.2,"Parallel spacing changed through the curve.");
+        var crossing=host.PreviewRoad(RoadRequest.Between(At(130,-155),At(130,140),null));
+        Require(!crossing.CanBuild&&crossing.Error.Contains("Crossings"),"An at-grade Interstate crossing was accepted.");
+        Require(!map.Roads.Plan(map,RoadRequest.Between(At(-200,-145),At(200,-145),null),_=>true).CanBuild,
+            "The first road tool accepted an unsupported water crossing.");
+
+        int sampleX=(int)Math.Round(At(130,0).X/TerrainMap.Spacing);
+        int sampleZ=(int)Math.Round(first.Z/TerrainMap.Spacing);
+        float graded=map.Sample(sampleX,sampleZ);
+        string save=Path.Combine(Path.GetTempPath(),"County-roads-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(save);
+            var reopened=new TerrainMap();
+            reopened.Load(save);
+            Require(reopened.Roads.Roads.Count==3&&reopened.Roads.Roads[3].Road.lateralOffset==68,
+                "The road layout or parallel spacing did not survive save and load.");
+            Require(Mathf.Abs(reopened.Sample(sampleX,sampleZ)-graded)<.001f,"Road grading changed after loading.");
+            using var reopenedSession=new TerrainSession(reopened);
+            reopenedSession.RemoveRoad(1);
+            Require(Mathf.Abs(reopened.Sample(sampleX,sampleZ)-graded)>.12f,
+                "Removing pavement did not release its underlying grading.");
+            reopenedSession.RemoveRoad(2);
+            Require(reopened.Roads.Roads.ContainsKey(3),"Removing the source road also removed its parallel road.");
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
+
+        var guestMap=new TerrainMap();
+        using var guest=new TerrainSession(guestMap);
+        host.Host(0);guest.Join("127.0.0.1",host.Port);
+        Wait(()=>guest.Ready&&guestMap.Roads.Roads.Count==3,"Joining did not receive the existing road network.");
+        Require(guest.BuildRoad(new RoadRequest{parallelTo=2,offset=-68}),"The guest did not send a road request.");
+        Wait(()=>map.Roads.Roads.ContainsKey(4)&&guestMap.Roads.Roads.ContainsKey(4),"The host-approved road did not replicate.");
+        guest.RemoveRoad(4);
+        Wait(()=>!map.Roads.Roads.ContainsKey(4)&&!guestMap.Roads.Roads.ContainsKey(4),"The guest's road removal did not replicate.");
+        Debug.Log("Interstate roads passed: straight, curved, parallel spacing, connected seams, grading removal, saves and multiplayer.");
+
+        void Wait(Func<bool> condition,string error)
+        {
+            var clock=Stopwatch.StartNew();
+            while(!condition()&&clock.ElapsedMilliseconds<6000)
+            {host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(condition(),error);
+        }
     }
 
     [MenuItem("Project County/Verify Multiplayer")]

@@ -29,6 +29,10 @@ namespace ProjectCounty.Foundation
             public double x,z;
             public float volume;
             public int speed;
+            public RoadRecord[] roads;
+            public RoadRequest road;
+            public int roadId;
+            public string roadStatus;
         }
 
         const int MaxPacket=2*1024*1024;
@@ -77,7 +81,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=3;
+        const int ProtocolVersion=4;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
         readonly Queue<WaterFlow.TileKey> waterOrder=new();
         long nextWater;
@@ -99,6 +103,7 @@ namespace ProjectCounty.Foundation
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
         public SimulationClock Clock {get;}
         public int SimulationSpeed=>Clock.Speed;
+        public event Action<string> RoadStatus;
 
         public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
@@ -106,6 +111,7 @@ namespace ProjectCounty.Foundation
             Clock=water?.Clock??new SimulationClock();
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
+            map.Roads.Changed+=PublishRoad;
             if(water!=null)water.Published+=QueueWater;
         }
 
@@ -214,6 +220,16 @@ namespace ProjectCounty.Foundation
                     }
                     else if(message.kind=="pour"&&ready.Contains(peer))
                         water?.Pour(message.x,message.z,message.volume);
+                    else if(message.kind=="road-build"&&ready.Contains(peer))
+                    {
+                        bool built=map.Roads.Build(map,message.road,WaterCover,out string error);
+                        peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Interstate built":error}));
+                    }
+                    else if(message.kind=="road-remove"&&ready.Contains(peer))
+                    {
+                        bool removed=map.Roads.Remove(message.roadId);
+                        peer.Send(Encode(new Message{kind="road-status",roadStatus=removed?"Segment removed":"Segment already removed"}));
+                    }
                     else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
                     else if(message.kind=="dab"&&ready.Contains(peer)&&Valid(message.dab))
                     {
@@ -230,6 +246,13 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
                 else if(message.kind=="speed"&&ValidSpeed(message.speed))ApplySimulationSpeed(message.speed);
+                else if(message.kind=="road-add"&&message.roads!=null&&message.roads.Length<=128)
+                {
+                    foreach(RoadRecord road in message.roads)
+                        if(!map.Roads.Add(road))throw new ArgumentException("Invalid road update.");
+                }
+                else if(message.kind=="road-remove")map.Roads.Remove(message.roadId);
+                else if(message.kind=="road-status"&&message.roadStatus?.Length<=160)RoadStatus?.Invoke(message.roadStatus);
                 else if(message.kind=="water"&&message.water!=null&&message.water.Length<=24)
                 {
                     foreach(WaterFrame frame in message.water)water?.Receive(frame);
@@ -291,6 +314,59 @@ namespace ProjectCounty.Foundation
                 if(Ready)host?.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
             }
             else water?.Pour(point.X,point.Z,cubicMeters);
+        }
+
+        public RoadNetwork.Blueprint PreviewRoad(RoadRequest request)=>map.Roads.Plan(map,request,WaterCover);
+
+        bool WaterCover(MapPoint point)
+        {
+            var key=WaterWorld.TileAt(point.X,point.Z);
+            if(water!=null&&water.Surfaces.TryGetValue(key,out var surface))
+            {
+                int x=(int)(point.X/TerrainMap.Spacing)-key.X*WaterFlow.Side;
+                int z=(int)(point.Z/TerrainMap.Spacing)-key.Z*WaterFlow.Side;
+                if(x>=0&&z>=0&&x<WaterFlow.Side&&z<WaterFlow.Side)
+                {
+                    int i=z*WaterFlow.Side+x;
+                    return surface.Depth[i]>.10f&&surface.Bed[i]+surface.Depth[i]>map.GroundHeight(point)+.05f;
+                }
+            }
+            int source=map.InitialWater(point.X,point.Z);
+            return source!=0&&map.GroundHeight(point)<(source==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel)-.05f;
+        }
+
+        public bool BuildRoad(RoadRequest request)
+        {
+            if(IsGuest)
+            {
+                if(!Ready)return false;
+                host?.Send(Encode(new Message{kind="road-build",road=request}));
+                return true;
+            }
+            CloseStroke();
+            bool built=map.Roads.Build(map,request,WaterCover,out string error);
+            RoadStatus?.Invoke(built?"Interstate built":error);
+            return built;
+        }
+
+        public void RemoveRoad(int id)
+        {
+            if(IsGuest)
+            {
+                if(Ready)host?.Send(Encode(new Message{kind="road-remove",roadId=id}));
+                return;
+            }
+            CloseStroke();
+            if(map.Roads.Remove(id))RoadStatus?.Invoke("Segment removed");
+        }
+
+        void PublishRoad(RoadNetwork.Path path,bool added)
+        {
+            if(!IsHost||ready.Count==0)return;
+            var message=added?new Message{kind="road-add",roads=new[]{path.Road}}:
+                new Message{kind="road-remove",roadId=path.Road.id};
+            byte[] packet=Encode(message);
+            foreach(Peer peer in ready)peer.Send(packet);
         }
 
         static bool ValidSpeed(int speed)=>speed is 1 or 3 or 5 or 10;
@@ -369,6 +445,13 @@ namespace ProjectCounty.Foundation
         {
             peer.Send(Encode(new Message{kind="reset"}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
+            RoadRecord[] roads=map.Roads.Export();
+            for(int i=0;i<roads.Length;i+=128)
+            {
+                var batch=new RoadRecord[Math.Min(128,roads.Length-i)];
+                Array.Copy(roads,i,batch,0,batch.Length);
+                peer.Send(Encode(new Message{kind="road-add",roads=batch}));
+            }
             SendWaterSnapshot(peer);
             peer.Send(Encode(new Message{kind="speed",speed=SimulationSpeed}));
             peer.Send(Encode(new Message{kind="ready"}));
@@ -415,6 +498,7 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
+            map.Roads.Changed-=PublishRoad;
             if(water!=null)water.Published-=QueueWater;
         }
     }

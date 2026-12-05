@@ -44,6 +44,7 @@ namespace ProjectCounty.Foundation
             public int version, generator;
             public List<SavedSample> samples = new();
             public WaterFrame[] water;
+            public RoadRecord[] roads;
         }
 
         sealed class Stroke
@@ -57,12 +58,15 @@ namespace ProjectCounty.Foundation
         readonly List<Stroke> undo = new(), redo = new();
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
+        public RoadNetwork Roads {get;}=new();
         public event Action<SampleArea> Changed;
         public event Action<SavedSample[]> Committed;
         public event Action Reloaded;
         public int EditCount => edits.Count;
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
+
+        public TerrainMap()=>Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
 
         public static double ShoreX(double z)
         {
@@ -134,6 +138,12 @@ namespace ProjectCounty.Foundation
         public float Sample(int x,int z)
         {
             x=ClampSample(x); z=ClampSample(z);
+            return Roads.Grade(x*Spacing,z*Spacing,GroundSample(x,z));
+        }
+
+        float GroundSample(int x,int z)
+        {
+            x=ClampSample(x);z=ClampSample(z);
             long key=Key(x,z);
             return edits.TryGetValue(key,out float h) ? h : BaseSample(key,x,z);
         }
@@ -147,11 +157,17 @@ namespace ProjectCounty.Foundation
 
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
 
-        public float Height(MapPoint point)
+        public float Height(MapPoint point)=>Height(point,true);
+        internal float GroundHeight(MapPoint point)=>Height(point,false);
+
+        float Height(MapPoint point,bool graded)
         {
             double sx=Math.Max(0,Math.Min(Samples,point.X/Spacing)), sz=Math.Max(0,Math.Min(Samples,point.Z/Spacing));
             int x=(int)sx,z=(int)sz;
             float tx=(float)(sx-x),tz=(float)(sz-z);
+            if(!graded)
+                return Mathf.Lerp(Mathf.Lerp(GroundSample(x,z),GroundSample(x+1,z),tx),
+                    Mathf.Lerp(GroundSample(x,z+1),GroundSample(x+1,z+1),tx),tz);
             return Mathf.Lerp(Mathf.Lerp(Sample(x,z),Sample(x+1,z),tx),Mathf.Lerp(Sample(x,z+1),Sample(x+1,z+1),tx),tz);
         }
 
@@ -199,11 +215,11 @@ namespace ProjectCounty.Foundation
                 double squared=dx*dx+dz*dz;
                 if(squared>=radiusSquared)continue;
                 float weight=Mathf.SmoothStep(1,0,(float)Math.Sqrt(squared/radiusSquared));
-                float original=Sample(x,z);
+                float original=GroundSample(x,z);
                 float change;
                 if(mode==BrushMode.Smooth)
                 {
-                    float average=(Sample(x-span,z)+Sample(x+span,z)+Sample(x,z-span)+Sample(x,z+span))*.25f;
+                    float average=(GroundSample(x-span,z)+GroundSample(x+span,z)+GroundSample(x,z-span)+GroundSample(x,z+span))*.25f;
                     change=Mathf.Lerp(original,average,1-Mathf.Exp(-strength*seconds*8*weight));
                 }
                 else if(mode==BrushMode.Flatten)
@@ -285,6 +301,7 @@ namespace ProjectCounty.Foundation
         {
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
+            Roads.Replace(null);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
         }
 
@@ -307,7 +324,7 @@ namespace ProjectCounty.Foundation
         public void Save(string path,WaterFrame[] water=null)
         {
             EndStroke();
-            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water };
+            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             string temporary=path+".tmp";
             File.WriteAllText(temporary,JsonUtility.ToJson(file));
@@ -328,9 +345,14 @@ namespace ProjectCounty.Foundation
                     throw new InvalidDataException("The map save contains an invalid elevation sample.");
                 replacement.Add(Key(sample.x,sample.z),sample.height);
             }
+            var roadIds=new HashSet<int>();
+            if(file.roads!=null)foreach(RoadRecord road in file.roads)
+                if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
+                    throw new InvalidDataException("The map save contains an invalid Interstate segment.");
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
+            Roads.Replace(file.roads);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
             Reloaded?.Invoke();
             return file.water;
