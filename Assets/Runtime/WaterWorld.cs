@@ -71,14 +71,15 @@ namespace ProjectCounty.Foundation
         readonly ConcurrentDictionary<WaterFlow.TileKey,(int epoch,Surface surface)> finished=new();
         readonly ConcurrentQueue<WaterFlow.TileKey> finishedOrder=new();
         readonly Dictionary<WaterFlow.TileKey,(float[] bed,float[] depth)> workerSurfaces=new();
+        readonly Queue<WaterFlow.TileKey> workerSurfaceOrder=new();
         readonly Queue<WaterFlow.TileKey> sampling=new();
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> restored=new();
         readonly Dictionary<WaterFlow.TileKey,byte[]> sources=new();
         readonly Dictionary<WaterFlow.TileKey,Dictionary<int,float>> pendingPours=new();
-        readonly List<WaterFlow.TileKey> collected=new();
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> remotePending=new();
+        readonly Queue<WaterFlow.TileKey> remoteOrder=new();
         SampleJob job;
         volatile bool stopped;
         volatile bool publishFrames;
@@ -93,7 +94,6 @@ namespace ProjectCounty.Foundation
         public event Action Reset;
         public event Action<WaterFrame> Published;
         public bool PublishFrames {set=>publishFrames=value;}
-        internal void SetSmoothOcean(bool enabled)=>Submit(()=>solver.SetSmoothOcean(enabled));
 
         void WakeWorker()=>signal.Set();
 
@@ -104,24 +104,31 @@ namespace ProjectCounty.Foundation
             Clock.SpeedChanged+=WakeWorker;
             terrain.Changed+=TerrainEdited;
             solver.TerrainNeeded+=key=>needed.Enqueue((workerRevision,key));
-            solver.SurfaceChanged+=(key,bed,depth)=>workerSurfaces[key]=(bed,depth);
+            solver.SurfaceChanged+=(key,bed,depth)=>{
+                if(!workerSurfaces.ContainsKey(key))workerSurfaceOrder.Enqueue(key);
+                workerSurfaces[key]=(bed,depth);
+            };
             Task.Factory.StartNew(Worker,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
 
         void CaptureSurfaces()
         {
-            foreach(var (key,(bed,depth)) in workerSurfaces)
+            int budget=Math.Min(12,workerSurfaceOrder.Count);
+            for(int i=0;i<budget;i++)
             {
+                var key=workerSurfaceOrder.Dequeue();
+                if(finished.ContainsKey(key))
+                {
+                    workerSurfaceOrder.Enqueue(key);
+                    continue;
+                }
+                var (bed,depth)=workerSurfaces[key];
+                workerSurfaces.Remove(key);
                 var copy=(float[])depth.Clone();
                 WaterFrame frame=publishFrames?WaterFrame.Pack(key,bed,copy):null;
-                var snapshot=(workerRevision,new Surface(bed,copy,frame));
-                while(true)
-                {
-                    if(finished.TryAdd(key,snapshot)){finishedOrder.Enqueue(key);break;}
-                    if(finished.TryGetValue(key,out var pending)&&finished.TryUpdate(key,snapshot,pending))break;
-                }
+                finished[key]=(workerRevision,new Surface(bed,copy,frame));
+                finishedOrder.Enqueue(key);
             }
-            workerSurfaces.Clear();
         }
 
         void Worker()
@@ -147,7 +154,7 @@ namespace ProjectCounty.Foundation
                         next=Math.Max(next,now-interval*(catchUp-1));
                         for(int i=0;i<catchUp&&now>=next&&solver.ActiveCount>0;i++)
                         {
-                            solver.Tick(24);
+                            solver.Tick(24,Stopwatch.GetTimestamp()+Stopwatch.Frequency/250);
                             next+=interval;
                         }
                         Interlocked.Exchange(ref tickCount,solver.Steps);
@@ -157,14 +164,18 @@ namespace ProjectCounty.Foundation
                     Volatile.Write(ref activeCount,active);
                     // At high speeds, present the latest state without encoding every solver step.
                     long deliveryTime=deliveryClock.ElapsedMilliseconds;
-                    if(workerSurfaces.Count>0&&(speed==1||deliveryTime>=nextCapture||active==0))
+                    if(workerSurfaces.Count>0&&deliveryTime>=nextCapture)
                     {
                         CaptureSurfaces();
-                        nextCapture=deliveryTime+33;
+                        nextCapture=deliveryTime+25;
                     }
                     if(commands.IsEmpty)
-                        signal.WaitOne(active==0?Timeout.Infinite:
-                            Math.Max(1,(int)Math.Ceiling((next-Clock.Seconds)*1000d/Clock.Speed)));
+                    {
+                        int wait=active==0?int.MaxValue:Math.Max(1,(int)Math.Ceiling((next-Clock.Seconds)*1000d/Clock.Speed));
+                        if(workerSurfaces.Count>0)
+                            wait=Math.Min(wait,Math.Max(1,(int)(nextCapture-deliveryClock.ElapsedMilliseconds)));
+                        signal.WaitOne(wait==int.MaxValue?Timeout.Infinite:wait);
+                    }
                 }
             }
             finally { signal.Dispose(); }
@@ -244,7 +255,7 @@ namespace ProjectCounty.Foundation
                     {job.Source=profile;job.ReuseSource=true;}
                 }
                 SampleJob current=job;
-                for(int i=0;i<384&&current.Cursor<WaterFlow.Count;i++)
+                for(int i=0;i<768&&current.Cursor<WaterFlow.Count;i++)
                 {
                     int n=current.Cursor++;
                     int sx=current.Key.X*WaterFlow.Side+n%WaterFlow.Side;
@@ -286,7 +297,7 @@ namespace ProjectCounty.Foundation
                 }
             }
             int accepted=0;
-            while(accepted<2&&finishedOrder.TryDequeue(out var completed))
+            while(accepted<4&&finishedOrder.TryDequeue(out var completed))
             {
                 if(finished.TryRemove(completed,out var snapshot)&&authoritative&&snapshot.epoch==revision)
                 {
@@ -296,18 +307,15 @@ namespace ProjectCounty.Foundation
                 accepted++;
                 if(Stopwatch.GetTimestamp()-start>=budget)break;
             }
-            if(remotePending.Count==0)return;
-            collected.Clear();
-            foreach(var (key,frame) in remotePending)
+            for(int i=0;i<4&&remoteOrder.TryDequeue(out var key);i++)
             {
+                remotePending.Remove(key,out var frame);
                 if(frame.Unpack(out var bed,out var depth))
                 {
                     surfaces[key]=new Surface(bed,depth,frame);Changed?.Invoke(key);
                 }
-                collected.Add(key);
-                if(collected.Count>=2||Stopwatch.GetTimestamp()-start>=budget)break;
+                if(Stopwatch.GetTimestamp()-start>=budget)break;
             }
-            foreach(var key in collected)remotePending.Remove(key);
         }
 
         float Corner(SampleJob current,int index,int x,int z)
@@ -328,7 +336,9 @@ namespace ProjectCounty.Foundation
 
         public void Receive(WaterFrame frame)
         {
-            if(!authoritative&&frame!=null&&frame.Key.Valid)remotePending[frame.Key]=frame;
+            if(authoritative||frame==null||!frame.Key.Valid)return;
+            if(!remotePending.ContainsKey(frame.Key))remoteOrder.Enqueue(frame.Key);
+            remotePending[frame.Key]=frame;
         }
 
         public void SetAuthority(bool value)
@@ -343,8 +353,8 @@ namespace ProjectCounty.Foundation
         {
             int epoch=++revision;
             sampling.Clear();queued.Clear();known.Clear();restored.Clear();sources.Clear();pendingPours.Clear();job=null;
-            surfaces.Clear();remotePending.Clear();
-            Submit(()=>{solver.Clear();workerSurfaces.Clear();workerRevision=epoch;});
+            surfaces.Clear();remotePending.Clear();remoteOrder.Clear();
+            Submit(()=>{solver.Clear();workerSurfaces.Clear();workerSurfaceOrder.Clear();workerRevision=epoch;});
             Reset?.Invoke();
             if(frames==null)return;
             foreach(WaterFrame frame in frames)

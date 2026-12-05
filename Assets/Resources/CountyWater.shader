@@ -15,7 +15,7 @@ Shader "County/Water"
             #include "../Shaders/SurfaceSampling.cginc"
 
             float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled;
-            float _CountySimulationTime;
+            float _CountySimulationTime, _CountyWaterPresentationTime;
             sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
             float4 _CountyWaterMaskArea, _CountyWaterOrigin, _CountyVessel;
             static const float TileCells=32;
@@ -48,7 +48,7 @@ Shader "County/Water"
                 float2 atlasTile=float2(fmod(slot,32),floor(slot/32));
                 float2 uv=(atlasTile*AtlasPitch+clamp(sample-tile*TileCells,-1,32)+1.5)/AtlasSize;
                 float4 data=tex2Dlod(_CountyWaterAtlas,float4(uv,0,0));
-                float t=saturate((_CountySimulationTime-page.y)/.11);
+                float t=saturate((_CountyWaterPresentationTime-page.y)/.08);
                 return lerp(data.rb,data.ga,t);
             }
 

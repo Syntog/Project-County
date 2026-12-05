@@ -146,7 +146,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,waterTool?247:editing?258:101);
+            inspector=new Rect(w-300,16,283,waterTool?218:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -518,12 +518,6 @@ namespace ProjectCounty.Foundation
                     water.ActiveCount+" active water tiles";
                 GUI.Label(new Rect(x,y+152,w,20),flow,caption);
                 GUI.Label(new Rect(x,y+173,w,20),"Surface updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
-                bool enabled=GUI.enabled;
-                GUI.enabled=enabled&&!session.IsGuest;
-                string mode=session.SmoothOcean?"Ocean flow · Smooth (test)":"Ocean flow · Standard";
-                if(GUI.Button(new Rect(x,y+201,w,27),mode,session.SmoothOcean?activeAction:action))
-                    session.SetSmoothOcean(!session.SmoothOcean);
-                GUI.enabled=enabled;
                 return;
             }
             GUI.Label(new Rect(x,y,w,20),editing?"TERRAIN BRUSH":"MAP OPTIONS",caption);

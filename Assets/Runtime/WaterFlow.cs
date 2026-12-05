@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace ProjectCounty.Foundation
 {
@@ -13,7 +14,11 @@ namespace ProjectCounty.Foundation
         public const float TickSeconds=.08f;
         const float Dry=.018f;
         const float FluxScale=.19f;
-        const int CoastCellsPerTick=4;
+        const int SurgePasses=16;
+        const int SurgeCellBudget=12288;
+        const float SeaMinimumDepth=.006f;
+        const float SeaMinimumHead=.005f;
+        const float SurgeMinimumTransfer=.003f;
 
         public readonly struct TileKey : IEquatable<TileKey>
         {
@@ -31,17 +36,18 @@ namespace ProjectCounty.Foundation
             public float[] East, North;
             public byte[] Source;
             public readonly float[] Depth=new float[Count], Change=new float[Count];
-            public readonly int[] OceanDistance=new int[Count];
-            public readonly long[] OceanArrival=new long[Count];
+            public readonly bool[] PendingChange=new bool[Count];
+            public readonly List<int> ChangedCells=new();
+            public bool[] SeaWater,SurgeQueued;
         }
 
         readonly Dictionary<TileKey,Tile> tiles=new();
         readonly HashSet<TileKey> requested=new(), awake=new(), changed=new(), scheduled=new();
         readonly Queue<TileKey> work=new();
         readonly List<TileKey> batch=new();
-        readonly Queue<(TileKey key,Tile tile,int index)> coast=new();
-        bool coastChanged,smoothOcean;
-        public int ActiveCount=>awake.Count;
+        readonly Queue<(TileKey key,Tile tile,int index)> surge=new();
+        readonly HashSet<TileKey> published=new();
+        public int ActiveCount=>Math.Max(awake.Count,surge.Count>0?1:0);
         public long Steps { get; private set; }
         public event Action<TileKey> TerrainNeeded;
         public event Action<TileKey,float[],float[]> SurfaceChanged;
@@ -57,18 +63,6 @@ namespace ProjectCounty.Foundation
             Wake(new TileKey(key.X,key.Z-1));Wake(new TileKey(key.X,key.Z+1));
         }
 
-        public void SetSmoothOcean(bool enabled)
-        {
-            if(enabled==smoothOcean)return;
-            smoothOcean=enabled;
-            coastChanged=!enabled;
-            foreach(var (key,tile) in tiles)
-            {
-                if(!enabled)Array.Fill(tile.OceanArrival,long.MaxValue);
-                Wake(key);
-            }
-        }
-
         public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null)
         {
             if(!key.Valid||bed.Length!=Count||source.Length!=Count)return;
@@ -80,27 +74,21 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<Count;i++)
                 {
                     if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
-                    else if(initial!=null)tile.Depth[i]=initial[i];
+                    else if(initial!=null)
+                    {
+                        tile.Depth[i]=initial[i];
+                        if(source[i]==3&&initial[i]>0)MarkSeawater(tile,i);
+                    }
                 }
             }
             else
             {
                 for(int i=0;i<Count;i++)
                 {
-                    if(!smoothOcean)
-                    {
-                        if((tile.Bed[i]<SeaLevel-.012f)!=(bed[i]<SeaLevel-.012f))coastChanged=true;
-                        if(BelowSea(tile.East,i)!=BelowSea(east,i)||BelowSea(tile.North,i)!=BelowSea(north,i))coastChanged=true;
-                    }
                     if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
                     else tile.Depth[i]=TrimDepth(tile.Depth[i],tile.Bed[i],bed[i]);
+                    if(tile.SeaWater!=null&&tile.Depth[i]<=0)tile.SeaWater[i]=false;
                 }
-            }
-            if(tile.Bed==null)
-            {
-                Array.Fill(tile.OceanArrival,long.MaxValue);
-                if(!smoothOcean)
-                    for(int i=0;i<Count;i++)if(bed[i]<SeaLevel-.012f){coastChanged=true;break;}
             }
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
             WakeAdjacent(key);
@@ -121,12 +109,12 @@ namespace ProjectCounty.Foundation
 
         public float DepthAt(TileKey key,int x,int z)=>tiles.TryGetValue(key,out Tile tile)?tile.Depth[z*Side+x]:0;
 
-        public void Tick(int tileBudget=32)
+        public void Tick(int tileBudget=32,long surgeDeadline=long.MaxValue)
         {
-            if(ActiveCount==0&&!coastChanged)return;
+            if(ActiveCount==0)return;
             Steps++;
             batch.Clear();scheduled.Clear();changed.Clear();
-            if(coastChanged)RebuildCoast();
+            published.Clear();
             for(int i=0;i<tileBudget&&work.Count>0;i++)
             {
                 TileKey key=work.Dequeue();
@@ -135,7 +123,6 @@ namespace ProjectCounty.Foundation
             foreach(TileKey key in batch)
             {
                 Tile tile=tiles[key];
-                if(!smoothOcean)AdvanceCoast(key,tile);
                 for(int z=0;z<Side;z++)
                 for(int x=0;x<Side;x++)
                 {
@@ -146,94 +133,90 @@ namespace ProjectCounty.Foundation
                 Boundary(key,tile,1,0);Boundary(key,tile,0,1);
                 Boundary(key,tile,-1,0);Boundary(key,tile,0,-1);
             }
-            foreach(TileKey key in changed)
+            CommitChanges();
+            // Work on cells reached by actual seawater flux. Keep the ordinary tick
+            // rate for inland water and bound the additional work per simulation tick.
+            int remaining=SurgeCellBudget;
+            for(int pass=0;pass<SurgePasses&&surge.Count>0&&remaining>0;pass++)
+            {
+                int count=Math.Min(remaining,surge.Count);
+                remaining-=count;
+                for(int i=0;i<count;i++)
+                {
+                    if((i&255)==0&&Stopwatch.GetTimestamp()>=surgeDeadline)
+                    {
+                        remaining=0;
+                        break;
+                    }
+                    var (key,tile,index)=surge.Dequeue();
+                    tile.SurgeQueued[index]=false;
+                    AdvanceSurge(key,tile,index);
+                }
+                CommitChanges();
+            }
+            foreach(TileKey key in published)
             {
                 Tile tile=tiles[key];
-                for(int i=0;i<Count;i++)
-                {
-                    tile.Depth[i]=Math.Max(0,tile.Depth[i]+tile.Change[i]);
-                    tile.Change[i]=0;
-                }
                 SurfaceChanged?.Invoke(key,tile.Bed,tile.Depth);
                 WakeAdjacent(key);
             }
         }
 
-        void RebuildCoast()
+        void CommitChanges()
         {
-            coastChanged=false;
-            coast.Clear();
-            foreach(var (key,tile) in tiles)
+            foreach(TileKey key in changed)
             {
-                Array.Fill(tile.OceanDistance,-1);
-                for(int i=0;i<Count;i++)
+                Tile tile=tiles[key];
+                foreach(int i in tile.ChangedCells)
                 {
-                    if(tile.Source[i]!=2||tile.Bed[i]>=SeaLevel-.012f)continue;
-                    tile.OceanDistance[i]=0;
-                    coast.Enqueue((key,tile,i));
+                    tile.Depth[i]=Math.Max(0,tile.Depth[i]+tile.Change[i]);
+                    tile.Change[i]=0;
+                    tile.PendingChange[i]=false;
+                    if(tile.SeaWater!=null&&tile.Depth[i]<=0)tile.SeaWater[i]=false;
                 }
+                tile.ChangedCells.Clear();
+                published.Add(key);
             }
-            while(coast.TryDequeue(out var cell))
-            {
-                int x=cell.index%Side,z=cell.index/Side;
-                CoastNeighbor(cell.key,cell.tile,x-1,z,cell.index);
-                CoastNeighbor(cell.key,cell.tile,x+1,z,cell.index);
-                CoastNeighbor(cell.key,cell.tile,x,z-1,cell.index);
-                CoastNeighbor(cell.key,cell.tile,x,z+1,cell.index);
-            }
-            foreach(var (key,tile) in tiles)
-            {
-                bool filling=false;
-                for(int i=0;i<Count;i++)
-                {
-                    int distance=tile.OceanDistance[i];
-                    if(distance<0)
-                    {
-                        tile.OceanArrival[i]=long.MaxValue;
-                        continue;
-                    }
-                    tile.OceanArrival[i]=Math.Min(tile.OceanArrival[i],Steps+distance/CoastCellsPerTick);
-                    filling|=Math.Abs(SeaLevel-tile.Bed[i]-tile.Depth[i])>.004f;
-                }
-                if(filling)Wake(key);
-            }
+            changed.Clear();
         }
 
-        void CoastNeighbor(TileKey key,Tile tile,int x,int z,int source)
+        static void MarkSeawater(Tile tile,int index)
         {
-            int distance=tile.OceanDistance[source]+1;
-            var from=tile;
-            if(x<0||x>=Side||z<0||z>=Side)
-            {
-                key=new TileKey(key.X+(x<0?-1:x>=Side?1:0),key.Z+(z<0?-1:z>=Side?1:0));
-                if(!tiles.TryGetValue(key,out tile))return;
-                x=(x+Side)%Side;z=(z+Side)%Side;
-            }
-            int index=z*Side+x;
-            if(tile.OceanDistance[index]>=0||tile.Bed[index]>=SeaLevel-.012f)return;
-            int fromX=source%Side,fromZ=source/Side;
-            float edge;
-            if(ReferenceEquals(from,tile))
-                edge=x>fromX?Edge(from.East,source):x<fromX?Edge(tile.East,index):
-                    z>fromZ?Edge(from.North,source):Edge(tile.North,index);
-            else
-                edge=fromX==Side-1&&x==0?Edge(from.East,source):fromX==0&&x==Side-1?Edge(tile.East,index):
-                    fromZ==Side-1&&z==0?Edge(from.North,source):Edge(tile.North,index);
-            if(edge>=SeaLevel-.012f)return;
-            tile.OceanDistance[index]=distance;
-            coast.Enqueue((key,tile,index));
+            tile.SeaWater??=new bool[Count];
+            tile.SeaWater[index]=true;
         }
 
-        void AdvanceCoast(TileKey key,Tile tile)
+        void QueueSurge(TileKey key,Tile tile,int index)
         {
-            for(int i=0;i<Count;i++)
+            tile.SurgeQueued??=new bool[Count];
+            if(tile.SurgeQueued[index])return;
+            tile.SurgeQueued[index]=true;
+            surge.Enqueue((key,tile,index));
+        }
+
+        void AdvanceSurge(TileKey key,Tile tile,int index)
+        {
+            if(tile.Depth[index]<=SeaMinimumDepth||!IsSeawater(tile,index))return;
+            int x=index%Side,z=index/Side;
+            float head=tile.Bed[index]+tile.Depth[index];
+            Move(-1,0);Move(1,0);Move(0,-1);Move(0,1);
+
+            void Move(int dx,int dz)
             {
-                if(tile.OceanArrival[i]==long.MaxValue)continue;
-                float delta=SeaLevel-tile.Bed[i]-tile.Depth[i];
-                if(Math.Abs(delta)<=.004f)continue;
-                if(Steps<tile.OceanArrival[i]){Wake(key);continue;}
-                tile.Change[i]+=Math.Abs(delta)<.065f?delta:delta*.54f;
-                changed.Add(key);
+                int nx=x+dx,nz=z+dz;
+                var target=key;
+                var destination=tile;
+                if(nx<0||nx>=Side||nz<0||nz>=Side)
+                {
+                    target=new TileKey(key.X+dx,key.Z+dz);
+                    if(!tiles.TryGetValue(target,out destination))return;
+                    nx=(nx+Side)%Side;nz=(nz+Side)%Side;
+                }
+                int nextIndex=nz*Side+nx;
+                float sill=dx>0?Edge(tile.East,index):dx<0?Edge(destination.East,nextIndex):
+                    dz>0?Edge(tile.North,index):Edge(destination.North,nextIndex);
+                Transfer(key,tile,index,head,target,destination,nextIndex,
+                    Math.Max(destination.Bed[nextIndex]+destination.Depth[nextIndex],sill),true);
             }
         }
 
@@ -262,11 +245,10 @@ namespace ProjectCounty.Foundation
         }
 
         static float Edge(float[] edge,int index)=>edge==null?float.NegativeInfinity:edge[index];
-        static bool BelowSea(float[] edge,int index)=>Edge(edge,index)<SeaLevel-.012f;
+        static bool IsSeawater(Tile tile,int index)=>tile.Source[index]==2||tile.SeaWater?[index]==true;
 
         void Exchange(TileKey a,Tile from,int i,TileKey b,Tile to,int j,float edge)
         {
-            if(!smoothOcean&&from.OceanArrival[i]!=long.MaxValue&&to.OceanArrival[j]!=long.MaxValue)return;
             float first=from.Bed[i]+from.Depth[i],second=to.Bed[j]+to.Depth[j];
             if(first<second)
             {
@@ -276,23 +258,52 @@ namespace ProjectCounty.Foundation
             Transfer(a,from,i,first,b,to,j,Math.Max(second,edge));
         }
 
-        void Transfer(TileKey source,Tile from,int i,float head,TileKey target,Tile to,int j,float lower)
+        void Transfer(TileKey source,Tile from,int i,float head,TileKey target,Tile to,int j,float lower,bool surgePass=false)
         {
-            if(from.Depth[i]<=Dry)return;
-            float difference=head-Math.Max(lower,to.Bed[j]);
-            if(difference<=Dry)return;
+            bool seaFlow=IsSeawater(from,i);
+            if(from.Depth[i]<=(seaFlow?SeaMinimumDepth:Dry))return;
             bool oceanFrom=from.Source[i]==2,oceanTo=to.Source[j]==2;
             if(oceanFrom&&oceanTo)return;
-            float moved=Math.Min(from.Depth[i]*.24f,difference*FluxScale);
-            if(moved<=.003f)return;
-            if(!oceanFrom){from.Change[i]-=moved;changed.Add(source);}
-            if(!oceanTo){to.Change[j]+=moved;changed.Add(target);}
+            float difference=head-Math.Max(lower,to.Bed[j]);
+            if(difference<=(seaFlow?SeaMinimumHead:Dry))return;
+            float capacity=from.Depth[i]*.24f,flux=difference*FluxScale;
+            if(surgePass&&to.Depth[j]<.24f&&difference>.12f)
+            {
+                // The leading water can surge into a dry cell while the wake behind it
+                // uses the ordinary exchange. Account for both cells' pending transfers.
+                if(!oceanFrom)capacity=from.Depth[i]*.48f;
+                flux=Math.Max(0,difference-Math.Max(0,to.Change[j]))*.36f;
+            }
+            if(surgePass&&!oceanFrom)capacity=Math.Min(capacity,from.Depth[i]+from.Change[i]);
+            float moved=Math.Min(capacity,flux);
+            if(moved<=(seaFlow?.0007f:.003f))return;
+            if(!oceanFrom)AddChange(source,from,i,-moved);
+            if(!oceanTo)AddChange(target,to,j,moved);
+            if(seaFlow)
+            {
+                bool keepSurging=moved>=SurgeMinimumTransfer||(!oceanTo&&to.Depth[j]<.45f);
+                if(!oceanTo)
+                {
+                    MarkSeawater(to,j);
+                    if(keepSurging)QueueSurge(target,to,j);
+                }
+                if(keepSurging)QueueSurge(source,from,i);
+            }
+        }
+
+        void AddChange(TileKey key,Tile tile,int index,float amount)
+        {
+            tile.Change[index]+=amount;
+            if(tile.PendingChange[index])return;
+            tile.PendingChange[index]=true;
+            if(tile.ChangedCells.Count==0)changed.Add(key);
+            tile.ChangedCells.Add(index);
         }
 
         public void Clear()
         {
             tiles.Clear();requested.Clear();awake.Clear();changed.Clear();scheduled.Clear();
-            work.Clear();batch.Clear();coast.Clear();coastChanged=false;
+            work.Clear();batch.Clear();surge.Clear();published.Clear();
         }
     }
 }

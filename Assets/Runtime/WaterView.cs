@@ -31,7 +31,8 @@ namespace ProjectCounty.Foundation
         }
 
         readonly Dictionary<WaterFlow.TileKey,TileView> views=new();
-        readonly HashSet<WaterFlow.TileKey> dirty=new();
+        readonly Dictionary<WaterFlow.TileKey,long> dirty=new();
+        long updateOrder;
         readonly List<WaterFlow.TileKey> removal=new();
         readonly Mesh waterGrid;
         readonly GameObject marker,boat;
@@ -168,14 +169,16 @@ namespace ProjectCounty.Foundation
         void Mark(WaterFlow.TileKey key)
         {
             search=true;
-            dirty.Add(key);
+            dirty.TryAdd(key,updateOrder++);
         }
 
         public void Update(MapPoint focus,MapPoint origin,float range)
         {
             long start=Stopwatch.GetTimestamp();
             double simulationTime=world.Clock.Seconds;
+            float presentationTime=Time.unscaledTime;
             Shader.SetGlobalFloat("_CountySimulationTime",(float)simulationTime);
+            Shader.SetGlobalFloat("_CountyWaterPresentationTime",presentationTime);
             Shader.SetGlobalVector("_CountyWaterOrigin",new Vector4((float)origin.X,(float)origin.Z,0,0));
             UpdateVessel(origin,simulationTime);
             UpdateSpray(focus,origin,range,simulationTime);
@@ -211,24 +214,25 @@ namespace ProjectCounty.Foundation
                     if(Distance(key,focus)>reach+1200)removal.Add(key);
                     else view.Object.transform.position=Anchor(key,origin);
                 }
-                foreach(var key in removal){Remove(key);dirty.Add(key);}
+                foreach(var key in removal){Remove(key);Mark(key);}
             }
 
-            // Upload one tile's samples per frame. Neighbors read the same shared atlas entries.
-            WaterFlow.TileKey best=default;
-            double nearest=reach;
-            bool found=false,missing=false;
-            if(search)foreach(var key in dirty)
+            // A nearby active tile cannot continually jump ahead of an older update.
+            // Keep upload work bounded as the surge spreads into multiple visible tiles.
+            for(int i=0;i<3&&search;i++)
             {
-                double distance=Distance(key,focus);
-                bool newTile=!views.ContainsKey(key);
-                if(distance>reach||(newTile&&freeSlots.Count==0)||(missing&&!newTile)||
-                    (missing==newTile&&distance>nearest))continue;
-                best=key;nearest=distance;found=true;
-                missing=newTile;
+                WaterFlow.TileKey best=default;
+                long oldest=long.MaxValue;
+                foreach(var (key,order) in dirty)
+                {
+                    if(order>=oldest||Distance(key,focus)>reach||(freeSlots.Count==0&&!views.ContainsKey(key)))continue;
+                    best=key;oldest=order;
+                }
+                if(oldest==long.MaxValue){search=false;break;}
+                dirty.Remove(best);
+                Build(best,origin,presentationTime);
+                if(Stopwatch.GetTimestamp()-start>=Stopwatch.Frequency/1000)break;
             }
-            if(found){dirty.Remove(best);Build(best,origin,(float)simulationTime);}
-            else search=false;
             if(maskDirty)RefreshMask();
             UploadMilliseconds=(Stopwatch.GetTimestamp()-start)*1000d/Stopwatch.Frequency;
         }
@@ -344,7 +348,7 @@ namespace ProjectCounty.Foundation
                 views.Add(key,view);
             }
             view.Object.transform.position=Anchor(key,origin);
-            float blend=Mathf.Clamp01((now-view.Uploaded)/.11f);
+            float blend=Mathf.Clamp01((now-view.Uploaded)/.08f);
             for(int z=-1;z<=Side;z++)
             for(int x=-1;x<=Side;x++)
             {
