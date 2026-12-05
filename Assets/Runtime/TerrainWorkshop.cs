@@ -146,7 +146,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,waterTool?240:editing?258:101);
+            inspector=new Rect(w-300,16,283,waterTool?247:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -513,11 +513,17 @@ namespace ProjectCounty.Foundation
                 GUI.Label(new Rect(x,y+28,w,20),"Flow rate   "+waterRate.ToString("N0")+" m³/s",body);
                 waterRate=GUI.HorizontalSlider(new Rect(x,y+54,w,16),waterRate,300,15000);
                 if(GUI.Button(new Rect(x,y+84,w,27),"Test boat wake",action))ShowWake();
-                if(GUI.Button(new Rect(x,y+121,w,27),"Contour lines",contours?activeAction:action))contours=!contours;
+                if(GUI.Button(new Rect(x,y+117,w,27),"Contour lines",contours?activeAction:action))contours=!contours;
                 string flow=session.IsGuest?"Water simulated by host":water.ActiveCount==0?"Flow solver idle":
                     water.ActiveCount+" active water tiles";
-                GUI.Label(new Rect(x,y+164,w,20),flow,caption);
-                GUI.Label(new Rect(x,y+190,w,20),"Surface updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
+                GUI.Label(new Rect(x,y+152,w,20),flow,caption);
+                GUI.Label(new Rect(x,y+173,w,20),"Surface updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
+                bool enabled=GUI.enabled;
+                GUI.enabled=enabled&&!session.IsGuest;
+                string mode=session.SmoothOcean?"Ocean flow · Smooth (test)":"Ocean flow · Standard";
+                if(GUI.Button(new Rect(x,y+201,w,27),mode,session.SmoothOcean?activeAction:action))
+                    session.SetSmoothOcean(!session.SmoothOcean);
+                GUI.enabled=enabled;
                 return;
             }
             GUI.Label(new Rect(x,y,w,20),editing?"TERRAIN BRUSH":"MAP OPTIONS",caption);

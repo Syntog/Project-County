@@ -119,11 +119,18 @@ public static class FoundationBuild
         a.SetSimulationSpeed(10);
         Require(a.SimulationSpeed==1&&server.SimulationSpeed==1,"A guest changed the host's simulation speed.");
         server.SetSimulationSpeed(5);
+        server.SetSmoothOcean(true);
         b.Stop();
         Wait(()=>server.Players==2,"Host did not remove the disconnected player.");
         b.Join("127.0.0.1",server.Port);
-        Wait(()=>b.Ready&&b.SimulationSpeed==5,"A rejoining guest did not receive the host's simulation speed.");
+        Wait(()=>b.Ready&&b.SimulationSpeed==5&&b.SmoothOcean,
+            "A rejoining guest did not receive the host's simulation settings.");
         server.SetSimulationSpeed(1);
+        Wait(()=>a.SmoothOcean&&b.SmoothOcean,"Host ocean flow mode did not reach both guests.");
+        a.SetSmoothOcean(false);
+        Require(a.SmoothOcean&&server.SmoothOcean,"A guest changed the host's ocean flow mode.");
+        server.SetSmoothOcean(false);
+        Wait(()=>!a.SmoothOcean&&!b.SmoothOcean,"Host ocean flow mode did not return to standard on both guests.");
         var dab=new TerrainSession.Dab{x=point.X,z=point.Z,radius=280,strength=.75f,seconds=.12f,mode=BrushMode.Lower};
         a.Sculpt(dab);
         Wait(()=>authoritative.Height(point)<raised&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
@@ -200,6 +207,7 @@ public static class FoundationBuild
         for(int i=0;i<20;i++)solver.Tick();
         Require(solver.DepthAt(end,14,row)>1.8f,"The coastal front took longer than 1.6 seconds to fill the channel fixture.");
         Debug.Log("Coastal speed passed: rapid front across two tiles, dry behind a closed ridge, and progressive fill after opening it.");
+        VerifySmoothOcean();
 
         solver.Clear();
         Array.Fill(bed,8);
@@ -319,6 +327,83 @@ public static class FoundationBuild
             while(!condition()&&clock.ElapsedMilliseconds<7000)
             {host.Pump();guest.Pump();hostWater.Update();guestWater.Update();Thread.Sleep(8);}
             Require(condition(),message);
+        }
+    }
+
+    static void VerifySmoothOcean()
+    {
+        const int row=15;
+        var ocean=new WaterFlow.TileKey(10,10);
+        var basins=new WaterFlow.TileKey(11,10);
+        var oceanBed=new float[WaterFlow.Count];
+        var oceanSource=new byte[WaterFlow.Count];
+        var localSource=new byte[WaterFlow.Count];
+        Array.Fill(oceanBed,-4);Array.Fill(oceanSource,(byte)2);
+
+        var narrow=MakeCoast(1,true,out var narrowBed,out var narrowSill);
+        var wide=MakeCoast(3,true,out _,out _);
+        narrow.Tick();wide.Tick();
+        Require(narrow.DepthAt(basins,0,row)>0&&narrow.DepthAt(basins,3,row)==0&&narrow.DepthAt(basins,11,row)==0,
+            "Smooth ocean fill skipped cells instead of entering from the mouth.");
+        for(int i=0;i<24;i++){narrow.Tick();wide.Tick();}
+        float narrowVolume=FirstBasinDepth(narrow),wideVolume=FirstBasinDepth(wide);
+        Require(wideVolume>narrowVolume&&narrow.DepthAt(basins,11,row)==0,
+            "The opening width did not affect inflow, or a closed sill leaked.");
+        int elapsed=25;
+        while(narrow.DepthAt(basins,5,row)<1&&elapsed<2000){narrow.Tick();elapsed++;}
+        Require(narrow.DepthAt(basins,5,row)>=1,"The first basin failed to fill through the narrow cut.");
+        Require(narrow.DepthAt(basins,11,row)==0,"A high sill let standing ocean water enter the second basin.");
+        for(int i=0;i<2000&&narrow.DepthAt(basins,6,row)<1.32f;i++)narrow.Tick();
+        Require(narrow.DepthAt(basins,6,row)>=1.32f,"Water did not reach the spill channel in the first basin.");
+        var openSill=(float[])narrowSill.Clone();
+        openSill[row*WaterFlow.Side+6]=-.85f;
+        narrow.SetTerrain(basins,narrowBed,localSource,null,openSill);
+        narrow.Tick();
+        Require(narrow.DepthAt(basins,7,row)>0&&narrow.DepthAt(basins,11,row)==0,
+            "The breach did not create a local advancing front toward the second basin.");
+        int spill=1;
+        while(narrow.DepthAt(basins,11,row)<.5f&&spill<2000){narrow.Tick();spill++;}
+        Require(narrow.DepthAt(basins,11,row)>=.5f,"The second basin failed to fill through the open channel.");
+        var standard=MakeCoast(1,false,out var standardBed,out _);
+        int standardFirst=0,standardSpill=0;
+        while(standard.DepthAt(basins,5,row)<1&&standardFirst<elapsed){standard.Tick();standardFirst++;}
+        for(int i=0;i<2000&&standard.DepthAt(basins,6,row)<1.32f;i++)standard.Tick();
+        standard.SetTerrain(basins,standardBed,localSource,null,openSill);
+        while(standard.DepthAt(basins,11,row)<.5f&&standardSpill<spill){standard.Tick();standardSpill++;}
+        Require(standardFirst<elapsed&&standardSpill<spill,"The standard fill was expected to be faster in the same fixture.");
+        Debug.Log($"Smooth ocean passed: first basin reached 1 m in {elapsed*WaterFlow.TickSeconds:F2} simulated s " +
+            $"(standard {standardFirst*WaterFlow.TickSeconds:F2} s), second reached 0.5 m in {spill*WaterFlow.TickSeconds:F2} s " +
+            $"after the breach (standard {standardSpill*WaterFlow.TickSeconds:F2} s). " +
+            $"Early inflow wide/narrow ratio {wideVolume/narrowVolume:F2}.");
+
+        WaterFlow MakeCoast(int width,bool smooth,out float[] bed,out float[] sill)
+        {
+            var solver=new WaterFlow();
+            solver.SetSmoothOcean(smooth);
+            bed=new float[WaterFlow.Count];
+            sill=new float[WaterFlow.Count];
+            Array.Fill(bed,8);
+            Array.Fill(sill,float.NegativeInfinity);
+            for(int z=row-2;z<=row+2;z++)
+            {
+                for(int x=2;x<=6;x++)bed[z*WaterFlow.Side+x]=-2;
+                for(int x=10;x<=14;x++)bed[z*WaterFlow.Side+x]=-2;
+            }
+            for(int z=row-width/2;z<=row+width/2;z++)
+                bed[z*WaterFlow.Side]=bed[z*WaterFlow.Side+1]=-2;
+            for(int x=7;x<10;x++)bed[row*WaterFlow.Side+x]=-.85f;
+            sill[row*WaterFlow.Side+6]=.60f;
+            solver.SetTerrain(ocean,oceanBed,oceanSource);
+            solver.SetTerrain(basins,bed,localSource,null,sill);
+            return solver;
+        }
+
+        float FirstBasinDepth(WaterFlow solver)
+        {
+            float depth=0;
+            for(int z=row-2;z<=row+2;z++)
+            for(int x=2;x<=6;x++)depth+=solver.DepthAt(basins,x,z);
+            return depth;
         }
     }
 }

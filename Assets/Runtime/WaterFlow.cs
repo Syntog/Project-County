@@ -40,7 +40,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<TileKey> work=new();
         readonly List<TileKey> batch=new();
         readonly Queue<(TileKey key,Tile tile,int index)> coast=new();
-        bool coastChanged;
+        bool coastChanged,smoothOcean;
         public int ActiveCount=>awake.Count;
         public long Steps { get; private set; }
         public event Action<TileKey> TerrainNeeded;
@@ -55,6 +55,18 @@ namespace ProjectCounty.Foundation
         {
             Wake(key);Wake(new TileKey(key.X-1,key.Z));Wake(new TileKey(key.X+1,key.Z));
             Wake(new TileKey(key.X,key.Z-1));Wake(new TileKey(key.X,key.Z+1));
+        }
+
+        public void SetSmoothOcean(bool enabled)
+        {
+            if(enabled==smoothOcean)return;
+            smoothOcean=enabled;
+            coastChanged=!enabled;
+            foreach(var (key,tile) in tiles)
+            {
+                if(!enabled)Array.Fill(tile.OceanArrival,long.MaxValue);
+                Wake(key);
+            }
         }
 
         public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null)
@@ -75,8 +87,11 @@ namespace ProjectCounty.Foundation
             {
                 for(int i=0;i<Count;i++)
                 {
-                    if((tile.Bed[i]<SeaLevel-.012f)!=(bed[i]<SeaLevel-.012f))coastChanged=true;
-                    if(BelowSea(tile.East,i)!=BelowSea(east,i)||BelowSea(tile.North,i)!=BelowSea(north,i))coastChanged=true;
+                    if(!smoothOcean)
+                    {
+                        if((tile.Bed[i]<SeaLevel-.012f)!=(bed[i]<SeaLevel-.012f))coastChanged=true;
+                        if(BelowSea(tile.East,i)!=BelowSea(east,i)||BelowSea(tile.North,i)!=BelowSea(north,i))coastChanged=true;
+                    }
                     if(source[i]==2)tile.Depth[i]=Math.Max(0,SeaLevel-bed[i]);
                     else tile.Depth[i]=TrimDepth(tile.Depth[i],tile.Bed[i],bed[i]);
                 }
@@ -84,7 +99,8 @@ namespace ProjectCounty.Foundation
             if(tile.Bed==null)
             {
                 Array.Fill(tile.OceanArrival,long.MaxValue);
-                for(int i=0;i<Count;i++)if(bed[i]<SeaLevel-.012f){coastChanged=true;break;}
+                if(!smoothOcean)
+                    for(int i=0;i<Count;i++)if(bed[i]<SeaLevel-.012f){coastChanged=true;break;}
             }
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
             WakeAdjacent(key);
@@ -119,7 +135,7 @@ namespace ProjectCounty.Foundation
             foreach(TileKey key in batch)
             {
                 Tile tile=tiles[key];
-                AdvanceCoast(key,tile);
+                if(!smoothOcean)AdvanceCoast(key,tile);
                 for(int z=0;z<Side;z++)
                 for(int x=0;x<Side;x++)
                 {
@@ -250,7 +266,7 @@ namespace ProjectCounty.Foundation
 
         void Exchange(TileKey a,Tile from,int i,TileKey b,Tile to,int j,float edge)
         {
-            if(from.OceanArrival[i]!=long.MaxValue&&to.OceanArrival[j]!=long.MaxValue)return;
+            if(!smoothOcean&&from.OceanArrival[i]!=long.MaxValue&&to.OceanArrival[j]!=long.MaxValue)return;
             float first=from.Bed[i]+from.Depth[i],second=to.Bed[j]+to.Depth[j];
             if(first<second)
             {

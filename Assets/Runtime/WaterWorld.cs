@@ -93,6 +93,7 @@ namespace ProjectCounty.Foundation
         public event Action Reset;
         public event Action<WaterFrame> Published;
         public bool PublishFrames {set=>publishFrames=value;}
+        internal void SetSmoothOcean(bool enabled)=>Submit(()=>solver.SetSmoothOcean(enabled));
 
         void WakeWorker()=>signal.Set();
 
