@@ -4,6 +4,8 @@ Shader "County/Land"
     {
         _Contours("Contours", Float) = 0
         _Detail("Surface detail", 2D) = "gray" {}
+        _Woodland("Woodland mesh", Float) = 0
+        _SeaLevel("Sea level", Float) = 0
     }
     SubShader
     {
@@ -11,10 +13,12 @@ Shader "County/Land"
         Pass
         {
             CGPROGRAM
+            #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
-            float _Contours;
+            #include "../Shaders/SurfaceSampling.cginc"
+            float _Contours, _Woodland, _SeaLevel;
             float4 _CountyLandOrigin;
             sampler2D _Detail;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
@@ -30,41 +34,51 @@ Shader "County/Land"
             }
             fixed4 frag(Varying input):SV_Target
             {
+                float distanceToView=length(_WorldSpaceCameraPos-input.world);
+                float haze=saturate((distanceToView-1200)/37000)*(.30-.26*saturate((_WorldSpaceCameraPos.y-12000)/70000));
+                float3 sun=normalize(float3(-.55,.79,.32));
+                if(_Woodland>.5)
+                {
+                    float treeLight=.70+.31*saturate(dot(normalize(input.normal),sun));
+                    return float4(lerp(input.color.rgb*treeLight,float3(.66,.74,.76),haze),1);
+                }
+
                 float2 p=input.world.xz+_CountyLandOrigin.xy;
                 float2 local=input.world.xz+_CountyLandOrigin.zw;
-                float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float footprint=max(length(ddx(input.world.xz)),length(ddy(input.world.xz)));
-                float3 normal=normalize(lerp(input.normal,float3(0,1,0),smoothstep(70,900,footprint)*.60));
-                float light=.70+.31*saturate(dot(normal,normalize(float3(-.55,.79,.32))));
-                float2 oblique=float2(dot(p,float2(.86,.51)),dot(p,float2(-.51,.86)));
-                float3 region=tex2D(_Detail,oblique/121000).rgb;
-                float3 district=tex2D(_Detail,p/11400).rgb;
-                float3 landscape=tex2D(_Detail,oblique/1900).rgb;
-                float3 broad=tex2D(_Detail,local/256).rgb;
-                float3 near=tex2D(_Detail,local/16).rgb;
-                float3 fine=tex2D(_Detail,local/2).rgb;
-                // Landscape-scale detail remains visible when the meadow and grit footprints disappear.
-                float landscapeWeight=smoothstep(.45,4,footprint)*(1-smoothstep(70,330,footprint));
-                float districtWeight=smoothstep(.8,11,footprint);
-                float regionWeight=smoothstep(32,320,footprint);
-                float grass=(landscape.r-.5)*landscapeWeight*.27+(district.r-.5)*districtWeight*.25+
-                    (region.r-.5)*regionWeight*.36;
-                float rock=(landscape.g-.5)*landscapeWeight*.20+(district.g-.5)*districtWeight*.20+
-                    (region.g-.5)*regionWeight*.24;
-                float rough=saturate((.93-normal.y)*3.7+(broad.g-.5)*.6+rock*.5);
-                float meadow=.79+broad.r*.42+(near.r-.5)*.30+(fine.b-.5)*.20+grass;
-                float stone=.65+broad.g*.45+near.g*.26+fine.b*.18+rock;
-                float3 meadowColor=input.color.rgb*meadow;
-                meadowColor+=float3(.11,.075,.018)*(broad.r-.5+grass);
-                float3 stoneColor=lerp(float3(.28,.26,.23),float3(.52,.47,.39),stone);
-                float3 detailColor=lerp(input.color.rgb,lerp(meadowColor,stoneColor,rough),step(.8,input.color.a));
-                float3 rgb=detailColor*light;
+                float2 dx,dz;
+                CountySurfaceFootprint(input.world,dx,dz);
+                float footprint=max(length(dx),length(dz));
+                float2 axis=float2(.86,.51);
+                float2 oblique=CountyRotate(p,axis);
+                float2 obliqueX=CountyRotate(dx,axis),obliqueZ=CountyRotate(dz,axis);
+                float3 region=CountySurfaceTexture(_Detail,oblique,obliqueX,obliqueZ,121000).rgb;
+                float3 district=CountySurfaceTexture(_Detail,p,dx,dz,11400).rgb;
+                float3 landscape=CountySurfaceTexture(_Detail,oblique,obliqueX,obliqueZ,1900).rgb;
+                float3 broad=CountySurfaceTexture(_Detail,local,dx,dz,256).rgb;
+                float3 near=CountySurfaceTexture(_Detail,local,dx,dz,16).rgb;
+                float3 fine=CountySurfaceTexture(_Detail,local,dx,dz,2).rgb;
+
+                // World-anchored cover is shared by every mesh resolution. Only nearby
+                // surfaces pick up lighting and rock exposure from the editable geometry.
+                float geometry=(1-smoothstep(1.4,9,footprint))*(1-smoothstep(1800,8500,distanceToView));
+                float3 normal=normalize(lerp(float3(0,1,0),input.normal,geometry));
+                float light=.70+.31*saturate(dot(normal,sun));
+                float vegetation=saturate(.50+(region.g-.5)*.27+(district.r-.5)*.70+
+                    (landscape.r-.5)*.74+(broad.r-.5)*.48);
+                float3 grass=lerp(float3(.23,.36,.21),float3(.55,.59,.35),vegetation);
+                float grain=(near.r-.5)*.24+(fine.b-.5)*.19;
+                grass*=1+grain+(landscape.g-.5)*.16+(district.g-.5)*.17+(region.r-.5)*.24;
+                float stone=saturate(.48+(broad.g-.5)*.34+(near.g-.5)*.30+(fine.b-.5)*.22);
+                float3 rock=lerp(float3(.29,.27,.24),float3(.58,.52,.43),stone);
+                float exposed=saturate((.93-normal.y)*3.7+(landscape.g-.58)*.27);
+                float wetSand=(1-smoothstep(1.5,9,input.world.y-_SeaLevel))*geometry;
+                float3 sand=float3(.70,.64,.48)*(1+grain+(broad.b-.5)*.22);
+                float3 rgb=lerp(lerp(grass,rock,exposed),sand,wetSand)*light;
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;
                 float steps=input.world.y/interval;
                 float lineDistance=min(frac(steps),1-frac(steps));
                 float contour=1-smoothstep(0,clamp(fwidth(steps)*1.10,.009,.35),lineDistance);
-                rgb=lerp(rgb,rgb*.52,contour*_Contours*step(.8,input.color.a));
-                float haze=saturate((distanceToView-1200)/37000)*(.30-.26*saturate((_WorldSpaceCameraPos.y-12000)/70000));
+                rgb=lerp(rgb,rgb*.52,contour*_Contours);
                 return float4(lerp(rgb,float3(.66,.74,.76),haze),1);
             }
             ENDCG

@@ -33,7 +33,7 @@ namespace ProjectCounty.Foundation
 
         readonly Transform root;
         readonly TerrainMap map;
-        readonly Material ground, water;
+        readonly Material ground, woodland, water;
         readonly Texture2D surfaceDetail;
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
@@ -50,6 +50,9 @@ namespace ProjectCounty.Foundation
             ground=new Material(Resources.Load<Shader>("CountyLand"));
             surfaceDetail=MakeSurfaceDetail();
             ground.SetTexture("_Detail",surfaceDetail);
+            ground.SetFloat("_SeaLevel",WaterFlow.SeaLevel);
+            woodland=new Material(ground);
+            woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.Changed+=Invalidate;
         }
@@ -238,7 +241,7 @@ namespace ProjectCounty.Foundation
             if(surface.Ocean||surface.Lake)surface.Water=AddMesh(node,null,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
-                surface.Grove=AddMesh(node,Trees(tile),ground,"Woodland");
+                surface.Grove=AddMesh(node,Trees(tile),woodland,"Woodland");
             }
         }
 
@@ -290,7 +293,6 @@ namespace ProjectCounty.Foundation
             int rimCount=4*n;
             vertices=new Vector3[topCount+rimCount];
             var normals=new Vector3[vertices.Length];
-            var colors=new Color[vertices.Length];
             var triangles=new int[(n*n+rimCount)*6];
             int at=0;
             for(int z=0;z<k;z++)
@@ -305,18 +307,17 @@ namespace ProjectCounty.Foundation
                 int remainder=(alongX?sx:sz)%stride;
                 float height;
                 if(remainder==0||stride==step)
-                    SampleLand(sx,sz,stride,out height,out normals[index],out colors[index]);
+                    SampleLand(sx,sz,stride,out height,out normals[index]);
                 else
                 {
                     int ax=alongX?sx-remainder:sx,az=alongX?sz:sz-remainder;
-                    SampleLand(ax,az,stride,out float a,out Vector3 an,out Color ac);
-                    SampleLand(alongX?ax+stride:ax,alongX?az:az+stride,stride,out float b,out Vector3 bn,out Color bc);
-                    a=JoinHeight(ax,az,stride);
-                    b=JoinHeight(alongX?ax+stride:ax,alongX?az:az+stride,stride);
+                    int bx=alongX?ax+stride:ax,bz=alongX?az:az+stride;
+                    SampleLand(ax,az,stride,out _,out Vector3 an);
+                    SampleLand(bx,bz,stride,out _,out Vector3 bn);
+                    float a=JoinHeight(ax,az,stride),b=JoinHeight(bx,bz,stride);
                     float t=remainder/(float)stride;
                     height=Mathf.Lerp(a,b,t);
                     normals[index]=Vector3.Lerp(an,bn,t);
-                    colors[index]=Color.Lerp(ac,bc,t);
                 }
                 if((x==0||x==n)&&(z==0||z==n))height=JoinHeight(sx,sz,step);
                 vertices[index]=new Vector3(x*meters,height,z*meters);
@@ -332,11 +333,10 @@ namespace ProjectCounty.Foundation
                 int x=inner%k,z=inner/k;
                 vertices[outer]=vertices[inner]+new Vector3(x==0?-overlap:x==n?overlap:0,-drop,z==0?-overlap:z==n?overlap:0);
                 normals[outer]=normals[inner];
-                colors[outer]=colors[inner];
                 int nextIndex=(i+1)%rimCount;
                 Quad(triangles,ref at,inner,PerimeterVertex(nextIndex),outer,topCount+nextIndex);
             }
-            return new Mesh {name="Elevation tile",vertices=vertices,normals=normals,colors=colors,triangles=triangles};
+            return new Mesh {name="Elevation tile",vertices=vertices,normals=normals,triangles=triangles};
 
             int PerimeterVertex(int i)
             {
@@ -345,32 +345,19 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void SampleLand(int x,int z,int stride,out float height,out Vector3 normal,out Color color)
+        void SampleLand(int x,int z,int stride,out float height,out Vector3 normal)
         {
             height=map.Sample(x,z);
             float distance=(float)(2*stride*TerrainMap.Spacing);
             float dx=(map.Sample(x+stride,z)-map.Sample(x-stride,z))/distance;
             float dz=(map.Sample(x,z+stride)-map.Sample(x,z-stride))/distance;
             normal=new Vector3(-dx,1,-dz).normalized;
-            color=LandColor(x*TerrainMap.Spacing,z*TerrainMap.Spacing,height,normal.y);
         }
 
         static void Quad(int[] indices,ref int at,int a,int b,int c,int d)
         {
             indices[at++]=a;indices[at++]=b;indices[at++]=c;
             indices[at++]=c;indices[at++]=b;indices[at++]=d;
-        }
-
-        static Color LandColor(double x,double z,float height,float up)
-        {
-            float shade=Mathf.PerlinNoise((float)(x/1300),(float)(z/1500));
-            Color open=Color.Lerp(new Color(.29f,.42f,.24f),new Color(.60f,.64f,.35f),shade);
-            float forest=TerrainMap.TreeDensity(x,z);
-            Color land=Color.Lerp(open,new Color(.19f,.34f,.24f),forest*.66f);
-            land=Color.Lerp(land,new Color(.53f,.48f,.41f),Mathf.Clamp01((.87f-up)*4));
-            var beach=new Color(.73f,.67f,.50f);
-            if(height<8)land=Color.Lerp(beach,land,Mathf.Clamp01(height/8));
-            return land;
         }
 
         Mesh Water(Tile tile,Surface surface,Vector3[] land)
@@ -494,7 +481,6 @@ namespace ProjectCounty.Foundation
             const int sides=5;
             int start=vertices.Count;
             vertices.Add(point+Vector3.up*height);
-            tone.a=.3f;
             colors.Add(tone);
             for(int i=0;i<sides;i++)
             {
@@ -509,7 +495,7 @@ namespace ProjectCounty.Foundation
         {
             map.Changed-=Invalidate;
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
-            Object.Destroy(ground);Object.Destroy(water);
+            Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);
         }
     }

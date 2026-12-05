@@ -12,6 +12,7 @@ Shader "County/Water"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "../Shaders/SurfaceSampling.cginc"
 
             float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled;
             float _CountySimulationTime;
@@ -157,14 +158,17 @@ Shader "County/Water"
 
                 float2 p=input.world.xz+_CountyWaterOrigin.xy;
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float pixelMeters=max(length(ddx(input.world.xz)),length(ddy(input.world.xz)));
+                float2 dx,dz;
+                CountySurfaceFootprint(input.world,dx,dz);
+                float pixelMeters=max(length(dx),length(dz));
                 float t=_CountySimulationTime;
                 float2 direction=float2(.78,.626);
                 float2 across=float2(-direction.y,direction.x);
-                float2 angled=float2(dot(p,direction),dot(p,across));
-                float3 fine=tex2D(_CountyWaterWaves,(p+float2(-2.3,1.1)*t)/43).rgb;
-                float3 swell=tex2D(_CountyWaterWaves,(angled+float2(-3.8,-1.6)*t)/226).rgb;
-                float regional=tex2D(_CountyWaterWaves,(p+t*float2(.8,-1.5))/6800).b;
+                float2 angled=CountyRotate(p,direction);
+                float3 fine=CountySurfaceTexture(_CountyWaterWaves,p+float2(-2.3,1.1)*t,dx,dz,43).rgb;
+                float3 swell=CountySurfaceTexture(_CountyWaterWaves,angled+float2(-3.8,-1.6)*t,
+                    CountyRotate(dx,direction),CountyRotate(dz,direction),226).rgb;
+                float regional=CountySurfaceTexture(_CountyWaterWaves,p+t*float2(.8,-1.5),dx,dz,6800).b;
                 // Screen-space footprint also responds to foreshortening at the horizon.
                 float fineWeight=(1-smoothstep(.32,3.4,pixelMeters))*(1-smoothstep(550,2600,distanceToView));
                 float swellWeight=(1-smoothstep(2,25,pixelMeters))*(1-smoothstep(2600,14500,distanceToView));
