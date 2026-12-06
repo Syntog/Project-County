@@ -294,10 +294,16 @@ namespace ProjectCounty.Foundation
             double chance=ExpansionChance(farm.Acres);
             if(FarmPlotGeometry.Roll((uint)farm.Id)<.6&&farm.Acres>=58+20*FarmPlotGeometry.Roll((uint)farm.Id+921))chance*=.13;
             if(FarmPlotGeometry.Roll(seed)>=chance||!HasAccess(farm))return;
-            var frontier=farm.Frontier??=BuildFrontier(farm);
+            var land=new FarmPlotGeometry.WorkableGround(p=>Arable(p,wet));
+            var infill=FindInfill(farm,land);
+            if(infill!=null)
+            {
+                Add(infill);
+                return;
+            }
+            var frontier=farm.Frontier;
             int offset=(int)(FarmPlotGeometry.Roll(seed+17)*frontier.Count);
             int proposals=0;
-            var land=new FarmPlotGeometry.WorkableGround(p=>Arable(p,wet));
             Paths64 fallback=null;
             double fallbackAcres=0;
             for(int attempt=0;attempt<Math.Min(24,frontier.Count)&&proposals<5;attempt++)
@@ -354,6 +360,82 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        internal Paths64 FindInfill(Farm farm,FarmPlotGeometry.WorkableGround land)
+        {
+            const double minDepth=16,maxDepth=145,minAcres=.95;
+            const int samples=6;
+            var frontier=farm.Frontier??=BuildFrontier(farm);
+            var depths=new double[samples];
+            int proposals=0;
+            for(int i=0;i<Math.Min(frontier.Count,24)&&proposals<5;i++)
+            {
+                var (start,end)=frontier[i];
+                double length=Distance(start,end),step=length/samples;
+                Vector2 axis=Direction(start,end),away=new(axis.y,-axis.x);
+                MapPoint farStart=FarmPlotGeometry.Move(start,away,maxDepth);
+                MapPoint farEnd=FarmPlotGeometry.Move(end,away,maxDepth);
+                var bounds=new FarmBounds(Math.Min(Math.Min(start.X,end.X),Math.Min(farStart.X,farEnd.X)),
+                    Math.Min(Math.Min(start.Z,end.Z),Math.Min(farStart.Z,farEnd.Z)),
+                    Math.Max(Math.Max(start.X,end.X),Math.Max(farStart.X,farEnd.X)),
+                    Math.Max(Math.Max(start.Z,end.Z),Math.Max(farStart.Z,farEnd.Z)));
+                var nearby=new List<Plot>(PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top));
+                if(nearby.Count<2)continue;
+
+                for(int sample=0;sample<samples;sample++)
+                {
+                    MapPoint origin=FarmPlotGeometry.Move(start,axis,(sample+.5)*step);
+                    depths[sample]=0;
+                    if(PlotAt(FarmPlotGeometry.Move(origin,away,2))!=null)continue;
+                    double nearest=double.PositiveInfinity;
+                    foreach(var plot in nearby)
+                        nearest=Math.Min(nearest,FarmPlotGeometry.NextBoundary(plot.Paths,origin,axis,away,nearest));
+                    if(nearest>=minDepth&&nearest<=maxDepth)depths[sample]=nearest;
+                }
+
+                for(int first=0;first<samples;first++)
+                {
+                    if(depths[first]==0)continue;
+                    int last=first;
+                    while(last+1<samples&&depths[last+1]>0)last++;
+                    double width=(last-first+1)*step;
+                    if(last>first&&width>=27)
+                    {
+                        double from=first*step,to=(last+1)*step;
+                        MapPoint begin=FarmPlotGeometry.Move(start,axis,from);
+                        MapPoint finish=FarmPlotGeometry.Move(start,axis,to);
+                        var ring=new List<FarmVertex>{
+                            new(FarmPlotGeometry.Move(begin,away,-.15)),
+                            new(FarmPlotGeometry.Move(finish,away,-.15)),
+                            new(FarmPlotGeometry.Move(finish,away,depths[last]+4))};
+                        for(int sample=last;sample>=first;sample--)
+                        {
+                            MapPoint at=FarmPlotGeometry.Move(start,axis,(sample+.5)*step);
+                            ring.Add(new FarmVertex(FarmPlotGeometry.Move(at,away,depths[sample]+4)));
+                        }
+                        ring.Add(new FarmVertex(FarmPlotGeometry.Move(begin,away,depths[first]+4)));
+                        var proposal=new Paths64{FarmPlotGeometry.Path(ring)};
+                        proposals++;
+                        foreach(var piece in Available(proposal,null,land,minAcres,yardBuffer:12))
+                        {
+                            if(Frontage(farm,piece,begin,finish,axis,away)<Math.Max(24,width*.55)||
+                                !FarmPlotGeometry.HasWorkingWidth(piece,8)||!CanClaim(piece))continue;
+                            int reachesNeighbour=0;
+                            for(int sample=first;sample<=last;sample++)
+                            {
+                                MapPoint at=FarmPlotGeometry.Move(start,axis,(sample+.5)*step);
+                                if(FarmPlotGeometry.Contains(piece,FarmPlotGeometry.Move(at,away,depths[sample]-3)))
+                                    reachesNeighbour++;
+                            }
+                            if(reachesNeighbour*2>last-first+1)return piece;
+                        }
+                        if(proposals>=5)return null;
+                    }
+                    first=last;
+                }
+            }
+            return null;
+        }
+
         double Frontage(Farm farm,Paths64 piece,MapPoint start,MapPoint end,Vector2 tangent,Vector2 outwards)
         {
             double length=Distance(start,end);
@@ -377,8 +459,8 @@ namespace ProjectCounty.Foundation
             foreach(var plot in farm.fields)paths.AddRange(plot.Paths);
             var edges=new List<(MapPoint start,MapPoint end)>();
             foreach(var piece in FarmPlotGeometry.Parts(ClipType.Union,paths))
+            foreach(var ring in piece)
             {
-                var ring=piece[0];
                 for(int i=0,j=ring.Count-1;i<ring.Count;j=i++)
                 {
                     const double units=FarmPlotGeometry.Units;
@@ -395,7 +477,11 @@ namespace ProjectCounty.Foundation
                     }
                 }
             }
+            edges.Sort((a,b)=>MidpointDistance(a).CompareTo(MidpointDistance(b)));
             return edges;
+
+            double MidpointDistance((MapPoint start,MapPoint end) edge)=>
+                Distance(farm.Home,new MapPoint((edge.start.X+edge.end.X)*.5,(edge.start.Z+edge.end.Z)*.5));
         }
 
         static Vector2 Direction(MapPoint start,MapPoint end)=>
@@ -409,23 +495,24 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        IEnumerable<Paths64> Available(Paths64 subject,MapPoint? pendingYard,FarmPlotGeometry.WorkableGround land)
+        IEnumerable<Paths64> Available(Paths64 subject,MapPoint? pendingYard,FarmPlotGeometry.WorkableGround land,
+            double minAcres=2.5,double yardBuffer=0)
         {
             if(subject.Count==0)yield break;
             FarmBounds bounds=FarmPlotGeometry.Bounds(subject);
             var blockers=new Paths64();
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
-            foreach(long key in Buckets(bounds.Expanded(YardHalf)))
+            foreach(long key in Buckets(bounds.Expanded(YardHalf+yardBuffer)))
                 if(yards.TryGetValue(key,out var list))
-                    foreach(var farm in list)blockers.AddRange(FarmPlotGeometry.Yard(farm.Home));
+                    foreach(var farm in list)blockers.AddRange(FarmPlotGeometry.Yard(farm.Home,yardBuffer));
             if(pendingYard.HasValue)blockers.AddRange(FarmPlotGeometry.Yard(pendingYard.Value));
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
                 blockers.AddRange(FarmPlotGeometry.Road(road));
             foreach(var piece in FarmPlotGeometry.Parts(ClipType.Difference,subject,blockers))
             {
-                if(FarmPlotGeometry.Acres(piece)<2.5)continue;
+                if(FarmPlotGeometry.Acres(piece)<minAcres)continue;
                 foreach(var dryPiece in land.Clip(piece))
-                    if(FarmPlotGeometry.Acres(dryPiece)>=2.5&&FarmPlotGeometry.HasWorkingWidth(dryPiece))
+                    if(FarmPlotGeometry.Acres(dryPiece)>=minAcres&&FarmPlotGeometry.HasWorkingWidth(dryPiece))
                         yield return dryPiece;
             }
         }

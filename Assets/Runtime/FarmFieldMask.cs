@@ -23,7 +23,7 @@ namespace ProjectCounty.Foundation
             var cuts=new List<double>();
             foreach(var plot in farms.PlotsIn(left-band,bottom-band,left+span+band,bottom+span+band))
             {
-                if(plot.Record.land!=FarmLand.Wheat)continue;
+                if(plot.Record.land==FarmLand.Verge)continue;
                 var b=plot.Bounds;
                 int xMin=Math.Max(0,PixelMin(b.Left-band,left)),xMax=Math.Min(width-1,PixelMax(b.Right+band,left));
                 int zMin=Math.Max(0,PixelMin(b.Bottom-band,bottom)),zMax=Math.Min(width-1,PixelMax(b.Top+band,bottom));
@@ -89,7 +89,7 @@ namespace ProjectCounty.Foundation
                                 int at=row*width+x;
                                 double squared=px*px+pz*pz;
                                 if(squared<distance[at]*distance[at])distance[at]=(float)Math.Sqrt(squared);
-                                // Keep the closest boundary even when wheat covers both sides.
+                                // Keep a field boundary even when both sides are cultivated.
                                 if(squared>=nearestEdge[at])continue;
                                 nearestEdge[at]=(float)squared;
                                 double back=Math.Min(t*meters,reach),forward=Math.Min((1-t)*meters,reach);
@@ -101,13 +101,14 @@ namespace ProjectCounty.Foundation
                 }
                 byte tint=(byte)(FarmPlotGeometry.Roll(unchecked((uint)(plot.Owner.Id*8437+plot.Record.id)))*255);
                 byte angle=(byte)Mathf.RoundToInt(Mathf.Repeat(plot.Record.rowAngle+Mathf.PI,Mathf.PI*2)/(Mathf.PI*2)*255);
+                byte cover=plot.Wooded?(byte)255:(byte)128;
                 for(int z=zMin;z<=zMax;z++)
                 for(int x=xMin;x<=xMax;x++)
                 {
                     int at=z*width+x;
                     int coverage=(int)Math.Round(127.5*(1+(inside[at]?1:-1)*distance[at]/band));
                     if(coverage<=pixels[at].r)continue;
-                    pixels[at]=new Color32((byte)coverage,tint,angle,255);
+                    pixels[at]=new Color32((byte)coverage,tint,angle,cover);
                 }
             }
             return pixels;

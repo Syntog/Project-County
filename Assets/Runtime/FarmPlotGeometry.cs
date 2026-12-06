@@ -91,7 +91,8 @@ namespace ProjectCounty.Foundation
         public static Paths64 Box(FarmBounds b)=>new(){Path(new[]{new FarmVertex(b.Left,b.Bottom),
             new FarmVertex(b.Right,b.Bottom),new FarmVertex(b.Right,b.Top),new FarmVertex(b.Left,b.Top)})};
 
-        public static Paths64 Yard(MapPoint point)=>Box(new FarmBounds(point.X,point.Z,point.X,point.Z).Expanded(FarmSimulation.YardHalf));
+        public static Paths64 Yard(MapPoint point,double buffer=0)=>
+            Box(new FarmBounds(point.X,point.Z,point.X,point.Z).Expanded(FarmSimulation.YardHalf+buffer));
 
         public static Paths64 Road(RoadNetwork.Path path)
         {
@@ -245,6 +246,28 @@ namespace ProjectCounty.Foundation
 
         public static double Project(MapPoint origin,MapPoint point,Vector2 axis)=>
             (point.X-origin.X)*axis.x+(point.Z-origin.Z)*axis.y;
+
+        public static double NextBoundary(Paths64 paths,MapPoint origin,Vector2 across,Vector2 forward,double nearest)
+        {
+            foreach(var ring in paths)
+            {
+                var previous=new MapPoint(ring[^1].X/Units,ring[^1].Y/Units);
+                double before=Project(origin,previous,across);
+                foreach(var vertex in ring)
+                {
+                    var next=new MapPoint(vertex.X/Units,vertex.Y/Units);
+                    double after=Project(origin,next,across);
+                    if((before>0)!=(after>0))
+                    {
+                        double a=Project(origin,previous,forward),b=Project(origin,next,forward);
+                        double distance=a+(b-a)*before/(before-after);
+                        if(distance>1&&distance<nearest)nearest=distance;
+                    }
+                    previous=next;before=after;
+                }
+            }
+            return nearest;
+        }
 
         public static MapPoint Move(MapPoint point,Vector2 axis,double meters)=>new(point.X+axis.x*meters,point.Z+axis.y*meters);
 

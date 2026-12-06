@@ -104,7 +104,7 @@ Shader "County/Land"
                     {
                         float texels=1/_CountyFarmGrid.y;
                         float2 attributeUV=(floor(uv*texels)+.5)/texels;
-                        float3 field=tex2Dlod(_CountyFarmMask,float4(attributeUV,0,0)).rgb;
+                        float4 field=tex2Dlod(_CountyFarmMask,float4(attributeUV,0,0));
                         float border=abs(distanceToEdge);
                         float4 edge=tex2Dlod(_CountyFarmEdges,float4(attributeUV,0,0));
                         float2 a=(edge.rg*2-1)*_CountyFarmSegmentRange;
@@ -123,21 +123,30 @@ Shader "County/Land"
                             {
                                 float2 otherUV=attributeUV+across*(sign(pixelSide)*1.1*_CountyFarmGrid.y);
                                 float4 other=tex2Dlod(_CountyFarmMask,float4(otherUV,0,0));
-                                if(other.r>.5)field=other.rgb;
+                                if(other.r>.5)field=other;
                             }
                         }
-                        float angle=field.b*6.2831853-3.14159265;
-                        float row=dot(p,float2(-sin(angle),cos(angle)))*.74;
-                        float rowDetail=1-smoothstep(.17,.66,footprint*.74);
-                        float furrow=smoothstep(-.72,.64,cos(row*6.2831853));
-                        float3 wheat=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
-                        wheat*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
                         float3 soil=float3(.43,.34,.22)*(1+grain);
+                        float3 cover;
+                        if(field.a>.75)
+                        {
+                            float3 leafLitter=float3(.46,.39,.28)*(1+grain+(broad.g-.5)*.17);
+                            cover=lerp(rgb/light,leafLitter,.62);
+                        }
+                        else
+                        {
+                            float angle=field.b*6.2831853-3.14159265;
+                            float row=dot(p,float2(-sin(angle),cos(angle)))*.74;
+                            float rowDetail=1-smoothstep(.17,.66,footprint*.74);
+                            float furrow=smoothstep(-.72,.64,cos(row*6.2831853));
+                            cover=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
+                            cover*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
+                        }
                         float borderWidth=clamp(footprint*.50,.35,1.7);
                         float headland=1-smoothstep(3,10,footprint);
                         float planted=smoothstep(1.35-borderWidth,1.35+borderWidth,border);
                         float crop=smoothstep(1.6,2.5+borderWidth,border);
-                        rgb=lerp(rgb,lerp(soil,wheat,lerp(1,crop,headland))*light,
+                        rgb=lerp(rgb,lerp(soil,cover,lerp(1,crop,headland))*light,
                             smoothstep(-edgeFilter,edgeFilter,distanceToEdge)*lerp(1,planted,headland));
                     }
                 }

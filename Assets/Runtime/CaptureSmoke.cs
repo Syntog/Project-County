@@ -168,6 +168,8 @@ namespace ProjectCounty.Foundation
             {Fail("The farmland outline checks did not distinguish clean parcels from irregular ones.");yield break;}
             if(!VerifyRectangularGrowth())
             {Fail("Rectangular field proposals drifted or the land clip lost a usable irregular field.");yield break;}
+            if(!VerifyFarmInfill())
+            {Fail("Farm infill skipped a near gap, crossed a barrier, or lost the woodland cover tag.");yield break;}
             type.GetField("focus",flags).SetValue(workshop,closeEdge);
             type.GetField("range",flags).SetValue(workshop,62f);
             type.GetField("pitch",flags).SetValue(workshop,70f);
@@ -189,6 +191,7 @@ namespace ProjectCounty.Foundation
             Destroy(closeImage);
             Debug.Log("Farm edge passed: angled exterior and continuous shared boundaries at multiple resolutions.");
             Debug.Log("Farm layout passed: steady local alignment, rectangular land and an irregular field shaped by two land constraints.");
+            Debug.Log("Farm infill passed: near gaps first, neighboring ownership, barriers, enclosed pockets, and wooded ground coverage.");
             Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
             Application.Quit(0);
 
@@ -337,6 +340,42 @@ namespace ProjectCounty.Foundation
                 !FarmPlotGeometry.Contains(clipped[0],new MapPoint(1198,1120))&&
                 !FarmPlotGeometry.Contains(clipped[0],new MapPoint(1070,1220))&&
                 FarmPlotGeometry.Contains(clipped[0],new MapPoint(1135,1220));
+        }
+
+        static bool VerifyFarmInfill()
+        {
+            var map=new TerrainMap();
+            map.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=965,z=1100,parcels=new[]{
+                Field(1,1000,1000,1120,1200),Field(2,1000,1460,1120,1660)}});
+            map.Farms.Receive(new FarmRecord{id=2,accessRoad=2,x=1280,z=1100,parcels=new[]{
+                Field(1,1156,1000,1250,1200,FarmLand.Woodland),Field(2,1173,1460,1300,1660)}});
+            var farm=map.Farms.Farms[1];
+            var nearest=map.Farms.FindInfill(farm,new FarmPlotGeometry.WorkableGround(_=>true));
+            var withBarrier=map.Farms.FindInfill(farm,new FarmPlotGeometry.WorkableGround(p=>p.Z>1210||Math.Abs(p.X-1137)>10));
+            if(nearest==null||withBarrier==null||!FarmPlotGeometry.Contains(nearest,new MapPoint(1139,1100))||
+                !FarmPlotGeometry.Contains(withBarrier,new MapPoint(1150,1560))||
+                FarmPlotGeometry.Overlaps(nearest,map.Farms.Farms[2].Fields[0].Paths))return false;
+
+            var enclosed=new TerrainMap();
+            enclosed.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=2035,z=2090,parcels=new[]{
+                Field(1,2000,2000,2080,2260),Field(2,2080,2000,2280,2070),
+                Field(3,2080,2190,2280,2260),Field(4,2160,2070,2280,2190)}});
+            var pocket=enclosed.Farms.FindInfill(enclosed.Farms.Farms[1],new FarmPlotGeometry.WorkableGround(_=>true));
+            if(pocket==null||!FarmPlotGeometry.Contains(pocket,new MapPoint(2120,2130)))return false;
+
+            const int resolution=128,width=130;
+            const double left=975,bottom=975,span=320;
+            var pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,resolution,out _);
+            return CoverAt(1060,1090)==128&&CoverAt(1200,1090)==255&&CoverAt(1139,1100)==0;
+
+            byte CoverAt(double x,double z)
+            {
+                int ix=(int)((x-left)*resolution/span+1),iz=(int)((z-bottom)*resolution/span+1);
+                return pixels[iz*width+ix].a;
+            }
+
+            static FarmParcel Field(int id,double left,double bottom,double right,double top,FarmLand cover=FarmLand.Wheat)=>
+                new(){id=id,land=cover,rings=FarmPlotGeometry.Rings(FarmPlotGeometry.Box(new FarmBounds(left,bottom,right,top)))};
         }
     }
 }
