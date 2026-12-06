@@ -86,7 +86,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=9;
+        const int ProtocolVersion=10;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
@@ -518,7 +518,7 @@ namespace ProjectCounty.Foundation
 
         void Snapshot(Peer peer)
         {
-            peer.Send(Encode(new Message{kind="reset",jurisdictions=map.Jurisdictions.Export()}));
+            peer.Send(Encode(new Message{kind="reset",jurisdictions=map.BaseJurisdictions.Export()}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
             RoadRecord[] roads=map.Roads.Export();
             for(int i=0;i<roads.Length;i+=128)

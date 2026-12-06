@@ -86,11 +86,17 @@ namespace ProjectCounty.Foundation
         void House(TownHome home,MapPoint origin,int variant)
         {
             Color wall=Walls[variant%Walls.Length],roof=Roofs[variant%Roofs.Length];
-            float width=3.2f+variant%3*.36f,depth=3.6f+variant%2*.52f;
-            float top=3.6f+variant%3*.35f,peak=top+1.6f;
+            bool duplex=home.type==HousingType.Duplex;
+            float width=duplex?4.3f:3.2f+variant%3*.36f,depth=3.6f+variant%2*.52f;
+            float top=(duplex?4.4f:3.6f)+variant%3*.35f,peak=top+1.6f;
             Vector3 location=home.Point.RelativeTo(origin,map.Height(home.Point)+.16f);
             Quaternion turn=Quaternion.Euler(0,home.heading,0);
             Vector3 At(float x,float y,float z)=>location+turn*new Vector3(x,y,z);
+            if(home.type is HousingType.Apartment or HousingType.Skyscraper)
+            {
+                Building();
+                return;
+            }
             Quad(At(-width,-.8f,depth),At(width,-.8f,depth),At(width,top,depth),At(-width,top,depth),wall);
             Quad(At(-width,-.8f,-depth),At(width,-.8f,-depth),At(width,top,-depth),At(-width,top,-depth),wall*.86f);
             Quad(At(width,-.8f,-depth),At(width,-.8f,depth),At(width,top,depth),At(width,top,-depth),wall*.73f);
@@ -99,12 +105,43 @@ namespace ProjectCounty.Foundation
             Triangle(At(-width,top,-depth),At(width,top,-depth),At(0,peak,-depth),wall*.86f);
             Quad(At(-width-.25f,top,depth+.24f),At(0,peak,depth+.24f),At(0,peak,-depth-.24f),At(-width-.25f,top,-depth-.24f),roof);
             Quad(At(width+.25f,top,depth+.24f),At(0,peak,depth+.24f),At(0,peak,-depth-.24f),At(width+.25f,top,-depth-.24f),roof*.80f);
-            Quad(At(-.46f,.06f,depth+.025f),At(.46f,.06f,depth+.025f),At(.46f,2.12f,depth+.025f),At(-.46f,2.12f,depth+.025f),roof);
+            if(duplex){Door(-1.1f);Door(1.1f);}
+            else Door(0);
             for(int side=-1;side<=1;side+=2)
             {
-                float x=side*1.88f;
+                float x=side*(duplex?2.8f:1.88f);
                 Quad(At(x-.52f,1.32f,depth+.026f),At(x+.52f,1.32f,depth+.026f),
                     At(x+.52f,2.36f,depth+.026f),At(x-.52f,2.36f,depth+.026f),Glass);
+            }
+
+            void Door(float x)=>Quad(At(x-.46f,.06f,depth+.025f),At(x+.46f,.06f,depth+.025f),
+                At(x+.46f,2.12f,depth+.025f),At(x-.46f,2.12f,depth+.025f),roof);
+
+            void Building()
+            {
+                bool tower=home.type==HousingType.Skyscraper;
+                int floors=tower?10+variant%4:3+variant%2;
+                width=depth=4.2f;
+                top=floors*3f;
+                Color exterior=tower?new Color(.55f,.65f,.68f):wall;
+                Quad(At(-width,-.8f,depth),At(width,-.8f,depth),At(width,top,depth),At(-width,top,depth),exterior);
+                Quad(At(-width,-.8f,-depth),At(width,-.8f,-depth),At(width,top,-depth),At(-width,top,-depth),exterior*.85f);
+                Quad(At(width,-.8f,-depth),At(width,-.8f,depth),At(width,top,depth),At(width,top,-depth),exterior*.72f);
+                Quad(At(-width,-.8f,-depth),At(-width,-.8f,depth),At(-width,top,depth),At(-width,top,-depth),exterior*.90f);
+                Quad(At(-width,top,depth),At(width,top,depth),At(width,top,-depth),At(-width,top,-depth),roof);
+                Door(0);
+                for(int floor=0;floor<floors;floor++)
+                {
+                    float y=floor*3+1.12f;
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        float x=side*2.35f,front=side*(depth+.025f),wallX=side*(width+.025f);
+                        Color glazing=tower?new Color(.22f,.34f,.41f):Glass;
+                        Quad(At(x-.78f,y,front),At(x+.78f,y,front),At(x+.78f,y+1.37f,front),At(x-.78f,y+1.37f,front),glazing);
+                        Quad(At(-wallX,y,x-.78f),At(-wallX,y,x+.78f),
+                            At(-wallX,y+1.37f,x+.78f),At(-wallX,y+1.37f,x-.78f),glazing*.80f);
+                    }
+                }
             }
         }
 

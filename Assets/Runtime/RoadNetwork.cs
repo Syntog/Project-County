@@ -523,6 +523,17 @@ namespace ProjectCounty.Foundation
             return false;
         }
 
+        internal bool CoversPavement(MapPoint point)
+        {
+            if(!buckets.TryGetValue(Key(Bucket(point.X),Bucket(point.Z)),out var spans))return false;
+            foreach(var span in spans)
+            {
+                float width=span.Path.Profile.HalfWidth;
+                if(Project(span,point,out _)<width*width)return true;
+            }
+            return false;
+        }
+
         public bool Overlaps(int x,int z,int size)
         {
             foreach(Path path in roads.Values)if(path.Area.Overlaps(x,z,size))return true;

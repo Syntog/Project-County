@@ -821,6 +821,12 @@ namespace ProjectCounty.Foundation
 
         void SelectArea(string id)
         {
+            var town=map.Towns.InArea(id);
+            if(town!=null)
+            {
+                SelectTown(town.Id);
+                return;
+            }
             FinishStroke();
             selectedTown=0;
             if(id!=null)boundaries.Visible=true;
@@ -831,7 +837,12 @@ namespace ProjectCounty.Foundation
         void SelectTown(int id)
         {
             FinishStroke();
-            boundaries.Select(null);
+            if(map.Towns.Towns.TryGetValue(id,out var town))
+            {
+                boundaries.Visible=true;
+                boundaries.Select(town.Limits.Id);
+            }
+            else boundaries.Select(null);
             selectedTown=id;
         }
 
@@ -881,17 +892,13 @@ namespace ProjectCounty.Foundation
             GUI.Label(new Rect(x,y,w-56,17),"CITY",caption);
             if(GUI.Button(new Rect(x+w-55,y,55,24),"Close",action))SelectTown(0);
             GUI.Label(new Rect(x,y+19,w,37),town.Name,title);
-            GUI.Label(new Rect(x,y+60,w,21),$"{town.Homes.Count} houses  ·  {TownStreetCount(town)} local street segments",body);
-            GUI.Label(new Rect(x,y+86,w,20),town.Stalled?"Growth paused · No suitable land":"Growing",caption);
+            var counts=new int[4];
+            foreach(var home in town.Homes)counts[(int)home.type]++;
+            GUI.Label(new Rect(x,y+60,w,20),$"{counts[0]} houses  ·  {counts[1]} duplexes",body);
+            GUI.Label(new Rect(x,y+83,w,20),$"{counts[2]} apartments  ·  {counts[3]} skyscrapers",body);
+            GUI.Label(new Rect(x,y+110,w,20),town.Stalled?"Growth paused":"Growing within city limits",caption);
             var county=map.Jurisdictions.CountyAt(town.Center);
-            if(county!=null&&GUI.Button(new Rect(x,y+123,w,25),county.Name,countyTag))SelectArea(county.Id);
-        }
-
-        int TownStreetCount(TownSimulation.Town town)
-        {
-            int count=0;
-            foreach(int id in town.Roads)if(map.Roads.Roads.ContainsKey(id))count++;
-            return count;
+            if(county!=null&&GUI.Button(new Rect(x,y+140,w,25),county.Name,countyTag))SelectArea(county.Id);
         }
 
         void DrawMultiplayer()
@@ -1072,7 +1079,7 @@ namespace ProjectCounty.Foundation
             TownSimulation.Town next=null;
             int row=0;
             foreach(var town in map.Towns.Towns.Values)
-                if(GUI.Button(new Rect(0,row++*27,listWidth,23),$"{town.Name} · {town.Homes.Count} houses",cityTag))next=town;
+                if(GUI.Button(new Rect(0,row++*27,listWidth,23),$"{town.Name} · {town.Homes.Count} buildings",cityTag))next=town;
             GUI.EndScrollView();
             if(next==null)return;
             cityTool=false;

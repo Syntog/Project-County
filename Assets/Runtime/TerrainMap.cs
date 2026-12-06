@@ -63,6 +63,7 @@ namespace ProjectCounty.Foundation
         public RoadNetwork Roads {get;}=new();
         public TownSimulation Towns {get;}
         public JurisdictionMap Jurisdictions {get;private set;}
+        internal JurisdictionMap BaseJurisdictions {get;private set;}
         public event Action<SampleArea> Changed;
         public event Action<SavedSample[]> Committed;
         public event Action Reloaded;
@@ -72,10 +73,14 @@ namespace ProjectCounty.Foundation
 
         public TerrainMap(JurisdictionMap jurisdictions=null)
         {
-            Jurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
+            Jurisdictions=BaseJurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
+            Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};
+            Towns.Reset+=RebuildTownLimits;
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
         }
+
+        void RebuildTownLimits()=>Jurisdictions=BaseJurisdictions.WithFoundedTowns(Towns.Towns.Values);
 
         public static double ShoreX(double z)
         {
@@ -308,7 +313,7 @@ namespace ProjectCounty.Foundation
 
         internal void ReplaceRemote(JurisdictionMap jurisdictions)
         {
-            Jurisdictions=jurisdictions;
+            Jurisdictions=BaseJurisdictions=jurisdictions;
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
@@ -336,7 +341,7 @@ namespace ProjectCounty.Foundation
         {
             EndStroke();
             var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
-                jurisdictions=Jurisdictions.Export(),towns=Towns.Export() };
+                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             string temporary=path+".tmp";
             File.WriteAllText(temporary,JsonUtility.ToJson(file));
@@ -366,7 +371,7 @@ namespace ProjectCounty.Foundation
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
-            Jurisdictions=jurisdictions;
+            Jurisdictions=BaseJurisdictions=jurisdictions;
             Roads.Replace(file.roads);
             Towns.Replace(file.towns);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));

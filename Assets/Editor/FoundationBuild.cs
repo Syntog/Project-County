@@ -23,6 +23,7 @@ public static class FoundationBuild
         VerifyRoadTypes();
         VerifyRoadJunctions();
         VerifyTownGrowth();
+        VerifyTownLimitsAndDensity();
         VerifyJurisdictions();
         VerifyMapCamera();
         var scene=EditorSceneManager.OpenScene(Scene);
@@ -36,6 +37,106 @@ public static class FoundationBuild
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify City Limits and Density")]
+    public static void VerifyTownLimitsAndDensity()
+    {
+        var namedMap=new TerrainMap();
+        var rosewood=namedMap.Jurisdictions.Find("rosewood");
+        namedMap.BeginStroke();namedMap.Dab(rosewood.Label,250,1,1.5f,BrushMode.Flatten,125);namedMap.EndStroke();
+        using(var named=new TerrainSession(namedMap))
+        {
+            Require(named.PlaceTown(rosewood.Label)&&namedMap.Towns.Towns[1].Limits==rosewood,
+                "A town founded in Rosewood did not inherit the existing city limits.");
+            Require(namedMap.Towns.At(new MapPoint(719650,804090))?.Id==1&&
+                namedMap.Towns.At(new MapPoint(719650,803440))?.Id==1,
+                "A cross-county city lost its shared growth boundary.");
+        }
+        var map=new TerrainMap();
+        var origin=new MapPoint(TerrainMap.ShoreX(TerrainMap.Extent*.5)+17000,TerrainMap.Extent*.5+9500);
+        MapPoint At(float x,float z)=>new(origin.X+x,origin.Z+z);
+        map.BeginStroke();map.Dab(origin,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+        using var session=new TerrainSession(map);
+        Require(session.PlaceTown(origin),"The limits fixture could not found a town.");
+        var town=map.Towns.Towns[1];
+        string cityId=town.Limits.Id;
+        Require(map.Jurisdictions.CityAt(origin)?.Id==cityId&&map.Jurisdictions.CityAt(At(201,0))?.Id!=cityId,
+            "A new town does not have fixed, visible city limits.");
+        double clock=session.Clock.Seconds;
+        for(int i=0;i<3;i++)Next();
+        Require(town.Homes.Count==6&&town.Roads.Count==1,"The starter street did not fill first.");
+        RoadNetwork.Path playerRoad=null;
+        Require(session.BuildRoad(RoadRequest.Between(At(24,0),At(24,260),null,type:RoadType.LocalStreet),
+            path=>playerRoad=path),"The player-built road did not place.");
+        int homes=town.Homes.Count;
+        Next();
+        Require(town.Homes.Count==homes+1&&town.Roads.Count==1&&
+            Math.Abs(playerRoad.SideAt(town.Homes[^1].Point))<13,
+            "Growth ignored a newly placed road or made an unnecessary automatic extension.");
+        for(int i=0;i<58;i++)Next();
+        foreach(var home in town.Homes)
+        {
+            var city=map.Jurisdictions.CityAt(home.Point);
+            Require(city?.Id==cityId&&city.Contains(new MapPoint(home.x+5,home.z+5))&&
+                city.Contains(new MapPoint(home.x-5,home.z-5)),"A home was built across the city limits.");
+        }
+        foreach(int id in town.Roads)
+        {
+            var path=map.Roads.Roads[id];
+            foreach(var station in path.Stations)
+                Require(town.Limits.Contains(station.Offset(path.Profile.HalfWidth))&&
+                    town.Limits.Contains(station.Offset(-path.Profile.HalfWidth)),
+                    "An automatic street extended past the city limits.");
+        }
+        int buildings=town.Homes.Count;
+        int previousTier=0;
+        int successful=0;
+        for(int i=0;i<buildings*3;i++)
+        {
+            var previous=new HousingType[buildings];
+            for(int h=0;h<buildings;h++)previous[h]=town.Homes[h].type;
+            Next(point=>{
+                foreach(var home in town.Homes)
+                    if(Math.Abs(point.X-home.x)<.01&&Math.Abs(point.Z-home.z)<.01)return false;
+                return true;
+            });
+            for(int h=0;h<buildings;h++)
+            {
+                var current=town.Homes[h].type;
+                if(current==previous[h])continue;
+                Require((int)current==(int)previous[h]+1&&(int)current>=previousTier,"Density jumped a tier or upgraded out of order.");
+                previousTier=(int)current;
+                successful++;
+            }
+        }
+        Require(successful>0&&previousTier==(int)HousingType.Skyscraper&&town.Homes.Count==buildings,
+            "A constrained city did not progress through the density tiers.");
+
+        string save=Path.Combine(Path.GetTempPath(),"County-density-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(save);
+            var restored=new TerrainMap();
+            restored.Load(save);
+            Require(restored.Jurisdictions.CityAt(origin)?.Id==cityId&&
+                HasTower(restored.Towns.Towns[1]),
+                "City limits or upgraded buildings did not survive a save and load.");
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
+        Debug.Log("City limits passed: player roads, fixed limits, bounded street growth, all density tiers and save restoration.");
+
+        void Next(Func<MapPoint,bool> wet=null)
+        {
+            clock+=5.1;
+            map.Towns.Advance(clock,wet??(_=>false));
+        }
+
+        static bool HasTower(TownSimulation.Town item)
+        {
+            foreach(var home in item.Homes)if(home.type==HousingType.Skyscraper)return true;
+            return false;
+        }
     }
 
     [MenuItem("Project County/Verify Basic Town Growth")]

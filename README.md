@@ -58,10 +58,13 @@ at runtime. A Windows build is available under `Build/Windows` after running
   Amber marks an advisory and red marks a blocked placement.
   **Remove** deletes a segment and releases its terrain grading.
 - Choose **Place City** and click dry, mostly flat ground to start a town
-  with a local street and three houses. The town adds houses along open
-  frontage and builds another connected street when it needs more room.
-  Select the town in the location HUD or in the **Place City** list to see
-  its house count and whether growth is paused.
+  with a local street and three houses. Towns use existing city limits or
+  receive a fixed starter boundary on unincorporated land. They fill
+  available frontage on eligible streets, including player-built roads,
+  before extending their street network. When a town reaches its limits
+  and runs out of room, houses can upgrade to duplexes, apartments, then
+  skyscrapers on the same lots. Select the town to see its building counts
+  and highlighted boundary.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain

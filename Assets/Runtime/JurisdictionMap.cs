@@ -40,6 +40,9 @@ namespace ProjectCounty.Foundation
             public readonly IReadOnlyList<MapPoint> Perimeter;
             public readonly double SquareMiles;
             readonly double minX,minZ,maxX,maxZ;
+            internal TerrainMap.SampleArea SampleBounds=>new(
+                (int)Math.Floor(minX/TerrainMap.Spacing),(int)Math.Floor(minZ/TerrainMap.Spacing),
+                (int)Math.Ceiling(maxX/TerrainMap.Spacing),(int)Math.Ceiling(maxZ/TerrainMap.Spacing));
 
             internal Area(AreaDefinition definition,MapPoint[] perimeter)
             {
@@ -72,6 +75,31 @@ namespace ProjectCounty.Foundation
                         inside=!inside;
                 }
                 return inside;
+            }
+
+            internal bool ContainsSegment(MapPoint a,MapPoint b)
+            {
+                if(!Contains(a)||!Contains(b)||!Contains(new MapPoint((a.X+b.X)*.5,(a.Z+b.Z)*.5)))return false;
+                for(int i=1;i<Perimeter.Count;i++)
+                {
+                    var c=Perimeter[i-1];var d=Perimeter[i];
+                    if(Cross(a,b,c)*Cross(a,b,d)<0&&Cross(c,d,a)*Cross(c,d,b)<0)return false;
+                }
+                return true;
+            }
+
+            internal bool NearEdge(MapPoint point,float radius)
+            {
+                double limit=radius*radius;
+                for(int i=1;i<Perimeter.Count;i++)
+                {
+                    var a=Perimeter[i-1];var b=Perimeter[i];
+                    double x=b.X-a.X,z=b.Z-a.Z,length=x*x+z*z;
+                    double t=length>0?Math.Clamp(((point.X-a.X)*x+(point.Z-a.Z)*z)/length,0,1):0;
+                    double dx=point.X-a.X-x*t,dz=point.Z-a.Z-z*t;
+                    if(dx*dx+dz*dz<=limit)return true;
+                }
+                return false;
             }
 
             internal bool Overlaps(Area other)
@@ -128,6 +156,38 @@ namespace ProjectCounty.Foundation
         }
 
         internal Definition Export()=>definition;
+        internal Area TownLimits(int id,MapPoint center)
+        {
+            var existing=CityAt(center);
+            if(existing!=null)return existing;
+            const double halfSize=200;
+            double west=Math.Max(0,center.X-halfSize),east=Math.Min(TerrainMap.Extent,center.X+halfSize);
+            double south=Math.Max(0,center.Z-halfSize),north=Math.Min(TerrainMap.Extent,center.Z+halfSize);
+            var label=new Vertex{x=(west+east)*.5,z=(south+north)*.5};
+            return new Area(new AreaDefinition{id="town-"+id,name="Town "+id,city=true,label=label,ring=Array.Empty<int>()},
+                new[]{new MapPoint(west,south),new MapPoint(east,south),new MapPoint(east,north),
+                    new MapPoint(west,north),new MapPoint(west,south)});
+        }
+
+        internal JurisdictionMap WithFoundedTowns(IEnumerable<TownSimulation.Town> towns)
+        {
+            List<Border> borders=null;
+            List<AreaDefinition> areas=null;
+            foreach(var town in towns)
+            {
+                var area=town.Limits;
+                if(Find(area.Id)!=null)continue;
+                borders??=new List<Border>(definition.borders);
+                areas??=new List<AreaDefinition>(definition.areas);
+                var points=new Vertex[area.Perimeter.Count];
+                for(int i=0;i<points.Length;i++)points[i]=new Vertex{x=area.Perimeter[i].X,z=area.Perimeter[i].Z};
+                borders.Add(new Border{points=points});
+                areas.Add(new AreaDefinition{id=area.Id,name=area.Name,city=true,
+                    label=new Vertex{x=area.Label.X,z=area.Label.Z},ring=new[]{borders.Count}});
+            }
+            return areas==null?this:new JurisdictionMap(new Definition{mapId=MapId,zoomScale=ZoomScale,
+                borders=borders.ToArray(),areas=areas.ToArray()});
+        }
         public string ToJson()=>JsonUtility.ToJson(definition);
 
         internal JurisdictionMap(Definition definition)
