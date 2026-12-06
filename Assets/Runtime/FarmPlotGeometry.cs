@@ -164,25 +164,43 @@ namespace ProjectCounty.Foundation
         public static bool Overlaps(Paths64 first,Paths64 second)=>
             Math.Abs(Clipper.Area(Clipper.Intersect(first,second,FillRule.NonZero)))>25;
 
-        public static List<Paths64> RemoveNarrowGrowth(Paths64 paths)
+        public static bool HasCleanOutline(Paths64 paths)
         {
-            const double radius=15*Units;
-            var core=Clipper.InflatePaths(paths,-radius,JoinType.Miter,EndType.Polygon);
-            if(core.Count==0)return new List<Paths64>();
-            var workable=Clipper.InflatePaths(core,radius,JoinType.Miter,EndType.Polygon);
-            return Parts(ClipType.Intersection,paths,workable);
-        }
+            if(paths.Count!=1)return false;
+            var points=new Path64(paths[0]);
+            points.Sort((a,b)=>a.X==b.X?a.Y.CompareTo(b.Y):a.X.CompareTo(b.X));
+            var hull=new Path64(points.Count*2);
+            foreach(var point in points)AddPoint(point,0);
+            int lowerHull=hull.Count;
+            for(int i=points.Count-2;i>=0;i--)AddPoint(points[i],lowerHull-1);
+            hull.RemoveAt(hull.Count-1);
 
-        public static double Perimeter(Paths64 paths)
-        {
-            double length=0;
-            foreach(var ring in paths)
-                for(int i=0,j=ring.Count-1;i<ring.Count;j=i++)
+            // Small cuts along curved land edges are fine. A deep reflex corner
+            // means a blocker carved a step or tongue into the proposed field.
+            const double tolerance=3*Units;
+            foreach(var point in points)
+            {
+                bool nearHull=false;
+                for(int i=0,j=hull.Count-1;i<hull.Count;j=i++)
                 {
-                    double dx=ring[i].X-ring[j].X,dz=ring[i].Y-ring[j].Y;
-                    length+=Math.Sqrt(dx*dx+dz*dz);
+                    Point64 a=hull[j],b=hull[i];
+                    double dx=b.X-a.X,dz=b.Y-a.Y,px=point.X-a.X,pz=point.Y-a.Y;
+                    double t=Math.Clamp((px*dx+pz*dz)/(dx*dx+dz*dz),0,1);
+                    px-=t*dx;pz-=t*dz;
+                    if(px*px+pz*pz<=tolerance*tolerance){nearHull=true;break;}
                 }
-            return length/Units;
+                if(!nearHull)return false;
+            }
+            return true;
+
+            void AddPoint(Point64 point,int keep)
+            {
+                while(hull.Count>=keep+2&&Cross(hull[^2],hull[^1],point)<=0)hull.RemoveAt(hull.Count-1);
+                hull.Add(point);
+            }
+
+            static double Cross(Point64 a,Point64 b,Point64 p)=>
+                (double)(b.X-a.X)*(p.Y-a.Y)-(double)(b.Y-a.Y)*(p.X-a.X);
         }
 
         public static float Roll(uint seed)

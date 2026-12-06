@@ -34,6 +34,7 @@ namespace ProjectCounty.Foundation
             public bool CropsDirty=true;
             public Texture2D Crops,CropEdges;
             public Vector4 CropGrid;
+            public float CropSegmentRange;
             public int Revision;
             public bool RoadCoverageDirty=true,HasRoad;
         }
@@ -312,6 +313,7 @@ namespace ProjectCounty.Foundation
                 tileProperties.SetTexture("_CountyFarmMask",surface.Crops);
                 tileProperties.SetTexture("_CountyFarmEdges",surface.CropEdges);
                 tileProperties.SetVector("_CountyFarmGrid",surface.CropGrid);
+                tileProperties.SetFloat("_CountyFarmSegmentRange",surface.CropSegmentRange);
             }
             if(diagnostic)tileProperties.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
                 tile.Level,surface.Dirty?1:0,surface.LastMeshBuildFrame==frame?1:0));
@@ -342,6 +344,7 @@ namespace ProjectCounty.Foundation
             surface.CropEdges.Apply(false);
             surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,(float)(span/resolution),
                 FarmFieldMask.DistanceRange(span,resolution));
+            surface.CropSegmentRange=FarmFieldMask.SegmentRange(span,resolution);
             SetLandProperties(tile,surface);
 
             void ClearCrops()

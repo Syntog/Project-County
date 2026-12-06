@@ -168,7 +168,6 @@ namespace ProjectCounty.Foundation
             map.Roads.Built+=PublishBuiltRoad;
             map.Towns.Changed+=PublishTown;
             map.Farms.Changed+=PublishFarm;
-            map.Farms.Replotted+=PublishReplot;
             if(water!=null)water.Published+=QueueWater;
         }
 
@@ -682,13 +681,6 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in ready)peer.Send(packet);
         }
 
-        void PublishReplot(FarmParcelChange change)
-        {
-            if(!IsHost||ready.Count==0)return;
-            var packet=Encode(new Message{kind="farm-parcels",parcelChanges=new[]{change}});
-            foreach(Peer peer in ready)peer.Send(packet);
-        }
-
         static bool ValidSpeed(int speed)=>speed is 1 or 3 or 5 or 10;
 
         void ApplySimulationSpeed(int speed)=>Clock.SetSpeed(speed);
@@ -881,7 +873,6 @@ namespace ProjectCounty.Foundation
             map.Roads.Built-=PublishBuiltRoad;
             map.Towns.Changed-=PublishTown;
             map.Farms.Changed-=PublishFarm;
-            map.Farms.Replotted-=PublishReplot;
             if(water!=null)water.Published-=QueueWater;
         }
     }

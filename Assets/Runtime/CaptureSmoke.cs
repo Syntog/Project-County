@@ -164,8 +164,8 @@ namespace ProjectCounty.Foundation
             {Fail("The close-up crop mask did not preserve the parcel edge at sub-pixel offsets.");yield break;}
             if(!VerifySharedBoundary())
             {Fail("The shared field edge disappeared or shifted across mask resolutions.");yield break;}
-            if(!VerifyNarrowGrowth())
-            {Fail("A farm expansion kept its narrow tongue or lost its working area.");yield break;}
+            if(!VerifyParcelOutlines())
+            {Fail("The farm planner accepted a wraparound parcel or rejected a clean one.");yield break;}
             type.GetField("focus",flags).SetValue(workshop,closeEdge);
             type.GetField("range",flags).SetValue(workshop,62f);
             type.GetField("pitch",flags).SetValue(workshop,70f);
@@ -237,45 +237,59 @@ namespace ProjectCounty.Foundation
             var tangent=new Vector2(.8f,.6f);
             var across=new Vector2(-tangent.y,tangent.x);
             MapPoint end=FarmPlotGeometry.Move(start,tangent,220);
-            FarmParcel Parcel(int id,int side)
+            FarmParcel Parcel(int id,int side,MapPoint first,MapPoint last)
             {
-                var path=FarmPlotGeometry.Path(new[]{new FarmVertex(start),new FarmVertex(end),
-                    new FarmVertex(FarmPlotGeometry.Move(end,across,85*side)),
-                    new FarmVertex(FarmPlotGeometry.Move(start,across,85*side))});
+                var path=FarmPlotGeometry.Path(new[]{new FarmVertex(first),new FarmVertex(last),
+                    new FarmVertex(FarmPlotGeometry.Move(last,across,85*side)),
+                    new FarmVertex(FarmPlotGeometry.Move(first,across,85*side))});
                 return new FarmParcel{id=id,land=FarmLand.Wheat,rings=FarmPlotGeometry.Rings(new Paths64{path})};
             }
-            map.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=1600,z=1600,parcels=new[]{Parcel(1,1),Parcel(2,-1)}});
+            var junction=FarmPlotGeometry.Move(start,tangent,110);
+            map.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=1600,z=1600,
+                parcels=new[]{Parcel(1,1,start,end),Parcel(2,-1,start,junction),Parcel(3,-1,junction,end)}});
             const int resolution=128,width=resolution+2;
             const double left=950,bottom=950;
             foreach(double span in new[]{392.9296875,785.859375,1571.71875})
             {
-                double spacing=span/resolution,band=FarmFieldMask.DistanceRange(span,resolution);
+                double spacing=span/resolution,range=FarmFieldMask.SegmentRange(span,resolution);
                 var mask=FarmFieldMask.Bake(map.Farms,left,bottom,span,resolution,out var edges);
                 if(mask==null)return false;
                 for(int i=20;i<=200;i+=2)
                 {
+                    if(Math.Abs(i-110)<spacing)continue;
                     MapPoint point=FarmPlotGeometry.Move(start,tangent,i);
+                    if(BorderDistance(point)>.42)return false;
+                }
+                if(BorderDistance(FarmPlotGeometry.Move(junction,across,-spacing*2))>.42||
+                    BorderDistance(FarmPlotGeometry.Move(junction,across,spacing*2))<spacing*1.5)return false;
+
+                double BorderDistance(MapPoint point)
+                {
                     double u=(point.X-left)/spacing+1,v=(point.Z-bottom)/spacing+1;
-                    int px=(int)u,pz=(int)v,at=pz*width+px;
-                    Color32 edge=edges[at];
-                    if(edge.a==0||mask[at].r<127)return false;
-                    double angle=edge.b/255.0*Math.PI;
-                    double dx=(u-px-.5)*spacing-(edge.r/127.5-1)*band;
-                    double dz=(v-pz-.5)*spacing-(edge.g/127.5-1)*band;
-                    if(Math.Abs(-Math.Sin(angle)*dx+Math.Cos(angle)*dz)>.42)return false;
+                    int px=(int)u,pz=(int)v;
+                    Color32 edge=edges[pz*width+px];
+                    double ax=(edge.r/127.5-1)*range,az=(edge.g/127.5-1)*range;
+                    double dx=(edge.b/127.5-1)*range-ax,dz=(edge.a/127.5-1)*range-az;
+                    double length=dx*dx+dz*dz;
+                    if(length==0)return double.PositiveInfinity;
+                    double x=(u-px-.5)*spacing-ax,z=(v-pz-.5)*spacing-az;
+                    double t=Math.Clamp((x*dx+z*dz)/length,0,1);
+                    return Math.Sqrt((x-dx*t)*(x-dx*t)+(z-dz*t)*(z-dz*t));
                 }
             }
             return true;
         }
 
-        static bool VerifyNarrowGrowth()
+        static bool VerifyParcelOutlines()
         {
-            var field=FarmPlotGeometry.Box(new FarmBounds(0,0,95,110));
-            var strip=FarmPlotGeometry.Box(new FarmBounds(95,40,195,52));
-            field.AddRange(strip);
-            var candidates=FarmPlotGeometry.RemoveNarrowGrowth(Clipper.Union(field,FillRule.NonZero));
-            return candidates.Count==1&&FarmPlotGeometry.Contains(candidates[0],new MapPoint(70,45))&&
-                !FarmPlotGeometry.Contains(candidates[0],new MapPoint(170,45));
+            var field=FarmPlotGeometry.Box(new FarmBounds(0,0,190,180));
+            var neighbour=FarmPlotGeometry.Box(new FarmBounds(145,0,220,65));
+            var wraparound=Clipper.Difference(field,neighbour,FillRule.NonZero);
+            var shortened=FarmPlotGeometry.Box(new FarmBounds(0,0,145,180));
+            var strip=FarmPlotGeometry.Box(new FarmBounds(145,88,220,100));
+            var withTongue=Clipper.Union(shortened,strip,FillRule.NonZero);
+            return !FarmPlotGeometry.Overlaps(wraparound,neighbour)&&!FarmPlotGeometry.HasCleanOutline(wraparound)&&
+                !FarmPlotGeometry.HasCleanOutline(withTongue)&&FarmPlotGeometry.HasCleanOutline(shortened);
         }
     }
 }

@@ -22,7 +22,7 @@ Shader "County/Land"
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
             float _Contours, _Woodland, _SeaLevel;
-            float _CountyDiagnosticMode;
+            float _CountyDiagnosticMode, _CountyFarmSegmentRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
@@ -107,16 +107,19 @@ Shader "County/Land"
                         float3 field=tex2Dlod(_CountyFarmMask,float4(attributeUV,0,0)).rgb;
                         float border=abs(distanceToEdge);
                         float4 edge=tex2Dlod(_CountyFarmEdges,float4(attributeUV,0,0));
-                        if(edge.a>.5)
+                        float2 a=(edge.rg*2-1)*_CountyFarmSegmentRange;
+                        float2 b=(edge.ba*2-1)*_CountyFarmSegmentRange;
+                        float2 segment=b-a;
+                        float lengthSquared=dot(segment,segment);
+                        if(lengthSquared>0)
                         {
-                            float2 toEdge=(edge.rg*2-1)*_CountyFarmGrid.w;
                             float2 fromSample=(uv-attributeUV)*texels*_CountyFarmGrid.z;
-                            float direction=edge.b*3.14159265;
-                            float2 across=float2(-sin(direction),cos(direction));
-                            float sampleSide=-dot(toEdge,across);
-                            float pixelSide=dot(fromSample-toEdge,across);
-                            border=min(border,abs(pixelSide));
-                            if(sampleSide*pixelSide<0&&abs(sampleSide)<_CountyFarmGrid.z*.72)
+                            float along=dot(fromSample-a,segment)/lengthSquared;
+                            float2 across=float2(-segment.y,segment.x)*rsqrt(lengthSquared);
+                            float sampleSide=-dot(a,across);
+                            float pixelSide=dot(fromSample-a,across);
+                            border=min(border,length(fromSample-(a+segment*saturate(along))));
+                            if(along>0&&along<1&&sampleSide*pixelSide<0&&abs(sampleSide)<_CountyFarmGrid.z*.72)
                             {
                                 float2 otherUV=attributeUV+across*(sign(pixelSide)*1.1*_CountyFarmGrid.y);
                                 float4 other=tex2Dlod(_CountyFarmMask,float4(otherUV,0,0));
@@ -130,11 +133,12 @@ Shader "County/Land"
                         float3 wheat=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
                         wheat*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
                         float3 soil=float3(.43,.34,.22)*(1+grain);
-                        float borderWidth=clamp(footprint*.65,.6,2);
-                        float borderBlend=smoothstep(.45,1.65+borderWidth,border);
-                        borderBlend=lerp(1,borderBlend,1-smoothstep(3,13,footprint));
-                        rgb=lerp(rgb,lerp(soil,wheat,borderBlend)*light,
-                            smoothstep(-edgeFilter,edgeFilter,distanceToEdge));
+                        float borderWidth=clamp(footprint*.50,.35,1.7);
+                        float headland=1-smoothstep(3,10,footprint);
+                        float planted=smoothstep(1.35-borderWidth,1.35+borderWidth,border);
+                        float crop=smoothstep(1.6,2.5+borderWidth,border);
+                        rgb=lerp(rgb,lerp(soil,wheat,lerp(1,crop,headland))*light,
+                            smoothstep(-edgeFilter,edgeFilter,distanceToEdge)*lerp(1,planted,headland));
                     }
                 }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;

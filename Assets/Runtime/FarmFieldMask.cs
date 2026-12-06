@@ -7,6 +7,7 @@ namespace ProjectCounty.Foundation
     internal static class FarmFieldMask
     {
         const double EdgeBand=2.4;
+        const double SegmentReach=1.25;
 
         internal static Color32[] Bake(FarmSimulation farms,double left,double bottom,double span,int resolution,
             out Color32[] edges)
@@ -14,6 +15,7 @@ namespace ProjectCounty.Foundation
             double spacing=span/resolution;
             int width=resolution+2,area=width*width;
             double band=spacing*EdgeBand;
+            double reach=spacing*SegmentReach,range=band+reach;
             Color32[] pixels=null;
             edges=null;
             bool[] inside=null;
@@ -64,9 +66,7 @@ namespace ProjectCounty.Foundation
                         var a=points[j];var c=points[i];
                         double dx=c.x-a.x,dz=c.z-a.z,length=dx*dx+dz*dz;
                         if(length<1e-6)continue;
-                        double bearing=Math.Atan2(dz,dx);
-                        if(bearing<0)bearing+=Math.PI;
-                        byte direction=(byte)Math.Round(bearing/Math.PI*255);
+                        double meters=Math.Sqrt(length),tx=dx/meters,tz=dz/meters;
                         int low=Math.Max(zMin,PixelMin(Math.Min(a.z,c.z)-band,bottom));
                         int high=Math.Min(zMax,PixelMax(Math.Max(a.z,c.z)+band,bottom));
                         for(int row=low;row<=high;row++)
@@ -92,7 +92,9 @@ namespace ProjectCounty.Foundation
                                 // Keep the closest boundary even when wheat covers both sides.
                                 if(squared>=nearestEdge[at])continue;
                                 nearestEdge[at]=(float)squared;
-                                edges[at]=new Color32(Offset(-px),Offset(-pz),direction,255);
+                                double back=Math.Min(t*meters,reach),forward=Math.Min((1-t)*meters,reach);
+                                edges[at]=new Color32(Offset(-px-tx*back),Offset(-pz-tz*back),
+                                    Offset(-px+tx*forward),Offset(-pz+tz*forward));
                             }
                         }
                     }
@@ -113,9 +115,10 @@ namespace ProjectCounty.Foundation
             int PixelMin(double amount,double origin)=>(int)Math.Ceiling((amount-origin)/spacing+.5);
             int PixelMax(double amount,double origin)=>(int)Math.Floor((amount-origin)/spacing+.5);
             double Sample(int pixel,double origin)=>origin+(pixel-.5)*spacing;
-            byte Offset(double offset)=>(byte)Math.Round(Math.Clamp(127.5*(1+offset/band),0,255));
+            byte Offset(double offset)=>(byte)Math.Round(Math.Clamp(127.5*(1+offset/range),0,255));
         }
 
         internal static float DistanceRange(double span,int resolution)=>(float)(span/resolution*EdgeBand);
+        internal static float SegmentRange(double span,int resolution)=>(float)(span/resolution*(EdgeBand+SegmentReach));
     }
 }
