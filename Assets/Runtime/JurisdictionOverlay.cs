@@ -189,30 +189,19 @@ namespace ProjectCounty.Foundation
 
             void PlaceGroup(bool city)
             {
+                if(range/catalog.ZoomScale<(city?8000:60000))return;
                 foreach(var area in catalog.Areas)
                 {
                     if(area.IsCity!=city)continue;
-                    Vector2 anchor;
-                    if(!Project(area.Label,out anchor)&&!(area.Contains(focus)&&Project(focus,out anchor)))
-                    {
-                        float longest=0;
-                        foreach(int edge in area.Ring)
-                        foreach(var segment in paths[Math.Abs(edge)-1])
-                        {
-                            float length=(segment.A-segment.B).sqrMagnitude;
-                            if(length<=longest)continue;
-                            longest=length;
-                            anchor=(segment.A+segment.B)*(.5f/scale);
-                        }
-                        if(longest==0)continue;
-                    }
+                    if(!Project(area.Label,out var anchor))continue;
                     float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
                     float height=city?17:21;
                     foreach(var offset in LabelOffsets)
                     {
                         Vector2 at=anchor+offset;
-                        var box=new Rect(Mathf.Clamp(at.x-width*.5f,viewport.x+5,viewport.xMax-width-5),
-                            Mathf.Clamp(at.y-height*.5f,viewport.y+5,viewport.yMax-height-5),width,height);
+                        var box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
+                        if(box.xMin<viewport.xMin||box.xMax>viewport.xMax||
+                            box.yMin<viewport.yMin||box.yMax>viewport.yMax)continue;
                         if(Available(box,reserved))
                         {
                             labels.Add(new Label(area,box));
