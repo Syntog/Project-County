@@ -56,6 +56,8 @@ namespace ProjectCounty.Launcher
         readonly BuildService service = new BuildService(BuildService.DefaultStore);
         readonly Button main, check, uninstall;
         readonly Label status, version, notes;
+        readonly Bitmap brandLogo;
+        readonly Icon windowIcon;
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 300000 };
         GameVersion latest;
         bool busy;
@@ -65,6 +67,11 @@ namespace ProjectCounty.Launcher
         public LauncherWindow()
         {
             Text = "Project County Launcher";
+            windowIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Icon = windowIcon;
+            using (var stream = typeof(LauncherWindow).Assembly.GetManifestResourceStream("ProjectCounty.Launcher.Logo.png"))
+            using (var bitmap = new Bitmap(stream))
+                brandLogo = new Bitmap(bitmap);
             BackColor = Background;
             ForeColor = White;
             Font = new Font("Segoe UI", 10);
@@ -86,8 +93,15 @@ namespace ProjectCounty.Launcher
             Controls.Add(layout);
             var heading = MakeLabel("PROJECT COUNTY  /  LAUNCHER", 12, Mint, true);
             heading.TextAlign = ContentAlignment.MiddleLeft;
-            layout.Controls.Add(heading,0,0);
-            layout.SetColumnSpan(heading,3);
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent,
+                ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,46));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            header.Controls.Add(new PictureBox { Image = brandLogo, SizeMode = PictureBoxSizeMode.Zoom,
+                Dock = DockStyle.Fill, Margin = new Padding(0,6,7,8), BackColor = Color.Transparent },0,0);
+            header.Controls.Add(heading,1,0);
+            layout.Controls.Add(header,0,0);
+            layout.SetColumnSpan(header,3);
 
             var panorama = new MapBanner { Dock = DockStyle.Fill, Margin = new Padding(0,0,0,14) };
             layout.Controls.Add(panorama,0,1);
@@ -149,6 +163,14 @@ namespace ProjectCounty.Launcher
             SetControls();
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (!disposing) return;
+            if (brandLogo != null) brandLogo.Dispose();
+            if (windowIcon != null) windowIcon.Dispose();
+        }
+
         static Label MakeLabel(string value, float size, Color color, bool bold)
         {
             return new Label {
@@ -190,6 +212,7 @@ namespace ProjectCounty.Launcher
             {
                 installed = service.InstalledSha();
                 latest = await service.Latest();
+                service.RememberInstalledRelease(latest);
                 string releaseNotes = latest.Notes.Replace("\r", "");
                 notes.Text = releaseNotes.Length > 420 ? releaseNotes.Substring(0,417)+"…" : releaseNotes;
                 waitingForGame = false;

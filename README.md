@@ -12,6 +12,9 @@ terrain saves. The launcher can play an installed build while offline.
 The `Play Windows` folder is also available for standalone play. Keep its
 files and folders alongside `ProjectCounty.exe`.
 
+Download the latest launcher executable to apply launcher updates. The
+launcher updates the installed game automatically.
+
 To rebuild the launcher on Windows, run `Launcher/build.ps1`. To publish a
 game update, rebuild the Unity player and commit the refreshed
 `Play Windows` folder to `main`. The launcher uses the latest commit that
@@ -40,6 +43,11 @@ at runtime. A Windows build is available under `Build/Windows` after running
 - **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
   and redo individual strokes. **Save** and **Load** use a single local
   terrain save in Unity's application data directory.
+- **F9** saves a debug screenshot with the current HUD and build details in
+  `Documents/Project County Debug Captures`. **F10** saves one image with
+  the HUD view on the left and the same view without the HUD on the right
+  in `Documents/Project County ScreenCaps`. Both archives group images by
+  build ID and title, with the release date recorded in `build-info.json`.
 - Choose **Water**, aim the floating source ball at a depression, and hold
   the left mouse button to pour. Releasing stops the source and lets the water
   settle or spill downhill. Cut a channel below sea level to connect a dry

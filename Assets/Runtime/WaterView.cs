@@ -75,6 +75,7 @@ namespace ProjectCounty.Foundation
             hullMaterial=Solid(new Color(.13f,.29f,.36f));
             cabinMaterial=Solid(new Color(.89f,.87f,.76f));
             marker=Shape("Water source",PrimitiveType.Sphere,root,markerMaterial);
+            marker.layer=WorkshopCapture.OverlayLayer;
             marker.SetActive(false);
             boat=new GameObject("Wake test vessel");
             boat.transform.SetParent(root,false);

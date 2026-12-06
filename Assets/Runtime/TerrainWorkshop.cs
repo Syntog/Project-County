@@ -22,6 +22,7 @@ namespace ProjectCounty.Foundation
         WaterView waterView;
         RoadView roadView;
         TownView townView;
+        WorkshopCapture capture;
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll,townListScroll;
@@ -60,7 +61,7 @@ namespace ProjectCounty.Foundation
         LineRenderer ring;
         Material ringMaterial;
         Texture2D overview,panelTexture,buttonTexture,highlightTexture;
-        Texture2D titleArtwork,titleShade;
+        Texture2D titleArtwork,titleShade,brandLogo;
         bool openWorkshop,framingRegion,hasLegacyDemoSave;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
@@ -73,6 +74,7 @@ namespace ProjectCounty.Foundation
         {
             Application.targetFrameRate=60;
             titleArtwork=Resources.Load<Texture2D>("CedarCoastSkyline");
+            brandLogo=Resources.Load<Texture2D>("ProjectCountyLogo");
             titleShade=new Texture2D(128,1,TextureFormat.RGBA32,false) {
                 wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear
             };
@@ -99,6 +101,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Reset+=ResetRoadPlacement;
             map.Towns.Reset+=ResetTownSelection;
             waterView=new WaterView(transform,water,map);
+            capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
             townView=new TownView(transform,map);
             focus=TerrainMap.Start;
@@ -113,6 +116,7 @@ namespace ProjectCounty.Foundation
             scenery.transform.SetParent(transform,false);
             tiles=new TerrainTiles(scenery.transform,map);
             var indicator=new GameObject("Sculpting footprint",typeof(LineRenderer));
+            indicator.layer=WorkshopCapture.OverlayLayer;
             indicator.transform.SetParent(transform,false);
             ring=indicator.GetComponent<LineRenderer>();
             ringMaterial=new Material(Resources.Load<Shader>("CountyGuide"));
@@ -192,6 +196,18 @@ namespace ProjectCounty.Foundation
             water.Update();
             waterView.Update(focus,origin,range);
             townView.Update(origin);
+            bool debug=Input.GetKeyDown(KeyCode.F9);
+            if(debug||Input.GetKeyDown(KeyCode.F10))
+                StartCoroutine(capture.Take(cameraView,debug,CaptureTool(),focus,range,Clock.Speed,
+                    clean=>tiles.Contours=!clean&&contours,Notify));
+        }
+
+        string CaptureTool()
+        {
+            if(roadTool)return "Roads / "+roadMode;
+            if(cityTool)return "Place City";
+            if(waterTool)return "Water";
+            return editing?brushMode.ToString():"Explore";
         }
 
         void Layout()
@@ -650,9 +666,10 @@ namespace ProjectCounty.Foundation
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
             DrawBoundaryLabels();
             GUI.Box(banner,GUIContent.none,panel);
-            GUI.Label(new Rect(banner.x+14,banner.y+8,banner.width-28,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
-            GUI.Label(new Rect(banner.x+12,banner.y+24,banner.width-24,43),"Cedar Coast",title);
-            GUI.Label(new Rect(banner.x+15,banner.y+61,banner.width-30,16),"1,000 × 1,000 MILE REGION",caption);
+            if(brandLogo)GUI.DrawTexture(new Rect(banner.x+12,banner.y+16,48,48),brandLogo,ScaleMode.ScaleToFit);
+            GUI.Label(new Rect(banner.x+67,banner.y+8,banner.width-81,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
+            GUI.Label(new Rect(banner.x+65,banner.y+24,banner.width-79,43),"Cedar Coast",title);
+            GUI.Label(new Rect(banner.x+68,banner.y+61,banner.width-82,16),"1,000 × 1,000 MILE REGION",caption);
             DrawCurrentAreas();
             DrawToolbar();
             DrawInspector();
@@ -782,7 +799,9 @@ namespace ProjectCounty.Foundation
             string label="Project County";
             int previousSize=title.fontSize;
             title.fontSize=Mathf.RoundToInt(65*scale);
-            GUI.Label(new Rect(left-4,top,width-left,87*scale),label,title);
+            float logoWidth=brandLogo?76*scale:0;
+            if(brandLogo)GUI.DrawTexture(new Rect(left-4,top+7*scale,69*scale,69*scale),brandLogo,ScaleMode.ScaleToFit);
+            GUI.Label(new Rect(left+logoWidth-4,top,width-left-logoWidth,87*scale),label,title);
             title.fontSize=previousSize;
             if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"Enter workshop",activeAction))
                 openWorkshop=true;

@@ -17,13 +17,15 @@ namespace ProjectCounty.Launcher
     {
         public string Sha { get; private set; }
         public string Notes { get; private set; }
+        public string ReleasedAt { get; private set; }
         public string ShortSha { get { return Sha.Substring(0, 7); } }
 
-        public GameVersion(string sha, string notes)
+        public GameVersion(string sha, string notes, string releasedAt = null)
         {
             if (!IsValidSha(sha)) throw new InvalidDataException("GitHub did not provide a valid build version.");
             Sha = sha;
             Notes = string.IsNullOrWhiteSpace(notes) ? "Project County Windows build" : notes.Trim();
+            ReleasedAt = releasedAt;
         }
 
         public static bool IsValidSha(string sha)
@@ -35,6 +37,7 @@ namespace ProjectCounty.Launcher
     internal sealed class BuildService : IDisposable
     {
         const string GameExe = "ProjectCounty.exe";
+        const string ReleaseFile = "project-county-release.json";
         const long ArchiveLimit = 512L * 1024 * 1024;
         const long UnpackedLimit = 1024L * 1024 * 1024;
         const string LatestUrl = "https://api.github.com/repos/Syntog/Project-County/commits?sha=main&path=Play%20Windows&per_page=1";
@@ -88,7 +91,10 @@ namespace ProjectCounty.Launcher
             if (results == null || results.Length == 0) throw new InvalidDataException("GitHub has no Windows build.");
             var row = (Dictionary<string, object>)results[0];
             var commit = (Dictionary<string, object>)row["commit"];
-            return new GameVersion(row["sha"] as string, commit["message"] as string);
+            object value, date;
+            var committer = commit.TryGetValue("committer", out value) ? value as Dictionary<string, object> : null;
+            return new GameVersion(row["sha"] as string, commit["message"] as string,
+                committer != null && committer.TryGetValue("date", out date) ? date as string : null);
         }
 
         public bool IsPlaying()
@@ -129,6 +135,7 @@ namespace ProjectCounty.Launcher
             EnsureRegular(target);
             if (IsPlayable(target))
             {
+                WriteReleaseInfo(target,version);
                 Activate(version.Sha);
                 return;
             }
@@ -142,6 +149,7 @@ namespace ProjectCounty.Launcher
                 progress.Report("Installing the Windows build…");
                 await Task.Run(() => Extract(archive, payload)).ConfigureAwait(false);
                 if (!IsPlayable(payload)) throw new InvalidDataException("The downloaded build is missing required Unity files.");
+                WriteReleaseInfo(payload,version);
                 if (Directory.Exists(target)) DeleteManagedFolder(target);
                 Directory.Move(payload, target);
                 Activate(version.Sha);
@@ -152,6 +160,31 @@ namespace ProjectCounty.Launcher
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
+        }
+
+        public void RememberInstalledRelease(GameVersion version)
+        {
+            if (InstalledSha() != version.Sha) return;
+            WriteReleaseInfo(Path.Combine(versions,version.Sha),version);
+        }
+
+        void WriteReleaseInfo(string folder,GameVersion version)
+        {
+            string file = Path.Combine(folder,ReleaseFile);
+            EnsureRegular(folder);
+            EnsureRegular(file);
+            string title = version.Notes.Split('\r','\n')[0].Trim();
+            if (title.Length > 220) title = title.Substring(0,220);
+            string content = json.Serialize(new { id = version.Sha, title = title, releasedAt = version.ReleasedAt });
+            if (File.Exists(file) && new FileInfo(file).Length < 8192 && File.ReadAllText(file) == content) return;
+            string temporary = Path.Combine(folder,"release-"+Guid.NewGuid().ToString("N")+".tmp");
+            try
+            {
+                File.WriteAllText(temporary,content);
+                if (File.Exists(file)) File.Replace(temporary,file,null);
+                else File.Move(temporary,file);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
         async Task Download(GameVersion version, string archive, IProgress<string> progress)

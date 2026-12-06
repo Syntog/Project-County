@@ -26,17 +26,56 @@ public static class FoundationBuild
         VerifyTownLimitsAndDensity();
         VerifyJurisdictions();
         VerifyMapCamera();
+        VerifyCaptureArchives();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
         foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
+        Require(Resources.Load<Texture2D>("ProjectCountyLogo"),"Missing Project County logo.");
         string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(output));
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
+        var build=new CaptureBuild{id=report.summary.guid.ToString(),
+            title=Environment.GetEnvironmentVariable("PROJECT_COUNTY_BUILD_TITLE")??"Windows build",
+            releasedAt=DateTime.UtcNow.ToString("o")};
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),CaptureBuild.PackageFile),JsonUtility.ToJson(build,true));
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Capture Archive")]
+    public static void VerifyCaptureArchives()
+    {
+        string root=Path.Combine(Path.GetTempPath(),"County-capture-check-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            var first=new CaptureBuild{id=new string('a',40),title="Improved road system\nRelease notes",releasedAt="2026-12-06T16:45:00Z"};
+            var second=new CaptureBuild{id=new string('b',40),title="Improved road system",releasedAt=first.releasedAt};
+            byte[] fixture={1,2,3};
+            string split=BuildCaptureArchive.Save(first,false,fixture,root);
+            string later=BuildCaptureArchive.Save(second,false,fixture,root);
+            string debug=BuildCaptureArchive.Save(first,true,fixture,root);
+            Require(Path.GetFileName(Path.GetDirectoryName(split))=="aaaaaaa - Improved road system"&&
+                Path.GetFileName(Path.GetDirectoryName(later))=="bbbbbbb - Improved road system",
+                "Two releases on the same date did not get distinct named screenshot folders.");
+            Require(Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(debug)))=="Project County Debug Captures"&&
+                Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(split)))=="Project County ScreenCaps",
+                "Debug and split screenshots did not get separate archives.");
+            first.title="A later title for the same build";
+            var repeated=BuildCaptureArchive.Save(first,false,fixture,root);
+            Require(repeated!=split&&Path.GetDirectoryName(repeated)==Path.GetDirectoryName(split),
+                "Successive captures overwrote a file or split one build's archive.");
+            var renamed=new CaptureBuild{id=new string('c',40),title="../Invalid: road <> name? *",releasedAt=first.releasedAt};
+            string safe=BuildCaptureArchive.Save(renamed,true,fixture,root);
+            var dir=Path.GetDirectoryName(safe);
+            Require(Path.GetFileName(dir)=="ccccccc - Invalid road name"&&
+                JsonUtility.FromJson<CaptureBuild>(File.ReadAllText(Path.Combine(dir,"build-info.json"))).releasedAt==first.releasedAt,
+                "Capture metadata or folder naming was not preserved.");
+        }
+        finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        Debug.Log("Capture archive passed: build identity, same-date releases, renamed builds, separate roots, safe titles and release metadata.");
     }
 
     [MenuItem("Project County/Verify City Limits and Density")]

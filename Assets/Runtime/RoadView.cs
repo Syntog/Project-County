@@ -39,6 +39,7 @@ namespace ProjectCounty.Foundation
             guide=new Material(Resources.Load<Shader>("CountyGuide"));
             guide.SetInt("_DepthTest",(int)UnityEngine.Rendering.CompareFunction.Always);
             ghost=Create("Road blueprint",guide);
+            ghost.gameObject.layer=WorkshopCapture.OverlayLayer;
             blueprint=new Mesh{name="Road placement preview"};
             blueprint.MarkDynamic();
             ghost.sharedMesh=blueprint;
