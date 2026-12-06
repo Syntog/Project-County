@@ -7,7 +7,7 @@ namespace ProjectCounty.Foundation
 {
     public sealed class TerrainWorkshop : MonoBehaviour
     {
-        const float MaxDistance=1850000, MinDistance=28, EditDistance=10500;
+        const float MinDistance=28, EditDistance=10500;
         static readonly Color Ink=new(.06f,.13f,.15f);
         static readonly Color Accent=new(.51f,.86f,.75f);
         static readonly Color Warm=new(.98f,.78f,.44f);
@@ -41,6 +41,9 @@ namespace ProjectCounty.Foundation
         Camera cameraView;
         MapPoint focus,origin;
         MapPoint previousFocus=new(double.NaN,double.NaN);
+        MapPoint areaFocus=new(double.NaN,double.NaN);
+        JurisdictionMap hudJurisdictions;
+        JurisdictionMap.Area currentCounty,currentCity;
         float focusHeight;
         float range=5400,heading=-8,pitch=54,radius=280,strength=.70f,targetHeight=80;
         float heldSeconds,noticeUntil;
@@ -51,7 +54,7 @@ namespace ProjectCounty.Foundation
         Material ringMaterial;
         Texture2D overview,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade;
-        bool openWorkshop,boundaryDemo;
+        bool openWorkshop,boundaryDemo,framingRegion;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
@@ -130,14 +133,30 @@ namespace ProjectCounty.Foundation
                 previousFocus=focus;
                 focusHeight=map.Height(focus);
             }
+            if(framingRegion)range=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight);
             Vector3 center=focus.RelativeTo(origin,focusHeight);
             Vector3 position=center-rotation*Vector3.forward*range;
             var under=new MapPoint(origin.X+position.x,origin.Z+position.z);
             position.y=Mathf.Max(position.y,map.Height(under)+9);
             cameraView.transform.SetPositionAndRotation(position,rotation);
             cameraView.nearClipPlane=Mathf.Max(.25f,range*.00045f);
-            cameraView.farClipPlane=Mathf.Max(90000,range*3+60000);
+            cameraView.farClipPlane=MapFarClip(origin,position,rotation*Vector3.forward);
             roadView.MoveOrigin(origin);
+        }
+
+        public static float RegionDistance(float fieldOfView,float aspect,float centerHeight)
+        {
+            float halfField=Mathf.Tan(fieldOfView*.5f*Mathf.Deg2Rad)*Mathf.Min(1,aspect);
+            // Leave a margin around all four sides, including at the highest elevation.
+            return (float)TerrainMap.Extent*.5f/(halfField*.9f)+TerrainMap.MaxHeight-centerHeight;
+        }
+
+        public static float MapFarClip(MapPoint origin,Vector3 position,Vector3 forward)
+        {
+            // The far plane measures forward depth, so choose the map corner furthest along that axis.
+            var farCorner=new MapPoint(forward.x>=0?TerrainMap.Extent:0,forward.z>=0?TerrainMap.Extent:0);
+            float height=forward.y>=0?TerrainMap.MaxHeight:TerrainMap.MinHeight;
+            return Mathf.Max(90000,Vector3.Dot(farCorner.RelativeTo(origin,height)-position,forward)+4000);
         }
 
         void Update()
@@ -162,7 +181,7 @@ namespace ProjectCounty.Foundation
         {
             uiScale=Mathf.Min(1,Screen.width/960f,Screen.height/570f);
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
-            banner=new Rect(17,16,Mathf.Min(440,w*.55f),82);
+            banner=new Rect(17,16,Mathf.Min(440,w*.55f),115);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
             inspector=new Rect(w-300,16,283,roadTool?244:waterTool?218:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
@@ -210,20 +229,29 @@ namespace ProjectCounty.Foundation
             }
             if(!sculpting && !onInterface && !cancelingRoad)
             {
-                if(orbit)
+                float mouseX=Input.GetAxisRaw("Mouse X"),mouseY=Input.GetAxisRaw("Mouse Y");
+                if(orbit&&(mouseX!=0||mouseY!=0))
                 {
-                    heading+=Input.GetAxisRaw("Mouse X")*3.3f;
-                    pitch=Mathf.Clamp(pitch-Input.GetAxisRaw("Mouse Y")*2.7f,18,88);
+                    framingRegion=false;
+                    heading+=mouseX*3.3f;
+                    pitch=Mathf.Clamp(pitch-mouseY*2.7f,18,90);
                 }
-                if(pan) Move(-Input.GetAxisRaw("Mouse X")*range*.021f,-Input.GetAxisRaw("Mouse Y")*range*.021f);
+                if(pan&&(mouseX!=0||mouseY!=0))Move(-mouseX*range*.021f,-mouseY*range*.021f);
                 float wheel=Input.mouseScrollDelta.y;
                 if(wheel!=0)
                 {
-                    bool anchored=PickGround(out MapPoint before);
-                    range=Mathf.Clamp(range*Mathf.Pow(.78f,wheel),MinDistance,MaxDistance);
-                    UpdateCamera();
-                    if(anchored&&PickGround(out MapPoint after))
-                        SetFocus(focus.X+before.X-after.X,focus.Z+before.Z-after.Z);
+                    float zoom=range*Mathf.Pow(.78f,wheel);
+                    float limit=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight);
+                    if(wheel<0&&zoom>=limit)FrameRegion();
+                    else
+                    {
+                        bool anchored=PickGround(out MapPoint before);
+                        framingRegion=false;
+                        range=Mathf.Clamp(zoom,MinDistance,limit);
+                        UpdateCamera();
+                        if(anchored&&PickGround(out MapPoint after))
+                            SetFocus(focus.X+before.X-after.X,focus.Z+before.Z-after.Z);
+                    }
                 }
             }
             if(!sculpting && !text)
@@ -408,8 +436,11 @@ namespace ProjectCounty.Foundation
             HideRoadPreview();
         }
 
-        void SetFocus(double x,double z) =>
+        void SetFocus(double x,double z)
+        {
+            framingRegion=false;
             focus=new MapPoint(Math.Max(0,Math.Min(TerrainMap.Extent,x)),Math.Max(0,Math.Min(TerrainMap.Extent,z)));
+        }
         void Move(float east,float north)
         {
             Vector3 delta=Quaternion.Euler(0,heading,0)*new Vector3(east,0,north);
@@ -472,12 +503,19 @@ namespace ProjectCounty.Foundation
         void FitWorld()
         {
             FinishStroke();editing=false;waterTool=false;roadTool=false;ResetRoadPlacement();
-            focus=new MapPoint(TerrainMap.Extent*.5,TerrainMap.Extent*.5);
-            range=MaxDistance;heading=0;pitch=88;Notify("Full region");
+            FrameRegion();
+            Notify("Full region");
         }
+
+        void FrameRegion()
+        {
+            focus=new MapPoint(TerrainMap.Extent*.5,TerrainMap.Extent*.5);
+            framingRegion=true;heading=0;pitch=90;
+        }
+
         void ReturnToCoast()
         {
-            FinishStroke();ResetRoadPlacement();focus=TerrainMap.Start;range=5400;heading=-8;pitch=54;
+            FinishStroke();ResetRoadPlacement();SetFocus(TerrainMap.Start.X,TerrainMap.Start.Z);range=5400;heading=-8;pitch=54;
             Notify("Cedar Coast");
         }
 
@@ -547,11 +585,13 @@ namespace ProjectCounty.Foundation
             boundaries.Draw(Screen.width,Screen.height,range);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
+            UpdateCurrentAreas();
             DrawBoundaryLabels();
             GUI.Box(banner,GUIContent.none,panel);
             GUI.Label(new Rect(banner.x+14,banner.y+8,banner.width-28,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
             GUI.Label(new Rect(banner.x+12,banner.y+24,banner.width-24,43),"Cedar Coast",title);
             GUI.Label(new Rect(banner.x+15,banner.y+61,banner.width-30,16),"1,000 × 1,000 MILE REGION",caption);
+            DrawCurrentAreas();
             DrawToolbar();
             DrawInspector();
             DrawNavigation();
@@ -563,6 +603,33 @@ namespace ProjectCounty.Foundation
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
             GUI.matrix=previous;
+        }
+
+        void UpdateCurrentAreas()
+        {
+            if(hudJurisdictions==map.Jurisdictions&&areaFocus.X==focus.X&&areaFocus.Z==focus.Z)return;
+            hudJurisdictions=map.Jurisdictions;
+            areaFocus=focus;
+            currentCounty=hudJurisdictions.CountyAt(focus);
+            currentCity=hudJurisdictions.CityAt(focus);
+        }
+
+        void DrawCurrentAreas()
+        {
+            float width=(banner.width-35)*.5f,y=banner.y+83;
+            DrawArea(new Rect(banner.x+14,y,width,23),currentCounty,"County","Outside county limits");
+            DrawArea(new Rect(banner.x+21+width,y,width,23),currentCity,"City","Unincorporated");
+
+            void DrawArea(Rect rect,JurisdictionMap.Area area,string kind,string empty)
+            {
+                if(area==null)
+                {
+                    GUI.Label(rect,kind+" · "+empty,caption);
+                    return;
+                }
+                if(GUI.Button(rect,kind+" · "+area.Name,boundaries.Selected==area?activeAction:action))
+                    SelectArea(area.Id);
+            }
         }
 
         void DrawTitleScreen()
@@ -597,7 +664,7 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(boundaryButton);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null)boundaryReservations.Add(areaPanel);
-            boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
+            boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,currentCounty,currentCity,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
                 name=>action.CalcSize(new GUIContent(name)).x);
             foreach(var label in boundaries.Labels)
@@ -619,6 +686,7 @@ namespace ProjectCounty.Foundation
         void SelectArea(string id)
         {
             FinishStroke();
+            if(id!=null)boundaries.Visible=true;
             boundaries.Select(id);
             areaScroll=Vector2.zero;
         }

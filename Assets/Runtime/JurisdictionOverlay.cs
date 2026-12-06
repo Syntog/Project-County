@@ -111,20 +111,18 @@ namespace ProjectCounty.Foundation
             {
                 output.Clear();
                 var points=catalog.BorderPoints(index);
-                double radius=Math.Max(1500,range*5);
                 for(int i=1;i<points.Count;i++)
                 {
                     var a=points[i-1].Point;var b=points[i].Point;
                     double dx=b.X-a.X,dz=b.Z-a.Z;
                     double length=Math.Sqrt(dx*dx+dz*dz);
-                    if(length<.01||!Clip(a.X-focus.X,a.Z-focus.Z,dx,dz,-radius,-radius,radius,radius,
-                        out double from,out double to))continue;
-                    var world=WorldAt(from,out var p);
-                    double distance=from*length,end=to*length;
-                    while(distance<end)
+                    if(length<.01)continue;
+                    var world=WorldAt(0,out var p);
+                    double distance=0;
+                    while(distance<length)
                     {
                         double step=Math.Clamp(Math.Max(range*.019,Math.Max(Math.Abs(p.X-focus.X),Math.Abs(p.Z-focus.Z))*.024),12,19000);
-                        distance=Math.Min(distance+step,end);
+                        distance=Math.Min(distance+step,length);
                         var next=WorldAt(distance/length,out p);
                         AddProjected(world,next,output);
                         world=next;
@@ -133,7 +131,7 @@ namespace ProjectCounty.Foundation
                     Vector3 WorldAt(double t,out MapPoint location)
                     {
                         location=new MapPoint(a.X+dx*t,a.Z+dz*t);
-                        return location.RelativeTo(origin,Elevation(location,range));
+                        return location.RelativeTo(origin,Elevation(location,focus,range));
                     }
                 }
             }
@@ -173,20 +171,23 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        float Elevation(MapPoint point,float range)
+        float Elevation(MapPoint point,MapPoint focus,float range)
         {
             // Draw inland lines on the terrain and marine portions on the sea surface.
-            float height=range<120000?map.Height(point):TerrainMap.BaseHeight(point.X,point.Z);
+            double separation=Math.Max(Math.Abs(point.X-focus.X),Math.Abs(point.Z-focus.Z));
+            float height=range<120000&&separation<120000?map.Height(point):TerrainMap.BaseHeight(point.X,point.Z);
             return Mathf.Max(height,0)+.5f;
         }
 
         public void PlaceLabels(Camera camera,MapPoint focus,MapPoint origin,float range,float scale,
-            Rect viewport,IReadOnlyList<Rect> reserved,Func<string,float> labelWidth)
+            JurisdictionMap.Area currentCounty,JurisdictionMap.Area currentCity,Rect viewport,
+            IReadOnlyList<Rect> reserved,Func<string,float> labelWidth)
         {
             labels.Clear();
             if(!Visible||catalog==null)return;
             foreach(var area in catalog.Areas)
             {
+                if(area==currentCounty||area==currentCity)continue;
                 Vector2 anchor;
                 if(!Project(area.Label,out anchor)&&!(area.Contains(focus)&&Project(focus,out anchor)))
                 {
@@ -218,7 +219,7 @@ namespace ProjectCounty.Foundation
 
             bool Project(MapPoint point,out Vector2 location)
             {
-                Vector3 screen=camera.WorldToScreenPoint(point.RelativeTo(origin,Elevation(point,range)));
+                Vector3 screen=camera.WorldToScreenPoint(point.RelativeTo(origin,Elevation(point,focus,range)));
                 location=new Vector2(screen.x,previousHeight-screen.y)/scale;
                 return screen.z>camera.nearClipPlane&&screen.z<camera.farClipPlane&&viewport.Contains(location);
             }

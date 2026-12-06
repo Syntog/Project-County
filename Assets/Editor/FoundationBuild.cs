@@ -21,6 +21,7 @@ public static class FoundationBuild
         VerifyWater();
         VerifyRoads();
         VerifyJurisdictions();
+        VerifyMapCamera();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
@@ -32,6 +33,47 @@ public static class FoundationBuild
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Whole Map Camera")]
+    public static void VerifyMapCamera()
+    {
+        float extent=(float)TerrainMap.Extent;
+        var center=new MapPoint(extent*.5,extent*.5);
+        var pivot=new GameObject("Map framing test",typeof(Camera));
+        try
+        {
+            var camera=pivot.GetComponent<Camera>();
+            camera.fieldOfView=49;
+            camera.nearClipPlane=.25f;
+            foreach(float aspect in new[]{.56f,1,1.78f,2.4f})
+            {
+                camera.aspect=aspect;
+                float range=TerrainWorkshop.RegionDistance(camera.fieldOfView,aspect,0);
+                camera.transform.SetPositionAndRotation(new Vector3(0,range,0),Quaternion.Euler(90,0,0));
+                camera.farClipPlane=TerrainWorkshop.MapFarClip(center,camera.transform.position,camera.transform.forward);
+                foreach(float x in new[]{0f,extent})
+                foreach(float z in new[]{0f,extent})
+                foreach(float y in new[]{TerrainMap.MinHeight,TerrainMap.MaxHeight})
+                {
+                    var visible=camera.WorldToViewportPoint(new MapPoint(x,z).RelativeTo(center,y));
+                    Require(visible.x>=.045f&&visible.x<=.955f&&visible.y>=.045f&&visible.y<=.955f&&
+                        visible.z>camera.nearClipPlane&&visible.z<camera.farClipPlane,
+                        "The fully zoomed-out view cuts off a map corner.");
+                }
+            }
+            var shore=TerrainMap.Start;
+            camera.aspect=1.78f;
+            camera.transform.SetPositionAndRotation(new Vector3(-1200,510,0),Quaternion.Euler(18,90,0));
+            camera.farClipPlane=TerrainWorkshop.MapFarClip(shore,camera.transform.position,camera.transform.forward);
+            Vector3 farLand=new MapPoint(extent-120,shore.Z).RelativeTo(shore,180);
+            var distant=camera.WorldToViewportPoint(farLand);
+            Require(distant.x>0&&distant.x<1&&distant.y>0&&distant.y<1&&
+                distant.z>90000&&distant.z<camera.farClipPlane,
+                "A close, shallow camera still cuts off visible distant terrain.");
+        }
+        finally {UnityEngine.Object.DestroyImmediate(pivot);}
+        Debug.Log("Map camera passed: all four corners at four aspect ratios, plus distant terrain from a local shallow angle.");
     }
 
     [MenuItem("Project County/Verify County and City Boundaries")]
