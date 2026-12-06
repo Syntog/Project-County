@@ -85,16 +85,40 @@ public static class FoundationBuild
         var south=new MapPoint(719650,803440);
         var city=demo.CityAt(north);
         Require(normal.Areas.Count==2&&normal.CityAt(north)==null,"The empty start has a pre-placed city.");
+        int countyCount=0,cityCount=0;
+        double landArea=0,smallest=double.MaxValue,largest=0;
+        foreach(var area in demo.Areas)
+        {
+            var related=demo.RelatedAreas(area);
+            if(area.IsCity)
+            {
+                cityCount++;
+                var county=demo.CountyAt(area.Label);
+                Require(county!=null&&demo.CityAt(area.Label)==area&&TerrainMap.BaseHeight(area.Label.X,area.Label.Z)>0,
+                    "A demo city is offshore, overlaps another city, or lies outside its county.");
+                Require(related.Count==(area.Id=="rosewood"?2:1),"Unexpected demo city jurisdiction for "+area.Name);
+                continue;
+            }
+            countyCount++;
+            landArea+=area.SquareMiles;
+            smallest=Math.Min(smallest,area.SquareMiles);
+            largest=Math.Max(largest,area.SquareMiles);
+            Require(related.Count is 3 or 4,"Expected three or four cities in "+area.Name);
+        }
+        Require(countyCount==10&&cityCount==35&&Math.Abs(landArea-1000000)<.01&&largest>smallest*2,
+            "The boundary demo needs ten counties covering the map, 35 cities, and a mix of county sizes.");
         Require(city!=null&&city==demo.CityAt(south)&&demo.RelatedAreas(city).Count==2,
             "The two counties do not share one city record.");
         Require(demo.CountyAt(north).Id=="cedar"&&demo.CountyAt(south).Id=="mill",
             "The city footprint overrides a county membership lookup.");
-        Require(demo.Find("cedar").Ring[0]==-demo.Find("mill").Ring[0],
+        bool shared=false;
+        foreach(int cedarBorder in demo.Find("cedar").Ring)
+        foreach(int millBorder in demo.Find("mill").Ring)
+            shared|=cedarBorder==-millBorder;
+        Require(shared,
             "Two counties do not use opposing sides of a shared boundary.");
         Require(demo.CountyAt(new MapPoint(719575,803802)).Id=="cedar",
             "County membership on the common line is unstable.");
-        Require(demo.RelatedAreas(demo.Find("mill"))[0]==city&&demo.RelatedAreas(demo.Find("cedar"))[0]==city,
-            "County panels would link to different city records.");
         var closest=JurisdictionOverlay.Appearance(true,false,5000,1);
         var regional=JurisdictionOverlay.Appearance(true,false,94000,1);
         var regionalCounty=JurisdictionOverlay.Appearance(false,false,94000,1);
@@ -135,7 +159,7 @@ public static class FoundationBuild
                 "A terrain edit moved a jurisdiction line.");
         }
         finally {if(File.Exists(file))File.Delete(file);}
-        Debug.Log("Jurisdictions passed: shared county border, cross-county city, zoom fades, pinned selection, terrain stability, saves, and host snapshots.");
+        Debug.Log("Jurisdictions passed: 10 counties, 35 cities, shared Rosewood, zoom fades, pinned selection, terrain stability, saves, and host snapshots.");
     }
 
     [MenuItem("Project County/Verify Terrain Data")]

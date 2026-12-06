@@ -29,7 +29,6 @@ namespace ProjectCounty.Foundation
             public float zoomScale=1;
             public Border[] borders;
             public AreaDefinition[] areas;
-            public AreaDefinition demoCity;
         }
 
         public sealed class Area
@@ -104,17 +103,16 @@ namespace ProjectCounty.Foundation
 
         public static JurisdictionMap CedarCoast(bool demo=false)
         {
-            if(cedarCoast==null)
+            return demo
+                ? cedarCoastDemo??=Load("CedarCoastBoundaryDemo")
+                : cedarCoast??=Load("CedarCoastBoundaries");
+
+            static JurisdictionMap Load(string name)
             {
-                var resource=Resources.Load<TextAsset>("CedarCoastBoundaries");
-                var source=JsonUtility.FromJson<Definition>(resource.text);
-                var cities=new List<AreaDefinition>(source.areas){source.demoCity};
-                cedarCoastDemo=new JurisdictionMap(new Definition{mapId=source.mapId,zoomScale=source.zoomScale,
-                    borders=source.borders,areas=cities.ToArray()});
-                source.demoCity=null;
-                cedarCoast=new JurisdictionMap(source);
+                var resource=Resources.Load<TextAsset>(name);
+                if(!resource)throw new InvalidOperationException("Missing jurisdiction map resource: "+name);
+                return new JurisdictionMap(JsonUtility.FromJson<Definition>(resource.text));
             }
-            return demo?cedarCoastDemo:cedarCoast;
         }
 
         internal Definition Export()=>definition;
