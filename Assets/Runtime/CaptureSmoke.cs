@@ -99,21 +99,39 @@ namespace ProjectCounty.Foundation
             var type=typeof(TerrainWorkshop);
             var map=(TerrainMap)type.GetField("map",flags).GetValue(workshop);
             var session=(TerrainSession)type.GetField("session",flags).GetValue(workshop);
+            var tiles=(TerrainTiles)type.GetField("tiles",flags).GetValue(workshop);
             double middle=TerrainMap.Extent*.5;
             MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
             map.BeginStroke();
             map.Dab(center,1900,1,7,BrushMode.Flatten,100);
             map.EndStroke();
-            session.BuildRoad(RoadRequest.Between(new MapPoint(center.X-800,center.Z),new MapPoint(center.X+800,center.Z),
-                null,type:RoadType.RuralGravel));
+            session.BuildRoad(RoadRequest.Between(new MapPoint(center.X-800,center.Z),new MapPoint(center.X+800,center.Z+290),
+                new MapPoint(center.X-70,center.Z-510),type:RoadType.RuralGravel));
             for(int i=0;i<16;i++)map.Farms.Advance(i*2,_=>false);
             if(!map.Farms.Farms.TryGetValue(1,out var farm)){Fail("The graphics fixture did not found a farm.");yield break;}
+            for(int i=-1;i<=1;i++)session.PlaceTown(new MapPoint(center.X+i*550,center.Z-1000));
+            if(map.Towns.Towns.Count!=3){Fail("The streaming fixture did not establish three growing towns.");yield break;}
+            session.SetSimulationSpeed(10);
+            int actualMeshes=0;
+            for(int i=0;i<145;i++)
+            {
+                double phase=i*.048;
+                type.GetField("focus",flags).SetValue(workshop,
+                    new MapPoint(center.X+Math.Sin(phase)*1450,center.Z+Math.Cos(phase)*1200));
+                type.GetField("range",flags).SetValue(workshop,1750f+Mathf.Sin(i*.028f)*900f);
+                yield return null;
+                if(tiles.LastMeshBuildCount>1||tiles.VisibleCount==0)
+                {Fail("Streaming exceeded the mesh budget or lost displayed terrain.");yield break;}
+                actualMeshes+=tiles.LastMeshBuildCount;
+            }
+            if(actualMeshes==0){Fail("The motion test did not exercise terrain streaming.");yield break;}
+            Debug.Log("Motion streaming passed: three towns, farms and 10x simulation, retained terrain and at most one terrain mesh per frame.");
             MapPoint field=farm.Fields[0].Center;
             var focus=new MapPoint((farm.Home.X+field.X)*.5,(farm.Home.Z+field.Z)*.5);
             type.GetField("focus",flags).SetValue(workshop,focus);
             type.GetField("range",flags).SetValue(workshop,950f);
             type.GetField("pitch",flags).SetValue(workshop,90f);
-            for(int i=0;i<80;i++)yield return null;
+            for(int i=0;i<230;i++)yield return null;
             yield return new WaitForEndOfFrame();
             var origin=(MapPoint)type.GetField("origin",flags).GetValue(workshop);
             var view=(FarmView)type.GetField("farmView",flags).GetValue(workshop);

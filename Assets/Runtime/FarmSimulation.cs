@@ -8,8 +8,12 @@ namespace ProjectCounty.Foundation
     public struct FarmCell : IEquatable<FarmCell>
     {
         public int x,z;
-        public FarmCell(int x,int z){this.x=x;this.z=z;}
-        public MapPoint Center=>new((x+.5)*FarmSimulation.FieldSize,(z+.5)*FarmSimulation.FieldSize);
+        public FarmVertex[] outline;
+        public FarmCell(int x,int z){this.x=x;this.z=z;outline=null;}
+        internal MapPoint GridCenter=>new((x+.5)*FarmSimulation.FieldSize,(z+.5)*FarmSimulation.FieldSize);
+        public MapPoint Center=>outline==null?GridCenter:FarmPlotGeometry.Center(outline);
+        public double Acres=>outline==null?FarmSimulation.FieldAcres:FarmPlotGeometry.Area(outline)/4046.8564224;
+        public IReadOnlyList<FarmVertex> Outline=>outline;
         internal bool Valid=>x>=0&&z>=0&&x<FarmSimulation.FieldCount&&z<FarmSimulation.FieldCount;
         public static FarmCell At(MapPoint point)=>new((int)Math.Floor(point.X/FarmSimulation.FieldSize),
             (int)Math.Floor(point.Z/FarmSimulation.FieldSize));
@@ -39,7 +43,7 @@ namespace ProjectCounty.Foundation
         static readonly FarmCell[] Neighbors={new(1,0),new(0,1),new(-1,0),new(0,-1)};
         readonly TerrainMap map;
         readonly Dictionary<int,Farm> farms=new();
-        readonly Dictionary<FarmCell,Farm> fields=new();
+        readonly Dictionary<FarmCell,(Farm farm,FarmCell plot)> fields=new();
         readonly Dictionary<FarmCell,List<Farm>> yards=new();
         readonly SortedSet<(double due,int id)> schedule=new();
         readonly Queue<int> surveys=new();
@@ -63,7 +67,7 @@ namespace ProjectCounty.Foundation
             internal int Review;
             internal double Due;
             public IReadOnlyList<FarmCell> Fields=>fields;
-            public double Acres=>fields.Count*FieldAcres;
+            public double Acres {get;internal set;}
 
             internal Farm(FarmRecord record,double now)
             {
@@ -114,8 +118,30 @@ namespace ProjectCounty.Foundation
             return null;
         }
 
-        public Farm At(MapPoint point)=>YardAt(point)??Owner(FarmCell.At(point));
-        internal Farm Owner(FarmCell cell)=>fields.GetValueOrDefault(cell);
+        public Farm At(MapPoint point)=>YardAt(point)??PlotOwner(point);
+        internal Farm Owner(FarmCell cell)=>fields.GetValueOrDefault(cell).farm;
+
+        Farm PlotOwner(MapPoint point)
+        {
+            if(fields.Count==0)return null;
+            var cell=FarmCell.At(point);
+            for(int z=cell.z-1;z<=cell.z+1;z++)
+            for(int x=cell.x-1;x<=cell.x+1;x++)
+                if(fields.TryGetValue(new FarmCell(x,z),out var entry)&&FarmPlotGeometry.Contains(entry.plot.outline,point))
+                    return entry.farm;
+            return null;
+        }
+
+        internal bool HasPlots=>fields.Count>0;
+
+        internal IEnumerable<FarmCell> PlotsIn(double minX,double minZ,double maxX,double maxZ)
+        {
+            if(fields.Count==0)yield break;
+            var first=FarmCell.At(new MapPoint(minX,minZ));var last=FarmCell.At(new MapPoint(maxX,maxZ));
+            for(int z=first.z-1;z<=last.z+1;z++)
+            for(int x=first.x-1;x<=last.x+1;x++)
+                if(fields.TryGetValue(new FarmCell(x,z),out var entry))yield return entry.plot;
+        }
 
         public void Advance(double simulationTime,Func<MapPoint,bool> wet,bool simulate=true)
         {
@@ -150,16 +176,18 @@ namespace ProjectCounty.Foundation
             foreach(float setback in new[]{55f,100f})
             {
                 MapPoint home=entry.Offset(side*setback);
-                if(!Dry(home,wet)||YardAt(home,470)!=null||Owner(FarmCell.At(home))!=null||
+                if(!Dry(home,wet)||YardAt(home,470)!=null||PlotOwner(home)!=null||
                     !SuitableYard(home,wet))continue;
-                for(int depth=0;depth<2;depth++)
+                foreach(float depth in new[]{105f,225f,345f})
                 {
-                    var first=FarmCell.At(entry.Offset(side*(float)(FieldSize*(.68+depth*.58)+setback)));
-                    if(!Available(first,wet,home))continue;
+                    MapPoint preferred=entry.Offset(side*depth);
+                    var cell=FarmCell.At(preferred);
+                    if(!Available(cell,wet,home,preferred,out var first))continue;
                     foreach(var offset in Neighbors)
                     {
-                        var second=new FarmCell(first.x+offset.x,first.z+offset.z);
-                        if(!Available(second,wet,home))continue;
+                        var neighbor=new FarmCell(first.x+offset.x,first.z+offset.z);
+                        if(!Available(neighbor,wet,home,neighbor.GridCenter,out var second))continue;
+                        if(first.Acres+second.Acres<25)continue;
                         var driveway=entry.Offset(side*(setback-(float)YardHalf));
                         if(!TrySpur(entry.Point,driveway,wet,first,second,out int road))continue;
                         float heading=Mathf.Atan2((float)(driveway.X-home.X),(float)(driveway.Z-home.Z))*Mathf.Rad2Deg;
@@ -186,10 +214,10 @@ namespace ProjectCounty.Foundation
                 var cell=farm.candidates.Dequeue();
                 if(!farm.frontier.Contains(cell))continue;
                 if(Owner(cell)!=null){farm.frontier.Remove(cell);continue;}
-                if(!Available(cell,wet,null)){farm.candidates.Enqueue(cell);continue;}
-                AddFieldAccess(cell,farm,wet);
-                Claim(farm,cell);
-                Changed?.Invoke(farm,new[]{cell});
+                if(!Available(cell,wet,null,cell.GridCenter,out var plot)){farm.candidates.Enqueue(cell);continue;}
+                AddFieldAccess(plot,farm,wet);
+                Claim(farm,plot);
+                Changed?.Invoke(farm,new[]{plot});
                 return;
             }
         }
@@ -236,7 +264,7 @@ namespace ProjectCounty.Foundation
             if(!preview.CanBuild||preview.Path.GradePercent>9||
                 !map.Roads.Roads.TryGetValue(preview.Path.Road.startRoadId,out var source)||!PublicAccess(source))return false;
             var path=preview.Path;
-            if(CrossesField(path,first)||(!second.Equals(default)&&CrossesField(path,second)))return false;
+            if(CrossesField(path,first)||(second.outline!=null&&CrossesField(path,second)))return false;
             foreach(var at in path.Stations)
                 if(!Dry(at.Point,wet)||Mathf.Abs(at.Height-map.GroundHeight(at.Point))>4)return false;
             return map.Roads.Build(map,request,wet,out _,out id);
@@ -255,23 +283,53 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        bool Available(FarmCell cell,Func<MapPoint,bool> wet,MapPoint? home)
+        bool Available(FarmCell cell,Func<MapPoint,bool> wet,MapPoint? home,MapPoint preference,out FarmCell plot)
         {
-            if(!cell.Valid||Owner(cell)!=null||YardAt(cell.Center,FieldSize*.5+YardHalf)!=null||
-                (home.HasValue&&Math.Abs(cell.Center.X-home.Value.X)<FieldSize*.5+YardHalf&&
-                 Math.Abs(cell.Center.Z-home.Value.Z)<FieldSize*.5+YardHalf))return false;
-            foreach(var road in map.Roads.PathsNear(cell.Center,FieldSize*.75+24))
-                if(CrossesField(road,cell))return false;
+            plot=cell;
+            if(!cell.Valid||Owner(cell)!=null)return false;
+            plot.outline=Shape(cell,preference,home);
+            if(plot.outline==null||plot.Acres<9)return false;
             float min=float.PositiveInfinity,max=float.NegativeInfinity;
+            foreach(var point in plot.outline)
+                if(!Dry(point.Point,wet)||map.Jurisdictions.CityAt(point.Point)!=null)return false;
+            int samples=0;
             for(int z=-2;z<=2;z++)
             for(int x=-2;x<=2;x++)
             {
-                var point=new MapPoint(cell.Center.X+x*(FieldSize*.245),cell.Center.Z+z*(FieldSize*.245));
+                var point=new MapPoint(cell.GridCenter.X+x*(FieldSize*.24),cell.GridCenter.Z+z*(FieldSize*.24));
+                if(!FarmPlotGeometry.Contains(plot.outline,point))continue;
                 if(!Dry(point,wet)||map.Jurisdictions.CityAt(point)!=null||map.Gradient(point).magnitude>.24f)return false;
                 float height=map.GroundHeight(point);
                 min=Math.Min(height,min);max=Math.Max(height,max);
+                samples++;
             }
-            return max-min<36;
+            return samples>0&&max-min<36;
+        }
+
+        FarmVertex[] Shape(FarmCell cell,MapPoint preference,MapPoint? home)
+        {
+            var outline=FarmPlotGeometry.Base(cell);
+            foreach(var road in map.Roads.PathsNear(cell.GridCenter,FieldSize+32))
+            {
+                outline=FarmPlotGeometry.FollowRoad(outline,road,preference);
+                if(outline==null)return null;
+            }
+            if(home.HasValue)
+            {
+                outline=FarmPlotGeometry.ClearYard(outline,home.Value);
+                if(outline==null)return null;
+            }
+            var center=cell.GridCenter;
+            for(int z=cell.z-1;z<=cell.z+1;z++)
+            for(int x=cell.x-1;x<=cell.x+1;x++)
+                if(yards.TryGetValue(new FarmCell(x,z),out var list))
+                    foreach(var farm in list)
+                    {
+                        if(Distance(center,farm.Home)>FieldSize+YardHalf)continue;
+                        outline=FarmPlotGeometry.ClearYard(outline,farm.Home);
+                        if(outline==null)return null;
+                    }
+            return outline;
         }
 
         bool Dry(MapPoint point,Func<MapPoint,bool> wet)=>point.X>0&&point.Z>0&&point.X<TerrainMap.Extent&&
@@ -279,10 +337,9 @@ namespace ProjectCounty.Foundation
 
         static bool CrossesField(RoadNetwork.Path path,FarmCell cell)
         {
-            double half=FieldSize*.5-FieldMargin+path.Profile.HalfWidth;
-            MapPoint center=cell.Center;
-            for(int i=1;i<path.Stations.Length;i++)
-                if(Intersects(path.Stations[i-1].Point,path.Stations[i].Point,center,half))return true;
+            foreach(var station in path.Stations)
+                if(FarmPlotGeometry.Contains(cell.outline,station.Point)||
+                    FarmPlotGeometry.EdgeDistance(cell.outline,station.Point)<path.Profile.HalfWidth)return true;
             return false;
         }
 
@@ -293,33 +350,12 @@ namespace ProjectCounty.Foundation
             foreach(var station in path.Stations)
             {
                 if(YardAt(station.Point,pad)!=null)return true;
-                var a=FarmCell.At(new(station.Point.X-pad,station.Point.Z-pad));
-                var b=FarmCell.At(new(station.Point.X+pad,station.Point.Z+pad));
-                for(int x=a.x;x<=b.x;x++)
-                for(int z=a.z;z<=b.z;z++)
-                {
-                    var cell=new FarmCell(x,z);
-                    if(Owner(cell)==null)continue;
-                    double half=FieldSize*.5-FieldMargin+path.Profile.HalfWidth;
-                    if(Math.Abs(station.Point.X-cell.Center.X)<half&&Math.Abs(station.Point.Z-cell.Center.Z)<half)
+                foreach(var plot in PlotsIn(station.Point.X-pad,station.Point.Z-pad,station.Point.X+pad,station.Point.Z+pad))
+                    if(FarmPlotGeometry.Contains(plot.outline,station.Point)||
+                        FarmPlotGeometry.EdgeDistance(plot.outline,station.Point)<path.Profile.HalfWidth)
                         return true;
-                }
             }
             return false;
-        }
-
-        static bool Intersects(MapPoint a,MapPoint b,MapPoint center,double half)
-        {
-            double from=0,to=1;
-            return Clip(a.X-center.X,b.X-a.X)&&Clip(a.Z-center.Z,b.Z-a.Z);
-
-            bool Clip(double start,double delta)
-            {
-                if(Math.Abs(delta)<.0001)return Math.Abs(start)<=half;
-                double first=(-half-start)/delta,last=(half-start)/delta;
-                from=Math.Max(from,Math.Min(first,last));to=Math.Min(to,Math.Max(first,last));
-                return from<=to;
-            }
         }
 
         static double Distance(MapPoint a,MapPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
@@ -332,15 +368,17 @@ namespace ProjectCounty.Foundation
         void Claim(Farm farm,FarmCell cell)
         {
             farm.frontier.Remove(cell);
-            fields.Add(cell,farm);
+            fields.Add(cell,(farm,cell));
             farm.fields.Add(cell);
+            farm.Acres+=cell.Acres;
             foreach(var offset in Neighbors)
             {
                 var neighbor=new FarmCell(cell.x+offset.x,cell.z+offset.z);
                 if(neighbor.Valid&&Owner(neighbor)==null&&farm.frontier.Add(neighbor))farm.candidates.Enqueue(neighbor);
             }
             int x=cell.x*FieldSamples,z=cell.z*FieldSamples;
-            LandChanged?.Invoke(new TerrainMap.SampleArea(x,z,x+FieldSamples,z+FieldSamples));
+            const int margin=5;
+            LandChanged?.Invoke(new TerrainMap.SampleArea(x-margin,z-margin,x+FieldSamples+margin,z+FieldSamples+margin));
         }
 
         internal void Receive(FarmRecord record)
@@ -362,9 +400,11 @@ namespace ProjectCounty.Foundation
                 LandChanged?.Invoke(new TerrainMap.SampleArea(x-2,z-2,x+2,z+2));
             }
             var added=new List<FarmCell>();
-            foreach(var cell in record.fields)
+            foreach(var field in record.fields)
             {
+                var cell=field;
                 if(Owner(cell)!=null)continue;
+                cell.outline??=Shape(cell,cell.GridCenter,farm.Home)??FarmPlotGeometry.LegacyInterior(cell);
                 Claim(farm,cell);
                 added.Add(cell);
             }
@@ -398,7 +438,16 @@ namespace ProjectCounty.Foundation
                 record.x>TerrainMap.Extent-YardHalf||record.z>TerrainMap.Extent-YardHalf||
                 !float.IsFinite(record.heading)||!double.IsFinite(record.wait)||
                 record.wait<0||record.wait>GrowthInterval||record.fields==null||record.fields.Length==0)return false;
-            foreach(var field in record.fields)if(!field.Valid)return false;
+            foreach(var field in record.fields)
+            {
+                if(!field.Valid||field.outline is {Length:<3 or >128})return false;
+                if(field.outline==null)continue;
+                foreach(var vertex in field.outline)
+                    if(!double.IsFinite(vertex.x)||!double.IsFinite(vertex.z)||
+                        Math.Abs(vertex.x-field.GridCenter.X)>FieldSize*.68||Math.Abs(vertex.z-field.GridCenter.Z)>FieldSize*.68)
+                        return false;
+                if(field.Acres<.01)return false;
+            }
             return true;
         }
 

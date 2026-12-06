@@ -59,17 +59,33 @@ public static class FoundationBuild
         Require(map.Jurisdictions.CityAt(center)==null,"The farm test road must start outside a city.");
         map.BeginStroke();map.Dab(center,1900,1,7,BrushMode.Flatten,100);map.EndStroke();
         Require(host.BuildRoad(RoadRequest.Between(new MapPoint(center.X-800,center.Z),
-            new MapPoint(center.X+800,center.Z),null,type:RoadType.RuralGravel))&&map.Roads.Roads.Count==1,
+            new MapPoint(center.X+800,center.Z+290),new MapPoint(center.X-70,center.Z-510),
+            type:RoadType.RuralGravel))&&map.Roads.Roads.Count==1,
             "The farm test road could not be placed.");
         for(int i=0;i<18;i++)map.Farms.Advance(i*2,_=>false);
         Require(map.Farms.Farms.Count is >=2 and <=5,"Farm founding did not gradually populate the eligible road.");
         var farm=map.Farms.Farms[1];
-        Require(farm.Fields.Count>=2&&farm.Acres>=30&&farm.Acres<100&&
+        Require(farm.Fields.Count>=2&&farm.Acres>=25&&farm.Acres<100&&
             map.Farms.At(farm.Home)==farm&&map.Farms.At(farm.Fields[0].Center)==farm&&
             map.Farms.At(new MapPoint(farm.Home.X+18,farm.Home.Z))!=farm,
             "Farmhouse, starting acreage and property lookup disagree.");
         Require(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var spur)&&spur.Road.type==RoadType.RuralGravel&&
             spur.Road.startRoadId>0,"The automatically placed farm access road is disconnected.");
+        var roadside=map.Roads.Roads[1];
+        bool curvedField=false;
+        foreach(var holding in map.Farms.Farms.Values)
+        foreach(var plot in holding.Fields)
+        {
+            int frontage=0;
+            foreach(var vertex in plot.Outline)
+            {
+                var roadPoint=roadside.Nearest(vertex.Point);
+                double dx=vertex.x-roadPoint.Point.X,dz=vertex.z-roadPoint.Point.Z;
+                if(Math.Abs(Math.Sqrt(dx*dx+dz*dz)-roadside.Profile.HalfWidth-6)<.9)frontage++;
+            }
+            curvedField|=frontage>=3&&plot.Outline.Count>4;
+        }
+        Require(curvedField,"No field boundary followed the curve of the test road.");
         Require(FarmSimulation.ExpansionChance(50)>FarmSimulation.ExpansionChance(466)&&
             FarmSimulation.ExpansionChance(466)>FarmSimulation.ExpansionChance(1000)&&FarmSimulation.ExpansionChance(2000)>0,
             "Large farms did not retain a smaller positive chance of expansion.");
@@ -91,18 +107,26 @@ public static class FoundationBuild
             reloaded.Load(file);
             Require(reloaded.Farms.At(added.Center)?.Id==farm.Id&&reloaded.Roads.Roads.ContainsKey(farm.AccessRoad),
                 "Saving and reopening lost a farm field or its road.");
+            Require(reloaded.Farms.At(added.Center).Fields[^1].Outline.Count==added.Outline.Count,
+                "Reloading lost the field boundary vertices.");
             string oldVersion=Path.Combine(Path.GetTempPath(),"County-prefarm-"+Guid.NewGuid().ToString("N")+".json");
             try
             {
+                string legacy=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file),",\"outline\":\\[[^\\]]*\\]","");
+                File.WriteAllText(oldVersion,legacy.Replace("\"version\":4","\"version\":3"));
+                var migrated=new TerrainMap();
+                migrated.Load(oldVersion);
+                Require(migrated.Farms.Farms[1].Fields.Count==farm.Fields.Count&&migrated.Farms.Farms[1].Fields[0].Outline.Count>=3,
+                    "A grid-based farm did not migrate into a polygon.");
                 new TerrainMap().Save(oldVersion);
-                File.WriteAllText(oldVersion,File.ReadAllText(oldVersion).Replace("\"version\":3","\"version\":2"));
+                File.WriteAllText(oldVersion,File.ReadAllText(oldVersion).Replace("\"version\":4","\"version\":2"));
                 reloaded.Load(oldVersion);
                 Require(reloaded.Farms.Farms.Count==0,"An older terrain save did not load cleanly.");
             }
             finally { if(File.Exists(oldVersion))File.Delete(oldVersion); }
         }
         finally { if(File.Exists(file))File.Delete(file); }
-        Debug.Log("Farm growth passed: starter acreage, gradual founding, gravel access, diminishing growth, property ownership, old saves, save/load and multiplayer.");
+        Debug.Log("Farm growth passed: starter acreage, curved road frontage, gravel access, expansion, property ownership, migration, saves and multiplayer.");
 
         void Wait(Func<bool> ready,string error)
         {

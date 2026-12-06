@@ -145,12 +145,11 @@ namespace ProjectCounty.Foundation
             var colors=new List<Color32>();
             foreach(var cell in farm.Fields)
             {
-                double left=cell.x*FarmSimulation.FieldSize,bottom=cell.z*FarmSimulation.FieldSize;
-                double right=left+FarmSimulation.FieldSize,top=bottom+FarmSimulation.FieldSize;
-                if(map.Farms.Owner(new FarmCell(cell.x-1,cell.z))!=farm)Edge(left,bottom,left,top);
-                if(map.Farms.Owner(new FarmCell(cell.x+1,cell.z))!=farm)Edge(right,bottom,right,top);
-                if(map.Farms.Owner(new FarmCell(cell.x,cell.z-1))!=farm)Edge(left,bottom,right,bottom);
-                if(map.Farms.Owner(new FarmCell(cell.x,cell.z+1))!=farm)Edge(left,top,right,top);
+                for(int i=0,j=cell.outline.Length-1;i<cell.outline.Length;j=i++)
+                {
+                    var a=cell.outline[j];var b=cell.outline[i];
+                    Edge(a.x,a.z,b.x,b.z,true);
+                }
             }
             double x=farm.Home.X,z=farm.Home.Z,half=FarmSimulation.YardHalf;
             Edge(x-half,z-half,x+half,z-half);Edge(x+half,z-half,x+half,z+half);
@@ -159,16 +158,26 @@ namespace ProjectCounty.Foundation
             mesh.Clear();mesh.indexFormat=points.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16;
             mesh.SetVertices(points);mesh.SetColors(colors);mesh.SetIndices(indices,MeshTopology.Lines,0);
 
-            void Edge(double x0,double z0,double x1,double z1)
+            void Edge(double x0,double z0,double x1,double z1,bool shared=false)
             {
                 const float raise=.8f;
-                int parts=Math.Max(1,(int)Math.Ceiling(Math.Max(Math.Abs(x1-x0),Math.Abs(z1-z0))/13));
-                for(int i=0;i<=parts;i++)
+                double dx=x1-x0,dz=z1-z0,length=Math.Sqrt(dx*dx+dz*dz);
+                if(length<.004)return;
+                int parts=Math.Max(1,(int)Math.Ceiling(length/13));
+                double nx=dz/length*.35,nz=dx/length*.35;
+                for(int i=0;i<parts;i++)
                 {
-                    if(i>0){indices.Add(points.Count-1);indices.Add(points.Count);}
-                    var point=new MapPoint(x0+(x1-x0)*i/parts,z0+(z1-z0)*i/parts);
-                    points.Add(point.RelativeTo(origin,map.Height(point)+raise));
-                    colors.Add(new Color32(255,238,169,235));
+                    double x=x0+dx*(i+.5)/parts,z=z0+dz*(i+.5)/parts;
+                    if(shared&&map.Farms.At(new MapPoint(x+nx,z-nz))==farm&&
+                        map.Farms.At(new MapPoint(x-nx,z+nz))==farm)continue;
+                    SegmentEnd(i);SegmentEnd(i+1);
+                }
+
+                void SegmentEnd(int step)
+                {
+                    var point=new MapPoint(x0+dx*step/parts,z0+dz*step/parts);
+                    indices.Add(points.Count);
+                    points.Add(point.RelativeTo(origin,map.Height(point)+raise));colors.Add(new Color32(255,238,169,235));
                 }
             }
         }

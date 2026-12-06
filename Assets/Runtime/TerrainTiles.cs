@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -33,6 +34,17 @@ namespace ProjectCounty.Foundation
             public bool CropsDirty=true;
             public Texture2D Crops;
             public Vector4 CropGrid;
+            public int Revision;
+            public bool RoadCoverageDirty=true,HasRoad;
+        }
+
+        sealed class TileBuild
+        {
+            public Tile Tile;
+            public (int south,int east,int north,int west) Seams;
+            public (float sw,float se,float nw,float ne) Corners;
+            public Mesh Land,Water;
+            public int Revision;
         }
 
         readonly Transform root;
@@ -44,9 +56,15 @@ namespace ProjectCounty.Foundation
         readonly HashSet<Tile> displayed = new(), next = new();
         readonly List<Tile> stale = new();
         readonly List<(Tile tile,double priority)> splits=new();
+        readonly Queue<TileBuild> pending=new();
+        readonly List<TileBuild> prepared=new();
+        readonly Dictionary<long,int> joinSteps=new();
+        readonly Dictionary<long,float> heightStencil=new();
         MapPoint origin;
-        int budget, frame;
+        int frame;
+        bool staging;
         public int VisibleCount => displayed.Count;
+        public int LastMeshBuildCount {get;private set;}
         public bool Contours { set => ground.SetFloat("_Contours",value?1:0); }
 
         public TerrainTiles(Transform root,TerrainMap map)
@@ -56,11 +74,12 @@ namespace ProjectCounty.Foundation
             surfaceDetail=MakeSurfaceDetail();
             ground.SetTexture("_Detail",surfaceDetail);
             ground.SetFloat("_SeaLevel",WaterFlow.SeaLevel);
-            ground.SetFloat("_CountyFieldSize",(float)FarmSimulation.FieldSize);
             woodland=new Material(ground);
             woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.Changed+=Invalidate;
+            map.Roads.Changed+=RoadChanged;
+            map.Roads.Reset+=RoadsReset;
             map.Towns.Changed+=RefreshTownTrees;
             map.Farms.LandChanged+=RefreshFarm;
             map.Farms.Reset+=ResetFarms;
@@ -72,70 +91,59 @@ namespace ProjectCounty.Foundation
         public void Update(MapPoint focus,MapPoint renderOrigin,float distance)
         {
             frame++;
-            budget=5;
+            LastMeshBuildCount=0;
+            long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/240;
             bool moved=origin.X!=renderOrigin.X||origin.Z!=renderOrigin.Z;
             origin=renderOrigin;
-            Shader.SetGlobalVector("_CountyLandOrigin",new Vector4(
-                (float)origin.X,(float)origin.Z,(float)(origin.X%256),(float)(origin.Z%256)));
-            if(moved) foreach(var (tile,surface) in tiles)
-                surface.Root.transform.localPosition=Anchor(tile);
-            var rootTile=new Tile(0,0,0);
-            Ensure(rootTile);
-            next.Clear();
-            splits.Clear();
-            Select(rootTile,focus,distance);
-            if(budget>0&&splits.Count>0)
+            if(moved||frame==1)
             {
-                splits.Sort((a,b)=>a.priority.CompareTo(b.priority));
-                foreach(var (tile,_) in splits)
-                {
-                    if(budget==0)break;
-                    Children(tile,out var a,out var b,out var c,out var d);
-                    Ensure(a);Ensure(b);Ensure(c);Ensure(d);
-                }
-                next.Clear();
-                splits.Clear();
-                Select(rootTile,focus,distance);
+                Shader.SetGlobalVector("_CountyLandOrigin",new Vector4(
+                    (float)origin.X,(float)origin.Z,(float)(origin.X%256),(float)(origin.Z%256)));
+                foreach(var (tile,surface) in tiles)surface.Root.transform.localPosition=Anchor(tile);
             }
-            bool topologyChanged=!next.SetEquals(displayed);
-            foreach(Tile tile in displayed)
-                if(!next.Contains(tile))tiles[tile].Root.SetActive(false);
-            displayed.Clear();
-            foreach(Tile tile in next)
+            if(!staging)Prepare(focus,distance);
+            if(staging&&pending.Count>0)
             {
-                displayed.Add(tile);
-                var surface=tiles[tile];
-                var seams=topologyChanged?NeighborSteps(tile):surface.Seams;
-                var corners=topologyChanged?CornerHeights(tile):surface.Corners;
-                if(!surface.Land.sharedMesh||surface.Seams!=seams||surface.Corners!=corners||(surface.Dirty&&budget>0))
+                var build=pending.Dequeue();
+                Generate(build);
+                prepared.Add(build);
+            }
+            if(staging&&pending.Count==0)Publish();
+
+            int remaining=2;
+            foreach(var tile in displayed)
+            {
+                if(remaining==0||Stopwatch.GetTimestamp()>=deadline)break;
+                Surface surface=tiles[tile];
+                if(surface.CropsDirty)
                 {
-                    DestroyGeometry(surface.Land.sharedMesh);
-                    surface.Land.sharedMesh=Land(tile,seams,out var vertices);
-                    if(surface.Water)
-                    {
-                        DestroyGeometry(surface.Water.sharedMesh);
-                        surface.Water.sharedMesh=Water(tile,surface,vertices);
-                    }
-                    surface.Seams=seams;
-                    surface.Corners=CornerHeights(tile);
-                    surface.Dirty=false;
-                    surface.LastMeshBuildFrame=frame;
-                    budget--;
+                    UpdateCrops(tile,surface);
+                    remaining--;
+                    continue;
                 }
-                if(surface.TreesDirty&&budget>0&&Time.unscaledTime>=surface.RefreshTreesAt)
+                if(!staging&&surface.Dirty&&LastMeshBuildCount==0)
+                {
+                    var build=Plan(tile);
+                    Generate(build);
+                    Apply(build);
+                    break;
+                }
+                if(surface.TreesDirty&&Time.unscaledTime>=surface.RefreshTreesAt)
                 {
                     DestroyGeometry(surface.Grove.sharedMesh);
                     surface.Grove.sharedMesh=Trees(tile);
                     surface.TreesDirty=false;
-                    budget--;
+                    remaining--;
                 }
-                if(surface.CropsDirty)UpdateCrops(tile,surface);
-                surface.Root.SetActive(true);
             }
-            if(frame%60!=0)return;
+            if(staging||frame%15!=0)return;
             stale.Clear();
             foreach(var (tile,surface) in tiles)
-                if(frame-surface.LastUsed>150 && !displayed.Contains(tile)) stale.Add(tile);
+                if(frame-surface.LastUsed>150&&!displayed.Contains(tile))
+                {
+                    stale.Add(tile);
+                    if(stale.Count==4)break;
+                }
             foreach(Tile tile in stale)
             {
                 DestroySurface(tiles[tile]);
@@ -143,20 +151,85 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        bool Ensure(Tile tile)
+        void Prepare(MapPoint focus,float distance)
         {
-            if(tiles.TryGetValue(tile,out Surface existing)){existing.LastUsed=frame;return true;}
-            if(budget<=0)return false;
-            budget--;
+            var rootTile=new Tile(0,0,0);
+            Ensure(rootTile);
+            next.Clear();splits.Clear();
+            Select(rootTile,focus,distance);
+            if(splits.Count>0&&displayed.Count>0)
+            {
+                int best=0;
+                for(int i=1;i<splits.Count;i++)if(splits[i].priority<splits[best].priority)best=i;
+                Children(splits[best].tile,out var a,out var b,out var c,out var d);
+                Ensure(a);Ensure(b);Ensure(c);Ensure(d);
+                next.Clear();splits.Clear();
+                Select(rootTile,focus,distance);
+            }
+            if(next.SetEquals(displayed))return;
+            joinSteps.Clear();
+            foreach(var tile in next)
+            {
+                var surface=tiles[tile];
+                var seams=NeighborSteps(tile);
+                var corners=CornerHeights(tile);
+                if(!surface.Land.sharedMesh||surface.Seams!=seams||surface.Corners!=corners)
+                    pending.Enqueue(new TileBuild{Tile=tile,Seams=seams,Corners=corners});
+            }
+            staging=true;
+        }
+
+        TileBuild Plan(Tile tile)=>new(){Tile=tile,Seams=NeighborSteps(tile),Corners=CornerHeights(tile)};
+
+        void Generate(TileBuild build)
+        {
+            var surface=tiles[build.Tile];
+            build.Revision=surface.Revision;
+            build.Corners=CornerHeights(build.Tile);
+            heightStencil.Clear();
+            build.Land=Land(build.Tile,build.Seams,out var vertices);
+            if(surface.Water)build.Water=Water(build.Tile,surface,vertices);
+            LastMeshBuildCount++;
+        }
+
+        void Apply(TileBuild build)
+        {
+            var surface=tiles[build.Tile];
+            DestroyGeometry(surface.Land.sharedMesh);
+            surface.Land.sharedMesh=build.Land;
+            if(surface.Water)
+            {
+                DestroyGeometry(surface.Water.sharedMesh);
+                surface.Water.sharedMesh=build.Water;
+            }
+            surface.Seams=build.Seams;
+            surface.Corners=build.Corners;
+            surface.Dirty=surface.Revision!=build.Revision;
+            surface.LastMeshBuildFrame=frame;
+        }
+
+        void Publish()
+        {
+            foreach(var build in prepared)Apply(build);
+            prepared.Clear();
+            foreach(Tile tile in displayed)if(!next.Contains(tile))tiles[tile].Root.SetActive(false);
+            foreach(Tile tile in next)if(!displayed.Contains(tile))tiles[tile].Root.SetActive(true);
+            displayed.Clear();
+            displayed.UnionWith(next);
+            staging=false;
+        }
+
+        void Ensure(Tile tile)
+        {
+            if(tiles.TryGetValue(tile,out Surface existing)){existing.LastUsed=frame;return;}
             var surface=new Surface {LastUsed=frame};
             Build(tile,surface);
             tiles.Add(tile,surface);
-            return true;
         }
 
         void Select(Tile tile,MapPoint focus,float distance)
         {
-            if(!Ensure(tile))return;
+            Ensure(tile);
             double span=tile.Size*TerrainMap.Spacing;
             double dx=AxisDistance(focus.X,tile.X*TerrainMap.Spacing,span), dz=AxisDistance(focus.Z,tile.Z*TerrainMap.Spacing,span);
             double away=Math.Sqrt(dx*dx+dz*dz);
@@ -164,8 +237,15 @@ namespace ProjectCounty.Foundation
             var surface=tiles[tile];
             if(surface.Coast)threshold=Math.Min(threshold,Math.Max(distance*.032,away*.15));
             if(surface.Lake)threshold=Math.Min(threshold,Math.Max(1600,away*.018));
-            if(distance<18000&&away<Math.Max(3800,distance*1.6)&&map.Roads.Overlaps(tile.X,tile.Z,tile.Size))
-                threshold=Math.Min(threshold,Math.Max(390,Math.Max(distance*.06,away*.13)));
+            if(distance<18000&&away<Math.Max(3800,distance*1.6))
+            {
+                if(surface.RoadCoverageDirty)
+                {
+                    surface.HasRoad=map.Roads.Overlaps(tile.X,tile.Z,tile.Size);
+                    surface.RoadCoverageDirty=false;
+                }
+                if(surface.HasRoad)threshold=Math.Min(threshold,Math.Max(390,Math.Max(distance*.06,away*.13)));
+            }
             if(tile.Level==TerrainMap.Depth || span<=threshold)
             { next.Add(tile);return; }
             Children(tile,out var a,out var b,out var c,out var d);
@@ -211,7 +291,8 @@ namespace ProjectCounty.Foundation
             return new WorkshopRenderDiagnostics.TerrainState {
                 shader=ground.shader.name,staticWaterShader=water.shader.name,
                 sampleSpacingMeters=TerrainMap.Spacing,maximumLevel=TerrainMap.Depth,
-                activeTiles=displayed.Count,tilesInFrustum=visibleCount,tiles=visible.ToArray()
+                activeTiles=displayed.Count,tilesInFrustum=visibleCount,meshesBuiltThisFrame=LastMeshBuildCount,
+                pendingTopologyMeshes=pending.Count,tiles=visible.ToArray()
             };
         }
 
@@ -239,31 +320,59 @@ namespace ProjectCounty.Foundation
         void UpdateCrops(Tile tile,Surface surface)
         {
             surface.CropsDirty=false;
-            if(tile.Level<8||map.Farms.Farms.Count==0)
+            if(tile.Level<8||!map.Farms.HasPlots)
             {
                 ClearCrops();
                 return;
             }
-            int left=tile.X/FarmSimulation.FieldSamples,bottom=tile.Z/FarmSimulation.FieldSamples;
-            int width=(tile.X+tile.Size-1)/FarmSimulation.FieldSamples-left+1;
-            int height=(tile.Z+tile.Size-1)/FarmSimulation.FieldSamples-bottom+1;
+            const int resolution=128;
+            const int width=resolution+2;
+            double span=tile.Size*TerrainMap.Spacing,spacing=span/resolution;
+            double left=tile.X*TerrainMap.Spacing,bottom=tile.Z*TerrainMap.Spacing;
             Color32[] pixels=null;
-            for(int z=0;z<height;z++)
-            for(int x=0;x<width;x++)
+            var cuts=new List<double>();
+            foreach(var cell in map.Farms.PlotsIn(left-spacing,bottom-spacing,left+span+spacing,bottom+span+spacing))
             {
-                var cell=new FarmCell(left+x,bottom+z);
-                if(map.Farms.Owner(cell)==null)continue;
-                pixels??=new Color32[width*height];
-                float roll=Roll(cell.x,cell.z);
-                pixels[z*width+x]=new Color32(255,(byte)(roll*255),(byte)(roll>.5f?255:0),255);
+                double minZ=double.PositiveInfinity,maxZ=double.NegativeInfinity,mainEdge=0,angle=0;
+                var outline=cell.outline;
+                for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
+                {
+                    var a=outline[j];var b=outline[i];
+                    minZ=Math.Min(minZ,b.z);maxZ=Math.Max(maxZ,b.z);
+                    double dx=b.x-a.x,dz=b.z-a.z,length=dx*dx+dz*dz;
+                    if(length<=mainEdge)continue;
+                    mainEdge=length;angle=Math.Atan2(dz,dx);
+                }
+                int first=Math.Max(0,(int)Math.Ceiling((minZ-bottom)/spacing+.5));
+                int last=Math.Min(width-1,(int)Math.Floor((maxZ-bottom)/spacing+.5));
+                var color=new Color32(255,(byte)(Roll(cell.x,cell.z)*255),
+                    (byte)Math.Round((angle+Math.PI)/(2*Math.PI)*255),255);
+                for(int row=first;row<=last;row++)
+                {
+                    cuts.Clear();
+                    double z=bottom+(row-.5)*spacing;
+                    for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
+                    {
+                        var a=outline[j];var b=outline[i];
+                        if((a.z>z)!=(b.z>z))cuts.Add(a.x+(b.x-a.x)*(z-a.z)/(b.z-a.z));
+                    }
+                    cuts.Sort();
+                    for(int i=1;i<cuts.Count;i+=2)
+                    {
+                        int start=Math.Max(0,(int)Math.Ceiling((cuts[i-1]-left)/spacing+.5));
+                        int end=Math.Min(width-1,(int)Math.Floor((cuts[i]-left)/spacing+.5));
+                        if(start>end)continue;
+                        pixels??=new Color32[width*width];
+                        Array.Fill(pixels,color,row*width+start,end-start+1);
+                    }
+                }
             }
             if(pixels==null){ClearCrops();return;}
-            if(!surface.Crops)surface.Crops=new Texture2D(width,height,TextureFormat.RGBA32,false,true){
-                name="Farm field mask",filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+            if(!surface.Crops)surface.Crops=new Texture2D(width,width,TextureFormat.RGBA32,false,true){
+                name="Farm field mask",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
             surface.Crops.SetPixels32(pixels);
             surface.Crops.Apply(false);
-            surface.CropGrid=new Vector4((float)((tile.X-left*FarmSimulation.FieldSamples)*TerrainMap.Spacing),
-                (float)((tile.Z-bottom*FarmSimulation.FieldSamples)*TerrainMap.Spacing),width,height);
+            surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,1,0);
             SetLandProperties(tile,surface);
 
             void ClearCrops()
@@ -324,11 +433,15 @@ namespace ProjectCounty.Foundation
         int StepAt(int x,int z)
         {
             if(x<0||z<0||x>=TerrainMap.Samples||z>=TerrainMap.Samples)return 0;
-            for(int level=TerrainMap.Depth;level>=0;level--)
+            long key=((long)x<<32)|(uint)z;
+            if(joinSteps.TryGetValue(key,out int found))return found;
+            for(int level=0;level<=TerrainMap.Depth;level++)
             {
                 int size=TerrainMap.Samples>>level;
                 var candidate=new Tile(x/size*size,z/size*size,level);
-                if(next.Contains(candidate))return candidate.Step;
+                if(!next.Contains(candidate))continue;
+                joinSteps.Add(key,candidate.Step);
+                return candidate.Step;
             }
             return 0;
         }
@@ -362,7 +475,8 @@ namespace ProjectCounty.Foundation
             if(surface.Ocean||surface.Lake)surface.Water=AddMesh(node,null,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
-                surface.Grove=AddMesh(node,Trees(tile),woodland,"Woodland");
+                surface.Grove=AddMesh(node,null,woodland,"Woodland");
+                surface.TreesDirty=true;
             }
         }
 
@@ -399,12 +513,25 @@ namespace ProjectCounty.Foundation
                 int border=Math.Max(tile.Step,Math.Max(Math.Max(seams.south,seams.north),Math.Max(seams.east,seams.west)));
                 if(!area.Overlaps(tile.X-border,tile.Z-border,tile.Size+2*border))continue;
                 surface.Dirty=true;
+                surface.Revision++;
                 if(surface.Grove)
                 {
                     surface.TreesDirty=true;
                     surface.RefreshTreesAt=Time.unscaledTime+.22f;
                 }
             }
+        }
+
+        void RoadChanged(RoadNetwork.Path path,bool added)
+        {
+            var area=path.Area;
+            foreach(var (tile,surface) in tiles)
+                if(area.Overlaps(tile.X,tile.Z,tile.Size))surface.RoadCoverageDirty=true;
+        }
+
+        void RoadsReset()
+        {
+            foreach(var surface in tiles.Values)surface.RoadCoverageDirty=true;
         }
 
         void RefreshTownTrees(TownSimulation.Town town)
@@ -484,11 +611,20 @@ namespace ProjectCounty.Foundation
 
         void SampleLand(int x,int z,int stride,out float height,out Vector3 normal)
         {
-            height=map.Sample(x,z);
+            height=MeshSample(x,z);
             float distance=(float)(2*stride*TerrainMap.Spacing);
-            float dx=(map.Sample(x+stride,z)-map.Sample(x-stride,z))/distance;
-            float dz=(map.Sample(x,z+stride)-map.Sample(x,z-stride))/distance;
+            float dx=(MeshSample(x+stride,z)-MeshSample(x-stride,z))/distance;
+            float dz=(MeshSample(x,z+stride)-MeshSample(x,z-stride))/distance;
             normal=new Vector3(-dx,1,-dz).normalized;
+        }
+
+        float MeshSample(int x,int z)
+        {
+            long key=((long)x<<32)|(uint)z;
+            if(heightStencil.TryGetValue(key,out float height))return height;
+            height=map.Sample(x,z);
+            heightStencil.Add(key,height);
+            return height;
         }
 
         static void Quad(int[] indices,ref int at,int a,int b,int c,int d)
@@ -633,9 +769,12 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Changed-=Invalidate;
+            map.Roads.Changed-=RoadChanged;
+            map.Roads.Reset-=RoadsReset;
             map.Towns.Changed-=RefreshTownTrees;
             map.Farms.LandChanged-=RefreshFarm;
             map.Farms.Reset-=ResetFarms;
+            foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);

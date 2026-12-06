@@ -79,7 +79,8 @@ at runtime. A Windows build is available under `Build/Windows` after running
   and highlighted boundary.
 - Build local or gravel roads beside dry, open land outside cities to attract
   farms. Each starts with a farmhouse, two wheat fields and a gravel access
-  spur. Farms can add nearby fields over time. Many grow slowly and stay
+  spur. Field boundaries follow nearby roads and can curve with them. Farms
+  can add nearby fields over time. Many grow slowly and stay
   under 100 acres for a long time. Hover over a farmhouse or a field to see
   the property line, acreage and field count.
 
