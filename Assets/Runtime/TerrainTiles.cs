@@ -30,12 +30,16 @@ namespace ProjectCounty.Foundation
             public float RefreshTreesAt;
             public int LastUsed;
             public int LastMeshBuildFrame;
+            public bool CropsDirty=true;
+            public Texture2D Crops;
+            public Vector4 CropGrid;
         }
 
         readonly Transform root;
         readonly TerrainMap map;
         readonly Material ground, woodland, water;
         readonly Texture2D surfaceDetail;
+        readonly MaterialPropertyBlock tileProperties=new();
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
         readonly List<Tile> stale = new();
@@ -52,11 +56,14 @@ namespace ProjectCounty.Foundation
             surfaceDetail=MakeSurfaceDetail();
             ground.SetTexture("_Detail",surfaceDetail);
             ground.SetFloat("_SeaLevel",WaterFlow.SeaLevel);
+            ground.SetFloat("_CountyFieldSize",(float)FarmSimulation.FieldSize);
             woodland=new Material(ground);
             woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.Changed+=Invalidate;
             map.Towns.Changed+=RefreshTownTrees;
+            map.Farms.LandChanged+=RefreshFarm;
+            map.Farms.Reset+=ResetFarms;
         }
 
         static double AxisDistance(double coordinate,double minimum,double span) =>
@@ -122,6 +129,7 @@ namespace ProjectCounty.Foundation
                     surface.TreesDirty=false;
                     budget--;
                 }
+                if(surface.CropsDirty)UpdateCrops(tile,surface);
                 surface.Root.SetActive(true);
             }
             if(frame%60!=0)return;
@@ -209,13 +217,80 @@ namespace ProjectCounty.Foundation
 
         internal void SetDiagnosticTints(bool enabled)
         {
-            var properties=enabled?new MaterialPropertyBlock():null;
             foreach(var tile in displayed)
+                SetLandProperties(tile,tiles[tile],enabled);
+        }
+
+        void SetLandProperties(Tile tile,Surface surface,bool diagnostic=false)
+        {
+            var renderer=surface.Land.GetComponent<MeshRenderer>();
+            if(!surface.Crops&&!diagnostic){renderer.SetPropertyBlock(null);return;}
+            tileProperties.Clear();
+            if(surface.Crops)
             {
-                Surface surface=tiles[tile];
-                properties?.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
-                    tile.Level,surface.Dirty?1:0,surface.LastMeshBuildFrame==frame?1:0));
-                surface.Land.GetComponent<MeshRenderer>().SetPropertyBlock(properties);
+                tileProperties.SetTexture("_CountyFarmMask",surface.Crops);
+                tileProperties.SetVector("_CountyFarmGrid",surface.CropGrid);
+            }
+            if(diagnostic)tileProperties.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
+                tile.Level,surface.Dirty?1:0,surface.LastMeshBuildFrame==frame?1:0));
+            renderer.SetPropertyBlock(tileProperties);
+        }
+
+        void UpdateCrops(Tile tile,Surface surface)
+        {
+            surface.CropsDirty=false;
+            if(tile.Level<8||map.Farms.Farms.Count==0)
+            {
+                ClearCrops();
+                return;
+            }
+            int left=tile.X/FarmSimulation.FieldSamples,bottom=tile.Z/FarmSimulation.FieldSamples;
+            int width=(tile.X+tile.Size-1)/FarmSimulation.FieldSamples-left+1;
+            int height=(tile.Z+tile.Size-1)/FarmSimulation.FieldSamples-bottom+1;
+            Color32[] pixels=null;
+            for(int z=0;z<height;z++)
+            for(int x=0;x<width;x++)
+            {
+                var cell=new FarmCell(left+x,bottom+z);
+                if(map.Farms.Owner(cell)==null)continue;
+                pixels??=new Color32[width*height];
+                float roll=Roll(cell.x,cell.z);
+                pixels[z*width+x]=new Color32(255,(byte)(roll*255),(byte)(roll>.5f?255:0),255);
+            }
+            if(pixels==null){ClearCrops();return;}
+            if(!surface.Crops)surface.Crops=new Texture2D(width,height,TextureFormat.RGBA32,false,true){
+                name="Farm field mask",filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+            surface.Crops.SetPixels32(pixels);
+            surface.Crops.Apply(false);
+            surface.CropGrid=new Vector4((float)((tile.X-left*FarmSimulation.FieldSamples)*TerrainMap.Spacing),
+                (float)((tile.Z-bottom*FarmSimulation.FieldSamples)*TerrainMap.Spacing),width,height);
+            SetLandProperties(tile,surface);
+
+            void ClearCrops()
+            {
+                if(!surface.Crops)return;
+                DestroyGeometry(surface.Crops);
+                surface.Crops=null;
+                SetLandProperties(tile,surface);
+            }
+        }
+
+        void RefreshFarm(TerrainMap.SampleArea area)
+        {
+            foreach(var (tile,surface) in tiles)
+            {
+                if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
+                surface.CropsDirty=true;
+                if(surface.Grove)surface.TreesDirty=true;
+            }
+        }
+
+        void ResetFarms()
+        {
+            foreach(var surface in tiles.Values)
+            {
+                surface.CropsDirty=true;
+                if(surface.Grove)surface.TreesDirty=true;
             }
         }
 
@@ -305,6 +380,7 @@ namespace ProjectCounty.Foundation
             surface.Root.SetActive(false);
             foreach(MeshFilter filter in surface.Root.GetComponentsInChildren<MeshFilter>(true))
                 DestroyGeometry(filter.sharedMesh);
+            DestroyGeometry(surface.Crops);
             DestroyGeometry(surface.Root);
         }
 
@@ -525,7 +601,7 @@ namespace ProjectCounty.Foundation
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 var address=new MapPoint(x,z);
                 float h=map.Height(address);
-                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||
+                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||map.Farms.At(address)!=null||
                     map.Gradient(address).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
                 float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;
@@ -558,6 +634,8 @@ namespace ProjectCounty.Foundation
         {
             map.Changed-=Invalidate;
             map.Towns.Changed-=RefreshTownTrees;
+            map.Farms.LandChanged-=RefreshFarm;
+            map.Farms.Reset-=ResetFarms;
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);

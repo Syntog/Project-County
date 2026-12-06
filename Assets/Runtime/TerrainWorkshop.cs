@@ -22,6 +22,8 @@ namespace ProjectCounty.Foundation
         WaterView waterView;
         RoadView roadView;
         TownView townView;
+        FarmView farmView;
+        FarmSimulation.Farm hoveredFarm;
         WorkshopCapture capture;
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
@@ -105,6 +107,7 @@ namespace ProjectCounty.Foundation
             capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
             townView=new TownView(transform,map);
+            farmView=new FarmView(transform,map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -203,6 +206,10 @@ namespace ProjectCounty.Foundation
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             townView.Update(origin);
+            Vector3 mouse=Input.mousePosition;
+            hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
+                map.Farms.At(hoveredPoint):null;
+            farmView.Update(origin,focus,range,hoveredFarm);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
                 System.Diagnostics.Stopwatch.GetTimestamp(),water);
             ReadCaptureHotkeys();
@@ -986,7 +993,8 @@ namespace ProjectCounty.Foundation
                 "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
                 "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
             GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
-                Time.unscaledTime<noticeUntil?notice:help,body);
+                Time.unscaledTime<noticeUntil?notice:hoveredFarm!=null?
+                $"Farm {hoveredFarm.Id} · {hoveredFarm.Acres:N0} acres · {hoveredFarm.Fields.Count:N0} wheat fields":help,body);
             string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads","Place City"};
             float width=(toolbar.width-26)/names.Length;
             for(int i=0;i<names.Length;i++)
@@ -1225,6 +1233,7 @@ namespace ProjectCounty.Foundation
             }
             roadView?.Dispose();
             townView?.Dispose();
+            farmView?.Dispose();
             session?.Dispose();
             waterView?.Dispose();
             water?.Dispose();

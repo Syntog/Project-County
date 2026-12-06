@@ -6,6 +6,9 @@ Shader "County/Land"
         _Detail("Surface detail", 2D) = "gray" {}
         _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
+        _CountyFarmMask("Farm field mask", 2D) = "black" {}
+        _CountyFarmGrid("Farm grid", Vector) = (0,0,0,0)
+        _CountyFieldSize("Field width", Float) = 1
     }
     SubShader
     {
@@ -20,8 +23,9 @@ Shader "County/Land"
             #include "../Shaders/SurfaceSampling.cginc"
             float _Contours, _Woodland, _SeaLevel;
             float _CountyDiagnosticMode;
-            float4 _CountyLandOrigin, _CountyDiagnosticTile;
-            sampler2D _Detail;
+            float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid;
+            float _CountyFieldSize;
+            sampler2D _Detail, _CountyFarmMask;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -91,6 +95,25 @@ Shader "County/Land"
                 float wetSand=(1-smoothstep(1.5,9,input.world.y-_SeaLevel))*geometry;
                 float3 sand=float3(.70,.64,.48)*(1+grain+(broad.b-.5)*.22);
                 float3 rgb=lerp(lerp(grass,rock,exposed),sand,wetSand)*light;
+                if(_CountyFarmGrid.z>0)
+                {
+                    float2 tilePosition=mul(unity_WorldToObject,float4(input.world,1)).xz;
+                    float2 fieldPosition=(tilePosition+_CountyFarmGrid.xy)/_CountyFieldSize;
+                    float3 field=tex2Dlod(_CountyFarmMask,float4((floor(fieldPosition)+.5)/_CountyFarmGrid.zw,0,0)).rgb;
+                    if(field.r>.5)
+                    {
+                        float2 inField=frac(fieldPosition)*_CountyFieldSize;
+                        float2 edge=min(inField,_CountyFieldSize-inField);
+                        float margin=min(edge.x,edge.y);
+                        float row=lerp(inField.x,inField.y,field.b)*.74;
+                        float rowDetail=1-smoothstep(.17,.66,footprint*.74);
+                        float furrow=smoothstep(-.72,.64,cos(row*6.2831853));
+                        float3 wheat=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
+                        wheat*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
+                        float3 soil=float3(.43,.34,.22)*(1+grain);
+                        rgb=lerp(rgb,lerp(soil,wheat,smoothstep(3,5,margin))*light,smoothstep(0,2,margin));
+                    }
+                }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;
                 float steps=input.world.y/interval;
                 float lineDistance=min(frac(steps),1-frac(steps));

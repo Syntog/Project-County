@@ -73,7 +73,7 @@ namespace ProjectCounty.Foundation
                 Destroy(image);
             }
             Debug.Log("Capture smoke passed: F10 clean render and F9 ZIP, screenshot, diagnostics, redacted log, timing data, map, and note. "+root);
-            Application.Quit(0);
+            yield return FarmGraphics(workshop,camera,root);
 
             string Find(string archive,string pattern)=>Directory.GetFiles(Path.Combine(root,archive),pattern,SearchOption.AllDirectories)[0];
             string Text(string file)=>System.Text.Encoding.UTF8.GetString(ReadEntry(file));
@@ -91,6 +91,59 @@ namespace ProjectCounty.Foundation
                 return image;
             }
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
+        }
+
+        static IEnumerator FarmGraphics(TerrainWorkshop workshop,Camera camera,string root)
+        {
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            var map=(TerrainMap)type.GetField("map",flags).GetValue(workshop);
+            var session=(TerrainSession)type.GetField("session",flags).GetValue(workshop);
+            double middle=TerrainMap.Extent*.5;
+            MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+            map.BeginStroke();
+            map.Dab(center,1900,1,7,BrushMode.Flatten,100);
+            map.EndStroke();
+            session.BuildRoad(RoadRequest.Between(new MapPoint(center.X-800,center.Z),new MapPoint(center.X+800,center.Z),
+                null,type:RoadType.RuralGravel));
+            for(int i=0;i<16;i++)map.Farms.Advance(i*2,_=>false);
+            if(!map.Farms.Farms.TryGetValue(1,out var farm)){Fail("The graphics fixture did not found a farm.");yield break;}
+            MapPoint field=farm.Fields[0].Center;
+            var focus=new MapPoint((farm.Home.X+field.X)*.5,(farm.Home.Z+field.Z)*.5);
+            type.GetField("focus",flags).SetValue(workshop,focus);
+            type.GetField("range",flags).SetValue(workshop,950f);
+            type.GetField("pitch",flags).SetValue(workshop,90f);
+            for(int i=0;i<80;i++)yield return null;
+            yield return new WaitForEndOfFrame();
+            var origin=(MapPoint)type.GetField("origin",flags).GetValue(workshop);
+            var view=(FarmView)type.GetField("farmView",flags).GetValue(workshop);
+            view.Update(origin,focus,950,farm);
+            var property=GameObject.Find("Hovered farm boundary");
+            if(!GameObject.Find("Farmhouse 1")||!property||property.GetComponent<MeshFilter>().sharedMesh.vertexCount<40)
+            {Fail("The farmhouse or hover perimeter did not render.");yield break;}
+            var target=RenderTexture.GetTemporary(900,700,24);
+            camera.targetTexture=target;
+            camera.aspect=900f/700;
+            Vector3 projected=camera.WorldToViewportPoint(field.RelativeTo(origin,map.Height(field)));
+            camera.Render();
+            RenderTexture previous=RenderTexture.active;
+            RenderTexture.active=target;
+            var image=new Texture2D(900,700);
+            image.ReadPixels(new Rect(0,0,900,700),0,0);
+            RenderTexture.active=previous;
+            camera.targetTexture=null;
+            camera.ResetAspect();
+            RenderTexture.ReleaseTemporary(target);
+            Color wheat=image.GetPixel(Mathf.Clamp((int)(projected.x*900),1,898),Mathf.Clamp((int)(projected.y*700),1,698));
+            File.WriteAllBytes(Path.Combine(root,"farm-preview.png"),image.EncodeToPNG());
+            Destroy(image);
+            view.Update(origin,focus,950,null);
+            if(wheat.r<wheat.g*1.05f||wheat.b>wheat.r*.8f||property.activeSelf)
+            {Fail("The wheat texture or hover state did not match the farm property. Wheat pixel: "+wheat);yield break;}
+            Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
+            Application.Quit(0);
+
+            void Fail(string error){Debug.LogError(error+" "+root);Application.Quit(1);}
         }
     }
 }

@@ -77,6 +77,11 @@ at runtime. A Windows build is available under `Build/Windows` after running
   and runs out of room, houses can upgrade to duplexes, apartments, then
   skyscrapers on the same lots. Select the town to see its building counts
   and highlighted boundary.
+- Build local or gravel roads beside dry, open land outside cities to attract
+  farms. Each starts with a farmhouse, two wheat fields and a gravel access
+  spur. Farms can add nearby fields over time. Many grow slowly and stay
+  under 100 acres for a long time. Hover over a farmhouse or a field to see
+  the property line, acreage and field count.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain

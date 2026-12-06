@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object=UnityEngine.Object;
+
+namespace ProjectCounty.Foundation
+{
+    internal sealed class FarmView : IDisposable
+    {
+        readonly TerrainMap map;
+        readonly Transform root;
+        readonly Material houseMaterial,outlineMaterial;
+        readonly MeshFilter outline;
+        readonly Dictionary<int,MeshFilter> houses=new();
+        readonly HashSet<int> dirtyHouses=new();
+        readonly List<int> distant=new();
+        MapPoint origin;
+        FarmSimulation.Farm hovered;
+        GameObject outlineObject;
+        bool refresh=true,outlineDirty;
+        float nextRefresh;
+
+        public FarmView(Transform parent,TerrainMap map)
+        {
+            this.map=map;
+            root=new GameObject("Farms").transform;
+            root.SetParent(parent,false);
+            houseMaterial=new Material(Resources.Load<Shader>("CountyRoad"));
+            outlineMaterial=new Material(Resources.Load<Shader>("CountyGuide"));
+            outlineObject=new GameObject("Hovered farm boundary",typeof(MeshFilter),typeof(MeshRenderer));
+            outlineObject.layer=WorkshopCapture.OverlayLayer;
+            outlineObject.transform.SetParent(root,false);
+            outlineObject.GetComponent<MeshRenderer>().sharedMaterial=outlineMaterial;
+            outline=outlineObject.GetComponent<MeshFilter>();
+            outline.sharedMesh=new Mesh{name="Farm property boundary"};
+            outlineObject.SetActive(false);
+            map.Farms.Changed+=FarmChanged;
+            map.Farms.Reset+=Reset;
+            map.Changed+=TerrainChanged;
+        }
+
+        public void Update(MapPoint next,MapPoint focus,float range,FarmSimulation.Farm hover)
+        {
+            bool moved=next.X!=origin.X||next.Z!=origin.Z;
+            origin=next;
+            if(hovered!=hover){hovered=hover;outlineDirty=true;}
+            if(refresh||moved||Time.unscaledTime>=nextRefresh)
+            {
+                refresh=false;nextRefresh=Time.unscaledTime+.45f;
+                SyncHouses(focus,range);
+            }
+            foreach(int id in dirtyHouses)
+                if(houses.TryGetValue(id,out var view)&&map.Farms.Farms.TryGetValue(id,out var farm))BuildHouse(view,farm);
+            dirtyHouses.Clear();
+            if(!outlineDirty&&!moved)return;
+            outlineDirty=false;
+            outlineObject.SetActive(hovered!=null);
+            if(hovered!=null)BuildOutline(hovered);
+        }
+
+        void SyncHouses(MapPoint focus,float range)
+        {
+            const double limit=15000;
+            distant.Clear();
+            foreach(var (id,view) in houses)
+            {
+                var farm=map.Farms.Farms[id];
+                if(!Near(farm)){distant.Add(id);continue;}
+                view.transform.localPosition=farm.Home.RelativeTo(origin);
+            }
+            foreach(int id in distant)
+            {
+                DestroyHouse(houses[id]);
+                houses.Remove(id);
+            }
+            if(range>limit)return;
+            foreach(var farm in map.Farms.Farms.Values)
+            {
+                if(!Near(farm)||houses.ContainsKey(farm.Id))continue;
+                var house=new GameObject("Farmhouse "+farm.Id,typeof(MeshFilter),typeof(MeshRenderer));
+                house.transform.SetParent(root,false);
+                house.transform.localPosition=farm.Home.RelativeTo(origin);
+                house.GetComponent<MeshRenderer>().sharedMaterial=houseMaterial;
+                var view=house.GetComponent<MeshFilter>();
+                view.sharedMesh=new Mesh{name="Farmhouse"};
+                houses.Add(farm.Id,view);
+                BuildHouse(view,farm);
+            }
+
+            bool Near(FarmSimulation.Farm farm)=>range<=limit&&Math.Abs(farm.Home.X-focus.X)<=limit&&Math.Abs(farm.Home.Z-focus.Z)<=limit;
+        }
+
+        void BuildHouse(MeshFilter view,FarmSimulation.Farm farm)
+        {
+            var vertices=new List<Vector3>();
+            var colors=new List<Color>();
+            var triangles=new List<int>();
+            Quaternion rotation=Quaternion.Euler(0,farm.Heading,0);
+            float ground=map.Height(farm.Home);
+            Color wall=new(.88f,.82f,.65f),roof=new(.44f,.21f,.15f),window=new(.20f,.30f,.34f);
+            const float width=4.4f,depth=3.5f,top=3.8f,peak=5.8f;
+            Vector3 At(float x,float y,float z)=>rotation*new Vector3(x,y,z)+Vector3.up*ground;
+            Quad(At(-width,-.6f,depth),At(width,-.6f,depth),At(width,top,depth),At(-width,top,depth),wall);
+            Quad(At(-width,-.6f,-depth),At(width,-.6f,-depth),At(width,top,-depth),At(-width,top,-depth),wall*.86f);
+            Quad(At(width,-.6f,-depth),At(width,-.6f,depth),At(width,top,depth),At(width,top,-depth),wall*.73f);
+            Quad(At(-width,-.6f,-depth),At(-width,-.6f,depth),At(-width,top,depth),At(-width,top,-depth),wall*.90f);
+            Face(At(-width,top,depth),At(width,top,depth),At(0,peak,depth),wall);
+            Face(At(-width,top,-depth),At(width,top,-depth),At(0,peak,-depth),wall*.86f);
+            Quad(At(-4.7f,top,3.8f),At(0,peak,3.8f),At(0,peak,-3.8f),At(-4.7f,top,-3.8f),roof);
+            Quad(At(4.7f,top,3.8f),At(0,peak,3.8f),At(0,peak,-3.8f),At(4.7f,top,-3.8f),roof*.82f);
+            Quad(At(-.56f,0,3.53f),At(.56f,0,3.53f),At(.56f,2.16f,3.53f),At(-.56f,2.16f,3.53f),roof*.81f);
+            foreach(float x in new[]{-2.55f,2.55f})
+                Quad(At(x-.60f,1.25f,3.54f),At(x+.60f,1.25f,3.54f),At(x+.60f,2.33f,3.54f),At(x-.60f,2.33f,3.54f),window);
+            for(int z=4;z<22;z+=3)
+                Quad(Track(-1.65f,z),Track(1.65f,z),Track(1.65f,z+3),Track(-1.65f,z+3),new Color(.48f,.40f,.30f,.72f));
+            var mesh=view.sharedMesh;
+            mesh.Clear();mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetTriangles(triangles,0);
+
+            Vector3 Track(float x,float z)
+            {
+                Vector3 local=rotation*new Vector3(x,0,z);
+                local.y=map.Height(new MapPoint(farm.Home.X+local.x,farm.Home.Z+local.z))+.09f;
+                return local;
+            }
+
+            void Face(Vector3 a,Vector3 b,Vector3 c,Color color)
+            {
+                int index=vertices.Count;
+                vertices.Add(a);vertices.Add(b);vertices.Add(c);
+                colors.Add(color);colors.Add(color);colors.Add(color);
+                triangles.Add(index);triangles.Add(index+1);triangles.Add(index+2);
+            }
+
+            void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
+            {
+                Face(a,b,c,color);Face(a,c,d,color);
+            }
+        }
+
+        void BuildOutline(FarmSimulation.Farm farm)
+        {
+            var points=new List<Vector3>();
+            var indices=new List<int>();
+            var colors=new List<Color32>();
+            foreach(var cell in farm.Fields)
+            {
+                double left=cell.x*FarmSimulation.FieldSize,bottom=cell.z*FarmSimulation.FieldSize;
+                double right=left+FarmSimulation.FieldSize,top=bottom+FarmSimulation.FieldSize;
+                if(map.Farms.Owner(new FarmCell(cell.x-1,cell.z))!=farm)Edge(left,bottom,left,top);
+                if(map.Farms.Owner(new FarmCell(cell.x+1,cell.z))!=farm)Edge(right,bottom,right,top);
+                if(map.Farms.Owner(new FarmCell(cell.x,cell.z-1))!=farm)Edge(left,bottom,right,bottom);
+                if(map.Farms.Owner(new FarmCell(cell.x,cell.z+1))!=farm)Edge(left,top,right,top);
+            }
+            double x=farm.Home.X,z=farm.Home.Z,half=FarmSimulation.YardHalf;
+            Edge(x-half,z-half,x+half,z-half);Edge(x+half,z-half,x+half,z+half);
+            Edge(x+half,z+half,x-half,z+half);Edge(x-half,z+half,x-half,z-half);
+            var mesh=outline.sharedMesh;
+            mesh.Clear();mesh.indexFormat=points.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16;
+            mesh.SetVertices(points);mesh.SetColors(colors);mesh.SetIndices(indices,MeshTopology.Lines,0);
+
+            void Edge(double x0,double z0,double x1,double z1)
+            {
+                const float raise=.8f;
+                int parts=Math.Max(1,(int)Math.Ceiling(Math.Max(Math.Abs(x1-x0),Math.Abs(z1-z0))/13));
+                for(int i=0;i<=parts;i++)
+                {
+                    if(i>0){indices.Add(points.Count-1);indices.Add(points.Count);}
+                    var point=new MapPoint(x0+(x1-x0)*i/parts,z0+(z1-z0)*i/parts);
+                    points.Add(point.RelativeTo(origin,map.Height(point)+raise));
+                    colors.Add(new Color32(255,238,169,235));
+                }
+            }
+        }
+
+        void FarmChanged(FarmSimulation.Farm farm,FarmCell[] added)
+        {
+            refresh=true;
+            if(hovered==farm)outlineDirty=true;
+        }
+
+        void TerrainChanged(TerrainMap.SampleArea area)
+        {
+            foreach(int id in houses.Keys)
+            {
+                var home=map.Farms.Farms[id].Home;
+                if(area.Overlaps((int)(home.X/TerrainMap.Spacing)-2,(int)(home.Z/TerrainMap.Spacing)-2,4))
+                    dirtyHouses.Add(id);
+            }
+            outlineDirty=hovered!=null;
+        }
+
+        static void DestroyHouse(MeshFilter house)
+        {
+            Object.Destroy(house.sharedMesh);Object.Destroy(house.gameObject);
+        }
+
+        void Reset()
+        {
+            foreach(var house in houses.Values)DestroyHouse(house);
+            houses.Clear();dirtyHouses.Clear();
+            hovered=null;outlineObject.SetActive(false);
+            refresh=true;
+        }
+
+        public void Dispose()
+        {
+            map.Farms.Changed-=FarmChanged;
+            map.Farms.Reset-=Reset;
+            map.Changed-=TerrainChanged;
+            Reset();
+            Object.Destroy(outline.sharedMesh);
+            Object.Destroy(houseMaterial);Object.Destroy(outlineMaterial);Object.Destroy(root.gameObject);
+        }
+    }
+}

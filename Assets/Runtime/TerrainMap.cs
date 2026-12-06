@@ -24,7 +24,7 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
-        const int SaveVersion = 2;
+        const int SaveVersion = 3;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
         public static MapPoint LakeCenter {get;} = new(ShoreX(Mid) + 4500, Mid + 3700);
@@ -46,6 +46,7 @@ namespace ProjectCounty.Foundation
             public WaterFrame[] water;
             public RoadRecord[] roads;
             public TownRecord[] towns;
+            public FarmRecord[] farms;
             public JurisdictionMap.Definition jurisdictions;
         }
 
@@ -62,6 +63,7 @@ namespace ProjectCounty.Foundation
         Stroke active;
         public RoadNetwork Roads {get;}=new();
         public TownSimulation Towns {get;}
+        public FarmSimulation Farms {get;}
         public JurisdictionMap Jurisdictions {get;private set;}
         internal JurisdictionMap BaseJurisdictions {get;private set;}
         public event Action<SampleArea> Changed;
@@ -75,6 +77,7 @@ namespace ProjectCounty.Foundation
         {
             Jurisdictions=BaseJurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
+            Farms=new FarmSimulation(this);
             Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};
             Towns.Reset+=RebuildTownLimits;
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
@@ -318,6 +321,7 @@ namespace ProjectCounty.Foundation
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
             Towns.Replace(null);
+            Farms.Replace(null);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
         }
 
@@ -349,7 +353,7 @@ namespace ProjectCounty.Foundation
         internal string CreateSave(WaterFrame[] water)
         {
             var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
-                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export() };
+                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             return JsonUtility.ToJson(file);
         }
@@ -357,7 +361,7 @@ namespace ProjectCounty.Foundation
         public WaterFrame[] Load(string path)
         {
             SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
-            if(file==null || (file.version!=1&&file.version!=SaveVersion) || file.generator!=GeneratorVersion || file.samples==null)
+            if(file==null || file.version<1||file.version>SaveVersion || file.generator!=GeneratorVersion || file.samples==null)
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
             var replacement=new Dictionary<long,float>(file.samples.Count);
             foreach(SavedSample sample in file.samples)
@@ -372,6 +376,7 @@ namespace ProjectCounty.Foundation
                 if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
                     throw new InvalidDataException("The map save contains an invalid road segment.");
             if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
+            if(!FarmSimulation.ValidSnapshot(file.farms))throw new InvalidDataException("The map save contains invalid farm properties.");
             JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
@@ -379,6 +384,7 @@ namespace ProjectCounty.Foundation
             Jurisdictions=BaseJurisdictions=jurisdictions;
             Roads.Replace(file.roads);
             Towns.Replace(file.towns);
+            Farms.Replace(file.farms);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
             Reloaded?.Invoke();
             return file.water;

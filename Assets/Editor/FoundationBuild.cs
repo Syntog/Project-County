@@ -24,6 +24,7 @@ public static class FoundationBuild
         VerifyRoadJunctions();
         VerifyTownGrowth();
         VerifyTownLimitsAndDensity();
+        VerifyFarms();
         VerifyJurisdictions();
         VerifyMapCamera();
         VerifyCaptureArchives();
@@ -44,6 +45,71 @@ public static class FoundationBuild
             releasedAt=DateTime.UtcNow.ToString("o")};
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),CaptureBuild.PackageFile),JsonUtility.ToJson(build,true));
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Farm Growth")]
+    public static void VerifyFarms()
+    {
+        var map=new TerrainMap();
+        var guestMap=new TerrainMap();
+        using var host=new TerrainSession(map);
+        using var guest=new TerrainSession(guestMap);
+        double middle=TerrainMap.Extent*.5;
+        MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+        Require(map.Jurisdictions.CityAt(center)==null,"The farm test road must start outside a city.");
+        map.BeginStroke();map.Dab(center,1900,1,7,BrushMode.Flatten,100);map.EndStroke();
+        Require(host.BuildRoad(RoadRequest.Between(new MapPoint(center.X-800,center.Z),
+            new MapPoint(center.X+800,center.Z),null,type:RoadType.RuralGravel))&&map.Roads.Roads.Count==1,
+            "The farm test road could not be placed.");
+        for(int i=0;i<18;i++)map.Farms.Advance(i*2,_=>false);
+        Require(map.Farms.Farms.Count is >=2 and <=5,"Farm founding did not gradually populate the eligible road.");
+        var farm=map.Farms.Farms[1];
+        Require(farm.Fields.Count>=2&&farm.Acres>=30&&farm.Acres<100&&
+            map.Farms.At(farm.Home)==farm&&map.Farms.At(farm.Fields[0].Center)==farm&&
+            map.Farms.At(new MapPoint(farm.Home.X+18,farm.Home.Z))!=farm,
+            "Farmhouse, starting acreage and property lookup disagree.");
+        Require(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var spur)&&spur.Road.type==RoadType.RuralGravel&&
+            spur.Road.startRoadId>0,"The automatically placed farm access road is disconnected.");
+        Require(FarmSimulation.ExpansionChance(50)>FarmSimulation.ExpansionChance(466)&&
+            FarmSimulation.ExpansionChance(466)>FarmSimulation.ExpansionChance(1000)&&FarmSimulation.ExpansionChance(2000)>0,
+            "Large farms did not retain a smaller positive chance of expansion.");
+        host.Host(0);guest.Join("127.0.0.1",host.Port);
+        Wait(()=>guest.Ready,"Late join did not finish.");
+        Require(guestMap.Farms.Farms.Count==map.Farms.Farms.Count&&guestMap.Farms.Farms[1].Fields.Count==farm.Fields.Count&&
+            guestMap.Roads.Roads.ContainsKey(farm.AccessRoad),"Late join lost a farm or access road.");
+        int original=farm.Fields.Count;
+        for(int i=0;i<220&&farm.Fields.Count==original;i++)map.Farms.Advance(35+i*FarmSimulation.GrowthInterval,_=>false);
+        Require(farm.Fields.Count>original,"A farm with available land never added a field.");
+        Wait(()=>guestMap.Farms.Farms[1].Fields.Count==farm.Fields.Count,"A guest did not receive a new farm field.");
+        var added=farm.Fields[^1];
+        Require(guestMap.Farms.At(added.Center)?.Id==farm.Id,"The new property edge did not reach the guest.");
+        string file=Path.Combine(Path.GetTempPath(),"County-farm-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(file);
+            var reloaded=new TerrainMap();
+            reloaded.Load(file);
+            Require(reloaded.Farms.At(added.Center)?.Id==farm.Id&&reloaded.Roads.Roads.ContainsKey(farm.AccessRoad),
+                "Saving and reopening lost a farm field or its road.");
+            string oldVersion=Path.Combine(Path.GetTempPath(),"County-prefarm-"+Guid.NewGuid().ToString("N")+".json");
+            try
+            {
+                new TerrainMap().Save(oldVersion);
+                File.WriteAllText(oldVersion,File.ReadAllText(oldVersion).Replace("\"version\":3","\"version\":2"));
+                reloaded.Load(oldVersion);
+                Require(reloaded.Farms.Farms.Count==0,"An older terrain save did not load cleanly.");
+            }
+            finally { if(File.Exists(oldVersion))File.Delete(oldVersion); }
+        }
+        finally { if(File.Exists(file))File.Delete(file); }
+        Debug.Log("Farm growth passed: starter acreage, gradual founding, gravel access, diminishing growth, property ownership, old saves, save/load and multiplayer.");
+
+        void Wait(Func<bool> ready,string error)
+        {
+            var deadline=Stopwatch.StartNew();
+            while(!ready()&&deadline.ElapsedMilliseconds<8000){host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(ready(),error+" "+host.Status+" / "+guest.Status);
+        }
     }
 
     [MenuItem("Project County/Verify Capture Archive")]

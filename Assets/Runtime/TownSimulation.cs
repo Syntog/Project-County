@@ -281,14 +281,16 @@ namespace ProjectCounty.Foundation
 
         bool Buildable(MapPoint point,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,List<TownHome> pending)
         {
-            if(!LotInside(limits,point)||!Dry(point,wet)||HasHomeNear(point,11)||map.Roads.CoversPavement(point))return false;
+            if(!LotInside(limits,point)||!Dry(point,wet)||HasHomeNear(point,11)||
+                map.Farms.At(point)!=null||map.Roads.CoversPavement(point))return false;
             if(pending!=null)foreach(var home in pending)if(DistanceSquared(home.Point,point)<121)return false;
             float center=map.GroundHeight(point);
             for(int x=-1;x<=1;x+=2)
             for(int z=-1;z<=1;z+=2)
             {
                 var corner=new MapPoint(point.X+x*4,point.Z+z*4);
-                if(!Dry(corner,wet)||map.Roads.CoversPavement(corner)||Mathf.Abs(map.GroundHeight(corner)-center)>2.6f)return false;
+                if(!Dry(corner,wet)||map.Farms.At(corner)!=null||map.Roads.CoversPavement(corner)||
+                    Mathf.Abs(map.GroundHeight(corner)-center)>2.6f)return false;
             }
             return true;
         }

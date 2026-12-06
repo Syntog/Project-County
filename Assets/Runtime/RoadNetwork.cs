@@ -547,12 +547,22 @@ namespace ProjectCounty.Foundation
             error=blueprint.Error;
             if(!blueprint.CanBuild)return false;
             if(map.Towns.BlocksRoad(blueprint.Path)){error="This road would cross a house.";return false;}
+            if(map.Farms.BlocksRoad(blueprint.Path)){error="This road would cross farm property.";return false;}
             if(nextId==int.MaxValue){error="Road ID limit reached.";return false;}
             RoadRecord road=blueprint.Path.Road;
             road.id=nextId;
             if(!Add(road))return false;
             id=road.id;
             return true;
+        }
+
+        internal IEnumerable<Path> PathsNear(MapPoint point,double radius)
+        {
+            var found=new HashSet<Path>();
+            for(int z=Bucket(point.Z-radius);z<=Bucket(point.Z+radius);z++)
+            for(int x=Bucket(point.X-radius);x<=Bucket(point.X+radius);x++)
+                if(buckets.TryGetValue(Key(x,z),out var spans))
+                    foreach(var span in spans)if(found.Add(span.Path))yield return span.Path;
         }
 
         internal bool Add(RoadRecord road,bool notify=true)
