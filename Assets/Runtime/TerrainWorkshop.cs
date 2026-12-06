@@ -425,6 +425,7 @@ namespace ProjectCounty.Foundation
                 if(roadPreview.Path!=null)
                     roadView.Preview(roadPreview.Path,choosingBend||roadPreview.CanBuild,roadPreview.Warning!=null,range);
                 else roadView.Anchor(point,false,range);
+                farmView.PreviewRoad(!choosingBend&&roadPreview.CanBuild?roadPreview.Path:null);
                 RememberRoadPreview(point);
             }
             if(!place)return;
@@ -476,6 +477,7 @@ namespace ProjectCounty.Foundation
         void HideRoadPreview()
         {
             roadView?.Hide();
+            farmView?.PreviewRoad(null);
             roadPreviewVisible=false;
         }
 
@@ -994,7 +996,7 @@ namespace ProjectCounty.Foundation
                 "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
             GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
                 Time.unscaledTime<noticeUntil?notice:hoveredFarm!=null?
-                $"Farm {hoveredFarm.Id} · {hoveredFarm.Acres:N0} acres · {hoveredFarm.Fields.Count:N0} wheat fields":help,body);
+                $"Farm {hoveredFarm.Id} · {hoveredFarm.Acres:N0} acres · {hoveredFarm.WheatCount:N0} wheat · {hoveredFarm.WoodlandCount:N0} wooded":help,body);
             string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads","Place City"};
             float width=(toolbar.width-26)/names.Length;
             for(int i=0;i<names.Length;i++)

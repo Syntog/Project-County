@@ -25,6 +25,7 @@ public static class FoundationBuild
         VerifyTownGrowth();
         VerifyTownLimitsAndDensity();
         VerifyFarms();
+        VerifyFarmRoadCuts();
         VerifyJurisdictions();
         VerifyMapCamera();
         VerifyCaptureArchives();
@@ -44,6 +45,7 @@ public static class FoundationBuild
             title=Environment.GetEnvironmentVariable("PROJECT_COUNTY_BUILD_TITLE")??"Windows build",
             releasedAt=DateTime.UtcNow.ToString("o")};
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(output),CaptureBuild.PackageFile),JsonUtility.ToJson(build,true));
+        File.Copy("Assets/Plugins/Clipper2/License.txt",Path.Combine(Path.GetDirectoryName(output),"Clipper2-License.txt"),true);
         Debug.Log("Project County built at "+output);
     }
 
@@ -81,7 +83,8 @@ public static class FoundationBuild
             {
                 var roadPoint=roadside.Nearest(vertex.Point);
                 double dx=vertex.x-roadPoint.Point.X,dz=vertex.z-roadPoint.Point.Z;
-                if(Math.Abs(Math.Sqrt(dx*dx+dz*dz)-roadside.Profile.HalfWidth-6)<.9)frontage++;
+                double setback=roadside.Profile.Ditches?2.5:1;
+                if(Math.Abs(Math.Sqrt(dx*dx+dz*dz)-roadside.Profile.HalfWidth-setback)<.9)frontage++;
             }
             curvedField|=frontage>=3&&plot.Outline.Count>4;
         }
@@ -112,14 +115,21 @@ public static class FoundationBuild
             string oldVersion=Path.Combine(Path.GetTempPath(),"County-prefarm-"+Guid.NewGuid().ToString("N")+".json");
             try
             {
-                string legacy=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file),",\"outline\":\\[[^\\]]*\\]","");
-                File.WriteAllText(oldVersion,legacy.Replace("\"version\":4","\"version\":3"));
+                new TerrainMap().Save(oldVersion);
+                double legacyWidth=TerrainMap.Spacing*24;
+                int oldX=(int)(center.X/legacyWidth),oldZ=(int)(center.Z/legacyWidth);
+                var historic=new FarmRecord{id=farm.Id,accessRoad=farm.AccessRoad,x=farm.Home.X,z=farm.Home.Z,
+                    fields=new[]{new FarmCell{x=oldX,z=oldZ},new FarmCell{x=oldX+1,z=oldZ}}};
+                string legacy=File.ReadAllText(oldVersion).Replace("\"version\":5","\"version\":4")
+                    .Replace("\"farms\":[]","\"farms\":["+JsonUtility.ToJson(historic)+"]");
+                File.WriteAllText(oldVersion,legacy);
                 var migrated=new TerrainMap();
                 migrated.Load(oldVersion);
-                Require(migrated.Farms.Farms[1].Fields.Count==farm.Fields.Count&&migrated.Farms.Farms[1].Fields[0].Outline.Count>=3,
+                Require(migrated.Farms.Farms.TryGetValue(1,out var converted)&&converted.Fields.Count>=1&&
+                    converted.Fields[0].Outline.Count>=3&&Math.Abs(converted.Acres-2*legacyWidth*legacyWidth/4046.8564224)<.02,
                     "A grid-based farm did not migrate into a polygon.");
                 new TerrainMap().Save(oldVersion);
-                File.WriteAllText(oldVersion,File.ReadAllText(oldVersion).Replace("\"version\":4","\"version\":2"));
+                File.WriteAllText(oldVersion,File.ReadAllText(oldVersion).Replace("\"version\":5","\"version\":2"));
                 reloaded.Load(oldVersion);
                 Require(reloaded.Farms.Farms.Count==0,"An older terrain save did not load cleanly.");
             }
@@ -134,6 +144,67 @@ public static class FoundationBuild
             while(!ready()&&deadline.ElapsedMilliseconds<8000){host.Pump();guest.Pump();Thread.Sleep(8);}
             Require(ready(),error+" "+host.Status+" / "+guest.Status);
         }
+    }
+
+    [MenuItem("Project County/Verify Roads Through Farms")]
+    public static void VerifyFarmRoadCuts()
+    {
+        var map=new TerrainMap();
+        var peerMap=new TerrainMap();
+        string save=Path.Combine(Path.GetTempPath(),"County-field-cuts-"+Guid.NewGuid().ToString("N")+".json");
+        double middle=TerrainMap.Extent*.5;
+        MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+        MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+        try
+        {
+            map.BeginStroke();map.Dab(center,1150,1,7,BrushMode.Flatten,110);map.EndStroke();
+            map.Save(save);
+            var home=At(500,520);
+            var example=new FarmRecord{id=1,accessRoad=1,x=home.X,z=home.Z,wait=FarmSimulation.GrowthInterval,
+                parcels=new[]{Parcel(1,0,FarmLand.Wheat),Parcel(2,350,FarmLand.Woodland)}};
+            string saveData=File.ReadAllText(save).Replace("\"farms\":[]","\"farms\":["+JsonUtility.ToJson(example)+"]");
+            File.WriteAllText(save,saveData);
+            map.Load(save);
+            using var host=new TerrainSession(map);
+            using var guest=new TerrainSession(peerMap);
+            host.Host(0);guest.Join("127.0.0.1",host.Port);
+            Sync(()=>guest.Ready);
+            var farm=map.Farms.Farms[1];
+            double initial=farm.Acres;
+            Require(host.BuildRoad(RoadRequest.Between(At(-230,0),At(0,0),null,type:RoadType.RuralGravel))&&
+                map.Roads.Roads.Count==1&&farm.WheatCount==1&&farm.Acres<initial&&map.Farms.At(At(-60,0))==null,
+                "A dead-end road did not notch the field while keeping it connected.");
+            Sync(()=>peerMap.Roads.Roads.Count==1&&peerMap.Farms.At(At(-60,0))==null);
+            Require(peerMap.Farms.Farms[1].WheatCount==1,"A guest split a field at a partial cut.");
+            Require(host.BuildRoad(RoadRequest.Between(At(0,0),At(230,0),null,type:RoadType.RuralGravel))&&
+                map.Roads.Roads.Count==2&&farm.WheatCount==2&&map.Farms.At(At(0,95))==farm&&map.Farms.At(At(0,-95))==farm,
+                "A complete road cut did not produce two fields under the original farm.");
+            Sync(()=>peerMap.Roads.Roads.Count==2&&peerMap.Farms.Farms[1].WheatCount==2);
+            Require(host.BuildRoad(RoadRequest.Between(At(-230,350),At(230,350),null,type:RoadType.RuralGravel))&&
+                map.Roads.Roads.Count==3&&farm.WoodlandCount==2,"A split woodland parcel lost its land cover.");
+            Sync(()=>peerMap.Roads.Roads.Count==3&&peerMap.Farms.Farms[1].WoodlandCount==2);
+            int wooded=0;
+            for(int i=1;i<=10000;i++)if(FarmSimulation.NewFieldIsWoodland(i,1))wooded++;
+            Require(wooded is >=820 and <=980,"The woodland creation rate did not approximate 9%.");
+            map.Save(save);
+            var reopened=new TerrainMap();
+            reopened.Load(save);
+            Require(reopened.Farms.Farms[1].WheatCount==2&&reopened.Farms.Farms[1].WoodlandCount==2&&
+                Math.Abs(reopened.Farms.Farms[1].Acres-farm.Acres)<.01,"A save lost the split boundaries or cover.");
+            Debug.Log("Farm road cuts passed: connected notch, complete split, woodland inheritance, ownership, saves and guest replication.");
+
+            FarmParcel Parcel(int id,double z,FarmLand land)=>new(){id=id,land=land,rings=new[]{new FarmRing{points=new[]{
+                new FarmVertex(At(-150,z-115)),new FarmVertex(At(150,z-115)),new FarmVertex(At(150,z+115)),
+                new FarmVertex(At(-150,z+115))}}}};
+
+            void Sync(Func<bool> complete)
+            {
+                var timer=Stopwatch.StartNew();
+                while(!complete()&&timer.ElapsedMilliseconds<8000){host.Pump();guest.Pump();Thread.Sleep(8);}
+                Require(complete(),"A guest did not receive the road and parcel change together.");
+            }
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
     }
 
     [MenuItem("Project County/Verify Capture Archive")]

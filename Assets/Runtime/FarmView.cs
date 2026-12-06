@@ -12,6 +12,7 @@ namespace ProjectCounty.Foundation
         readonly Transform root;
         readonly Material houseMaterial,outlineMaterial;
         readonly MeshFilter outline;
+        readonly MeshFilter roadCuts;
         readonly Dictionary<int,MeshFilter> houses=new();
         readonly HashSet<int> dirtyHouses=new();
         readonly List<int> distant=new();
@@ -19,6 +20,7 @@ namespace ProjectCounty.Foundation
         FarmSimulation.Farm hovered;
         GameObject outlineObject;
         bool refresh=true,outlineDirty;
+        FarmParcelChange[] previewCuts=Array.Empty<FarmParcelChange>();
         float nextRefresh;
 
         public FarmView(Transform parent,TerrainMap map)
@@ -35,6 +37,13 @@ namespace ProjectCounty.Foundation
             outline=outlineObject.GetComponent<MeshFilter>();
             outline.sharedMesh=new Mesh{name="Farm property boundary"};
             outlineObject.SetActive(false);
+            var cutObject=new GameObject("Proposed field boundaries",typeof(MeshFilter),typeof(MeshRenderer));
+            cutObject.layer=WorkshopCapture.OverlayLayer;
+            cutObject.transform.SetParent(root,false);
+            cutObject.GetComponent<MeshRenderer>().sharedMaterial=outlineMaterial;
+            roadCuts=cutObject.GetComponent<MeshFilter>();
+            roadCuts.sharedMesh=new Mesh{name="Road field cuts"};
+            cutObject.SetActive(false);
             map.Farms.Changed+=FarmChanged;
             map.Farms.Reset+=Reset;
             map.Changed+=TerrainChanged;
@@ -44,6 +53,7 @@ namespace ProjectCounty.Foundation
         {
             bool moved=next.X!=origin.X||next.Z!=origin.Z;
             origin=next;
+            if(moved&&previewCuts.Length>0)BuildRoadCuts();
             if(hovered!=hover){hovered=hover;outlineDirty=true;}
             if(refresh||moved||Time.unscaledTime>=nextRefresh)
             {
@@ -140,25 +150,49 @@ namespace ProjectCounty.Foundation
 
         void BuildOutline(FarmSimulation.Farm farm)
         {
+            var rings=new List<FarmVertex[]>();
+            foreach(var plot in farm.Fields)
+                foreach(var ring in plot.Rings)rings.Add(ring.points);
+            double x=farm.Home.X,z=farm.Home.Z,half=FarmSimulation.YardHalf;
+            rings.Add(new[]{new FarmVertex(x-half,z-half),new FarmVertex(x+half,z-half),
+                new FarmVertex(x+half,z+half),new FarmVertex(x-half,z+half)});
+            BuildLines(outline.sharedMesh,rings,new Color32(255,238,169,235),farm);
+        }
+
+        internal void PreviewRoad(RoadNetwork.Path path)
+        {
+            if(path==null&&previewCuts.Length==0)return;
+            previewCuts=path==null?Array.Empty<FarmParcelChange>():map.Farms.PlanCuts(path);
+            BuildRoadCuts();
+        }
+
+        void BuildRoadCuts()
+        {
+            var rings=new List<FarmVertex[]>();
+            foreach(var change in previewCuts)
+                foreach(var parcel in change.parcels)
+                    foreach(var ring in parcel.rings)rings.Add(ring.points);
+            roadCuts.gameObject.SetActive(rings.Count>0);
+            if(rings.Count>0)BuildLines(roadCuts.sharedMesh,rings,new Color32(255,158,49,245),null);
+        }
+
+        void BuildLines(Mesh mesh,IEnumerable<FarmVertex[]> rings,Color32 color,FarmSimulation.Farm farm)
+        {
             var points=new List<Vector3>();
             var indices=new List<int>();
             var colors=new List<Color32>();
-            foreach(var cell in farm.Fields)
+            foreach(var ring in rings)
             {
-                for(int i=0,j=cell.outline.Length-1;i<cell.outline.Length;j=i++)
+                for(int i=0,j=ring.Length-1;i<ring.Length;j=i++)
                 {
-                    var a=cell.outline[j];var b=cell.outline[i];
-                    Edge(a.x,a.z,b.x,b.z,true);
+                    var a=ring[j];var b=ring[i];
+                    Edge(a.x,a.z,b.x,b.z);
                 }
             }
-            double x=farm.Home.X,z=farm.Home.Z,half=FarmSimulation.YardHalf;
-            Edge(x-half,z-half,x+half,z-half);Edge(x+half,z-half,x+half,z+half);
-            Edge(x+half,z+half,x-half,z+half);Edge(x-half,z+half,x-half,z-half);
-            var mesh=outline.sharedMesh;
             mesh.Clear();mesh.indexFormat=points.Count>65535?IndexFormat.UInt32:IndexFormat.UInt16;
             mesh.SetVertices(points);mesh.SetColors(colors);mesh.SetIndices(indices,MeshTopology.Lines,0);
 
-            void Edge(double x0,double z0,double x1,double z1,bool shared=false)
+            void Edge(double x0,double z0,double x1,double z1)
             {
                 const float raise=.8f;
                 double dx=x1-x0,dz=z1-z0,length=Math.Sqrt(dx*dx+dz*dz);
@@ -168,7 +202,7 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<parts;i++)
                 {
                     double x=x0+dx*(i+.5)/parts,z=z0+dz*(i+.5)/parts;
-                    if(shared&&map.Farms.At(new MapPoint(x+nx,z-nz))==farm&&
+                    if(farm!=null&&map.Farms.At(new MapPoint(x+nx,z-nz))==farm&&
                         map.Farms.At(new MapPoint(x-nx,z+nz))==farm)continue;
                     SegmentEnd(i);SegmentEnd(i+1);
                 }
@@ -177,12 +211,12 @@ namespace ProjectCounty.Foundation
                 {
                     var point=new MapPoint(x0+dx*step/parts,z0+dz*step/parts);
                     indices.Add(points.Count);
-                    points.Add(point.RelativeTo(origin,map.Height(point)+raise));colors.Add(new Color32(255,238,169,235));
+                    points.Add(point.RelativeTo(origin,map.Height(point)+raise));colors.Add(color);
                 }
             }
         }
 
-        void FarmChanged(FarmSimulation.Farm farm,FarmCell[] added)
+        void FarmChanged(FarmSimulation.Farm farm,FarmParcel[] added)
         {
             refresh=true;
             if(hovered==farm)outlineDirty=true;
@@ -209,6 +243,7 @@ namespace ProjectCounty.Foundation
             foreach(var house in houses.Values)DestroyHouse(house);
             houses.Clear();dirtyHouses.Clear();
             hovered=null;outlineObject.SetActive(false);
+            PreviewRoad(null);
             refresh=true;
         }
 
@@ -219,6 +254,7 @@ namespace ProjectCounty.Foundation
             map.Changed-=TerrainChanged;
             Reset();
             Object.Destroy(outline.sharedMesh);
+            Object.Destroy(roadCuts.sharedMesh);
             Object.Destroy(houseMaterial);Object.Destroy(outlineMaterial);Object.Destroy(root.gameObject);
         }
     }

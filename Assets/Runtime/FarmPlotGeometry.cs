@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Clipper2Lib;
 using UnityEngine;
 
 namespace ProjectCounty.Foundation
@@ -13,221 +14,159 @@ namespace ProjectCounty.Foundation
         public MapPoint Point=>new(x,z);
     }
 
+    [Serializable]
+    public sealed class FarmRing
+    {
+        public FarmVertex[] points;
+    }
+
+    public enum FarmLand { Wheat, Woodland, Verge }
+
+    [Serializable]
+    public sealed class FarmParcel
+    {
+        public int id;
+        public FarmLand land;
+        public float rowAngle;
+        public FarmRing[] rings;
+    }
+
+    internal readonly struct FarmBounds
+    {
+        public readonly double Left,Bottom,Right,Top;
+        public FarmBounds(double left,double bottom,double right,double top)
+        {Left=left;Bottom=bottom;Right=right;Top=top;}
+        public double Width=>Right-Left;
+        public double Height=>Top-Bottom;
+        public MapPoint Center=>new((Left+Right)*.5,(Bottom+Top)*.5);
+        public bool Overlaps(FarmBounds other)=>Left<=other.Right&&Right>=other.Left&&Bottom<=other.Top&&Top>=other.Bottom;
+        public bool Contains(MapPoint p)=>p.X>=Left&&p.X<=Right&&p.Z>=Bottom&&p.Z<=Top;
+        public FarmBounds Expanded(double padding)=>new(Left-padding,Bottom-padding,Right+padding,Top+padding);
+        public TerrainMap.SampleArea Samples=>new((int)Math.Floor(Left/TerrainMap.Spacing),(int)Math.Floor(Bottom/TerrainMap.Spacing),
+            (int)Math.Ceiling(Right/TerrainMap.Spacing),(int)Math.Ceiling(Top/TerrainMap.Spacing));
+    }
+
     internal static class FarmPlotGeometry
     {
-        const double Epsilon=.0001;
-        readonly struct Crossing
+        // Centimeter precision keeps clipping predictable across platforms and saves.
+        public const double Units=100;
+        const double AcresPerUnit=1d/(Units*Units*4046.8564224);
+
+        static Point64 Point(double x,double z)=>new((long)Math.Round(x*Units),(long)Math.Round(z*Units));
+        public static FarmBounds Bounds(Paths64 paths)
         {
-            public readonly int Edge,Span;
-            public readonly double Progress;
-            public readonly FarmVertex Point;
-            public Crossing(int edge,int span,double progress,FarmVertex point)
-            {Edge=edge;Span=span;Progress=progress;Point=point;}
+            Rect64 box=Clipper.GetBounds(paths);
+            return new FarmBounds(box.left/Units,box.top/Units,box.right/Units,box.bottom/Units);
+        }
+        public static double Acres(Paths64 paths)=>Math.Abs(Clipper.Area(paths))*AcresPerUnit;
+
+        public static Path64 Path(IEnumerable<FarmVertex> vertices,bool outer=true)
+        {
+            var path=new Path64();
+            foreach(var p in vertices)path.Add(Point(p.x,p.z));
+            if(Clipper.IsPositive(path)!=outer)path.Reverse();
+            return path;
         }
 
-        internal static FarmVertex[] Base(FarmCell cell)
+        public static Paths64 Paths(FarmRing[] rings)
         {
-            return new[]{Corner(cell.x,cell.z),Corner(cell.x+1,cell.z),
-                Corner(cell.x+1,cell.z+1),Corner(cell.x,cell.z+1)};
+            var paths=new Paths64();
+            for(int i=0;i<rings.Length;i++)paths.Add(Path(rings[i].points,i==0));
+            return paths;
+        }
 
-            static FarmVertex Corner(int x,int z)
+        public static FarmRing[] Rings(Paths64 paths)
+        {
+            var rings=new FarmRing[paths.Count];
+            for(int i=0;i<paths.Count;i++)
             {
-                const double span=FarmSimulation.FieldSize;
-                double dx=x==0||x==FarmSimulation.FieldCount?0:(Roll(x,z,17)-.5)*span*.32;
-                double dz=z==0||z==FarmSimulation.FieldCount?0:(Roll(x,z,71)-.5)*span*.32;
-                return new FarmVertex(x*span+dx,z*span+dz);
+                var path=paths[i];
+                var vertices=new FarmVertex[path.Count];
+                for(int j=0;j<vertices.Length;j++)vertices[j]=new FarmVertex(path[j].X/Units,path[j].Y/Units);
+                rings[i]=new FarmRing{points=vertices};
             }
+            return rings;
         }
 
-        internal static float Roll(int x,int z,int salt)
+        public static Paths64 Box(FarmBounds b)=>new(){Path(new[]{new FarmVertex(b.Left,b.Bottom),
+            new FarmVertex(b.Right,b.Bottom),new FarmVertex(b.Right,b.Top),new FarmVertex(b.Left,b.Top)})};
+
+        public static Paths64 Yard(MapPoint point)=>Box(new FarmBounds(point.X,point.Z,point.X,point.Z).Expanded(FarmSimulation.YardHalf));
+
+        public static Paths64 Road(RoadNetwork.Path path)
         {
-            uint n=unchecked((uint)(x*73856093^z*19349663^salt*83492791));
-            n^=n>>16;n*=0x7feb352d;n^=n>>15;n*=0x846ca68b;
-            return (n>>8)/16777216f;
+            if(path.ParcelCorridor!=null)return path.ParcelCorridor;
+            var points=new Path64(path.Stations.Length);
+            foreach(var station in path.Stations)points.Add(Point(station.Point.X,station.Point.Z));
+            return path.ParcelCorridor=Clipper.InflatePaths(new Paths64{points},(path.Profile.HalfWidth+(path.Profile.Ditches?2.5:1))*Units,
+                JoinType.Round,EndType.Butt,2,Units*.15);
         }
 
-        internal static FarmVertex[] LegacyInterior(FarmCell cell)
+        public static bool Contains(Paths64 paths,MapPoint point)
         {
-            var polygon=new List<FarmVertex>(Base(cell));
-            double left=cell.x*FarmSimulation.FieldSize,bottom=cell.z*FarmSimulation.FieldSize;
-            Clip(true,left,true);Clip(true,left+FarmSimulation.FieldSize,false);
-            Clip(false,bottom,true);Clip(false,bottom+FarmSimulation.FieldSize,false);
-            return polygon.ToArray();
-
-            void Clip(bool x,double edge,bool keepAbove)
+            Point64 p=Point(point.X,point.Z);
+            foreach(var ring in paths)
             {
-                var clipped=new List<FarmVertex>();
-                if(polygon.Count==0)return;
-                var tail=polygon[^1];
-                foreach(var tip in polygon)
-                {
-                    double a=(x?tail.x:tail.z)-edge,b=(x?tip.x:tip.z)-edge;
-                    bool insideA=keepAbove?a>=0:a<=0,insideB=keepAbove?b>=0:b<=0;
-                    if(insideA!=insideB)
-                    {
-                        double t=a/(a-b);
-                        clipped.Add(new FarmVertex(tail.x+(tip.x-tail.x)*t,tail.z+(tip.z-tail.z)*t));
-                    }
-                    if(insideB)clipped.Add(tip);
-                    tail=tip;
-                }
-                polygon=clipped;
-            }
-        }
-
-        internal static bool Contains(FarmVertex[] outline,MapPoint point)
-        {
-            bool inside=false;
-            for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
-            {
-                var a=outline[j];var b=outline[i];
-                if((a.z>point.Z)!=(b.z>point.Z)&&point.X<(b.x-a.x)*(point.Z-a.z)/(b.z-a.z)+a.x)inside=!inside;
-            }
-            return inside;
-        }
-
-        internal static double Area(FarmVertex[] outline)
-        {
-            double x=outline[0].x,z=outline[0].z,sum=0;
-            for(int i=1;i<outline.Length-1;i++)
-                sum+=(outline[i].x-x)*(outline[i+1].z-z)-(outline[i+1].x-x)*(outline[i].z-z);
-            return Math.Abs(sum)*.5;
-        }
-
-        internal static MapPoint Center(FarmVertex[] outline)
-        {
-            if(outline.Length==0)return default;
-            double x=outline[0].x,z=outline[0].z,sum=0,weightedX=0,weightedZ=0;
-            for(int i=1;i<outline.Length-1;i++)
-            {
-                double ax=outline[i].x-x,az=outline[i].z-z,bx=outline[i+1].x-x,bz=outline[i+1].z-z;
-                double cross=ax*bz-bx*az;
-                sum+=cross;weightedX+=(ax+bx)*cross;weightedZ+=(az+bz)*cross;
-            }
-            return Math.Abs(sum)>Epsilon?new MapPoint(x+weightedX/(3*sum),z+weightedZ/(3*sum)):new MapPoint(x,z);
-        }
-
-        internal static double EdgeDistance(FarmVertex[] outline,MapPoint point)
-        {
-            double nearest=double.PositiveInfinity;
-            for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
-            {
-                var a=outline[j];var b=outline[i];
-                double dx=b.x-a.x,dz=b.z-a.z,length=dx*dx+dz*dz;
-                if(length<Epsilon)continue;
-                double t=Math.Clamp(((point.X-a.x)*dx+(point.Z-a.z)*dz)/length,0,1);
-                double x=point.X-a.x-t*dx,z=point.Z-a.z-t*dz;
-                nearest=Math.Min(nearest,x*x+z*z);
-            }
-            return Math.Sqrt(nearest);
-        }
-
-        internal static FarmVertex[] FollowRoad(FarmVertex[] outline,RoadNetwork.Path road,MapPoint preference)
-        {
-            var anchor=road.Nearest(preference);
-            const float reach=(float)FarmSimulation.FieldSize*1.05f;
-            float from=Math.Max(0,anchor.Distance-reach),to=Math.Min(road.Length,anchor.Distance+reach);
-            if(!TouchesRoad(outline,road,from,to))return outline;
-            double side=(preference.Z-anchor.Point.Z)*anchor.Direction.x-(preference.X-anchor.Point.X)*anchor.Direction.y;
-            float offset=(road.Profile.HalfWidth+6)*(side>=0?1:-1);
-            int count=Math.Max(2,(int)Math.Ceiling((to-from)/17));
-            var edge=new FarmVertex[count+1];
-            for(int i=0;i<=count;i++)
-            {
-                var station=road.At(Mathf.Lerp(from,to,i/(float)count));
-                edge[i]=new FarmVertex(station.Offset(offset));
-            }
-            var clipped=Split(outline,edge,preference);
-            if(clipped==null||!TouchesRoad(clipped,road,from,to))return clipped;
-            return null;
-        }
-
-        static bool TouchesRoad(FarmVertex[] outline,RoadNetwork.Path road,float from,float to)
-        {
-            int count=Math.Max(2,(int)Math.Ceiling((to-from)/8));
-            double width=road.Profile.HalfWidth+1.5;
-            for(int i=0;i<=count;i++)
-            {
-                var sample=road.At(Mathf.Lerp(from,to,i/(float)count)).Point;
-                if(Contains(outline,sample)||EdgeDistance(outline,sample)<width)return true;
+                var hit=Clipper.PointInPolygon(p,ring);
+                if(hit==PointInPolygonResult.IsOn)return true;
+                if(hit==PointInPolygonResult.IsInside)return ContainsInterior(paths,p);
             }
             return false;
         }
 
-        internal static FarmVertex[] ClearYard(FarmVertex[] outline,MapPoint home)
+        static bool ContainsInterior(Paths64 paths,Point64 point)
         {
-            if(!Contains(outline,home)&&EdgeDistance(outline,home)>FarmSimulation.YardHalf*1.42)return outline;
-            var center=Center(outline);
-            double dx=center.X-home.X,dz=center.Z-home.Z,length=Math.Sqrt(dx*dx+dz*dz);
-            if(length<Epsilon)return null;
-            dx/=length;dz/=length;
-            double margin=FarmSimulation.YardHalf*1.50;
-            double x=home.X+dx*margin,z=home.Z+dz*margin;
-            const double span=FarmSimulation.FieldSize*2;
-            return Split(outline,new[]{new FarmVertex(x-dz*span,z+dx*span),
-                new FarmVertex(x+dz*span,z-dx*span)},center);
+            bool inside=false;
+            foreach(var ring in paths)
+                if(Clipper.PointInPolygon(point,ring)==PointInPolygonResult.IsInside)inside=!inside;
+            return inside;
         }
 
-        static FarmVertex[] Split(FarmVertex[] polygon,FarmVertex[] edge,MapPoint preference)
+        public static MapPoint Interior(Paths64 paths)
         {
-            var hits=new List<Crossing>(2);
-            for(int j=1;j<edge.Length;j++)
-            for(int i=0;i<polygon.Length;i++)
+            FarmBounds b=Bounds(paths);
+            if(Contains(paths,b.Center))return b.Center;
+            for(int z=1;z<=9;z++)
+            for(int x=1;x<=9;x++)
             {
-                var a=polygon[i];var b=polygon[(i+1)%polygon.Length];
-                if(!Intersect(edge[j-1],edge[j],a,b,out double t,out var point))continue;
-                bool duplicate=false;
-                foreach(var hit in hits)
-                    if(Math.Abs(hit.Point.x-point.x)<Epsilon&&Math.Abs(hit.Point.z-point.z)<Epsilon){duplicate=true;break;}
-                if(!duplicate)hits.Add(new Crossing(i,j-1,t,point));
+                var p=new MapPoint(b.Left+b.Width*x/10,b.Bottom+b.Height*z/10);
+                if(Contains(paths,p))return p;
             }
-            if(hits.Count!=2)return null;
-            hits.Sort((a,b)=>(a.Span+a.Progress).CompareTo(b.Span+b.Progress));
-            var first=hits[0];var last=hits[1];
-            var curve=new List<FarmVertex>{first.Point};
-            for(int i=first.Span+1;i<=last.Span;i++)curve.Add(edge[i]);
-            curve.Add(last.Point);
-            var one=Complete(last,first,curve);
-            curve.Reverse();
-            var two=Complete(first,last,curve);
-            if(one.Length<3)return two.Length<3?null:two;
-            if(two.Length<3)return one;
-            if(Contains(one,preference))return one;
-            if(Contains(two,preference))return two;
-            return Area(one)>=Area(two)?one:two;
+            var vertex=paths[0][0];
+            return new MapPoint(vertex.X/Units,vertex.Y/Units);
+        }
 
-            FarmVertex[] Complete(Crossing begin,Crossing end,List<FarmVertex> middle)
+        public static List<Paths64> Parts(ClipType operation,Paths64 subject,Paths64 clip=null)
+        {
+            var tree=new PolyTree64();
+            Clipper.BooleanOp(operation,subject,clip,tree,FillRule.NonZero);
+            var parts=new List<Paths64>();
+            for(int i=0;i<tree.Count;i++)Visit(tree[i]);
+            parts.Sort((a,b)=>Acres(b).CompareTo(Acres(a)));
+            return parts;
+
+            void Visit(PolyPath64 outer)
             {
-                var points=new List<FarmVertex>(middle);
-                int i=begin.Edge;
-                if(i==end.Edge)
+                var piece=new Paths64{outer.Polygon};
+                for(int i=0;i<outer.Count;i++)
                 {
-                    var start=polygon[i];
-                    double a=(begin.Point.x-start.x)*(begin.Point.x-start.x)+(begin.Point.z-start.z)*(begin.Point.z-start.z);
-                    double b=(end.Point.x-start.x)*(end.Point.x-start.x)+(end.Point.z-start.z)*(end.Point.z-start.z);
-                    if(a<=b)return points.ToArray();
+                    PolyPath64 hole=outer[i];
+                    piece.Add(hole.Polygon);
+                    for(int j=0;j<hole.Count;j++)Visit(hole[j]);
                 }
-                do
-                {
-                    i=(i+1)%polygon.Length;
-                    points.Add(polygon[i]);
-                }while(i!=end.Edge);
-                return points.ToArray();
+                parts.Add(piece);
             }
         }
 
-        static bool Intersect(FarmVertex a,FarmVertex b,FarmVertex c,FarmVertex d,out double t,out FarmVertex point)
+        public static bool HasWorkingWidth(Paths64 paths)=>
+            Math.Abs(Clipper.Area(Clipper.InflatePaths(paths,-6*Units,JoinType.Miter,EndType.Polygon)))>Units*Units;
+
+        public static float Roll(uint seed)
         {
-            double x=b.x-a.x,z=b.z-a.z,u=d.x-c.x,v=d.z-c.z;
-            double denominator=x*v-z*u;
-            t=0;point=default;
-            if(Math.Abs(denominator)<Epsilon)return false;
-            double ox=c.x-a.x,oz=c.z-a.z;
-            t=(ox*v-oz*u)/denominator;
-            double s=(ox*z-oz*x)/denominator;
-            if(t<0||t>1||s<0||s>1)return false;
-            point=new FarmVertex(a.x+x*t,a.z+z*t);
-            return true;
+            seed^=seed>>16;seed*=0x7feb352d;seed^=seed>>15;seed*=0x846ca68b;seed^=seed>>16;
+            return (seed>>8)/16777216f;
         }
+
+        public static MapPoint Move(MapPoint point,Vector2 axis,double meters)=>new(point.X+axis.x*meters,point.Z+axis.y*meters);
     }
 }

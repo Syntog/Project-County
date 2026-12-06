@@ -158,10 +158,71 @@ namespace ProjectCounty.Foundation
             view.Update(origin,focus,950,null);
             if(wheat.r<wheat.g*1.05f||wheat.b>wheat.r*.8f||property.activeSelf)
             {Fail("The wheat texture or hover state did not match the farm property. Wheat pixel: "+wheat);yield break;}
+            var boundary=farm.Fields[0];
+            if(!VerifyMask(boundary,out var closeEdge))
+            {Fail("The close-up crop mask did not preserve the parcel edge at sub-pixel offsets.");yield break;}
+            type.GetField("focus",flags).SetValue(workshop,closeEdge);
+            type.GetField("range",flags).SetValue(workshop,62f);
+            type.GetField("pitch",flags).SetValue(workshop,70f);
+            for(int i=0;i<95;i++)yield return null;
+            yield return new WaitForEndOfFrame();
+            var closeTarget=RenderTexture.GetTemporary(1100,720,24);
+            camera.targetTexture=closeTarget;
+            camera.aspect=1100f/720;
+            camera.Render();
+            previous=RenderTexture.active;
+            RenderTexture.active=closeTarget;
+            var closeImage=new Texture2D(1100,720);
+            closeImage.ReadPixels(new Rect(0,0,1100,720),0,0);
+            RenderTexture.active=previous;
+            camera.targetTexture=null;
+            camera.ResetAspect();
+            RenderTexture.ReleaseTemporary(closeTarget);
+            File.WriteAllBytes(Path.Combine(root,"farm-edge-preview.png"),closeImage.EncodeToPNG());
+            Destroy(closeImage);
+            Debug.Log("Farm edge passed: signed-distance filtering across an angled boundary at close zoom.");
             Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
             Application.Quit(0);
 
             void Fail(string error){Debug.LogError(error+" "+root);Application.Quit(1);}
+
+            bool VerifyMask(FarmSimulation.Plot plot,out MapPoint midpoint)
+            {
+                midpoint=default;
+                var vertices=plot.Outline;
+                for(int i=0,j=vertices.Count-1;i<vertices.Count;j=i++)
+                {
+                    var a=vertices[j];var b=vertices[i];
+                    double dx=b.x-a.x,dz=b.z-a.z,length=Math.Sqrt(dx*dx+dz*dz);
+                    if(length<30)continue;
+                    double x=(a.x+b.x)*.5,z=(a.z+b.z)*.5,nx=-dz/length,nz=dx/length;
+                    if(map.Farms.PlotAt(new MapPoint(x+nx*2,z+nz*2))!=plot)
+                    {nx=-nx;nz=-nz;}
+                    if(map.Farms.PlotAt(new MapPoint(x-nx*2,z-nz*2))!=null)continue;
+                    const int size=128,side=size+2;
+                    const double span=392.9296875,spacing=span/size;
+                    double left=x-span*.5,bottom=z-span*.5;
+                    Color32[] pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,size);
+                    if(pixels==null)continue;
+                    for(int k=-7;k<=7;k++)
+                    {
+                        double along=k*1.5,tx=x+dx/length*along,tz=z+dz/length*along;
+                        if(Sample(tx+nx*.85,tz+nz*.85)<=.5f||Sample(tx-nx*.85,tz-nz*.85)>=.5f)return false;
+                    }
+                    midpoint=new MapPoint(x,z);
+                    return true;
+
+                    float Sample(double px,double pz)
+                    {
+                        double u=(px-left)/spacing+.5,v=(pz-bottom)/spacing+.5;
+                        int ix=(int)u,iz=(int)v,at=iz*side+ix;
+                        float horiz=(float)(u-ix),vert=(float)(v-iz);
+                        return Mathf.Lerp(Mathf.Lerp(pixels[at].r,pixels[at+1].r,horiz),
+                            Mathf.Lerp(pixels[at+side].r,pixels[at+side+1].r,horiz),vert)/255;
+                    }
+                }
+                return false;
+            }
         }
     }
 }

@@ -66,6 +66,7 @@ namespace ProjectCounty.Foundation
             public TownRecord town;
             public TownRecord[] towns;
             public FarmRecord[] farms;
+            public FarmParcelChange[] parcelChanges;
             public string townStatus;
             public long terrainEditId,probeId;
         }
@@ -124,7 +125,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=12;
+        const int ProtocolVersion=13;
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -164,8 +165,10 @@ namespace ProjectCounty.Foundation
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
             map.Roads.Changed+=PublishRoad;
+            map.Roads.Built+=PublishBuiltRoad;
             map.Towns.Changed+=PublishTown;
             map.Farms.Changed+=PublishFarm;
+            map.Farms.Replotted+=PublishReplot;
             if(water!=null)water.Published+=QueueWater;
         }
 
@@ -383,6 +386,12 @@ namespace ProjectCounty.Foundation
                     foreach(RoadRecord road in message.roads)
                         if(!map.Roads.Add(road))throw new ArgumentException("Invalid road update.");
                 }
+                else if(message.kind=="road-built"&&message.roads is {Length:1})
+                {
+                    if(!map.Farms.CanReceiveCuts(message.parcelChanges)||!map.Roads.Add(message.roads[0]))
+                        throw new ArgumentException("Invalid road and farm change.");
+                    map.Farms.ApplyCuts(message.parcelChanges);
+                }
                 else if(message.kind=="road-remove")map.Roads.Remove(message.roadId);
                 else if(message.kind=="town")map.Towns.Receive(message.town);
                 else if(message.kind=="town-batch"&&message.towns!=null&&message.towns.Length<=8)
@@ -392,7 +401,12 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="farms"&&message.farms!=null&&message.farms.Length<=8)
                 {
                     foreach(var farm in message.farms)
-                        if(farm?.fields?.Length<=128)map.Farms.Receive(farm);
+                        if(farm?.parcels?.Length<=8)map.Farms.Receive(farm);
+                }
+                else if(message.kind=="farm-parcels")
+                {
+                    if(!map.Farms.CanReceiveCuts(message.parcelChanges))throw new ArgumentException("Invalid farm change.");
+                    map.Farms.ApplyCuts(message.parcelChanges);
                 }
                 else if(message.kind=="town-status"&&message.townStatus?.Length<=160)
                     TownStatus?.Invoke(message.townStatus,message.requestId);
@@ -551,7 +565,7 @@ namespace ProjectCounty.Foundation
             if(map.Towns.BlocksRoad(blueprint.Path))
                 return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a house.");
             if(map.Farms.BlocksRoad(blueprint.Path))
-                return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross farm property.");
+                return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a farmhouse.");
             return blueprint;
         }
 
@@ -585,8 +599,9 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in ready)peer.Send(update);
         }
 
-        void PublishFarm(FarmSimulation.Farm farm,FarmCell[] added)
+        void PublishFarm(FarmSimulation.Farm farm,FarmParcel[] added)
         {
+            if(added==null||added.Length==0)return;
             RecordAction(added.Length==2?"farm.founded":"farm.expanded",
                 IsHost?"host-applied":IsGuest?"guest-applied":"local-applied",farm.Home,farm.Id);
             if(!IsHost||ready.Count==0)return;
@@ -653,9 +668,24 @@ namespace ProjectCounty.Foundation
         void PublishRoad(RoadNetwork.Path path,bool added)
         {
             if(!IsHost||ready.Count==0)return;
+            if(added&&map.Roads.BuildingRoadId==path.Road.id)return;
             var message=added?new Message{kind="road-add",roads=new[]{path.Road}}:
                 new Message{kind="road-remove",roadId=path.Road.id};
             byte[] packet=Encode(message);
+            foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        void PublishBuiltRoad(RoadNetwork.Path path,FarmParcelChange[] changes)
+        {
+            if(!IsHost||ready.Count==0)return;
+            var packet=Encode(new Message{kind="road-built",roads=new[]{path.Road},parcelChanges=changes});
+            foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        void PublishReplot(FarmParcelChange change)
+        {
+            if(!IsHost||ready.Count==0)return;
+            var packet=Encode(new Message{kind="farm-parcels",parcelChanges=new[]{change}});
             foreach(Peer peer in ready)peer.Send(packet);
         }
 
@@ -756,19 +786,39 @@ namespace ProjectCounty.Foundation
                 peer.Send(Encode(new Message{kind="town-batch",towns=batch}));
             }
             var farmBatch=new List<FarmRecord>(8);
+            int farmVertices=0;
             foreach(var farm in map.Farms.Farms.Values)
-            for(int start=0;start<farm.Fields.Count;start+=128)
             {
-                var cells=farm.fields.GetRange(start,Math.Min(farm.Fields.Count-start,128)).ToArray();
-                farmBatch.Add(map.Farms.Export(farm,cells));
-                if(farmBatch.Count!=8)continue;
-                peer.Send(Encode(new Message{kind="farms",farms=farmBatch.ToArray()}));
-                farmBatch.Clear();
+                if(farm.Fields.Count==0)QueueFarm(map.Farms.Export(farm));
+                for(int start=0;start<farm.Fields.Count;start+=8)
+                {
+                    var parcels=new FarmParcel[Math.Min(farm.Fields.Count-start,8)];
+                    for(int j=0;j<parcels.Length;j++)parcels[j]=farm.Fields[start+j].Record;
+                    QueueFarm(map.Farms.Export(farm,parcels));
+                }
             }
-            if(farmBatch.Count>0)peer.Send(Encode(new Message{kind="farms",farms=farmBatch.ToArray()}));
+            FlushFarms();
             SendWaterSnapshot(peer);
             peer.Send(Encode(new Message{kind="speed",speed=SimulationSpeed}));
             peer.Send(Encode(new Message{kind="ready"}));
+
+            void QueueFarm(FarmRecord record)
+            {
+                int vertices=0;
+                foreach(var parcel in record.parcels)
+                    foreach(var ring in parcel.rings)vertices+=ring.points.Length;
+                if(farmBatch.Count==8||farmVertices+vertices>12000)FlushFarms();
+                farmBatch.Add(record);
+                farmVertices+=vertices;
+            }
+
+            void FlushFarms()
+            {
+                if(farmBatch.Count==0)return;
+                peer.Send(Encode(new Message{kind="farms",farms=farmBatch.ToArray()}));
+                farmBatch.Clear();
+                farmVertices=0;
+            }
         }
 
         public void Pump()
@@ -828,8 +878,10 @@ namespace ProjectCounty.Foundation
         {
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
             map.Roads.Changed-=PublishRoad;
+            map.Roads.Built-=PublishBuiltRoad;
             map.Towns.Changed-=PublishTown;
             map.Farms.Changed-=PublishFarm;
+            map.Farms.Replotted-=PublishReplot;
             if(water!=null)water.Published-=QueueWater;
         }
     }

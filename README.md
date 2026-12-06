@@ -78,11 +78,12 @@ at runtime. A Windows build is available under `Build/Windows` after running
   skyscrapers on the same lots. Select the town to see its building counts
   and highlighted boundary.
 - Build local or gravel roads beside dry, open land outside cities to attract
-  farms. Each starts with a farmhouse, two wheat fields and a gravel access
-  spur. Field boundaries follow nearby roads and can curve with them. Farms
-  can add nearby fields over time. Many grow slowly and stay
-  under 100 acres for a long time. Hover over a farmhouse or a field to see
-  the property line, acreage and field count.
+  farms. Each starts with a farmhouse, two freeform parcels and a gravel
+  access spur. New parcels have a 9% chance to be wooded. Farms fill
+  suitable land along roads and around their existing parcels. Hover over
+  a farmhouse or parcel to see the property boundary, acreage and parcel
+  counts. You can build roads through fields. A dead end leaves one
+  connected parcel, while a full crossing splits the land into two.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain
@@ -90,6 +91,9 @@ their water levels in terrain saves. Run **Project County → Verify Water**
 for the basin, volume conservation, idle, save, and multiplayer checks.
 
 ## Extending the map
+
+Farm parcel clipping uses [Clipper2 2.0.0](https://www.nuget.org/packages/Clipper2/2.0.0)
+under the [Boost Software License](Assets/Plugins/Clipper2/License.txt).
 
 `TerrainMap` owns world coordinates and elevations. Future features should
 store `MapPoint` coordinates in meters and query `Height` or `Gradient`.

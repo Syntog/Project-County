@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using Clipper2Lib;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed partial class FarmSimulation
+    {
+        internal bool BlocksRoad(RoadNetwork.Path path)
+        {
+            if(farms.Count==0)return false;
+            double pad=path.Profile.HalfWidth+8;
+            foreach(var at in path.Stations)
+                if(YardAt(at.Point,pad)!=null)return true;
+            return false;
+        }
+
+        internal FarmParcelChange[] PlanCuts(RoadNetwork.Path path)
+        {
+            if(!HasPlots)return Array.Empty<FarmParcelChange>();
+            var b=path.Area;
+            var candidates=PlotsIn(b.MinX*TerrainMap.Spacing,b.MinZ*TerrainMap.Spacing,
+                b.MaxX*TerrainMap.Spacing,b.MaxZ*TerrainMap.Spacing);
+            Paths64 corridor=null;
+            var changes=new List<FarmParcelChange>();
+            foreach(var plot in candidates)
+            {
+                corridor??=FarmPlotGeometry.Road(path);
+                var overlap=Clipper.Intersect(plot.Paths,corridor,FillRule.NonZero);
+                if(FarmPlotGeometry.Acres(overlap)<.00003)continue;
+                var pieces=new List<FarmParcel>();
+                foreach(var piece in FarmPlotGeometry.Parts(ClipType.Difference,plot.Paths,corridor))
+                {
+                    double acres=FarmPlotGeometry.Acres(piece);
+                    if(acres<.00003)continue;
+                    var land=plot.Record.land;
+                    if(land==FarmLand.Wheat&&(acres<.65||!FarmPlotGeometry.HasWorkingWidth(piece)))land=FarmLand.Verge;
+                    pieces.Add(new FarmParcel{id=pieces.Count==0?plot.Record.id:0,land=land,
+                        rowAngle=plot.Record.rowAngle,rings=FarmPlotGeometry.Rings(piece)});
+                }
+                changes.Add(new FarmParcelChange{farmId=plot.Owner.Id,removedParcel=plot.Record.id,parcels=pieces.ToArray()});
+            }
+            return changes.ToArray();
+        }
+
+        internal void ApplyCuts(FarmParcelChange[] changes)
+        {
+            if(changes==null)return;
+            foreach(var change in changes)
+            {
+                if(change==null||change.parcels==null||!farms.TryGetValue(change.farmId,out var farm)||
+                    !farm.byId.TryGetValue(change.removedParcel,out var old))continue;
+                Remove(farm,old);
+                foreach(var parcel in change.parcels)
+                {
+                    if(parcel.id==0)parcel.id=farm.NextParcel;
+                    Claim(farm,parcel);
+                }
+                Changed?.Invoke(farm,null);
+            }
+        }
+
+        internal bool CanReceiveCuts(FarmParcelChange[] changes)
+        {
+            if(changes==null)return true;
+            var removed=new HashSet<(int,int)>();
+            var claimed=new HashSet<(int,int)>();
+            foreach(var change in changes)
+            {
+                if(change==null||change.parcels==null||!farms.TryGetValue(change.farmId,out var farm)||
+                    !farm.byId.ContainsKey(change.removedParcel)||!removed.Add((change.farmId,change.removedParcel)))
+                    return false;
+                foreach(var parcel in change.parcels)
+                    if(!ValidParcel(parcel)||!claimed.Add((change.farmId,parcel.id))||
+                        (parcel.id!=change.removedParcel&&farm.byId.ContainsKey(parcel.id)))return false;
+            }
+            return true;
+        }
+
+        static FarmParcel NewParcel(int farm,int id,Paths64 paths,float angle)=>new(){id=id,
+            land=NewFieldIsWoodland(farm,id)?FarmLand.Woodland:FarmLand.Wheat,rowAngle=angle,rings=FarmPlotGeometry.Rings(paths)};
+
+        void Claim(Farm farm,FarmParcel parcel)
+        {
+            if(farm.byId.ContainsKey(parcel.id))return;
+            var plot=new Plot(farm,parcel);
+            farm.fields.Add(plot);farm.byId.Add(parcel.id,plot);
+            farm.NextParcel=Math.Max(farm.NextParcel,parcel.id+1);
+            Account(plot,1);
+            foreach(long key in Buckets(plot.Bounds))
+            {
+                if(!spatial.TryGetValue(key,out var list))spatial.Add(key,list=new List<Plot>());
+                list.Add(plot);
+            }
+            LandChanged?.Invoke(plot.Bounds.Samples);
+        }
+
+        void Remove(Farm farm,Plot plot)
+        {
+            farm.fields.Remove(plot);farm.byId.Remove(plot.Record.id);
+            Account(plot,-1);
+            foreach(long key in Buckets(plot.Bounds))
+                if(spatial.TryGetValue(key,out var list))
+                {
+                    list.Remove(plot);
+                    if(list.Count==0)spatial.Remove(key);
+                }
+            LandChanged?.Invoke(plot.Bounds.Samples);
+        }
+
+        static void Account(Plot plot,int delta)
+        {
+            plot.Owner.Acres+=plot.Acres*delta;
+            if(plot.Record.land==FarmLand.Woodland)plot.Owner.WoodlandCount+=delta;
+            if(plot.Record.land==FarmLand.Wheat)plot.Owner.WheatCount+=delta;
+        }
+
+        internal void Receive(FarmRecord record)
+        {
+            if(!Valid(record))return;
+            if(!farms.TryGetValue(record.id,out var farm))
+            {
+                farm=new Farm(record,now);
+                farms.Add(farm.Id,farm);
+                schedule.Add((farm.Due,farm.Id));
+                nextId=Math.Max(nextId,farm.Id+1);
+                long key=Key(Bucket(farm.Home.X),Bucket(farm.Home.Z));
+                if(!yards.TryGetValue(key,out var nearby))yards.Add(key,nearby=new List<Farm>());
+                nearby.Add(farm);
+                LandChanged?.Invoke(Around(farm.Home,YardHalf).Samples);
+            }
+            farm.NextParcel=Math.Max(farm.NextParcel,record.nextParcel);
+            var parcels=Legacy(record)?Migrate(record,farm):record.parcels??Array.Empty<FarmParcel>();
+            foreach(var parcel in parcels)Claim(farm,parcel);
+            Changed?.Invoke(farm,parcels);
+        }
+
+        static bool Legacy(FarmRecord record)=>record.fields is {Length:>0}&&record.parcels is null or {Length:0};
+
+        FarmParcel[] Migrate(FarmRecord record,Farm farm)
+        {
+            var area=new Paths64();
+            foreach(var cell in record.fields)
+            {
+                double left=cell.x*LegacyFieldSize,bottom=cell.z*LegacyFieldSize;
+                if(cell.outline is {Length:>=3})area.Add(FarmPlotGeometry.Path(cell.outline));
+                else area.AddRange(FarmPlotGeometry.Box(new FarmBounds(left,bottom,left+LegacyFieldSize,bottom+LegacyFieldSize)));
+            }
+            area=Clipper.Union(area,FillRule.NonZero);
+            var result=new List<FarmParcel>();
+            Vector2 along=new(1,0);
+            if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var road))
+            {
+                along=road.Stations[0].Direction;
+                if(map.Roads.Roads.TryGetValue(road.Road.startRoadId,out var parent))along=parent.Nearest(farm.Home).Direction;
+            }
+            var normal=new Vector2(-along.y,along.x);
+            float angle=Mathf.Atan2(along.y,along.x);
+            foreach(var component in FarmPlotGeometry.Parts(ClipType.Union,area))
+            {
+                FarmBounds b=FarmPlotGeometry.Bounds(component);
+                var nearby=new Paths64();
+                foreach(var route in map.Roads.PathsNear(b.Center,Math.Max(b.Width,b.Height)*.5+40))
+                    nearby.AddRange(FarmPlotGeometry.Road(route));
+                var rural=Clipper.Difference(component,nearby,FillRule.NonZero);
+                MapPoint center=b.Center;
+                double reach=b.Width+b.Height+2;
+                double min=double.PositiveInfinity,max=double.NegativeInfinity;
+                foreach(var p in component[0])
+                {
+                    double position=(p.X/FarmPlotGeometry.Units-center.X)*along.x+(p.Y/FarmPlotGeometry.Units-center.Z)*along.y;
+                    min=Math.Min(min,position);max=Math.Max(max,position);
+                }
+                for(double start=min-.1;start<max;)
+                {
+                    double end=start+195+FarmPlotGeometry.Roll((uint)(record.id*31+result.Count))*140;
+                    if(max-end<75)end=max+.1;
+                    var a=FarmPlotGeometry.Move(center,along,start);
+                    var c=FarmPlotGeometry.Move(center,along,end);
+                    var strip=new Paths64{FarmPlotGeometry.Path(new[]{new FarmVertex(FarmPlotGeometry.Move(a,normal,-reach)),
+                        new FarmVertex(FarmPlotGeometry.Move(c,normal,-reach)),new FarmVertex(FarmPlotGeometry.Move(c,normal,reach)),
+                        new FarmVertex(FarmPlotGeometry.Move(a,normal,reach))})};
+                    foreach(var piece in FarmPlotGeometry.Parts(ClipType.Intersection,rural,strip))
+                    {
+                        if(FarmPlotGeometry.Acres(piece)<.00003)continue;
+                        result.Add(new FarmParcel{id=result.Count+1,rowAngle=angle,
+                            land=FarmPlotGeometry.Acres(piece)<.65||!FarmPlotGeometry.HasWorkingWidth(piece)?FarmLand.Verge:FarmLand.Wheat,
+                            rings=FarmPlotGeometry.Rings(piece)});
+                    }
+                    start=end;
+                }
+            }
+            return result.ToArray();
+        }
+
+        internal FarmRecord Export(Farm farm,FarmParcel[] selected=null)
+        {
+            if(selected==null)
+            {
+                selected=new FarmParcel[farm.fields.Count];
+                for(int i=0;i<selected.Length;i++)selected[i]=farm.fields[i].Record;
+            }
+            return new FarmRecord{id=farm.Id,accessRoad=farm.AccessRoad,x=farm.Home.X,z=farm.Home.Z,heading=farm.Heading,
+                wait=Math.Clamp(farm.Due-now,0,GrowthInterval),review=farm.Review,nextParcel=farm.NextParcel,parcels=selected};
+        }
+
+        internal FarmRecord[] Export()
+        {
+            var records=new FarmRecord[farms.Count];
+            int i=0;
+            foreach(var farm in farms.Values)records[i++]=Export(farm);
+            return records;
+        }
+
+        internal void Replace(FarmRecord[] records)
+        {
+            farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextSurvey=now+2;
+            ResetSurveys();
+            Reset?.Invoke();
+            if(records!=null)foreach(var record in records)Receive(record);
+        }
+
+        static bool Valid(FarmRecord record)
+        {
+            if(record==null||record.id<=0||record.id==int.MaxValue||record.accessRoad<=0||record.review<0||
+                record.nextParcel<0||record.nextParcel==int.MaxValue||!InMap(record.x,record.z)||
+                !float.IsFinite(record.heading)||!double.IsFinite(record.wait)||
+                record.wait<0||record.wait>GrowthInterval||record.fields==null&&record.parcels==null)return false;
+            if(!Legacy(record))
+            {
+                var ids=new HashSet<int>();
+                if(record.parcels!=null)foreach(var parcel in record.parcels)
+                    if(!ValidParcel(parcel)||!ids.Add(parcel.id))return false;
+                return true;
+            }
+            foreach(var cell in record.fields)
+            {
+                if(cell.x<0||cell.z<0||(cell.x+1d)*LegacyFieldSize>TerrainMap.Extent||
+                    (cell.z+1d)*LegacyFieldSize>TerrainMap.Extent)return false;
+                if(cell.outline==null||cell.outline.Length==0)continue;
+                if(cell.outline.Length is <3 or >128)return false;
+                foreach(var vertex in cell.outline)if(!InMap(vertex.x,vertex.z))return false;
+            }
+            return true;
+        }
+
+        internal static bool ValidParcel(FarmParcel parcel)
+        {
+            if(parcel==null||parcel.id<=0||parcel.id>=int.MaxValue-1||
+                (uint)parcel.land>(uint)FarmLand.Verge||!float.IsFinite(parcel.rowAngle)||parcel.rings==null||
+                parcel.rings.Length is <1 or >128)return false;
+            foreach(var ring in parcel.rings)
+            {
+                if(ring?.points==null||ring.points.Length is <3 or >8192)return false;
+                foreach(var p in ring.points)if(!InMap(p.x,p.z))return false;
+            }
+            return true;
+        }
+
+        static bool InMap(double x,double z)=>double.IsFinite(x)&&double.IsFinite(z)&&x>=0&&z>=0&&
+            x<=TerrainMap.Extent&&z<=TerrainMap.Extent;
+
+        internal static bool ValidSnapshot(FarmRecord[] records)
+        {
+            if(records==null)return true;
+            var ids=new HashSet<int>();
+            foreach(var record in records)
+                if(!Valid(record)||!ids.Add(record.id))return false;
+            return true;
+        }
+    }
+}

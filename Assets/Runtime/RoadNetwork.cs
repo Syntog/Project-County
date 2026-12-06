@@ -109,6 +109,7 @@ namespace ProjectCounty.Foundation
             public readonly Station[] Stations;
             public readonly TerrainMap.SampleArea Area;
             internal readonly List<Junction> Junctions=new();
+            internal Clipper2Lib.Paths64 ParcelCorridor;
             public float Length=>Stations[^1].Distance;
             public float GradePercent=>Mathf.Abs(Road.y1-Road.y0)*100/Length;
             public float CurveAngle {get;}
@@ -224,6 +225,8 @@ namespace ProjectCounty.Foundation
         int nextId=1;
         public IReadOnlyDictionary<int,Path> Roads=>roads;
         public event Action<Path,bool> Changed;
+        internal event Action<Path,FarmParcelChange[]> Built;
+        internal int BuildingRoadId {get;private set;}
         public event Action Reset;
 
         static double Distance(MapPoint a,MapPoint b)=>Math.Sqrt(Squared(a,b));
@@ -547,11 +550,19 @@ namespace ProjectCounty.Foundation
             error=blueprint.Error;
             if(!blueprint.CanBuild)return false;
             if(map.Towns.BlocksRoad(blueprint.Path)){error="This road would cross a house.";return false;}
-            if(map.Farms.BlocksRoad(blueprint.Path)){error="This road would cross farm property.";return false;}
+            if(map.Farms.BlocksRoad(blueprint.Path)){error="This road would cross a farmhouse.";return false;}
             if(nextId==int.MaxValue){error="Road ID limit reached.";return false;}
             RoadRecord road=blueprint.Path.Road;
             road.id=nextId;
-            if(!Add(road))return false;
+            var cuts=map.Farms.PlanCuts(blueprint.Path);
+            BuildingRoadId=road.id;
+            try
+            {
+                if(!Add(road))return false;
+                map.Farms.ApplyCuts(cuts);
+                Built?.Invoke(roads[road.id],cuts);
+            }
+            finally {BuildingRoadId=0;}
             id=road.id;
             return true;
         }

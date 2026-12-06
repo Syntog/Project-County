@@ -96,9 +96,14 @@ Shader "County/Land"
                 if(_CountyFarmGrid.z>0)
                 {
                     float2 tilePosition=mul(unity_WorldToObject,float4(input.world,1)).xz;
-                    float3 field=tex2Dlod(_CountyFarmMask,float4(tilePosition*_CountyFarmGrid.x+_CountyFarmGrid.y,0,0)).rgb;
-                    if(field.r>.025)
+                    float2 uv=tilePosition*_CountyFarmGrid.x+_CountyFarmGrid.y;
+                    float distanceToEdge=(tex2Dlod(_CountyFarmMask,float4(uv,0,0)).r-.5)*(2*_CountyFarmGrid.w);
+                    float edgeFilter=max(.055,fwidth(distanceToEdge)*.58);
+                    if(distanceToEdge>-edgeFilter)
                     {
+                        float texels=1/_CountyFarmGrid.y;
+                        float2 attributeUV=(floor(uv*texels)+.5)/texels;
+                        float3 field=tex2Dlod(_CountyFarmMask,float4(attributeUV,0,0)).rgb;
                         float angle=field.b*6.2831853-3.14159265;
                         float row=dot(p,float2(-sin(angle),cos(angle)))*.74;
                         float rowDetail=1-smoothstep(.17,.66,footprint*.74);
@@ -106,7 +111,8 @@ Shader "County/Land"
                         float3 wheat=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
                         wheat*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
                         float3 soil=float3(.43,.34,.22)*(1+grain);
-                        rgb=lerp(rgb,lerp(soil,wheat,smoothstep(.55,.96,field.r))*light,smoothstep(.025,.76,field.r));
+                        rgb=lerp(rgb,lerp(soil,wheat,smoothstep(.72,2.5,distanceToEdge))*light,
+                            smoothstep(-edgeFilter,edgeFilter,distanceToEdge));
                     }
                 }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;

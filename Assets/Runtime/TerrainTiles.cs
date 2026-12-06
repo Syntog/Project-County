@@ -327,52 +327,15 @@ namespace ProjectCounty.Foundation
             }
             const int resolution=128;
             const int width=resolution+2;
-            double span=tile.Size*TerrainMap.Spacing,spacing=span/resolution;
+            double span=tile.Size*TerrainMap.Spacing;
             double left=tile.X*TerrainMap.Spacing,bottom=tile.Z*TerrainMap.Spacing;
-            Color32[] pixels=null;
-            var cuts=new List<double>();
-            foreach(var cell in map.Farms.PlotsIn(left-spacing,bottom-spacing,left+span+spacing,bottom+span+spacing))
-            {
-                double minZ=double.PositiveInfinity,maxZ=double.NegativeInfinity,mainEdge=0,angle=0;
-                var outline=cell.outline;
-                for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
-                {
-                    var a=outline[j];var b=outline[i];
-                    minZ=Math.Min(minZ,b.z);maxZ=Math.Max(maxZ,b.z);
-                    double dx=b.x-a.x,dz=b.z-a.z,length=dx*dx+dz*dz;
-                    if(length<=mainEdge)continue;
-                    mainEdge=length;angle=Math.Atan2(dz,dx);
-                }
-                int first=Math.Max(0,(int)Math.Ceiling((minZ-bottom)/spacing+.5));
-                int last=Math.Min(width-1,(int)Math.Floor((maxZ-bottom)/spacing+.5));
-                var color=new Color32(255,(byte)(Roll(cell.x,cell.z)*255),
-                    (byte)Math.Round((angle+Math.PI)/(2*Math.PI)*255),255);
-                for(int row=first;row<=last;row++)
-                {
-                    cuts.Clear();
-                    double z=bottom+(row-.5)*spacing;
-                    for(int i=0,j=outline.Length-1;i<outline.Length;j=i++)
-                    {
-                        var a=outline[j];var b=outline[i];
-                        if((a.z>z)!=(b.z>z))cuts.Add(a.x+(b.x-a.x)*(z-a.z)/(b.z-a.z));
-                    }
-                    cuts.Sort();
-                    for(int i=1;i<cuts.Count;i+=2)
-                    {
-                        int start=Math.Max(0,(int)Math.Ceiling((cuts[i-1]-left)/spacing+.5));
-                        int end=Math.Min(width-1,(int)Math.Floor((cuts[i]-left)/spacing+.5));
-                        if(start>end)continue;
-                        pixels??=new Color32[width*width];
-                        Array.Fill(pixels,color,row*width+start,end-start+1);
-                    }
-                }
-            }
+            var pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,resolution);
             if(pixels==null){ClearCrops();return;}
             if(!surface.Crops)surface.Crops=new Texture2D(width,width,TextureFormat.RGBA32,false,true){
                 name="Farm field mask",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
             surface.Crops.SetPixels32(pixels);
             surface.Crops.Apply(false);
-            surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,1,0);
+            surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,1,FarmFieldMask.DistanceRange(span,resolution));
             SetLandProperties(tile,surface);
 
             void ClearCrops()
@@ -731,13 +694,16 @@ namespace ProjectCounty.Foundation
             {
                 int sx=tile.X/stride+i,sz=tile.Z/stride+j;
                 float roll=Roll(sx,sz);
-                if(roll<.30f)continue;
                 double x=(sx+.12+.76*roll)*unit,z=(sz+.12+.76*Roll(sz,sx+83))*unit;
-                if(roll>TerrainMap.TreeDensity(x,z)*.86f || x<TerrainMap.ShoreX(z)+85 || TerrainMap.LakeDistance(x,z)<1.15)continue;
-                double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 var address=new MapPoint(x,z);
+                var field=map.Farms.PlotAt(address);
+                bool plantedForest=field!=null&&field.Wooded;
+                if(plantedForest?roll>.86f:roll<.30f||roll>TerrainMap.TreeDensity(x,z)*.86f)continue;
+                if(x<TerrainMap.ShoreX(z)+85||TerrainMap.LakeDistance(x,z)<1.15)continue;
+                double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 float h=map.Height(address);
-                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||map.Farms.At(address)!=null||
+                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||
+                    (!plantedForest&&(field!=null||map.Farms.At(address)!=null))||
                     map.Gradient(address).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
                 float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;

@@ -24,7 +24,7 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
-        const int SaveVersion = 4;
+        const int SaveVersion = 5;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
         public static MapPoint LakeCenter {get;} = new(ShoreX(Mid) + 4500, Mid + 3700);
