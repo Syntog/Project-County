@@ -14,7 +14,7 @@ namespace ProjectCounty.Foundation
         static readonly Color Muted=new(.66f,.75f,.74f);
         static readonly int[] SimulationSpeeds={1,3,5,10};
         static readonly GUIContent[] SimulationLabels={new("1×"),new("3×"),new("5×"),new("10×")};
-        readonly TerrainMap map=new();
+        TerrainMap map;
         enum RoadMode {Straight,Curved,Parallel,Remove}
         public SimulationClock Clock {get;private set;}
         TerrainSession session;
@@ -71,11 +71,11 @@ namespace ProjectCounty.Foundation
 
         void EnterWorkshop()
         {
+            map=new TerrainMap(JurisdictionMap.CedarCoast(boundaryDemo));
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
             titleArtwork=null;
             Destroy(titleShade);
             titleShade=null;
-            if(boundaryDemo)map.SetJurisdictions(JurisdictionMap.CedarCoast(true));
             boundaries=new JurisdictionOverlay(map);
             Clock=new SimulationClock();
             water=new WaterWorld(map,Clock);
@@ -896,7 +896,7 @@ namespace ProjectCounty.Foundation
         {
             tiles?.Dispose();
             boundaries?.Dispose();
-            map.Roads.Reset-=ResetRoadPlacement;
+            if(map!=null)map.Roads.Reset-=ResetRoadPlacement;
             roadView?.Dispose();
             session?.Dispose();
             waterView?.Dispose();

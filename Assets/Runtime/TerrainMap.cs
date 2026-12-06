@@ -74,8 +74,6 @@ namespace ProjectCounty.Foundation
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
         }
 
-        internal void SetJurisdictions(JurisdictionMap jurisdictions)=>Jurisdictions=jurisdictions;
-
         public static double ShoreX(double z)
         {
             double d=z-Mid;
