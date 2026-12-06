@@ -134,6 +134,7 @@ public static class FoundationBuild
             "Boundary scale or the pinned style changed incorrectly.");
 
         var hostMap=new TerrainMap(demo);
+        VerifyAreaHover(hostMap,north,south);
         using var host=new TerrainSession(hostMap);
         string file=Path.Combine(Path.GetTempPath(),"County-jurisdictions-"+Guid.NewGuid().ToString("N")+".json");
         try
@@ -160,6 +161,42 @@ public static class FoundationBuild
         }
         finally {if(File.Exists(file))File.Delete(file);}
         Debug.Log("Jurisdictions passed: 10 counties, 35 cities, shared Rosewood, zoom fades, pinned selection, terrain stability, saves, and host snapshots.");
+    }
+
+    static void VerifyAreaHover(TerrainMap map,MapPoint north,MapPoint south)
+    {
+        var root=new GameObject("Area hover test",typeof(Camera));
+        try
+        {
+            var camera=root.GetComponent<Camera>();
+            var origin=TerrainMap.Start;
+            camera.transform.SetPositionAndRotation(new Vector3(0,3800,0),Quaternion.Euler(90,0,0));
+            camera.aspect=1.78f;
+            camera.fieldOfView=49;
+            Check(north,"cedar","rosewood");
+            Check(south,"mill","rosewood");
+            Check(new MapPoint(721400,803400),"mill",null);
+            Require(!TerrainWorkshop.TryHoverPoint(map,origin,new Ray(new Vector3(0,5000,0),Vector3.up),100000,out _),
+                "Pointing at the sky selected an area.");
+            Require(!TerrainWorkshop.TryHoverPoint(map,origin,
+                new Ray(new MapPoint(-500,0).RelativeTo(origin,5000),Vector3.down),100000,out _),
+                "Pointing beyond the map selected the nearest county.");
+            var ocean=new MapPoint(600000,804000);
+            var oceanRay=new Ray(ocean.RelativeTo(origin,2500)-new Vector3(3000,0,0),new Vector3(3000,-2500,0));
+            Require(TerrainWorkshop.TryHoverPoint(map,origin,oceanRay,100000,out var surface)&&Math.Abs(surface.X-ocean.X)<2,
+                "Hover over the ocean picked below the sea surface.");
+
+            void Check(MapPoint point,string county,string city)
+            {
+                Vector3 view=camera.WorldToViewportPoint(point.RelativeTo(origin,map.Height(point)));
+                Require(view.x>=0&&view.x<=1&&view.y>=0&&view.y<=1&&
+                    TerrainWorkshop.TryHoverPoint(map,origin,camera.ViewportPointToRay(view),100000,out var hit)&&
+                    map.Jurisdictions.CountyAt(hit)?.Id==county&&map.Jurisdictions.CityAt(hit)?.Id==city,
+                    "The hover HUD could not locate the point under the mouse ray.");
+            }
+        }
+        finally {UnityEngine.Object.DestroyImmediate(root);}
+        Debug.Log("Hover HUD passed: fixed camera and changing mouse rays, shared city, unincorporated land, ocean, sky and map edge.");
     }
 
     [MenuItem("Project County/Verify Terrain Data")]

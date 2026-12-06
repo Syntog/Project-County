@@ -41,7 +41,9 @@ namespace ProjectCounty.Foundation
         Camera cameraView;
         MapPoint focus,origin;
         MapPoint previousFocus=new(double.NaN,double.NaN);
-        MapPoint areaFocus=new(double.NaN,double.NaN);
+        MapPoint hoverOrigin;
+        Ray hoverRay;
+        bool hoverDirty=true;
         JurisdictionMap hudJurisdictions;
         JurisdictionMap.Area currentCounty,currentCity;
         float focusHeight;
@@ -56,6 +58,7 @@ namespace ProjectCounty.Foundation
         Texture2D titleArtwork,titleShade;
         bool openWorkshop,boundaryDemo,framingRegion;
         GUIStyle panel,title,caption,body,action,activeAction,field;
+        GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
         string SavePath => Path.Combine(Application.persistentDataPath,boundaryDemo?"BoundaryDemo.json":"FoundationMap.json");
@@ -75,6 +78,7 @@ namespace ProjectCounty.Foundation
         void EnterWorkshop()
         {
             map=new TerrainMap(JurisdictionMap.CedarCoast(boundaryDemo));
+            map.Changed+=InvalidateAreaHover;
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
             titleArtwork=null;
             Destroy(titleShade);
@@ -171,6 +175,7 @@ namespace ProjectCounty.Foundation
             Layout();
             ReadInputs();
             UpdateCamera();
+            UpdateCurrentAreas();
             tiles.Contours=contours;
             tiles.Update(focus,origin,range);
             water.Update();
@@ -194,12 +199,14 @@ namespace ProjectCounty.Foundation
             areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
         }
 
-        bool OnInterface(Vector2 pointer) =>
+        bool OnInterface(Vector2 pointer)=>OnFixedInterface(pointer)||boundaries.IsLabel(pointer);
+
+        bool OnFixedInterface(Vector2 pointer) =>
             banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
             simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
             (multiplayerOpen&&networkPanel.Contains(pointer))||
-            (boundaries.Selected!=null&&areaPanel.Contains(pointer))||boundaries.IsLabel(pointer);
+            (boundaries.Selected!=null&&areaPanel.Contains(pointer));
 
         void ReadInputs()
         {
@@ -569,8 +576,16 @@ namespace ProjectCounty.Foundation
                 hover={background=highlightTexture,textColor=Ink},
                 active={background=highlightTexture,textColor=Ink}};
             activeAction=new GUIStyle(action){normal={background=highlightTexture,textColor=Ink}};
+            countyTag=AreaTag(14,FontStyle.Bold,Warm,action);
+            cityTag=AreaTag(11,FontStyle.Normal,Accent,action);
+            activeCountyTag=AreaTag(14,FontStyle.Bold,Ink,activeAction);
+            activeCityTag=AreaTag(11,FontStyle.Normal,Ink,activeAction);
             field=new GUIStyle(GUI.skin.textField){fontSize=14,padding=new RectOffset(6,5,3,3)};
         }
+
+        static GUIStyle AreaTag(int size,FontStyle weight,Color text,GUIStyle button)=>
+            new GUIStyle(button){fontSize=size,fontStyle=weight,padding=new RectOffset(6,6,0,0),
+                alignment=TextAnchor.MiddleCenter,clipping=TextClipping.Clip,normal={textColor=text}};
 
         void OnGUI()
         {
@@ -585,7 +600,6 @@ namespace ProjectCounty.Foundation
             boundaries.Draw(Screen.width,Screen.height,range);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
-            UpdateCurrentAreas();
             DrawBoundaryLabels();
             GUI.Box(banner,GUIContent.none,panel);
             GUI.Label(new Rect(banner.x+14,banner.y+8,banner.width-28,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
@@ -607,27 +621,96 @@ namespace ProjectCounty.Foundation
 
         void UpdateCurrentAreas()
         {
-            if(hudJurisdictions==map.Jurisdictions&&areaFocus.X==focus.X&&areaFocus.Z==focus.Z)return;
-            hudJurisdictions=map.Jurisdictions;
-            areaFocus=focus;
-            currentCounty=hudJurisdictions.CountyAt(focus);
-            currentCity=hudJurisdictions.CityAt(focus);
+            var catalog=map.Jurisdictions;
+            if(hudJurisdictions!=catalog)
+            {
+                hudJurisdictions=catalog;
+                currentCounty=currentCity=null;
+                hoverDirty=true;
+            }
+            Vector3 mouse=Input.mousePosition;
+            if(mouse.x<0||mouse.y<0||mouse.x>=Screen.width||mouse.y>=Screen.height)
+            {
+                currentCounty=currentCity=null;
+                hoverDirty=true;
+                return;
+            }
+            // Keep the last map location available while the pointer moves onto its HUD buttons.
+            if(OnFixedInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale))return;
+            Ray ray=cameraView.ScreenPointToRay(mouse);
+            if(!hoverDirty&&hoverOrigin.X==origin.X&&hoverOrigin.Z==origin.Z&&
+                hoverRay.origin.Equals(ray.origin)&&hoverRay.direction.Equals(ray.direction))return;
+            hoverDirty=false;
+            hoverOrigin=origin;
+            hoverRay=ray;
+            float distance=cameraView.farClipPlane/Vector3.Dot(ray.direction,cameraView.transform.forward);
+            bool hit=TryHoverPoint(map,origin,ray,distance,out var point);
+            currentCounty=hit?catalog.CountyAt(point):null;
+            currentCity=hit?catalog.CityAt(point):null;
+        }
+
+        void InvalidateAreaHover(TerrainMap.SampleArea _) => hoverDirty=true;
+
+        public static bool TryHoverPoint(TerrainMap map,MapPoint origin,Ray ray,float distance,out MapPoint hit)
+        {
+            hit=default;
+            var start=ray.origin;
+            var direction=ray.direction;
+            double x=origin.X+start.x,z=origin.Z+start.z;
+            double first=0,last=distance;
+            if(!Clip(x,direction.x,0,TerrainMap.Extent)||!Clip(z,direction.z,0,TerrainMap.Extent)||
+                !Clip(start.y,direction.y,WaterFlow.SeaLevel,TerrainMap.MaxHeight+1))return false;
+
+            double clear=first,t=first;
+            while(true)
+            {
+                if(InSurface(t))
+                {
+                    for(int i=0;i<13;i++)
+                    {
+                        double middle=(clear+t)*.5;
+                        if(InSurface(middle))t=middle;
+                        else clear=middle;
+                    }
+                    hit=Point(t);
+                    return true;
+                }
+                if(t>=last)return false;
+                clear=t;
+                t=Math.Min(last,t+Math.Clamp(t*.035,4,3200));
+            }
+
+            MapPoint Point(double t)=>new(Math.Clamp(x+direction.x*t,0,TerrainMap.Extent),
+                Math.Clamp(z+direction.z*t,0,TerrainMap.Extent));
+
+            bool InSurface(double t)=>start.y+direction.y*t<=Math.Max(WaterFlow.SeaLevel,map.Height(Point(t)))+.005;
+
+            bool Clip(double start,double delta,double min,double max)
+            {
+                if(Math.Abs(delta)<1e-7)return start>=min&&start<=max;
+                double near=(min-start)/delta,far=(max-start)/delta;
+                if(near>far)(near,far)=(far,near);
+                first=Math.Max(first,near);
+                last=Math.Min(last,far);
+                return first<=last;
+            }
         }
 
         void DrawCurrentAreas()
         {
             float width=(banner.width-35)*.5f,y=banner.y+83;
-            DrawArea(new Rect(banner.x+14,y,width,23),currentCounty,"County","Outside county limits");
-            DrawArea(new Rect(banner.x+21+width,y,width,23),currentCity,"City","Unincorporated");
+            DrawArea(new Rect(banner.x+14,y,width,23),currentCounty,false,"Outside county limits");
+            DrawArea(new Rect(banner.x+21+width,y,width,23),currentCity,true,currentCounty==null?"—":"Unincorporated");
 
-            void DrawArea(Rect rect,JurisdictionMap.Area area,string kind,string empty)
+            void DrawArea(Rect rect,JurisdictionMap.Area area,bool city,string empty)
             {
+                string kind=city?"City":"County";
                 if(area==null)
                 {
                     GUI.Label(rect,kind+" · "+empty,caption);
                     return;
                 }
-                if(GUI.Button(rect,kind+" · "+area.Name,boundaries.Selected==area?activeAction:action))
+                if(GUI.Button(rect,kind+" · "+area.Name,AreaStyle(area)))
                     SelectArea(area.Id);
             }
         }
@@ -664,23 +747,23 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(boundaryButton);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null)boundaryReservations.Add(areaPanel);
-            boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,currentCounty,currentCity,
+            boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
-                name=>action.CalcSize(new GUIContent(name)).x);
+                area=>AreaStyle(area).CalcSize(new GUIContent(AreaTagText(area))).x);
             foreach(var label in boundaries.Labels)
             {
-                var box=label.Box;
-                bool selected=boundaries.Selected==label.Area;
-                if(GUI.Button(box,label.Area.Name+"   ⓘ",selected?activeAction:action))
+                if(GUI.Button(label.Box,AreaTagText(label.Area),AreaStyle(label.Area)))
                     SelectArea(label.Area.Id);
-                if(!selected&&Event.current.type==EventType.Repaint)
-                {
-                    Color color=GUI.color;
-                    GUI.color=label.Area.IsCity?Accent:Warm;
-                    GUI.DrawTexture(new Rect(box.x+2,box.y+4,2,box.height-8),Texture2D.whiteTexture);
-                    GUI.color=color;
-                }
             }
+        }
+
+        static string AreaTagText(JurisdictionMap.Area area)=>area.Name+" ⓘ";
+
+        GUIStyle AreaStyle(JurisdictionMap.Area area)
+        {
+            bool selected=boundaries.Selected==area;
+            if(area.IsCity)return selected?activeCityTag:cityTag;
+            return selected?activeCountyTag:countyTag;
         }
 
         void SelectArea(string id)
@@ -964,7 +1047,11 @@ namespace ProjectCounty.Foundation
         {
             tiles?.Dispose();
             boundaries?.Dispose();
-            if(map!=null)map.Roads.Reset-=ResetRoadPlacement;
+            if(map!=null)
+            {
+                map.Roads.Reset-=ResetRoadPlacement;
+                map.Changed-=InvalidateAreaHover;
+            }
             roadView?.Dispose();
             session?.Dispose();
             waterView?.Dispose();

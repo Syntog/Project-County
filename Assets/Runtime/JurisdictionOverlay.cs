@@ -29,7 +29,7 @@ namespace ProjectCounty.Foundation
         static readonly Color CountyColor=new(.99f,.80f,.48f);
         static readonly Color CityColor=new(.55f,.98f,.86f);
         static readonly Vector2[] LabelOffsets={
-            new(0,-17),new(0,17),new(0,-48),new(0,48),new(-126,0),new(126,0),new(0,-79),new(0,79)
+            new(0,-12),new(0,12),new(0,-34),new(0,34),new(-86,0),new(86,0),new(0,-57),new(0,57)
         };
         readonly Dictionary<int,List<Segment>> paths=new();
         readonly List<int> cityBorders=new(),countyBorders=new();
@@ -180,39 +180,44 @@ namespace ProjectCounty.Foundation
         }
 
         public void PlaceLabels(Camera camera,MapPoint focus,MapPoint origin,float range,float scale,
-            JurisdictionMap.Area currentCounty,JurisdictionMap.Area currentCity,Rect viewport,
-            IReadOnlyList<Rect> reserved,Func<string,float> labelWidth)
+            Rect viewport,IReadOnlyList<Rect> reserved,Func<JurisdictionMap.Area,float> labelWidth)
         {
             labels.Clear();
             if(!Visible||catalog==null)return;
-            foreach(var area in catalog.Areas)
+            PlaceGroup(false);
+            PlaceGroup(true);
+
+            void PlaceGroup(bool city)
             {
-                if(area==currentCounty||area==currentCity)continue;
-                Vector2 anchor;
-                if(!Project(area.Label,out anchor)&&!(area.Contains(focus)&&Project(focus,out anchor)))
+                foreach(var area in catalog.Areas)
                 {
-                    float longest=0;
-                    foreach(int edge in area.Ring)
-                    foreach(var segment in paths[Math.Abs(edge)-1])
+                    if(area.IsCity!=city)continue;
+                    Vector2 anchor;
+                    if(!Project(area.Label,out anchor)&&!(area.Contains(focus)&&Project(focus,out anchor)))
                     {
-                        float length=(segment.A-segment.B).sqrMagnitude;
-                        if(length<=longest)continue;
-                        longest=length;
-                        anchor=(segment.A+segment.B)*(.5f/scale);
+                        float longest=0;
+                        foreach(int edge in area.Ring)
+                        foreach(var segment in paths[Math.Abs(edge)-1])
+                        {
+                            float length=(segment.A-segment.B).sqrMagnitude;
+                            if(length<=longest)continue;
+                            longest=length;
+                            anchor=(segment.A+segment.B)*(.5f/scale);
+                        }
+                        if(longest==0)continue;
                     }
-                    if(longest==0)continue;
-                }
-                float width=Mathf.Clamp(labelWidth(area.Name)+36,100,220);
-                const float height=25;
-                foreach(var offset in LabelOffsets)
-                {
-                    Vector2 at=anchor+offset;
-                    var box=new Rect(Mathf.Clamp(at.x-width*.5f,viewport.x+5,viewport.xMax-width-5),
-                        Mathf.Clamp(at.y-height*.5f,viewport.y+5,viewport.yMax-height-5),width,height);
-                    if(Available(box,reserved))
+                    float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
+                    float height=city?17:21;
+                    foreach(var offset in LabelOffsets)
                     {
-                        labels.Add(new Label(area,box));
-                        break;
+                        Vector2 at=anchor+offset;
+                        var box=new Rect(Mathf.Clamp(at.x-width*.5f,viewport.x+5,viewport.xMax-width-5),
+                            Mathf.Clamp(at.y-height*.5f,viewport.y+5,viewport.yMax-height-5),width,height);
+                        if(Available(box,reserved))
+                        {
+                            labels.Add(new Label(area,box));
+                            break;
+                        }
                     }
                 }
             }
