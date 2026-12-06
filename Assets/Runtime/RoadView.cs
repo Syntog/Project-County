@@ -29,6 +29,9 @@ namespace ProjectCounty.Foundation
         readonly List<Color> colors=new();
         readonly List<int> triangles=new();
         MapPoint origin;
+        RoadNetwork.Path diagnosticPath;
+        MapPoint diagnosticAnchor;
+        bool diagnosticAttached,diagnosticValid,diagnosticWarning;
 
         public RoadView(Transform parent,TerrainMap map)
         {
@@ -127,6 +130,9 @@ namespace ProjectCounty.Foundation
 
         public void Anchor(MapPoint point,bool snapped,float scale)
         {
+            diagnosticPath=null;
+            diagnosticAnchor=point;
+            diagnosticAttached=snapped;
             Clear();
             ghost.transform.localPosition=Vector3.zero;
             float radius=Mathf.Clamp(scale*.003f,4,17);
@@ -145,9 +151,82 @@ namespace ProjectCounty.Foundation
         public void Preview(RoadNetwork.Path path,bool valid,bool warning,float scale)
         {
             if(path==null){Hide();return;}
+            diagnosticPath=path;
+            diagnosticValid=valid;
+            diagnosticWarning=warning;
             ghost.transform.localPosition=Vector3.zero;
             Build(path,origin,blueprint,true,valid?(warning?Caution:Color.white):Invalid,scale);
             ghost.gameObject.SetActive(true);
+        }
+
+        internal WorkshopRenderDiagnostics.RoadState DiagnosticState(string rejection)
+        {
+            bool active=ghost.gameObject.activeInHierarchy;
+            var path=active?diagnosticPath:null;
+            var state=new WorkshopRenderDiagnostics.RoadState {
+                roadShader=pavement.shader.name,guideShader=guide.shader.name,
+                previewVisible=active,roadMeshes=meshes.Count,junctionMeshes=junctionMeshes.Count,
+                placementMessage=active?rejection:null
+            };
+            if(!active)return state;
+            if(path==null)
+            {
+                state.previewKind="anchor";
+                state.anchorX=diagnosticAnchor.X;
+                state.anchorZ=diagnosticAnchor.Z;
+                state.anchorSnapped=diagnosticAttached;
+                return state;
+            }
+            state.previewKind="segment";
+            state.previewRoadType=path.Profile.Name;
+            state.previewAccepted=diagnosticValid;
+            state.previewWarning=diagnosticWarning;
+            state.previewLengthMeters=path.Length;
+            state.previewGradePercent=path.GradePercent;
+            state.previewTurnDegrees=path.CurveAngle;
+            state.startX=path.Road.Start.X;state.startZ=path.Road.Start.Z;
+            state.endX=path.Road.End.X;state.endZ=path.Road.End.Z;
+            state.junctions=new WorkshopRenderDiagnostics.RoadJunction[Math.Min(path.Junctions.Count,96)];
+            for(int i=0;i<state.junctions.Length;i++)
+            {
+                var node=path.Junctions[i];
+                state.junctions[i]=new WorkshopRenderDiagnostics.RoadJunction {
+                    x=node.Point.X,z=node.Point.Z,elevation=node.Height,
+                    arms=node.Arms.Length,paved=node.Paved,gradingRadiusMeters=node.FlattenRadius
+                };
+            }
+            return state;
+        }
+
+        internal void DrawDiagnosticMarkers(Camera camera,int width,int height)
+        {
+            if(!ghost.gameObject.activeInHierarchy||!guide.SetPass(0))return;
+            GL.Begin(GL.LINES);
+            try
+            {
+                if(diagnosticPath==null)
+                {
+                    Identify(diagnosticAnchor,map.Height(diagnosticAnchor),diagnosticAttached?Color.cyan:Color.white,8);
+                    return;
+                }
+                var path=diagnosticPath;
+                Identify(path.Stations[0].Point,path.Stations[0].Height,Color.white,9);
+                Identify(path.Stations[^1].Point,path.Stations[^1].Height,
+                    diagnosticValid?(diagnosticWarning?Caution:Color.cyan):Invalid,10);
+                foreach(var node in path.Junctions)
+                    Identify(node.Point,node.Height,node.Paved?Color.magenta:Color.yellow,7);
+            }
+            finally {GL.End();}
+
+            void Identify(MapPoint point,float heightMeters,Color color,float radius)
+            {
+                Vector3 p=camera.WorldToViewportPoint(point.RelativeTo(origin,heightMeters+.5f));
+                if(p.z<=0||p.x<0||p.x>1||p.y<0||p.y>1)return;
+                float x=p.x*width,y=p.y*height;
+                GL.Color(color);
+                GL.Vertex3(x-radius,y,0);GL.Vertex3(x+radius,y,0);
+                GL.Vertex3(x,y-radius,0);GL.Vertex3(x,y+radius,0);
+            }
         }
 
         void Build(RoadNetwork.Path path,MapPoint at,Mesh target,bool preview,Color tint,float scale)

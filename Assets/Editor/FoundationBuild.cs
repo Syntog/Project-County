@@ -27,6 +27,7 @@ public static class FoundationBuild
         VerifyJurisdictions();
         VerifyMapCamera();
         VerifyCaptureArchives();
+        DebugReportArchiveCheck.Verify();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
@@ -717,6 +718,16 @@ public static class FoundationBuild
         a.Sculpt(dab);
         Wait(()=>authoritative.Height(point)<beforeSecondDab&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
             "Continuing the brush stroke did not replicate.");
+        var sourceDebug=a.GetDebugSnapshot();
+        var hostDebug=server.GetDebugSnapshot();
+        var observerDebug=b.GetDebugSnapshot();
+        long sharedEdit=sourceDebug.lastSentTerrainEditId;
+        Require(sharedEdit>0&&sourceDebug.lastAppliedTerrainEditId==sharedEdit&&hostDebug.lastAppliedTerrainEditId==sharedEdit&&
+            hostDebug.lastSentTerrainEditId==sharedEdit&&observerDebug.lastAppliedTerrainEditId==sharedEdit,
+            "The guest, host and observer did not agree on the terrain edit ID.");
+        Require(Array.Exists(hostDebug.actions,row=>row.terrainEditId==sharedEdit&&row.stage=="host-applied"&&row.hasPosition),
+            "The report lost the host terrain application event.");
+        Wait(()=>Array.Exists(a.GetDebugSnapshot().connections,row=>row.roundTripMilliseconds>=0),"Debug round trip was not measured.");
         a.FinishSculpt();
         server.CloseStroke();
         Require(authoritative.Undo(),"Host undo failed.");
@@ -725,7 +736,7 @@ public static class FoundationBuild
         Wait(()=>Matches(first,original)&&Matches(second,original),"Host terrain edit undo did not replicate.");
         b.Stop();
         Wait(()=>server.Players==2,"Host did not remove the disconnected player.");
-        Debug.Log("Multiplayer passed: host and two clients, initial state, guest edits, host undo, and disconnect.");
+        Debug.Log("Multiplayer passed: host and two clients, initial state, guest edits, shared diagnostic IDs, round-trip timing, host undo, and disconnect.");
 
         bool Matches(TerrainMap terrain,float height)=>Mathf.Abs(terrain.Height(point)-height)<.001f;
         void Wait(Func<bool> condition,string error)

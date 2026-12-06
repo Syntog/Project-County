@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
+using Stopwatch=System.Diagnostics.Stopwatch;
 
 namespace ProjectCounty.Foundation
 {
@@ -17,6 +18,33 @@ namespace ProjectCounty.Foundation
             public double x,z;
             public float radius,strength,seconds,target;
             public BrushMode mode;
+        }
+
+        [Serializable] public sealed class DebugSnapshot
+        {
+            public string role;
+            public bool ready;
+            public int playerCount,incomingQueueDepth,protocolVersion;
+            public long lastSentTerrainEditId,lastAppliedTerrainEditId;
+            public DebugConnection[] connections;
+            public DebugAction[] actions;
+        }
+
+        [Serializable] public struct DebugConnection
+        {
+            public int peerNumber,outgoingQueueDepth;
+            public double roundTripMilliseconds;
+        }
+
+        [Serializable] public struct DebugAction
+        {
+            public string action,stage;
+            public long terrainEditId,utcUnixMilliseconds;
+            public int frame,objectId;
+            public double applicationMilliseconds,confirmationMilliseconds,x,z;
+            public bool hasPosition;
+            public Dab brush;
+            internal long recordedAt;
         }
 
         [Serializable] sealed class Message
@@ -38,15 +66,24 @@ namespace ProjectCounty.Foundation
             public TownRecord town;
             public TownRecord[] towns;
             public string townStatus;
+            public long terrainEditId,probeId;
         }
 
         const int MaxPacket=2*1024*1024;
         const int BatchSize=4096;
+        const int DebugHistorySeconds=30;
+        const int TerrainEditSequenceBits=22;
+        const long TerrainEditSequenceMask=(1L<<TerrainEditSequenceBits)-1;
+        const long MaximumTerrainEditId=(1L<<53)-1;
         sealed class Peer : IDisposable
         {
             readonly TcpClient client;
             readonly BlockingCollection<byte[]> outgoing=new(128);
-            public Peer(TcpClient client) { this.client=client;client.NoDelay=true; }
+            public readonly int Number;
+            public long PendingProbe,LastProbeReply;
+            public double RoundTripMilliseconds=-1;
+            public int OutgoingDepth=>outgoing.Count;
+            public Peer(TcpClient client,int number) { this.client=client;Number=number;client.NoDelay=true; }
             public void Start(Action<byte[]> received,Action disconnected)
             {
                 NetworkStream stream=client.GetStream();
@@ -87,6 +124,12 @@ namespace ProjectCounty.Foundation
         readonly TerrainMap map;
         readonly WaterWorld water;
         const int ProtocolVersion=10;
+        readonly DebugAction[] debugHistory=new DebugAction[4096];
+        readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
+        // Keep IDs exact in JSON readers which represent numbers as doubles.
+        long nextTerrainEdit=NewTerrainEditPrefix();
+        long lastSentTerrainEdit,lastAppliedTerrainEdit,nextDebugProbe;
+        int debugWrite,debugCount,nextPeerNumber;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
@@ -124,6 +167,47 @@ namespace ProjectCounty.Foundation
             if(water!=null)water.Published+=QueueWater;
         }
 
+        public DebugSnapshot GetDebugSnapshot()
+        {
+            long now=Stopwatch.GetTimestamp();
+            long earliest=now-DebugHistorySeconds*Stopwatch.Frequency;
+            var actions=new List<DebugAction>();
+            int oldest=(debugWrite-debugCount+debugHistory.Length)%debugHistory.Length;
+            for(int i=0;i<debugCount;i++)
+            {
+                var action=debugHistory[(oldest+i)%debugHistory.Length];
+                if(action.recordedAt>=earliest)actions.Add(action);
+            }
+            var connections=new List<DebugConnection>();
+            if(host!=null)connections.Add(Describe(host));
+            foreach(Peer peer in ready)connections.Add(Describe(peer));
+            return new DebugSnapshot{
+                role=IsHost?"host":IsGuest?"guest":"offline",ready=IsHost||Ready,playerCount=IsGuest?0:Math.Max(1,Players),
+                protocolVersion=ProtocolVersion,incomingQueueDepth=incoming.Count,lastSentTerrainEditId=lastSentTerrainEdit,
+                lastAppliedTerrainEditId=lastAppliedTerrainEdit,connections=connections.ToArray(),actions=actions.ToArray()
+            };
+
+            DebugConnection Describe(Peer peer)=>new(){peerNumber=peer.Number,outgoingQueueDepth=peer.OutgoingDepth,
+                roundTripMilliseconds=now-peer.LastProbeReply<=15*Stopwatch.Frequency?peer.RoundTripMilliseconds:-1};
+        }
+
+        public void RecordDebugAction(string action)=>RecordAction(action,"local");
+
+        void RecordAction(string action,string stage,MapPoint? position=null,int objectId=0,
+            long editId=0,double milliseconds=0,double confirmation=-1,Dab brush=default)
+        {
+            bool located=position.HasValue&&double.IsFinite(position.Value.X)&&double.IsFinite(position.Value.Z);
+            debugHistory[debugWrite]=new DebugAction{action=action,stage=stage,objectId=objectId,
+                terrainEditId=editId,applicationMilliseconds=milliseconds,confirmationMilliseconds=confirmation,hasPosition=located,
+                x=located?position.Value.X:0,z=located?position.Value.Z:0,brush=brush,
+                frame=Time.frameCount,utcUnixMilliseconds=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                recordedAt=Stopwatch.GetTimestamp()};
+            debugWrite=(debugWrite+1)%debugHistory.Length;
+            if(debugCount<debugHistory.Length)debugCount++;
+        }
+
+        static double ElapsedMilliseconds(long start,long end)=>(end-start)*1000.0/Stopwatch.Frequency;
+
         public void Host(int port)
         {
             Stop();
@@ -134,6 +218,7 @@ namespace ProjectCounty.Foundation
                 var socket=listener;
                 int run=generation;
                 Status="Hosting on port "+Port;
+                RecordAction("multiplayer.host", "started");
                 _=Task.Run(async()=>{
                     try
                     {
@@ -142,7 +227,7 @@ namespace ProjectCounty.Foundation
                             TcpClient client=await socket.AcceptTcpClientAsync();
                             incoming.Enqueue(()=>{
                                 if(run!=generation||peers.Count>=7){client.Close();return;}
-                                var peer=new Peer(client);
+                                var peer=new Peer(client,++nextPeerNumber);
                                 peers.Add(peer);
                                 Start(peer,run);
                             });
@@ -151,7 +236,7 @@ namespace ProjectCounty.Foundation
                     catch(SocketException){} catch(ObjectDisposedException){}
                 });
             }
-            catch(SocketException error){ Stop();Status=error.Message; }
+            catch(SocketException error){ Stop();Status=error.Message;RecordAction("multiplayer.host","failed"); }
         }
 
         public void Join(string address,int port)
@@ -161,6 +246,7 @@ namespace ProjectCounty.Foundation
             var client=new TcpClient();
             pending=client;
             Status="Connecting…";
+            RecordAction("multiplayer.join","started");
             _=Task.Run(async()=>{
                 try
                 {
@@ -170,7 +256,7 @@ namespace ProjectCounty.Foundation
                     incoming.Enqueue(()=>{
                         if(run!=generation){client.Close();return;}
                         pending=null;
-                        host=new Peer(client);
+                        host=new Peer(client,++nextPeerNumber);
                         Start(host,run);
                         host.Send(Encode(new Message{kind="hello"}));
                         Status="Receiving host terrain…";
@@ -179,7 +265,8 @@ namespace ProjectCounty.Foundation
                 catch(Exception error) when (error is SocketException || error is IOException || error is ObjectDisposedException || error is ArgumentException)
                 {
                     client.Close();
-                    incoming.Enqueue(()=>{if(run==generation){pending=null;water?.SetAuthority(true);Status=error.Message;}});
+                    incoming.Enqueue(()=>{if(run==generation){pending=null;water?.SetAuthority(true);Status=error.Message;
+                        RecordAction("multiplayer.join","failed");}});
                 }
             });
         }
@@ -193,6 +280,7 @@ namespace ProjectCounty.Foundation
                 if(run!=generation)return;
                 if(peer==remoteStroke)CloseStroke();
                 peers.Remove(peer);ready.Remove(peer);
+                RecordAction("multiplayer.connection","closed",objectId:peer.Number);
                 if(IsHost&&water!=null)water.PublishFrames=ready.Count>0;
                 if(peer==host)
                 {
@@ -221,30 +309,43 @@ namespace ProjectCounty.Foundation
                     if(peer==host)Status="Both players need the same game version.";
                     peer.Dispose();return;
                 }
+                if(message.kind is "debug-ping" or "debug-pong")
+                {
+                    if(ready.Contains(peer)||(peer==host&&Ready))ReceiveDebugProbe(peer,message);
+                    return;
+                }
                 if(IsHost)
                 {
                     if(message.kind=="hello"&&ready.Add(peer))
                     {
+                        RecordAction("multiplayer.connection","joined",objectId:peer.Number);
                         if(water!=null)water.PublishFrames=true;
                         Snapshot(peer);
+                        nextDebugProbe=0;
                     }
                     else if(message.kind=="pour"&&ready.Contains(peer))
+                    {
                         water?.Pour(message.x,message.z,message.volume);
+                        RecordAction("water.pour","host-queued",new MapPoint(message.x,message.z));
+                    }
                     else if(message.kind=="town-place"&&ready.Contains(peer))
                     {
                         bool built=PlaceTownHere(new MapPoint(message.x,message.z),out var town,out string error);
+                        RecordAction("town.place",built?"host-applied":"rejected",new MapPoint(message.x,message.z),built?town.Id:0);
                         peer.Send(Encode(new Message{kind="town-status",townStatus=built?town.Name+" founded":error,
                             requestId=built?town.Id:0}));
                     }
                     else if(message.kind=="road-build"&&ready.Contains(peer))
                     {
                         bool built=map.Roads.Build(map,message.road,WaterCover,out string error,out int id);
+                        RecordAction("road.build",built?"host-applied":"rejected",new MapPoint(message.road.x1,message.road.z1),id);
                         peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Road built":error,
                             roadId=id,requestId=message.requestId}));
                     }
                     else if(message.kind=="road-remove"&&ready.Contains(peer))
                     {
                         bool removed=map.Roads.Remove(message.roadId);
+                        RecordAction("road.remove",removed?"host-applied":"rejected",objectId:message.roadId);
                         peer.Send(Encode(new Message{kind="road-status",roadStatus=removed?"Segment removed":"Segment already removed"}));
                     }
                     else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
@@ -254,7 +355,9 @@ namespace ProjectCounty.Foundation
                         {
                             CloseStroke();map.BeginStroke();remoteStroke=peer;
                         }
-                        ApplyDab(message.dab);
+                        long editId=message.terrainEditId is >0 and <=MaximumTerrainEditId
+                            ? message.terrainEditId:NextTerrainEditId();
+                        ApplyDab(message.dab,editId);
                     }
                     return;
                 }
@@ -264,10 +367,15 @@ namespace ProjectCounty.Foundation
                     var jurisdictions=new JurisdictionMap(message.jurisdictions);
                     Ready=false;FailRoadRequests();water?.SetAuthority(false);
                     map.ReplaceRemote(jurisdictions);water?.Replace(null);
+                    RecordAction("map.snapshot","received");
                 }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
-                else if(message.kind=="speed"&&ValidSpeed(message.speed))ApplySimulationSpeed(message.speed);
+                else if(message.kind=="speed"&&ValidSpeed(message.speed))
+                {
+                    ApplySimulationSpeed(message.speed);
+                    RecordAction("simulation.speed","guest-applied",objectId:message.speed);
+                }
                 else if(message.kind=="road-add"&&message.roads!=null&&message.roads.Length<=128)
                 {
                     foreach(RoadRecord road in message.roads)
@@ -297,12 +405,65 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="dab"&&Ready&&Valid(message.dab))
                 {
                     Dab d=message.dab;
-                    map.ReplayDab(new MapPoint(d.x,d.z),d.radius,d.strength,d.seconds,d.mode,d.target);
+                    var point=new MapPoint(d.x,d.z);
+                    long began=Stopwatch.GetTimestamp();
+                    map.ReplayDab(point,d.radius,d.strength,d.seconds,d.mode,d.target);
+                    long ended=Stopwatch.GetTimestamp();
+                    lastAppliedTerrainEdit=message.terrainEditId;
+                    int slot=(int)(message.terrainEditId&(pendingTerrainEdits.Length-1));
+                    var pendingEdit=pendingTerrainEdits[slot];
+                    double confirmation=-1;
+                    if(pendingEdit.id>0&&pendingEdit.id==message.terrainEditId)
+                    {
+                        confirmation=ElapsedMilliseconds(pendingEdit.queuedAt,ended);
+                        pendingTerrainEdits[slot]=default;
+                    }
+                    RecordAction("terrain.dab","guest-applied",point,editId:message.terrainEditId,
+                        milliseconds:ElapsedMilliseconds(began,ended),confirmation:confirmation,brush:d);
                 }
-                else if(message.kind=="ready"){ Ready=true;Status="Connected to host"; }
+                else if(message.kind=="ready")
+                {
+                    Ready=true;Status="Connected to host";nextDebugProbe=0;
+                    RecordAction("multiplayer.connection","ready",objectId:peer.Number);
+                }
             }
             catch(ArgumentException){peer.Dispose();}
         }
+
+        void ReceiveDebugProbe(Peer peer,Message message)
+        {
+            if(message.kind=="debug-ping")
+            {
+                peer.Send(Encode(new Message{kind="debug-pong",probeId=message.probeId}));
+                return;
+            }
+            if(peer.PendingProbe==0||message.probeId!=peer.PendingProbe)return;
+            peer.LastProbeReply=Stopwatch.GetTimestamp();
+            peer.RoundTripMilliseconds=ElapsedMilliseconds(peer.PendingProbe,peer.LastProbeReply);
+            peer.PendingProbe=0;
+        }
+
+        void SendDebugProbes(long now)
+        {
+            if(now<nextDebugProbe||(ready.Count==0&&(!Ready||host==null)))return;
+            now=Stopwatch.GetTimestamp();
+            nextDebugProbe=now+5*Stopwatch.Frequency;
+            byte[] packet=Encode(new Message{kind="debug-ping",probeId=now});
+            if(host!=null&&Ready)Probe(host);
+            foreach(Peer peer in ready)Probe(peer);
+
+            void Probe(Peer peer){peer.PendingProbe=now;peer.Send(packet);}
+        }
+
+        long NextTerrainEditId()
+        {
+            nextTerrainEdit++;
+            if((nextTerrainEdit&TerrainEditSequenceMask)==0)nextTerrainEdit=NewTerrainEditPrefix()+1;
+            return nextTerrainEdit;
+        }
+
+        static long NewTerrainEditPrefix()=>(long)(BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(),0)&0x7fffffff)
+            <<TerrainEditSequenceBits;
 
         static bool Valid(Dab dab) =>
             double.IsFinite(dab.x)&&double.IsFinite(dab.z)&&dab.x>=0&&dab.z>=0&&
@@ -317,22 +478,37 @@ namespace ProjectCounty.Foundation
         {
             if(IsGuest)
             {
-                if(Ready&&host!=null)host.Send(Encode(new Message{kind="dab",dab=dab}));
+                if(Ready&&host!=null)
+                {
+                    long editId=NextTerrainEditId();
+                    pendingTerrainEdits[(int)(editId&(pendingTerrainEdits.Length-1))]=(editId,Stopwatch.GetTimestamp());
+                    host.Send(Encode(new Message{kind="dab",dab=dab,terrainEditId=editId}));
+                    lastSentTerrainEdit=editId;
+                    RecordAction("terrain.dab","queued-to-host",new MapPoint(dab.x,dab.z),editId:editId,brush:dab);
+                }
                 return;
             }
             if(!localStroke)
             {
                 CloseStroke();map.BeginStroke();localStroke=true;
             }
-            ApplyDab(dab);
+            ApplyDab(dab,NextTerrainEditId());
         }
 
-        void ApplyDab(Dab dab)
+        void ApplyDab(Dab dab,long editId)
         {
-            map.Dab(new MapPoint(dab.x,dab.z),dab.radius,dab.strength,dab.seconds,dab.mode,dab.target);
+            var point=new MapPoint(dab.x,dab.z);
+            long began=Stopwatch.GetTimestamp();
+            map.Dab(point,dab.radius,dab.strength,dab.seconds,dab.mode,dab.target);
+            long ended=Stopwatch.GetTimestamp();
+            lastAppliedTerrainEdit=editId;
+            RecordAction("terrain.dab",IsHost?"host-applied":"local-applied",point,editId:editId,
+                milliseconds:ElapsedMilliseconds(began,ended),brush:dab);
             if(ready.Count==0)return;
-            byte[] packet=Encode(new Message{kind="dab",dab=dab});
+            byte[] packet=Encode(new Message{kind="dab",dab=dab,terrainEditId=editId});
             foreach(Peer peer in ready)peer.Send(packet);
+            lastSentTerrainEdit=editId;
+            RecordAction("terrain.dab","queued-to-guests",point,editId:editId);
         }
 
         public void FinishSculpt()
@@ -348,9 +524,17 @@ namespace ProjectCounty.Foundation
         {
             if(IsGuest)
             {
-                if(Ready)host?.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
+                if(Ready&&host!=null)
+                {
+                    host.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
+                    RecordAction("water.pour","queued-to-host",point);
+                }
             }
-            else water?.Pour(point.X,point.Z,cubicMeters);
+            else
+            {
+                water?.Pour(point.X,point.Z,cubicMeters);
+                RecordAction("water.pour",IsHost?"host-queued":"local-queued",point);
+            }
         }
 
         public RoadNetwork.Blueprint PreviewRoad(RoadRequest request)
@@ -367,9 +551,11 @@ namespace ProjectCounty.Foundation
             {
                 if(!Ready||host==null)return false;
                 host.Send(Encode(new Message{kind="town-place",x=point.X,z=point.Z}));
+                RecordAction("town.place","queued-to-host",point);
                 return true;
             }
             bool built=PlaceTownHere(point,out var town,out string error);
+            RecordAction("town.place",built?(IsHost?"host-applied":"local-applied"):"rejected",point,built?town.Id:0);
             TownStatus?.Invoke(built?town.Name+" founded":error,built?town.Id:0);
             return built;
         }
@@ -414,10 +600,12 @@ namespace ProjectCounty.Foundation
                 int requestId=0;
                 if(completed!=null)roadRequests.Add(requestId=++nextRoadRequest,completed);
                 host.Send(Encode(new Message{kind="road-build",road=request,requestId=requestId}));
+                RecordAction("road.build","queued-to-host",new MapPoint(request.x1,request.z1));
                 return true;
             }
             CloseStroke();
             bool built=map.Roads.Build(map,request,WaterCover,out string error,out int id);
+            RecordAction("road.build",built?(IsHost?"host-applied":"local-applied"):"rejected",new MapPoint(request.x1,request.z1),id);
             RoadStatus?.Invoke(built?"Road built":error);
             map.Roads.Roads.TryGetValue(id,out var path);
             completed?.Invoke(path);
@@ -428,11 +616,19 @@ namespace ProjectCounty.Foundation
         {
             if(IsGuest)
             {
-                if(Ready)host?.Send(Encode(new Message{kind="road-remove",roadId=id}));
+                if(Ready&&host!=null)
+                {
+                    host.Send(Encode(new Message{kind="road-remove",roadId=id}));
+                    RecordAction("road.remove","queued-to-host",objectId:id);
+                }
                 return;
             }
             CloseStroke();
-            if(map.Roads.Remove(id))RoadStatus?.Invoke("Segment removed");
+            if(map.Roads.Remove(id))
+            {
+                RecordAction("road.remove",IsHost?"host-applied":"local-applied",objectId:id);
+                RoadStatus?.Invoke("Segment removed");
+            }
         }
 
         void PublishRoad(RoadNetwork.Path path,bool added)
@@ -453,6 +649,7 @@ namespace ProjectCounty.Foundation
             if(IsGuest||!ValidSpeed(speed)||speed==SimulationSpeed)return;
             localSpeed=speed;
             ApplySimulationSpeed(speed);
+            RecordAction("simulation.speed",IsHost?"host-applied":"local-applied",objectId:speed);
             if(!IsHost)return;
             byte[] update=Encode(new Message{kind="speed",speed=speed});
             foreach(Peer peer in ready)peer.Send(update);
@@ -490,7 +687,11 @@ namespace ProjectCounty.Foundation
 
         public void CloseStroke()
         {
-            if(localStroke||remoteStroke!=null)map.EndStroke(false);
+            if(localStroke||remoteStroke!=null)
+            {
+                map.EndStroke(false);
+                RecordAction("terrain.stroke","ended",editId:lastAppliedTerrainEdit);
+            }
             localStroke=false;remoteStroke=null;
         }
 
@@ -513,6 +714,7 @@ namespace ProjectCounty.Foundation
 
         void PublishSnapshot()
         {
+            RecordAction("map.load",IsHost?"host-applied":"local-applied");
             if(IsHost)foreach(Peer peer in ready)Snapshot(peer);
         }
 
@@ -541,16 +743,17 @@ namespace ProjectCounty.Foundation
 
         public void Pump()
         {
-            long start=System.Diagnostics.Stopwatch.GetTimestamp();
-            long budget=System.Diagnostics.Stopwatch.Frequency/250;
+            long start=Stopwatch.GetTimestamp();
+            long budget=Stopwatch.Frequency/250;
             for(int i=0;i<8&&incoming.TryDequeue(out Action action);i++)
             {
                 action();
-                if(System.Diagnostics.Stopwatch.GetTimestamp()-start>=budget)break;
+                if(Stopwatch.GetTimestamp()-start>=budget)break;
             }
+            SendDebugProbes(start);
             map.Towns.Advance(Clock.Seconds,WaterCover,!IsGuest&&!localStroke&&remoteStroke==null);
             if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;
-            nextWater=start+System.Diagnostics.Stopwatch.Frequency/10;
+            nextWater=start+Stopwatch.Frequency/10;
             var frames=new WaterFrame[Math.Min(waterUpdates.Count,4)];
             for(int i=0;i<frames.Length;i++)
             {
@@ -563,6 +766,7 @@ namespace ProjectCounty.Foundation
 
         public void Stop()
         {
+            if(IsHost||IsGuest)RecordAction("multiplayer.session","closed");
             CloseStroke();
             generation++;
             listener?.Stop();listener=null;
@@ -573,6 +777,8 @@ namespace ProjectCounty.Foundation
             FailRoadRequests();
             waterUpdates.Clear();
             waterOrder.Clear();
+            Array.Clear(pendingTerrainEdits,0,pendingTerrainEdits.Length);
+            lastSentTerrainEdit=lastAppliedTerrainEdit=nextDebugProbe=0;
             ApplySimulationSpeed(localSpeed);
             if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);

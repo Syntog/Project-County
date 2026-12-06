@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 using Object=UnityEngine.Object;
 
@@ -14,14 +16,14 @@ namespace ProjectCounty.Foundation
         readonly CaptureBuild build;
         readonly string documents;
         public bool Busy {get;private set;}
+        public CaptureBuild Build=>build;
 
         public WorkshopCapture():this(CaptureBuild.Current(),null){}
 
         public WorkshopCapture(CaptureBuild build,string documents)
         {this.build=build;this.documents=documents;}
 
-        public IEnumerator Take(Camera camera,bool debug,string tool,MapPoint focus,float range,int speed,
-            Action<bool> cleanPass,Action<string> finished)
+        public IEnumerator TakeSplit(Camera camera,Action<bool> cleanPass,Action<string> finished)
         {
             if(Busy||!camera)yield break;
             Busy=true;
@@ -33,29 +35,16 @@ namespace ProjectCounty.Foundation
                 screen=ScreenCapture.CaptureScreenshotAsTexture();
                 if(!screen)throw new InvalidOperationException("The game frame could not be read.");
                 int width=screen.width,height=screen.height;
-                int outputWidth=debug?width:width*2,outputHeight=debug?height+FooterHeight:height;
-                if(outputWidth>SystemInfo.maxTextureSize||outputHeight>SystemInfo.maxTextureSize)
+                if(width*2>SystemInfo.maxTextureSize||height>SystemInfo.maxTextureSize)
                     throw new InvalidOperationException("The combined screenshot exceeds the available texture size. Resize the game window.");
-                merged=new Texture2D(outputWidth,outputHeight,TextureFormat.RGBA32,false);
-                if(debug)
-                {
-                    string summary=$"Build {build.ShortId}  |  Tool {tool}  |  Speed {speed}x";
-                    string cameraInfo=FormattableString.Invariant(
-                        $"Map X {focus.X:0} Z {focus.Z:0}  |  Range {range:0} m  |  {width}x{height}");
-                    other=DebugFooter(width,summary,cameraInfo);
-                    merged.SetPixels32(0,FooterHeight,width,height,screen.GetPixels32());
-                    merged.SetPixels32(0,0,width,FooterHeight,other.GetPixels32());
-                }
-                else
-                {
-                    other=CleanFrame(camera,width,height,cleanPass);
-                    merged.SetPixels32(0,0,width,height,screen.GetPixels32());
-                    merged.SetPixels32(width,0,width,height,other.GetPixels32());
-                }
+                merged=new Texture2D(width*2,height,TextureFormat.RGBA32,false);
+                other=CleanFrame(camera,width,height,cleanPass);
+                merged.SetPixels32(0,0,width,height,screen.GetPixels32());
+                merged.SetPixels32(width,0,width,height,other.GetPixels32());
                 byte[] png=merged.EncodeToPNG();
                 if(png==null||png.Length==0)throw new InvalidOperationException("The screenshot PNG could not be encoded.");
-                string path=BuildCaptureArchive.Save(build,debug,png,documents);
-                notice=(debug?"Debug capture saved":"ScreenCap saved")+" · "+System.IO.Path.GetFileName(path);
+                string path=BuildCaptureArchive.Save(build,false,png,documents);
+                notice="ScreenCap saved · "+Path.GetFileName(path);
             }
             catch(Exception error)
             {
@@ -70,6 +59,74 @@ namespace ProjectCounty.Foundation
                 Busy=false;
             }
             finished?.Invoke(notice);
+        }
+
+        public IEnumerator TakeDebug(string tool,MapPoint focus,float range,int speed,Rect privateArea,Rect privateNotice,
+            Func<int,int,Dictionary<string,byte[]>> collect,Action<string> finished)
+        {
+            if(Busy)yield break;
+            Busy=true;
+            yield return new WaitForEndOfFrame();
+            Task<string> save=null;
+            string notice=null;
+            Texture2D screen=null,footer=null,merged=null;
+            try
+            {
+                screen=ScreenCapture.CaptureScreenshotAsTexture();
+                if(!screen)throw new InvalidOperationException("The game frame could not be read.");
+                int width=screen.width,height=screen.height;
+                var pixels=screen.GetPixels32();
+                Mask(privateArea,pixels,width,height);
+                Mask(privateNotice,pixels,width,height);
+                string summary=$"Build {build.ShortId}  |  Tool {tool}  |  Speed {speed}x";
+                string cameraInfo=FormattableString.Invariant(
+                    $"Map X {focus.X:0} Z {focus.Z:0}  |  Range {range:0} m  |  {width}x{height}");
+                footer=DebugFooter(width,summary,cameraInfo);
+                merged=new Texture2D(width,height+FooterHeight,TextureFormat.RGBA32,false);
+                merged.SetPixels32(0,FooterHeight,width,height,pixels);
+                merged.SetPixels32(0,0,width,FooterHeight,footer.GetPixels32());
+                byte[] png=merged.EncodeToPNG();
+                if(png==null||png.Length==0)throw new InvalidOperationException("The screenshot PNG could not be encoded.");
+                var entries=collect(width,height);
+                entries.Add("screenshot.png",png);
+                string root=BuildCaptureArchive.ResolveDocumentsPath(documents);
+                save=Task.Run(()=>BuildCaptureArchive.SaveDebug(build,entries,root));
+            }
+            catch(Exception error)
+            {
+                Debug.LogWarning("Project County debug report: "+error);
+                notice="Debug report failed · "+error.Message;
+            }
+            finally
+            {
+                if(screen)Object.Destroy(screen);
+                if(footer)Object.Destroy(footer);
+                if(merged)Object.Destroy(merged);
+            }
+            if(save!=null)
+            {
+                while(!save.IsCompleted)yield return null;
+                if(save.IsCompletedSuccessfully)notice="Debug report saved · "+Path.GetFileName(save.Result);
+                else
+                {
+                    var error=save.Exception?.GetBaseException();
+                    Debug.LogWarning("Project County debug report: "+error);
+                    notice="Debug report failed · "+(error?.Message??"Save interrupted");
+                }
+            }
+            Busy=false;
+            finished?.Invoke(notice);
+        }
+
+        static void Mask(Rect area,Color32[] pixels,int width,int height)
+        {
+            if(area.width<=0||area.height<=0)return;
+            int left=Mathf.Clamp(Mathf.FloorToInt(area.xMin),0,width);
+            int right=Mathf.Clamp(Mathf.CeilToInt(area.xMax),0,width);
+            int bottom=Mathf.Clamp(height-Mathf.CeilToInt(area.yMax),0,height);
+            int top=Mathf.Clamp(height-Mathf.FloorToInt(area.yMin),0,height);
+            Color32 cover=new(16,29,33,255);
+            for(int y=bottom;y<top;y++)Array.Fill(pixels,cover,y*width+left,right-left);
         }
 
         static Texture2D CleanFrame(Camera camera,int width,int height,Action<bool> cleanPass)

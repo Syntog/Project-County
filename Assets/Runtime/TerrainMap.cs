@@ -340,13 +340,18 @@ namespace ProjectCounty.Foundation
         public void Save(string path,WaterFrame[] water=null)
         {
             EndStroke();
+            string temporary=path+".tmp";
+            File.WriteAllText(temporary,CreateSave(water));
+            if(File.Exists(path))File.Replace(temporary,path,null);
+            else File.Move(temporary,path);
+        }
+
+        internal string CreateSave(WaterFrame[] water)
+        {
             var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
                 jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
-            string temporary=path+".tmp";
-            File.WriteAllText(temporary,JsonUtility.ToJson(file));
-            if(File.Exists(path))File.Replace(temporary,path,null);
-            else File.Move(temporary,path);
+            return JsonUtility.ToJson(file);
         }
 
         public WaterFrame[] Load(string path)

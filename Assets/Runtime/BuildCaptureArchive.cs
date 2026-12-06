@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using CompressionLevel=System.IO.Compression.CompressionLevel;
 
 namespace ProjectCounty.Foundation
 {
@@ -58,14 +61,28 @@ namespace ProjectCounty.Foundation
 
     public static class BuildCaptureArchive
     {
-        public static string Save(CaptureBuild build,bool debug,byte[] png,string documents=null)
+        public const int DebugSchemaVersion=1;
+        static readonly HashSet<string> DebugEntries=new(StringComparer.Ordinal){
+            "screenshot.png","diagnostic.png","report.json","recent-events.txt","player-log.txt",
+            "frames.csv","map-save.json","note.txt","render-state.json","system.json","network.json"
+        };
+        static readonly object folderLock=new();
+
+        [Serializable] sealed class DebugReportHeader
+        {
+            public int schemaVersion=0;
+        }
+
+        public static string ResolveDocumentsPath(string documents=null)
         {
             documents??=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             if(string.IsNullOrWhiteSpace(documents))documents=Application.persistentDataPath;
-            string root=Path.Combine(documents,debug?"Project County Debug Captures":"Project County ScreenCaps");
-            string buildFolder=Folder(root,build);
-            string time=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss.fff",CultureInfo.InvariantCulture);
-            string path=Path.Combine(buildFolder,time+"-"+Guid.NewGuid().ToString("N").Substring(0,6)+".png");
+            return Path.GetFullPath(documents);
+        }
+
+        public static string Save(CaptureBuild build,bool debug,byte[] png,string documents=null)
+        {
+            string path=CapturePath(build,debug,".png",documents);
             string temporary=path+".tmp";
             try
             {
@@ -74,6 +91,53 @@ namespace ProjectCounty.Foundation
             }
             finally { if(File.Exists(temporary))File.Delete(temporary); }
             return path;
+        }
+
+        // Pass a resolved Documents path when writing from a worker. Entries belong to the caller until this returns.
+        public static string SaveDebug(CaptureBuild build,IReadOnlyDictionary<string,byte[]> entries,string documents=null)
+        {
+            if(entries==null)throw new ArgumentNullException(nameof(entries));
+            foreach(var entry in entries)
+            {
+                if(!DebugEntries.Contains(entry.Key)||entry.Value==null||entry.Value.Length==0)
+                    throw new InvalidDataException("Invalid debug report entry: "+entry.Key);
+            }
+            if(!entries.ContainsKey("screenshot.png")||!entries.TryGetValue("report.json",out byte[] report))
+                throw new InvalidDataException("A debug report requires a screenshot and metadata.");
+            DebugReportHeader header;
+            try {header=JsonUtility.FromJson<DebugReportHeader>(Encoding.UTF8.GetString(report));}
+            catch(ArgumentException error){throw new InvalidDataException("Invalid debug report metadata.",error);}
+            if(header?.schemaVersion!=DebugSchemaVersion)
+                throw new InvalidDataException("Unsupported debug report schema version.");
+
+            string path=CapturePath(build,true,".zip",documents);
+            string temporary=path+".tmp";
+            try
+            {
+                using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write))
+                using(var zip=new ZipArchive(stream,ZipArchiveMode.Create))
+                {
+                    foreach(var entry in entries)
+                    {
+                        var compression=entry.Key.EndsWith(".png",StringComparison.Ordinal)
+                            ? CompressionLevel.NoCompression : CompressionLevel.Fastest;
+                        using var destination=zip.CreateEntry(entry.Key,compression).Open();
+                        destination.Write(entry.Value,0,entry.Value.Length);
+                    }
+                }
+                File.Move(temporary,path);
+            }
+            finally {if(File.Exists(temporary))File.Delete(temporary);}
+            return path;
+        }
+
+        static string CapturePath(CaptureBuild build,bool debug,string extension,string documents)
+        {
+            string root=Path.Combine(ResolveDocumentsPath(documents),debug?"Project County Debug Captures":"Project County ScreenCaps");
+            string buildFolder;
+            lock(folderLock)buildFolder=Folder(root,build);
+            string time=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss.fff",CultureInfo.InvariantCulture);
+            return Path.Combine(buildFolder,time+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+extension);
         }
 
         static string Folder(string root,CaptureBuild build)

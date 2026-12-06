@@ -43,8 +43,12 @@ at runtime. A Windows build is available under `Build/Windows` after running
 - **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
   and redo individual strokes. **Save** and **Load** use a single local
   terrain save in Unity's application data directory.
-- **F9** saves a debug screenshot with the current HUD and build details in
-  `Documents/Project County Debug Captures`. **F10** saves one image with
+- **F9** saves a local debug ZIP in `Documents/Project County Debug Captures`.
+  It contains a screenshot, a diagnostic view for the active tool, recent
+  Unity logs, up to 30 seconds of frame timings, and game and multiplayer
+  state. Press **Shift+F9** to add a note or include the current map in the ZIP.
+  Use **Open crash reports** in the launcher after a crash.
+- **F10** saves one image with
   the HUD view on the left and the same view without the HUD on the right
   in `Documents/Project County ScreenCaps`. Both archives group images by
   build ID and title, with the release date recorded in `build-info.json`.

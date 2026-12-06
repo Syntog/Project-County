@@ -1,12 +1,17 @@
 Shader "County/Water"
 {
-    Properties { _DynamicWater("Streamed surface", Float) = 0 }
+    Properties
+    {
+        _DynamicWater("Streamed surface", Float) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _DepthTest("Depth test", Float) = 4
+    }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry+5" "DisableBatching"="True" }
         Pass
         {
             Offset -1, -1
+            ZTest [_DepthTest]
             CGPROGRAM
             #pragma target 3.0
             #pragma vertex vert
@@ -14,7 +19,7 @@ Shader "County/Water"
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
 
-            float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled;
+            float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled, _CountyDiagnosticMode;
             float _CountySimulationTime, _CountyWaterPresentationTime;
             sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
             float4 _CountyWaterMaskArea, _CountyWaterOrigin, _CountyVessel;
@@ -155,6 +160,22 @@ Shader "County/Water"
                     clip(min(input.sample.g,input.sample.b));
                     depth=1-exp(-input.sample.g*.5);
                 }
+
+                if(_CountyDiagnosticMode>1.5&&_CountyDiagnosticMode<2.5)
+                {
+                    float shade=smoothstep(.025,.96,depth);
+                    float3 color=lerp(float3(.34,.94,.91),float3(.06,.25,.66),shade);
+                    if(_DynamicWater>.5)
+                    {
+                        float2 tile=WaterCell(input.world.xz)/TileCells;
+                        float2 edge=min(frac(tile),1-frac(tile));
+                        float2 grid=1-smoothstep(0,clamp(fwidth(tile)*1.6,.001,.1),edge);
+                        color=lerp(float3(1,.67,.16),float3(.73,.16,.48),shade);
+                        color=lerp(color,float3(1,.97,.82),max(grid.x,grid.y));
+                    }
+                    return float4(color,1);
+                }
+                if(_CountyDiagnosticMode>.5)return float4(.14,.26,.35,1);
 
                 float2 p=input.world.xz+_CountyWaterOrigin.xy;
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);

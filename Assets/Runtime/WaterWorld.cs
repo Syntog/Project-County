@@ -85,9 +85,10 @@ namespace ProjectCounty.Foundation
         volatile bool publishFrames;
         bool authoritative=true;
         int revision,workerRevision,activeCount;
-        long tickCount;
+        long tickCount,lastSolverBatchTicks;
         public int ActiveCount=>Volatile.Read(ref activeCount);
         public long Steps=>Interlocked.Read(ref tickCount);
+        internal double LastSolverBatchMilliseconds=>Interlocked.Read(ref lastSolverBatchTicks)*1000d/Stopwatch.Frequency;
         public SimulationClock Clock {get;}
         public IReadOnlyDictionary<WaterFlow.TileKey,Surface> Surfaces=>surfaces;
         public event Action<WaterFlow.TileKey> Changed;
@@ -152,11 +153,13 @@ namespace ProjectCounty.Foundation
                         if(!wasActive)next=now;
                         // A Windows timer wake may span several high-speed ticks.
                         next=Math.Max(next,now-interval*(catchUp-1));
+                        long started=Stopwatch.GetTimestamp();
                         for(int i=0;i<catchUp&&now>=next&&solver.ActiveCount>0;i++)
                         {
                             solver.Tick(24,Stopwatch.GetTimestamp()+Stopwatch.Frequency/250);
                             next+=interval;
                         }
+                        Interlocked.Exchange(ref lastSolverBatchTicks,Stopwatch.GetTimestamp()-started);
                         Interlocked.Exchange(ref tickCount,solver.Steps);
                     }
                     int active=solver.ActiveCount;

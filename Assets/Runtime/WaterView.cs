@@ -47,6 +47,40 @@ namespace ProjectCounty.Foundation
         bool boatActive;
         public double UploadMilliseconds {get;private set;}
 
+        internal WorkshopRenderDiagnostics.WaterState DiagnosticState(Plane[] frustum)
+        {
+            var visible=new List<WorkshopRenderDiagnostics.WaterTile>();
+            int visibleCount=0;
+            foreach(var (key,view) in views)
+            {
+                if(!view.Object.activeInHierarchy||
+                    !GeometryUtility.TestPlanesAABB(frustum,view.Object.GetComponent<MeshRenderer>().bounds))continue;
+                visibleCount++;
+                if(visible.Count>=256)continue;
+                int wetCells=0;
+                float maxCoverage=0;
+                for(int z=1;z<=Side;z++)
+                for(int x=1;x<=Side;x++)
+                {
+                    float coverage=view.Pixels[z*TextureSide+x].a;
+                    if(coverage>=.012f)wetCells++;
+                    maxCoverage=Mathf.Max(maxCoverage,coverage);
+                }
+                visible.Add(new WorkshopRenderDiagnostics.WaterTile {
+                    x=key.X,z=key.Z,atlasSlot=view.Slot,wetCells=wetCells,maxTargetCoverage=maxCoverage,
+                    uploadAgeSeconds=Mathf.Max(0,Time.unscaledTime-view.Uploaded),pendingUpload=dirty.ContainsKey(key)
+                });
+            }
+            return new WorkshopRenderDiagnostics.WaterState {
+                shader=dynamicWater.shader.name,streamingEnabled=near,maskRefreshPending=maskDirty,
+                maskTileX=near?maskX:0,maskTileZ=near?maskZ:0,maskTileSpan=MaskSide,atlasCapacity=AtlasColumns*AtlasColumns,
+                tileMeters=WaterWorld.TileMeters,cellsPerSide=Side,cachedTiles=views.Count,tilesInFrustum=visibleCount,
+                pendingUploads=dirty.Count,tiles=visible.ToArray()
+            };
+        }
+
+        internal void SetDiagnosticDepthTest(int comparison)=>dynamicWater.SetInt("_DepthTest",comparison);
+
         public WaterView(Transform parent,WaterWorld world,TerrainMap terrain)
         {
             this.world=world;this.terrain=terrain;

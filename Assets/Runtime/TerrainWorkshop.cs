@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace ProjectCounty.Foundation
 {
-    public sealed class TerrainWorkshop : MonoBehaviour
+    public sealed partial class TerrainWorkshop : MonoBehaviour
     {
         const float MinDistance=28, EditDistance=10500;
         static readonly Color Ink=new(.06f,.13f,.15f);
@@ -72,6 +72,7 @@ namespace ProjectCounty.Foundation
 
         void Awake()
         {
+            debugHistory=new WorkshopDebugHistory();
             Application.targetFrameRate=60;
             titleArtwork=Resources.Load<Texture2D>("CedarCoastSkyline");
             brandLogo=Resources.Load<Texture2D>("ProjectCountyLogo");
@@ -184,22 +185,27 @@ namespace ProjectCounty.Foundation
                 if(openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
                 return;
             }
+            long started=System.Diagnostics.Stopwatch.GetTimestamp();
             session.Pump();
+            long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
             Layout();
-            ReadInputs();
+            if(!debugOptions)ReadInputs();
             UpdateCamera();
             UpdateCurrentAreas();
+            long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
             tiles.Contours=contours;
             tiles.Update(focus,origin,range);
+            long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             water.Update();
+            long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             waterView.Update(focus,origin,range);
+            long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             townView.Update(origin);
-            bool debug=Input.GetKeyDown(KeyCode.F9);
-            if(debug||Input.GetKeyDown(KeyCode.F10))
-                StartCoroutine(capture.Take(cameraView,debug,CaptureTool(),focus,range,Clock.Speed,
-                    clean=>tiles.Contours=!clean&&contours,Notify));
+            debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
+                System.Diagnostics.Stopwatch.GetTimestamp(),water);
+            ReadCaptureHotkeys();
         }
 
         string CaptureTool()
@@ -567,7 +573,11 @@ namespace ProjectCounty.Foundation
         {
             if(session.IsGuest){Notify("The host controls undo and redo");return;}
             session.CloseStroke();
-            if(forward?map.Redo():map.Undo())Notify(forward?"Stroke restored":"Stroke undone");
+            if(forward?map.Redo():map.Undo())
+            {
+                session.RecordDebugAction(forward?"Redo terrain stroke":"Undo terrain stroke");
+                Notify(forward?"Stroke restored":"Stroke undone");
+            }
         }
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
@@ -594,7 +604,7 @@ namespace ProjectCounty.Foundation
             if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
             session.CloseStroke();
-            try { map.Save(SavePath,water.Export());Notify("Map saved"); }
+            try { map.Save(SavePath,water.Export());session.RecordDebugAction("Map saved");Notify("Map saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
         }
@@ -609,6 +619,7 @@ namespace ProjectCounty.Foundation
                 if(!File.Exists(path)){Notify("Create a terrain save first");return;}
                 water.Replace(map.Load(path));
                 session.SyncWater();
+                session.RecordDebugAction("Map loaded");
                 Notify("Map loaded");
             }
             catch(Exception error) { Notify("Load failed · "+error.Message); }
@@ -664,6 +675,8 @@ namespace ProjectCounty.Foundation
             boundaries.Draw(Screen.width,Screen.height,range);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
+            bool previousEnabled=GUI.enabled;
+            if(debugOptions)GUI.enabled=false;
             DrawBoundaryLabels();
             GUI.Box(banner,GUIContent.none,panel);
             if(brandLogo)GUI.DrawTexture(new Rect(banner.x+12,banner.y+16,48,48),brandLogo,ScaleMode.ScaleToFit);
@@ -681,6 +694,8 @@ namespace ProjectCounty.Foundation
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
+            GUI.enabled=previousEnabled;
+            if(debugOptions)DrawDebugOptions();
             GUI.matrix=previous;
         }
 
@@ -981,6 +996,7 @@ namespace ProjectCounty.Foundation
                 if(!GUI.Button(new Rect(toolbar.x+10+i*width,toolbar.y+31,width-5,26),names[i],selected?activeAction:action))continue;
                 FinishStroke();ResetRoadPlacement();picking=false;waterTool=i==5;roadTool=i==6;cityTool=i==7;editing=i>0&&i<5;
                 if(editing)brushMode=(BrushMode)(i-1);
+                session.RecordDebugAction("Tool selected: "+CaptureTool());
             }
         }
 
@@ -1198,6 +1214,7 @@ namespace ProjectCounty.Foundation
 
         void OnDestroy()
         {
+            debugHistory?.Dispose();
             tiles?.Dispose();
             boundaries?.Dispose();
             if(map!=null)

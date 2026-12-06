@@ -19,7 +19,8 @@ Shader "County/Land"
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
             float _Contours, _Woodland, _SeaLevel;
-            float4 _CountyLandOrigin;
+            float _CountyDiagnosticMode;
+            float4 _CountyLandOrigin, _CountyDiagnosticTile;
             sampler2D _Detail;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
@@ -34,6 +35,22 @@ Shader "County/Land"
             }
             fixed4 frag(Varying input):SV_Target
             {
+                if(_CountyDiagnosticMode>.5)
+                {
+                    float light=.42+.34*saturate(dot(normalize(input.normal),normalize(float3(-.55,.79,.32))));
+                    if(_CountyDiagnosticMode<1.5&&_CountyDiagnosticTile.x>0&&_Woodland<.5)
+                    {
+                        float2 local=mul(unity_WorldToObject,float4(input.world,1)).xz;
+                        float2 edge=min(local,_CountyDiagnosticTile.x-local);
+                        float2 border=1-smoothstep(0,max(fwidth(local)*2,1),edge);
+                        float stage=saturate(_CountyDiagnosticTile.y/12);
+                        float3 detail=lerp(float3(.26,.37,.76),float3(.32,.78,.40),stage);
+                        float3 borderColor=_CountyDiagnosticTile.z>.5?float3(1,.31,.64):
+                            _CountyDiagnosticTile.w>.5?float3(1,.79,.27):float3(.86,.96,.98);
+                        return float4(lerp(detail*light,borderColor,max(border.x,border.y)),1);
+                    }
+                    return float4(float3(.30,.34,.38)*light*(_Woodland>.5?.64:1),1);
+                }
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
                 float haze=saturate((distanceToView-1200)/37000)*(.30-.26*saturate((_WorldSpaceCameraPos.y-12000)/70000));
                 float3 sun=normalize(float3(-.55,.79,.32));

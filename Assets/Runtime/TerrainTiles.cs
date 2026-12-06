@@ -29,6 +29,7 @@ namespace ProjectCounty.Foundation
             public bool TreesDirty;
             public float RefreshTreesAt;
             public int LastUsed;
+            public int LastMeshBuildFrame;
         }
 
         readonly Transform root;
@@ -111,6 +112,7 @@ namespace ProjectCounty.Foundation
                     surface.Seams=seams;
                     surface.Corners=CornerHeights(tile);
                     surface.Dirty=false;
+                    surface.LastMeshBuildFrame=frame;
                     budget--;
                 }
                 if(surface.TreesDirty&&budget>0&&Time.unscaledTime>=surface.RefreshTreesAt)
@@ -177,6 +179,47 @@ namespace ProjectCounty.Foundation
             c=new Tile(tile.X,tile.Z+h,level);
             d=new Tile(tile.X+h,tile.Z+h,level);
         }
+
+        internal WorkshopRenderDiagnostics.TerrainState DiagnosticState(Plane[] frustum)
+        {
+            var visible=new List<WorkshopRenderDiagnostics.LandTile>();
+            int visibleCount=0;
+            foreach(var tile in displayed)
+            {
+                Surface surface=tiles[tile];
+                if(!GeometryUtility.TestPlanesAABB(frustum,surface.Land.GetComponent<MeshRenderer>().bounds))continue;
+                visibleCount++;
+                if(visible.Count>=256)continue;
+                Mesh waterMesh=surface.Water?surface.Water.sharedMesh:null;
+                visible.Add(new WorkshopRenderDiagnostics.LandTile {
+                    sampleX=tile.X,sampleZ=tile.Z,level=tile.Level,step=tile.Step,
+                    sizeMeters=tile.Size*TerrainMap.Spacing,pendingHeightRebuild=surface.Dirty,
+                    rebuiltThisFrame=surface.LastMeshBuildFrame==frame,pendingTreeRebuild=surface.TreesDirty,
+                    coast=surface.Coast,lake=surface.Lake,staticWaterVertices=waterMesh?waterMesh.vertexCount:0,
+                    southStep=surface.Seams.south,eastStep=surface.Seams.east,
+                    northStep=surface.Seams.north,westStep=surface.Seams.west
+                });
+            }
+            return new WorkshopRenderDiagnostics.TerrainState {
+                shader=ground.shader.name,staticWaterShader=water.shader.name,
+                sampleSpacingMeters=TerrainMap.Spacing,maximumLevel=TerrainMap.Depth,
+                activeTiles=displayed.Count,tilesInFrustum=visibleCount,tiles=visible.ToArray()
+            };
+        }
+
+        internal void SetDiagnosticTints(bool enabled)
+        {
+            var properties=enabled?new MaterialPropertyBlock():null;
+            foreach(var tile in displayed)
+            {
+                Surface surface=tiles[tile];
+                properties?.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
+                    tile.Level,surface.Dirty?1:0,surface.LastMeshBuildFrame==frame?1:0));
+                surface.Land.GetComponent<MeshRenderer>().SetPropertyBlock(properties);
+            }
+        }
+
+        internal void SetDiagnosticWaterDepthTest(int comparison)=>water.SetInt("_DepthTest",comparison);
 
         (int south,int east,int north,int west) NeighborSteps(Tile tile)
         {

@@ -135,6 +135,16 @@ namespace ProjectCounty.Launcher
             actions.Controls.Add(uninstall,0,2);
             layout.Controls.Add(actions,1,2);
 
+            var support = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Card,
+                Padding = new Padding(14,8,14,10), Margin = new Padding(8,0,0,0) };
+            var crashes = MakeButton("Open crash reports",false);
+            crashes.Dock = DockStyle.None;
+            crashes.AutoSize = true;
+            crashes.MinimumSize = new Size(158,38);
+            crashes.Click += (s,e) => OpenCrashReports();
+            support.Controls.Add(crashes);
+            layout.Controls.Add(support,2,2);
+
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
                 BackColor = Color.Transparent };
             footer.RowStyles.Add(new RowStyle(SizeType.Absolute,37));
@@ -200,6 +210,21 @@ namespace ProjectCounty.Launcher
             version.Text = (installed == null ? "No local installation" : "Installed build " + installed.Substring(0,7)) +
                 (latest == null ? "" : "   |   Latest build " + latest.ShortSha);
             poll.Interval = waitingForGame ? 12000 : 300000;
+        }
+
+        void OpenCrashReports()
+        {
+            string path = Path.Combine(Path.GetTempPath(),"Project County","Project County Terrain Workshop","Crashes");
+            try
+            {
+                if (!Directory.Exists(path))
+                {
+                    status.Text = "No crash reports on this computer.";
+                    return;
+                }
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception error) { status.Text = "Couldn’t open crash reports. " + error.Message; }
         }
 
         async Task Check(bool autoUpdate)
