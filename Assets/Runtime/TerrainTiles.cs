@@ -465,7 +465,7 @@ namespace ProjectCounty.Foundation
                 if(roll>TerrainMap.TreeDensity(x,z)*.86f || x<TerrainMap.ShoreX(z)+85 || TerrainMap.LakeDistance(x,z)<1.15)continue;
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 float h=map.Height(new MapPoint(x,z));
-                if(h<4||map.Roads.Pick(new MapPoint(x,z),RoadNetwork.DitchOffset,out _)!=null||
+                if(h<4||map.Roads.ClearsTrees(new MapPoint(x,z))||
                     map.Gradient(new MapPoint(x,z)).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
                 float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;

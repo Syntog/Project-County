@@ -20,6 +20,7 @@ public static class FoundationBuild
         VerifyMultiplayer();
         VerifyWater();
         VerifyRoads();
+        VerifyRoadTypes();
         VerifyJurisdictions();
         VerifyMapCamera();
         var scene=EditorSceneManager.OpenScene(Scene);
@@ -33,6 +34,61 @@ public static class FoundationBuild
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Road Types")]
+    public static void VerifyRoadTypes()
+    {
+        var map=new TerrainMap();
+        using var host=new TerrainSession(map);
+        var site=new MapPoint(TerrainMap.ShoreX(TerrainMap.Extent*.5)+17000,TerrainMap.Extent*.5+9500);
+        MapPoint At(float x,float z)=>new(site.X+x,site.Z+z);
+        map.BeginStroke();
+        map.Dab(site,1500,1,1.5f,BrushMode.Flatten,80);
+        map.EndStroke();
+        float[] widths={115.37f,32,66,30,24,28,12};
+        for(int i=0;i<RoadProfile.Count;i++)
+        {
+            var type=(RoadType)i;
+            var profile=RoadProfile.For(type);
+            Require(Math.Abs(profile.HalfWidth*2/.3048f-widths[i])<.02f,"Incorrect width for "+profile.Name);
+            var request=RoadRequest.Between(At(-230,(i-3)*140),At(150,(i-3)*140),null,type:type);
+            Require(host.BuildRoad(request),"Could not place "+profile.Name);
+        }
+        var highway=map.Roads.Roads[2];
+        var branch=RoadRequest.Between(At(-35,-280),At(-35,-350),null,type:RoadType.Collector);
+        Require(host.PreviewRoad(branch).CanBuild,"A collector could not join a regional highway.");
+        branch=RoadRequest.Between(At(-35,-420),At(-35,-360),null,type:RoadType.Collector);
+        Require(host.PreviewRoad(branch).Error?.Contains("ramp")==true,"A collector connected directly to an Interstate.");
+        var parallel=new RoadRequest{parallelTo=2,type=RoadType.LocalStreet};
+        parallel.offset=RoadNetwork.ParallelMinimum(highway.Profile,RoadProfile.For(parallel.type));
+        Require(host.PreviewRoad(parallel).CanBuild,"Mixed-width parallel clearance was rejected.");
+        var shortLane=RoadRequest.Between(At(200,420),At(216,420),null,type:RoadType.NarrowLane);
+        Require(host.PreviewRoad(shortLane).CanBuild,"A short narrow lane was rejected.");
+        var curve=RoadRequest.Between(At(260,-70),At(385,-20),At(315,-70),type:RoadType.RuralGravel);
+        Require(host.PreviewRoad(curve).CanBuild&&host.BuildRoad(curve),"A curved gravel road did not build.");
+
+        string save=Path.Combine(Path.GetTempPath(),"County-road-types-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(save);
+            var copy=new TerrainMap();
+            copy.Load(save);
+            using var guest=new TerrainSession(copy);
+            Require(copy.Roads.Roads[8].Road.type==RoadType.RuralGravel,"Road type was lost from the save.");
+            host.Host(0);guest.Join("127.0.0.1",host.Port);
+            var clock=Stopwatch.StartNew();
+            while(!guest.Ready&&clock.ElapsedMilliseconds<6000){host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(guest.Ready&&copy.Roads.Roads[3].Road.type==RoadType.Arterial,"Road type was lost from the host snapshot.");
+            RoadNetwork.Path confirmed=null;
+            Require(guest.BuildRoad(parallel,path=>confirmed=path),"Guest parallel placement was not sent.");
+            clock.Restart();
+            while(confirmed==null&&clock.ElapsedMilliseconds<6000){host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(confirmed?.Road.type==RoadType.LocalStreet&&map.Roads.Roads[9].Road.type==RoadType.LocalStreet,
+                "Road type was lost on guest placement.");
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
+        Debug.Log("Road types passed: widths, all seven profiles, mixed junctions, ramp restrictions, short lanes, curves, parallel placement, saves and multiplayer.");
     }
 
     [MenuItem("Project County/Verify Whole Map Camera")]

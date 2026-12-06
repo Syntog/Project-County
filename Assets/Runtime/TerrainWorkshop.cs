@@ -25,6 +25,7 @@ namespace ProjectCounty.Foundation
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll;
         RoadMode roadMode;
+        RoadType roadType;
         bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible,waitingForRoad,cancelingRoad;
         int parallelRoad,parallelSide=1,roadPlacementVersion,continuationRoad;
         float roadSpacing=68,nextRoadPreview;
@@ -188,7 +189,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),115);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,roadTool?244:waterTool?218:editing?258:101);
+            inspector=new Rect(w-300,16,283,roadTool?348:waterTool?218:editing?258:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -363,9 +364,10 @@ namespace ProjectCounty.Foundation
                 if(!map.Roads.Roads.TryGetValue(parallelRoad,out var baseRoad)){ResetRoadPlacement();return;}
                 float side=baseRoad.SideAt(point);
                 if(Mathf.Abs(side)>2)parallelSide=side<0?-1:1;
-                request=new RoadRequest{parallelTo=parallelRoad,offset=parallelSide*roadSpacing};
+                float minimum=RoadNetwork.ParallelMinimum(baseRoad.Profile,RoadProfile.For(roadType));
+                request=new RoadRequest{type=roadType,parallelTo=parallelRoad,offset=parallelSide*Mathf.Max(minimum,roadSpacing)};
             }
-            else request=RoadRequest.Between(roadStart,point,hasRoadBend?roadBend:null,continuationRoad);
+            else request=RoadRequest.Between(roadStart,point,hasRoadBend?roadBend:null,continuationRoad,roadType);
             if(place&&choosingBend)
             {
                 double dx=point.X-roadStart.X,dz=point.Z-roadStart.Z;
@@ -872,9 +874,9 @@ namespace ProjectCounty.Foundation
 
         string RoadHelp()
         {
-            if(range>EditDistance)return "Zoom in to place Interstate roads";
-            if(roadMode==RoadMode.Remove)return "Click an Interstate segment to remove it";
-            if(roadMode==RoadMode.Parallel)return parallelRoad==0?"Click an Interstate to use as a guide":
+            if(range>EditDistance)return "Zoom in to place roads";
+            if(roadMode==RoadMode.Remove)return "Click a road segment to remove it";
+            if(roadMode==RoadMode.Parallel)return parallelRoad==0?"Click a road to use as a guide":
                 "Move to either side • Click to build • Right-click cancels";
             if(!hasRoadStart)return "Click the starting point • Snap anywhere along another road";
             if(roadMode==RoadMode.Curved&&!hasRoadBend)return "Click a curve control point • Right-click cancels";
@@ -897,9 +899,9 @@ namespace ProjectCounty.Foundation
             GUI.color=previous;
             GUI.Label(new Rect(box.x+9,box.y+6,width-18,18),$"Grade  {path.GradePercent:F1}%     Turn  {path.CurveAngle:F0}°",body);
             GUI.Label(new Rect(box.x+9,box.y+30,width-18,16),
-                $"Recommended grade ≤ {RoadNetwork.RecommendedGrade:0}%",caption);
+                $"Recommended grade ≤ {path.Profile.RecommendedGrade:0}%",caption);
             GUI.Label(new Rect(box.x+9,box.y+48,width-18,16),
-                $"Recommended turn ≤ {RoadNetwork.RecommendedCurveAngle:0}°",caption);
+                $"Recommended turn ≤ {path.Profile.RecommendedTurn:0}°",caption);
         }
 
         void DrawSimulationSpeed()
@@ -971,9 +973,20 @@ namespace ProjectCounty.Foundation
 
         void DrawRoadInspector(float x,float y,float w)
         {
-            GUI.Label(new Rect(x,y,w,20),"RURAL INTERSTATE",caption);
+            GUI.Label(new Rect(x,y,w,20),"ROAD TYPE",caption);
             string[] modes={"Straight","Curved","Parallel","Remove"};
             float half=w*.5f-3;
+            for(int i=0;i<RoadProfile.Count;i++)
+            {
+                var type=(RoadType)i;
+                var profile=RoadProfile.For(type);
+                float bx=x+(i%2)*(half+6),by=y+23+(i/2)*27;
+                if(!GUI.Button(new Rect(bx,by,half,23),profile.Name,roadType==type?activeAction:action)||roadType==type)continue;
+                roadType=type;
+                if(roadMode==RoadMode.Parallel)HideRoadPreview();
+                else ResetRoadPlacement();
+            }
+            y+=105;
             for(int i=0;i<modes.Length;i++)
             {
                 float bx=x+(i%2)*(half+6),by=y+26+(i/2)*32;
@@ -983,15 +996,19 @@ namespace ProjectCounty.Foundation
                     ResetRoadPlacement();
                 }
             }
+            var selected=RoadProfile.For(roadType);
+            GUI.Label(new Rect(x,y+91,w,18),$"{selected.HalfWidth*2:F1} m wide  ·  {selected.HalfWidth*2/.3048f:F0} ft",body);
             if(roadMode==RoadMode.Parallel)
             {
-                GUI.Label(new Rect(x,y+93,w,19),$"Spacing between centerlines  {roadSpacing:0} m",body);
-                float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+118,w,16),roadSpacing,
-                    RoadNetwork.MinimumSpacing,RoadNetwork.MaximumSpacing));
-                if(spacing!=roadSpacing){roadSpacing=spacing;HideRoadPreview();}
+                var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
+                float minimum=RoadNetwork.ParallelMinimum(guide,selected);
+                float current=Mathf.Max(minimum,roadSpacing);
+                GUI.Label(new Rect(x,y+111,w,19),$"Centerline spacing  {current:0} m",body);
+                float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+130,w,16),current,
+                    minimum,RoadNetwork.MaximumSpacing));
+                if(spacing!=current){roadSpacing=spacing;HideRoadPreview();}
             }
-            else GUI.Label(new Rect(x,y+97,w,20),"2 lanes each way · 12 ft per lane",body);
-            GUI.Label(new Rect(x,y+132,w,18),"Rock cuts in tan · Embankments in green",caption);
+            else GUI.Label(new Rect(x,y+120,w,18),"Rock cuts in tan · Embankments in green",caption);
             if(roadPreviewVisible&&roadPreview.Path!=null)
             {
                 var path=roadPreview.Path;

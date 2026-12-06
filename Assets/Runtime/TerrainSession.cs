@@ -83,7 +83,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=6;
+        const int ProtocolVersion=7;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
@@ -228,7 +228,7 @@ namespace ProjectCounty.Foundation
                     else if(message.kind=="road-build"&&ready.Contains(peer))
                     {
                         bool built=map.Roads.Build(map,message.road,WaterCover,out string error,out int id);
-                        peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Interstate built":error,
+                        peer.Send(Encode(new Message{kind="road-status",roadStatus=built?"Road built":error,
                             roadId=id,requestId=message.requestId}));
                     }
                     else if(message.kind=="road-remove"&&ready.Contains(peer))
@@ -366,7 +366,7 @@ namespace ProjectCounty.Foundation
             }
             CloseStroke();
             bool built=map.Roads.Build(map,request,WaterCover,out string error,out int id);
-            RoadStatus?.Invoke(built?"Interstate built":error);
+            RoadStatus?.Invoke(built?"Road built":error);
             map.Roads.Roads.TryGetValue(id,out var path);
             completed?.Invoke(path);
             return built;

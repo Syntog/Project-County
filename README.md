@@ -41,9 +41,10 @@ at runtime. A Windows build is available under `Build/Windows` after running
   the left mouse button to pour. Releasing stops the source and lets the water
   settle or spill downhill. Cut a channel below sea level to connect a dry
   basin to the ocean. **Test boat wake** opens a local ocean demo.
-- Choose **Roads** to place a four-lane rural Interstate. **Straight** uses two
+- Choose **Roads** and select an Interstate, Regional Highway, City Arterial,
+  Collector, Rural Gravel, Local Street, or Narrow Lane. **Straight** uses two
   clicks. **Curved** uses a start, curve control point and end. **Parallel**
-  copies the selected segment at the centerline spacing set in the panel.
+  follows the selected segment's alignment at the centerline spacing set in the panel.
   Move to the desired side and click to build. Snap to the centerline
   anywhere on an existing road. Straight and curved placement continue from
   the last segment's endpoint. Right-click to cancel an active placement.
