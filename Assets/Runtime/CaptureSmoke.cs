@@ -165,7 +165,9 @@ namespace ProjectCounty.Foundation
             if(!VerifySharedBoundary())
             {Fail("The shared field edge disappeared or shifted across mask resolutions.");yield break;}
             if(!VerifyParcelOutlines())
-            {Fail("The farm planner accepted a wraparound parcel or rejected a clean one.");yield break;}
+            {Fail("The farmland outline checks did not distinguish clean parcels from irregular ones.");yield break;}
+            if(!VerifyRectangularGrowth())
+            {Fail("Rectangular field proposals drifted or the land clip lost a usable irregular field.");yield break;}
             type.GetField("focus",flags).SetValue(workshop,closeEdge);
             type.GetField("range",flags).SetValue(workshop,62f);
             type.GetField("pitch",flags).SetValue(workshop,70f);
@@ -186,6 +188,7 @@ namespace ProjectCounty.Foundation
             File.WriteAllBytes(Path.Combine(root,"farm-edge-preview.png"),closeImage.EncodeToPNG());
             Destroy(closeImage);
             Debug.Log("Farm edge passed: angled exterior and continuous shared boundaries at multiple resolutions.");
+            Debug.Log("Farm layout passed: steady local alignment, rectangular land and an irregular field shaped by two land constraints.");
             Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
             Application.Quit(0);
 
@@ -290,6 +293,50 @@ namespace ProjectCounty.Foundation
             var withTongue=Clipper.Union(shortened,strip,FillRule.NonZero);
             return !FarmPlotGeometry.Overlaps(wraparound,neighbour)&&!FarmPlotGeometry.HasCleanOutline(wraparound)&&
                 !FarmPlotGeometry.HasCleanOutline(withTongue)&&FarmPlotGeometry.HasCleanOutline(shortened);
+        }
+
+        static bool VerifyRectangularGrowth()
+        {
+            var axis=new Vector2(.8f,.6f);
+            var outward=new Vector2(axis.y,-axis.x);
+            var start=new MapPoint(1000,1000);
+            MapPoint end=FarmPlotGeometry.Move(FarmPlotGeometry.Move(start,axis,195),outward,31);
+            for(int i=0;i<7;i++)
+            {
+                var field=FarmPlotGeometry.RectangleBeyond(start,end,axis,145);
+                if(field[0].Count!=4||!FarmPlotGeometry.MostlyRectangular(field,axis))return false;
+                Point64 a=field[0][0],b=field[0][1];
+                double furthest=double.NegativeInfinity;
+                var origin=start;
+                for(int j=0;j<4;j++)
+                {
+                    var next=field[0][(j+1)%4];
+                    var current=field[0][j];
+                    var along=new Vector2(next.X-current.X,next.Y-current.Y).normalized;
+                    if(Mathf.Abs(Vector2.Dot(along,axis))>.99999f)
+                    {
+                        var at=new MapPoint(current.X/FarmPlotGeometry.Units,current.Y/FarmPlotGeometry.Units);
+                        double distance=FarmPlotGeometry.Project(origin,at,outward);
+                        if(distance>furthest){a=current;b=next;furthest=distance;}
+                    }
+                    else if(Mathf.Abs(Vector2.Dot(along,outward))<.99999f)return false;
+                }
+                start=new MapPoint(a.X/FarmPlotGeometry.Units,a.Y/FarmPlotGeometry.Units);
+                end=new MapPoint(b.X/FarmPlotGeometry.Units,b.Y/FarmPlotGeometry.Units);
+                if(FarmPlotGeometry.Project(start,end,axis)<0)(start,end)=(end,start);
+            }
+
+            var proposal=FarmPlotGeometry.Box(new FarmBounds(1000,1000,1220,1260));
+            var land=new FarmPlotGeometry.WorkableGround(point=>
+                point.X<1185+24*Math.Cos((point.Z-1000)*.025)&&
+                (point.X-1070)*(point.X-1070)+(point.Z-1235)*(point.Z-1235)>46*46);
+            var clipped=new System.Collections.Generic.List<Paths64>(land.Clip(proposal));
+            return clipped.Count==1&&FarmPlotGeometry.Acres(clipped[0])>=6&&
+                FarmPlotGeometry.HasWorkingWidth(clipped[0],16)&&!FarmPlotGeometry.MostlyRectangular(clipped[0],Vector2.right)&&
+                FarmPlotGeometry.Contains(clipped[0],new MapPoint(1115,1085))&&
+                !FarmPlotGeometry.Contains(clipped[0],new MapPoint(1198,1120))&&
+                !FarmPlotGeometry.Contains(clipped[0],new MapPoint(1070,1220))&&
+                FarmPlotGeometry.Contains(clipped[0],new MapPoint(1135,1220));
         }
     }
 }

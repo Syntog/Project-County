@@ -158,11 +158,27 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        public static bool HasWorkingWidth(Paths64 paths)=>
-            Math.Abs(Clipper.Area(Clipper.InflatePaths(paths,-6*Units,JoinType.Miter,EndType.Polygon)))>Units*Units;
+        public static bool HasWorkingWidth(Paths64 paths,double inset=6)=>
+            Math.Abs(Clipper.Area(Clipper.InflatePaths(paths,-inset*Units,JoinType.Miter,EndType.Polygon)))>Units*Units;
 
         public static bool Overlaps(Paths64 first,Paths64 second)=>
             Math.Abs(Clipper.Area(Clipper.Intersect(first,second,FillRule.NonZero)))>25;
+
+        public static bool MostlyRectangular(Paths64 paths,Vector2 axis)
+        {
+            if(paths.Count!=1)return false;
+            double left=double.PositiveInfinity,right=double.NegativeInfinity;
+            double bottom=double.PositiveInfinity,top=double.NegativeInfinity;
+            var origin=paths[0][0];
+            foreach(var point in paths[0])
+            {
+                double x=point.X-origin.X,z=point.Y-origin.Y;
+                double along=x*axis.x+z*axis.y,across=-x*axis.y+z*axis.x;
+                left=Math.Min(left,along);right=Math.Max(right,along);
+                bottom=Math.Min(bottom,across);top=Math.Max(top,across);
+            }
+            return Math.Abs(Clipper.Area(paths))>=(right-left)*(top-bottom)*.87&&HasCleanOutline(paths);
+        }
 
         public static bool HasCleanOutline(Paths64 paths)
         {
@@ -209,6 +225,107 @@ namespace ProjectCounty.Foundation
             return (seed>>8)/16777216f;
         }
 
+        public static Vector2 AlignedAxis(Vector2 direction,Vector2 axis)
+        {
+            Vector2 across=new(-axis.y,axis.x);
+            float along=Vector2.Dot(direction,axis),side=Vector2.Dot(direction,across);
+            if(Mathf.Abs(side)>Mathf.Abs(along))return side<0?-across:across;
+            return along<0?-axis:axis;
+        }
+
+        public static Paths64 RectangleBeyond(MapPoint start,MapPoint end,Vector2 farmAxis,double depth)
+        {
+            var direction=new Vector2((float)(end.X-start.X),(float)(end.Z-start.Z));
+            Vector2 axis=AlignedAxis(direction,farmAxis),away=new(axis.y,-axis.x);
+            double front=Project(start,end,away),length=Project(start,end,axis);
+            MapPoint near=Move(start,away,Math.Min(0,front)-.15),far=Move(start,away,Math.Max(0,front)+depth);
+            return new Paths64{Path(new[]{new FarmVertex(near),new FarmVertex(Move(near,axis,length)),
+                new FarmVertex(Move(far,axis,length)),new FarmVertex(far)})};
+        }
+
+        public static double Project(MapPoint origin,MapPoint point,Vector2 axis)=>
+            (point.X-origin.X)*axis.x+(point.Z-origin.Z)*axis.y;
+
         public static MapPoint Move(MapPoint point,Vector2 axis,double meters)=>new(point.X+axis.x*meters,point.Z+axis.y*meters);
+
+        internal sealed class WorkableGround
+        {
+            const double Step=TerrainMap.Spacing;
+            readonly Func<MapPoint,bool> isWorkable;
+            readonly Dictionary<(int x,int z),bool> sampled=new();
+
+            public WorkableGround(Func<MapPoint,bool> isWorkable)=>this.isWorkable=isWorkable;
+
+            bool Workable(int x,int z)
+            {
+                if(sampled.TryGetValue((x,z),out bool value))return value;
+                value=isWorkable(new MapPoint(x*Step,z*Step));
+                sampled.Add((x,z),value);
+                return value;
+            }
+
+            // Sample only the proposed footprint's vicinity. The final boundary is
+            // a polygon through the land transitions, independent of the sample grid.
+            public IEnumerable<Paths64> Clip(Paths64 footprint)
+            {
+                FarmBounds b=Bounds(footprint);
+                int left=(int)Math.Floor(b.Left/Step),right=(int)Math.Ceiling(b.Right/Step);
+                int bottom=(int)Math.Floor(b.Bottom/Step),top=(int)Math.Ceiling(b.Top/Step);
+                var blocked=new Paths64();
+                for(int z=bottom;z<top;z++)
+                {
+                    int run=right;
+                    for(int x=left;x<right;x++)
+                    {
+                        bool a=Workable(x,z),b1=Workable(x+1,z),c=Workable(x+1,z+1),d=Workable(x,z+1);
+                        if(!a&&!b1&&!c&&!d)
+                        {
+                            run=Math.Min(run,x);
+                            continue;
+                        }
+                        CloseRun(x);
+                        if(a&&b1&&c&&d)continue;
+
+                        MapPoint sw=new(x*Step,z*Step),ne=new((x+1)*Step,(z+1)*Step);
+                        AddTriangle(sw,a,new MapPoint(ne.X,sw.Z),b1,ne,c);
+                        AddTriangle(sw,a,ne,c,new MapPoint(sw.X,ne.Z),d);
+                    }
+                    CloseRun(right);
+
+                    void CloseRun(int end)
+                    {
+                        if(run==right)return;
+                        blocked.AddRange(Box(new FarmBounds(run*Step,z*Step,end*Step,(z+1)*Step)));
+                        run=right;
+                    }
+                }
+                if(blocked.Count==0){yield return footprint;yield break;}
+                foreach(var piece in Parts(ClipType.Difference,footprint,blocked))yield return piece;
+
+                void AddTriangle(MapPoint a,bool allowedA,MapPoint b1,bool allowedB,MapPoint c,bool allowedC)
+                {
+                    if(allowedA&&allowedB&&allowedC)return;
+                    var ring=new Path64(4);
+                    AddEdge(a,allowedA,b1,allowedB);
+                    AddEdge(b1,allowedB,c,allowedC);
+                    AddEdge(c,allowedC,a,allowedA);
+                    if(ring.Count>=3)blocked.Add(ring);
+
+                    void AddEdge(MapPoint from,bool fromAllowed,MapPoint to,bool toAllowed)
+                    {
+                        if(!fromAllowed)ring.Add(Point(from.X,from.Z));
+                        if(fromAllowed==toAllowed)return;
+                        MapPoint inside=fromAllowed?from:to,outside=fromAllowed?to:from;
+                        for(int i=0;i<4;i++)
+                        {
+                            var midpoint=new MapPoint((inside.X+outside.X)*.5,(inside.Z+outside.Z)*.5);
+                            if(isWorkable(midpoint))inside=midpoint;
+                            else outside=midpoint;
+                        }
+                        ring.Add(Point(inside.X,inside.Z));
+                    }
+                }
+            }
+        }
     }
 }
