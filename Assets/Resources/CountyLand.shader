@@ -7,6 +7,7 @@ Shader "County/Land"
         _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
+        _CountyFarmEdges("Farm field boundaries", 2D) = "black" {}
         _CountyFarmGrid("Farm grid", Vector) = (0,0,0,0)
     }
     SubShader
@@ -23,7 +24,7 @@ Shader "County/Land"
             float _Contours, _Woodland, _SeaLevel;
             float _CountyDiagnosticMode;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid;
-            sampler2D _Detail, _CountyFarmMask;
+            sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -104,6 +105,24 @@ Shader "County/Land"
                         float texels=1/_CountyFarmGrid.y;
                         float2 attributeUV=(floor(uv*texels)+.5)/texels;
                         float3 field=tex2Dlod(_CountyFarmMask,float4(attributeUV,0,0)).rgb;
+                        float border=abs(distanceToEdge);
+                        float4 edge=tex2Dlod(_CountyFarmEdges,float4(attributeUV,0,0));
+                        if(edge.a>.5)
+                        {
+                            float2 toEdge=(edge.rg*2-1)*_CountyFarmGrid.w;
+                            float2 fromSample=(uv-attributeUV)*texels*_CountyFarmGrid.z;
+                            float direction=edge.b*3.14159265;
+                            float2 across=float2(-sin(direction),cos(direction));
+                            float sampleSide=-dot(toEdge,across);
+                            float pixelSide=dot(fromSample-toEdge,across);
+                            border=min(border,abs(pixelSide));
+                            if(sampleSide*pixelSide<0&&abs(sampleSide)<_CountyFarmGrid.z*.72)
+                            {
+                                float2 otherUV=attributeUV+across*(sign(pixelSide)*1.1*_CountyFarmGrid.y);
+                                float4 other=tex2Dlod(_CountyFarmMask,float4(otherUV,0,0));
+                                if(other.r>.5)field=other.rgb;
+                            }
+                        }
                         float angle=field.b*6.2831853-3.14159265;
                         float row=dot(p,float2(-sin(angle),cos(angle)))*.74;
                         float rowDetail=1-smoothstep(.17,.66,footprint*.74);
@@ -111,7 +130,10 @@ Shader "County/Land"
                         float3 wheat=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
                         wheat*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
                         float3 soil=float3(.43,.34,.22)*(1+grain);
-                        rgb=lerp(rgb,lerp(soil,wheat,smoothstep(.72,2.5,distanceToEdge))*light,
+                        float borderWidth=clamp(footprint*.65,.6,2);
+                        float borderBlend=smoothstep(.45,1.65+borderWidth,border);
+                        borderBlend=lerp(1,borderBlend,1-smoothstep(3,13,footprint));
+                        rgb=lerp(rgb,lerp(soil,wheat,borderBlend)*light,
                             smoothstep(-edgeFilter,edgeFilter,distanceToEdge));
                     }
                 }

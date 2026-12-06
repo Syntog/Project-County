@@ -32,7 +32,7 @@ namespace ProjectCounty.Foundation
             public int LastUsed;
             public int LastMeshBuildFrame;
             public bool CropsDirty=true;
-            public Texture2D Crops;
+            public Texture2D Crops,CropEdges;
             public Vector4 CropGrid;
             public int Revision;
             public bool RoadCoverageDirty=true,HasRoad;
@@ -310,6 +310,7 @@ namespace ProjectCounty.Foundation
             if(surface.Crops)
             {
                 tileProperties.SetTexture("_CountyFarmMask",surface.Crops);
+                tileProperties.SetTexture("_CountyFarmEdges",surface.CropEdges);
                 tileProperties.SetVector("_CountyFarmGrid",surface.CropGrid);
             }
             if(diagnostic)tileProperties.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
@@ -329,20 +330,27 @@ namespace ProjectCounty.Foundation
             const int width=resolution+2;
             double span=tile.Size*TerrainMap.Spacing;
             double left=tile.X*TerrainMap.Spacing,bottom=tile.Z*TerrainMap.Spacing;
-            var pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,resolution);
+            var pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,resolution,out var edges);
             if(pixels==null){ClearCrops();return;}
             if(!surface.Crops)surface.Crops=new Texture2D(width,width,TextureFormat.RGBA32,false,true){
                 name="Farm field mask",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+            if(!surface.CropEdges)surface.CropEdges=new Texture2D(width,width,TextureFormat.RGBA32,false,true){
+                name="Farm field boundaries",filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
             surface.Crops.SetPixels32(pixels);
             surface.Crops.Apply(false);
-            surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,1,FarmFieldMask.DistanceRange(span,resolution));
+            surface.CropEdges.SetPixels32(edges);
+            surface.CropEdges.Apply(false);
+            surface.CropGrid=new Vector4((float)(resolution/(span*width)),1f/width,(float)(span/resolution),
+                FarmFieldMask.DistanceRange(span,resolution));
             SetLandProperties(tile,surface);
 
             void ClearCrops()
             {
                 if(!surface.Crops)return;
                 DestroyGeometry(surface.Crops);
+                DestroyGeometry(surface.CropEdges);
                 surface.Crops=null;
+                surface.CropEdges=null;
                 SetLandProperties(tile,surface);
             }
         }
@@ -458,6 +466,7 @@ namespace ProjectCounty.Foundation
             foreach(MeshFilter filter in surface.Root.GetComponentsInChildren<MeshFilter>(true))
                 DestroyGeometry(filter.sharedMesh);
             DestroyGeometry(surface.Crops);
+            DestroyGeometry(surface.CropEdges);
             DestroyGeometry(surface.Root);
         }
 

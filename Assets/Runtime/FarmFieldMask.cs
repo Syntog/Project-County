@@ -8,16 +8,16 @@ namespace ProjectCounty.Foundation
     {
         const double EdgeBand=2.4;
 
-        // Evaluate true edge distance at the sample positions; filtering these values
-        // preserves the contour of diagonal edges when the camera zooms in.
-        internal static Color32[] Bake(FarmSimulation farms,double left,double bottom,double span,int resolution)
+        internal static Color32[] Bake(FarmSimulation farms,double left,double bottom,double span,int resolution,
+            out Color32[] edges)
         {
             double spacing=span/resolution;
             int width=resolution+2,area=width*width;
             double band=spacing*EdgeBand;
             Color32[] pixels=null;
+            edges=null;
             bool[] inside=null;
-            float[] distance=null;
+            float[] distance=null,nearestEdge=null;
             var cuts=new List<double>();
             foreach(var plot in farms.PlotsIn(left-band,bottom-band,left+span+band,bottom+span+band))
             {
@@ -27,6 +27,12 @@ namespace ProjectCounty.Foundation
                 int zMin=Math.Max(0,PixelMin(b.Bottom-band,bottom)),zMax=Math.Min(width-1,PixelMax(b.Top+band,bottom));
                 if(xMin>xMax||zMin>zMax)continue;
                 pixels??=new Color32[area];inside??=new bool[area];distance??=new float[area];
+                if(edges==null)
+                {
+                    edges=new Color32[area];
+                    nearestEdge=new float[area];
+                    Array.Fill(nearestEdge,(float)(band*band));
+                }
                 for(int row=zMin;row<=zMax;row++)
                 {
                     Array.Clear(inside,row*width+xMin,xMax-xMin+1);
@@ -58,6 +64,9 @@ namespace ProjectCounty.Foundation
                         var a=points[j];var c=points[i];
                         double dx=c.x-a.x,dz=c.z-a.z,length=dx*dx+dz*dz;
                         if(length<1e-6)continue;
+                        double bearing=Math.Atan2(dz,dx);
+                        if(bearing<0)bearing+=Math.PI;
+                        byte direction=(byte)Math.Round(bearing/Math.PI*255);
                         int low=Math.Max(zMin,PixelMin(Math.Min(a.z,c.z)-band,bottom));
                         int high=Math.Min(zMax,PixelMax(Math.Max(a.z,c.z)+band,bottom));
                         for(int row=low;row<=high;row++)
@@ -80,6 +89,10 @@ namespace ProjectCounty.Foundation
                                 int at=row*width+x;
                                 double squared=px*px+pz*pz;
                                 if(squared<distance[at]*distance[at])distance[at]=(float)Math.Sqrt(squared);
+                                // Keep the closest boundary even when wheat covers both sides.
+                                if(squared>=nearestEdge[at])continue;
+                                nearestEdge[at]=(float)squared;
+                                edges[at]=new Color32(Offset(-px),Offset(-pz),direction,255);
                             }
                         }
                     }
@@ -100,6 +113,7 @@ namespace ProjectCounty.Foundation
             int PixelMin(double amount,double origin)=>(int)Math.Ceiling((amount-origin)/spacing+.5);
             int PixelMax(double amount,double origin)=>(int)Math.Floor((amount-origin)/spacing+.5);
             double Sample(int pixel,double origin)=>origin+(pixel-.5)*spacing;
+            byte Offset(double offset)=>(byte)Math.Round(Math.Clamp(127.5*(1+offset/band),0,255));
         }
 
         internal static float DistanceRange(double span,int resolution)=>(float)(span/resolution*EdgeBand);

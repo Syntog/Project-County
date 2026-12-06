@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Diagnostics;
 using System.Threading;
+using Clipper2Lib;
 using ProjectCounty.Foundation;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -97,7 +98,9 @@ public static class FoundationBuild
         Require(guestMap.Farms.Farms.Count==map.Farms.Farms.Count&&guestMap.Farms.Farms[1].Fields.Count==farm.Fields.Count&&
             guestMap.Roads.Roads.ContainsKey(farm.AccessRoad),"Late join lost a farm or access road.");
         int original=farm.Fields.Count;
-        for(int i=0;i<220&&farm.Fields.Count==original;i++)map.Farms.Advance(35+i*FarmSimulation.GrowthInterval,_=>false);
+        double now=35;
+        for(int i=0;i<220&&farm.Fields.Count==original;i++,now+=FarmSimulation.GrowthInterval)
+            map.Farms.Advance(now,_=>false);
         Require(farm.Fields.Count>original,"A farm with available land never added a field.");
         Wait(()=>guestMap.Farms.Farms[1].Fields.Count==farm.Fields.Count,"A guest did not receive a new farm field.");
         var added=farm.Fields[^1];
@@ -136,7 +139,33 @@ public static class FoundationBuild
             finally { if(File.Exists(oldVersion))File.Delete(oldVersion); }
         }
         finally { if(File.Exists(file))File.Delete(file); }
-        Debug.Log("Farm growth passed: starter acreage, curved road frontage, gravel access, expansion, property ownership, migration, saves and multiplayer.");
+        double before=0;
+        foreach(var holding in map.Farms.Farms.Values)before+=holding.Acres;
+        for(int i=0;i<360;i++)map.Farms.Advance(now+i*5,_=>false);
+        double after=0;
+        var existing=new System.Collections.Generic.List<(Paths64 region,Rect64 bounds)>();
+        foreach(var holding in map.Farms.Farms.Values)
+        {
+            after+=holding.Acres;
+            foreach(var plot in holding.Fields)
+            {
+                var region=new Paths64();
+                foreach(var ring in plot.Rings)
+                {
+                    var path=new Path64();
+                    foreach(var point in ring.points)path.Add(new Point64(Math.Round(point.x*100),Math.Round(point.z*100)));
+                    region.Add(path);
+                }
+                var bounds=Clipper.GetBounds(region);
+                foreach(var other in existing)
+                    if(bounds.Intersects(other.bounds))
+                        Require(Math.Abs(Clipper.Area(Clipper.Intersect(region,other.region,FillRule.NonZero)))<=25,
+                            "Two farms claimed the same land during sustained growth.");
+                existing.Add((region,bounds));
+            }
+        }
+        Require(after>=before+35,"Farm growth stalled despite the open land around the test road.");
+        Debug.Log("Farm growth passed: sustained non-overlapping expansion, curved frontage, gravel access, ownership, migration, saves and multiplayer.");
 
         void Wait(Func<bool> ready,string error)
         {

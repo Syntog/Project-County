@@ -86,6 +86,7 @@ namespace ProjectCounty.Foundation
             if(farm.byId.ContainsKey(parcel.id))return;
             var plot=new Plot(farm,parcel);
             farm.fields.Add(plot);farm.byId.Add(parcel.id,plot);
+            farm.Frontier=null;
             farm.NextParcel=Math.Max(farm.NextParcel,parcel.id+1);
             Account(plot,1);
             foreach(long key in Buckets(plot.Bounds))
@@ -99,6 +100,7 @@ namespace ProjectCounty.Foundation
         void Remove(Farm farm,Plot plot)
         {
             farm.fields.Remove(plot);farm.byId.Remove(plot.Record.id);
+            farm.Frontier=null;
             Account(plot,-1);
             foreach(long key in Buckets(plot.Bounds))
                 if(spatial.TryGetValue(key,out var list))

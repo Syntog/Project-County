@@ -161,6 +161,30 @@ namespace ProjectCounty.Foundation
         public static bool HasWorkingWidth(Paths64 paths)=>
             Math.Abs(Clipper.Area(Clipper.InflatePaths(paths,-6*Units,JoinType.Miter,EndType.Polygon)))>Units*Units;
 
+        public static bool Overlaps(Paths64 first,Paths64 second)=>
+            Math.Abs(Clipper.Area(Clipper.Intersect(first,second,FillRule.NonZero)))>25;
+
+        public static List<Paths64> RemoveNarrowGrowth(Paths64 paths)
+        {
+            const double radius=15*Units;
+            var core=Clipper.InflatePaths(paths,-radius,JoinType.Miter,EndType.Polygon);
+            if(core.Count==0)return new List<Paths64>();
+            var workable=Clipper.InflatePaths(core,radius,JoinType.Miter,EndType.Polygon);
+            return Parts(ClipType.Intersection,paths,workable);
+        }
+
+        public static double Perimeter(Paths64 paths)
+        {
+            double length=0;
+            foreach(var ring in paths)
+                for(int i=0,j=ring.Count-1;i<ring.Count;j=i++)
+                {
+                    double dx=ring[i].X-ring[j].X,dz=ring[i].Y-ring[j].Y;
+                    length+=Math.Sqrt(dx*dx+dz*dz);
+                }
+            return length/Units;
+        }
+
         public static float Roll(uint seed)
         {
             seed^=seed>>16;seed*=0x7feb352d;seed^=seed>>15;seed*=0x846ca68b;seed^=seed>>16;
