@@ -35,6 +35,9 @@ namespace ProjectCounty.Foundation
             public int requestId;
             public string roadStatus;
             public JurisdictionMap.Definition jurisdictions;
+            public TownRecord town;
+            public TownRecord[] towns;
+            public string townStatus;
         }
 
         const int MaxPacket=2*1024*1024;
@@ -83,7 +86,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=8;
+        const int ProtocolVersion=9;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
@@ -108,6 +111,7 @@ namespace ProjectCounty.Foundation
         public SimulationClock Clock {get;}
         public int SimulationSpeed=>Clock.Speed;
         public event Action<string> RoadStatus;
+        public event Action<string,int> TownStatus;
 
         public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
@@ -116,6 +120,7 @@ namespace ProjectCounty.Foundation
             map.Committed+=Publish;
             map.Reloaded+=PublishSnapshot;
             map.Roads.Changed+=PublishRoad;
+            map.Towns.Changed+=PublishTown;
             if(water!=null)water.Published+=QueueWater;
         }
 
@@ -225,6 +230,12 @@ namespace ProjectCounty.Foundation
                     }
                     else if(message.kind=="pour"&&ready.Contains(peer))
                         water?.Pour(message.x,message.z,message.volume);
+                    else if(message.kind=="town-place"&&ready.Contains(peer))
+                    {
+                        bool built=PlaceTownHere(new MapPoint(message.x,message.z),out var town,out string error);
+                        peer.Send(Encode(new Message{kind="town-status",townStatus=built?town.Name+" founded":error,
+                            requestId=built?town.Id:0}));
+                    }
                     else if(message.kind=="road-build"&&ready.Contains(peer))
                     {
                         bool built=map.Roads.Build(map,message.road,WaterCover,out string error,out int id);
@@ -263,6 +274,13 @@ namespace ProjectCounty.Foundation
                         if(!map.Roads.Add(road))throw new ArgumentException("Invalid road update.");
                 }
                 else if(message.kind=="road-remove")map.Roads.Remove(message.roadId);
+                else if(message.kind=="town")map.Towns.Receive(message.town);
+                else if(message.kind=="town-batch"&&message.towns!=null&&message.towns.Length<=8)
+                {
+                    foreach(var town in message.towns)map.Towns.Receive(town);
+                }
+                else if(message.kind=="town-status"&&message.townStatus?.Length<=160)
+                    TownStatus?.Invoke(message.townStatus,message.requestId);
                 else if(message.kind=="road-status")
                 {
                     if(message.roadStatus?.Length<=160)RoadStatus?.Invoke(message.roadStatus);
@@ -335,7 +353,41 @@ namespace ProjectCounty.Foundation
             else water?.Pour(point.X,point.Z,cubicMeters);
         }
 
-        public RoadNetwork.Blueprint PreviewRoad(RoadRequest request)=>map.Roads.Plan(map,request,WaterCover);
+        public RoadNetwork.Blueprint PreviewRoad(RoadRequest request)
+        {
+            var blueprint=map.Roads.Plan(map,request,WaterCover);
+            return blueprint.CanBuild&&map.Towns.BlocksRoad(blueprint.Path)
+                ? new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a house.")
+                : blueprint;
+        }
+
+        public bool PlaceTown(MapPoint point)
+        {
+            if(IsGuest)
+            {
+                if(!Ready||host==null)return false;
+                host.Send(Encode(new Message{kind="town-place",x=point.X,z=point.Z}));
+                return true;
+            }
+            bool built=PlaceTownHere(point,out var town,out string error);
+            TownStatus?.Invoke(built?town.Name+" founded":error,built?town.Id:0);
+            return built;
+        }
+
+        bool PlaceTownHere(MapPoint point,out TownSimulation.Town town,out string error)
+        {
+            CloseStroke();
+            return map.Towns.TryPlace(point,Clock.Seconds,WaterCover,out town,out error);
+        }
+
+        public bool CanPlaceTownOn(MapPoint point)=>!WaterCover(point)&&map.GroundHeight(point)>WaterFlow.SeaLevel+.12f;
+
+        void PublishTown(TownSimulation.Town town)
+        {
+            if(!IsHost||ready.Count==0)return;
+            byte[] update=Encode(new Message{kind="town",town=map.Towns.Export(town)});
+            foreach(Peer peer in ready)peer.Send(update);
+        }
 
         bool WaterCover(MapPoint point)
         {
@@ -475,6 +527,13 @@ namespace ProjectCounty.Foundation
                 Array.Copy(roads,i,batch,0,batch.Length);
                 peer.Send(Encode(new Message{kind="road-add",roads=batch}));
             }
+            var towns=map.Towns.Export();
+            for(int i=0;i<towns.Length;i+=8)
+            {
+                var batch=new TownRecord[Math.Min(8,towns.Length-i)];
+                Array.Copy(towns,i,batch,0,batch.Length);
+                peer.Send(Encode(new Message{kind="town-batch",towns=batch}));
+            }
             SendWaterSnapshot(peer);
             peer.Send(Encode(new Message{kind="speed",speed=SimulationSpeed}));
             peer.Send(Encode(new Message{kind="ready"}));
@@ -489,6 +548,7 @@ namespace ProjectCounty.Foundation
                 action();
                 if(System.Diagnostics.Stopwatch.GetTimestamp()-start>=budget)break;
             }
+            map.Towns.Advance(Clock.Seconds,WaterCover,!IsGuest&&!localStroke&&remoteStroke==null);
             if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;
             nextWater=start+System.Diagnostics.Stopwatch.Frequency/10;
             var frames=new WaterFrame[Math.Min(waterUpdates.Count,4)];
@@ -529,6 +589,7 @@ namespace ProjectCounty.Foundation
         {
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
             map.Roads.Changed-=PublishRoad;
+            map.Towns.Changed-=PublishTown;
             if(water!=null)water.Published-=QueueWater;
         }
     }

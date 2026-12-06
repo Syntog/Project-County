@@ -55,6 +55,7 @@ namespace ProjectCounty.Foundation
             woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.Changed+=Invalidate;
+            map.Towns.Changed+=RefreshTownTrees;
         }
 
         static double AxisDistance(double coordinate,double minimum,double span) =>
@@ -287,6 +288,21 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        void RefreshTownTrees(TownSimulation.Town town)
+        {
+            for(int i=Math.Max(0,town.Homes.Count-3);i<town.Homes.Count;i++)
+            {
+                var home=town.Homes[i];
+                int x=(int)(home.x/TerrainMap.Spacing),z=(int)(home.z/TerrainMap.Spacing);
+                foreach(var (tile,surface) in tiles)
+                {
+                    if(!surface.Grove||x<tile.X-1||x>tile.X+tile.Size+1||
+                        z<tile.Z-1||z>tile.Z+tile.Size+1)continue;
+                    surface.TreesDirty=true;
+                }
+            }
+        }
+
         Mesh Land(Tile tile,(int south,int east,int north,int west) seams,out Vector3[] vertices)
         {
             int n=TerrainMap.TileResolution,k=n+1,step=tile.Step;
@@ -464,9 +480,10 @@ namespace ProjectCounty.Foundation
                 double x=(sx+.12+.76*roll)*unit,z=(sz+.12+.76*Roll(sz,sx+83))*unit;
                 if(roll>TerrainMap.TreeDensity(x,z)*.86f || x<TerrainMap.ShoreX(z)+85 || TerrainMap.LakeDistance(x,z)<1.15)continue;
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
-                float h=map.Height(new MapPoint(x,z));
-                if(h<4||map.Roads.ClearsTrees(new MapPoint(x,z))||
-                    map.Gradient(new MapPoint(x,z)).magnitude>.78f)continue;
+                var address=new MapPoint(x,z);
+                float h=map.Height(address);
+                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||
+                    map.Gradient(address).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
                 float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;
                 var tone=Color.Lerp(new Color(.12f,.25f,.14f),new Color(.31f,.43f,.23f),Roll(sx+49,sz));
@@ -497,6 +514,7 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Changed-=Invalidate;
+            map.Towns.Changed-=RefreshTownTrees;
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);

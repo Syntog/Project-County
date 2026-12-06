@@ -22,6 +22,7 @@ public static class FoundationBuild
         VerifyRoads();
         VerifyRoadTypes();
         VerifyRoadJunctions();
+        VerifyTownGrowth();
         VerifyJurisdictions();
         VerifyMapCamera();
         var scene=EditorSceneManager.OpenScene(Scene);
@@ -35,6 +36,69 @@ public static class FoundationBuild
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify Basic Town Growth")]
+    public static void VerifyTownGrowth()
+    {
+        var map=new TerrainMap();
+        var origin=new MapPoint(TerrainMap.ShoreX(TerrainMap.Extent*.5)+17000,TerrainMap.Extent*.5+9500);
+        map.BeginStroke();map.Dab(origin,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+        using var host=new TerrainSession(map);
+        Require(!host.PlaceTown(new MapPoint(0,origin.Z)),"A city was placed offshore.");
+        Require(host.PlaceTown(origin),"Could not found a town on dry, flat ground.");
+        var town=map.Towns.Towns[1];
+        Require(town.Homes.Count==3&&town.Roads.Count==1&&map.Roads.Roads[town.Roads[0]].Road.type==RoadType.LocalStreet,
+            "The starter town did not get three houses and one local street.");
+        Require(!host.PlaceTown(origin),"The town could be placed twice at the same location.");
+        Require(!host.PreviewRoad(RoadRequest.Between(new MapPoint(town.Homes[0].x,town.Homes[0].z-40),
+            new MapPoint(town.Homes[0].x,town.Homes[0].z+40),null,type:RoadType.Arterial)).CanBuild,
+            "The road tool could place pavement through a house.");
+        Func<MapPoint,bool> dry=_=>false;
+        double time=host.Clock.Seconds;
+        map.Towns.Advance(time+3,dry);
+        Require(town.Homes.Count==3,"A town grew before the first simulation interval.");
+        for(int i=1;i<=3;i++)map.Towns.Advance(time+i*5.1,dry);
+        Require(town.Homes.Count==6&&town.Roads.Count==1,"The starter street was not filled before expanding.");
+        map.Towns.Advance(time+20.4,dry);
+        Require(town.Homes.Count==6&&town.Roads.Count==2,"The town did not build a connected extension.");
+        var extension=map.Roads.Roads[town.Roads[1]].Road;
+        Require(extension.startRoadId==town.Roads[0],"The new street was detached.");
+        map.Towns.Advance(time+25.5,_=>true);
+        Require(town.Stalled&&town.Homes.Count==6,"Growth did not pause when nearby land became unusable.");
+        map.Towns.Advance(time+30.6,dry);
+        Require(!town.Stalled&&town.Homes.Count==7,"A new house did not appear beside the extension.");
+
+        string save=Path.Combine(Path.GetTempPath(),"County-town-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(save);
+            var guestMap=new TerrainMap();
+            guestMap.Load(save);
+            Require(guestMap.Towns.Towns[1].Homes.Count==7&&guestMap.Towns.Towns[1].Roads[1]==extension.id,
+                "Town growth and street ownership did not persist.");
+            using var synchronizedHost=new TerrainSession(guestMap);
+            synchronizedHost.Host(0);
+            var joined=new TerrainMap();
+            using var guest=new TerrainSession(joined);
+            guest.Join("127.0.0.1",synchronizedHost.Port);
+            Wait(()=>guest.Ready,"Guest did not join the town fixture.");
+            Require(joined.Towns.Towns[1].Homes.Count==7,"A late join did not receive the grown town.");
+            Require(guest.PlaceTown(new MapPoint(origin.X,origin.Z+290)),"Guest could not request town placement.");
+            Wait(()=>joined.Towns.Towns.Count==2&&guestMap.Towns.Towns.Count==2,"Guest town was not replicated.");
+            Require(joined.Towns.Towns[2].Homes.Count==3&&joined.Roads.Roads.ContainsKey(joined.Towns.Towns[2].Roads[0]),
+                "Guest did not receive the town and its starter street.");
+
+            void Wait(Func<bool> done,string error)
+            {
+                var watch=Stopwatch.StartNew();
+                while(!done()&&watch.ElapsedMilliseconds<6000)
+                {synchronizedHost.Pump();guest.Pump();Thread.Sleep(8);}
+                Require(done(),error);
+            }
+        }
+        finally {if(File.Exists(save))File.Delete(save);}
+        Debug.Log("Town growth passed: placement, timed houses, automatic street extension, blocked growth, recovery, saves and multiplayer.");
     }
 
     [MenuItem("Project County/Verify Road Types")]

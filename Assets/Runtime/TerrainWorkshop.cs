@@ -21,9 +21,13 @@ namespace ProjectCounty.Foundation
         WaterWorld water;
         WaterView waterView;
         RoadView roadView;
+        TownView townView;
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
-        Vector2 areaScroll;
+        Vector2 areaScroll,townListScroll;
+        bool cityTool,townPending,hoverOnMap;
+        int selectedTown;
+        MapPoint hoveredPoint;
         RoadMode roadMode;
         RoadType roadType;
         bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible,waitingForRoad,cancelingRoad;
@@ -91,9 +95,12 @@ namespace ProjectCounty.Foundation
             water=new WaterWorld(map,Clock);
             session=new TerrainSession(map,water);
             session.RoadStatus+=Notify;
+            session.TownStatus+=TownPlacementStatus;
             map.Roads.Reset+=ResetRoadPlacement;
+            map.Towns.Reset+=ResetTownSelection;
             waterView=new WaterView(transform,water,map);
             roadView=new RoadView(transform,map);
+            townView=new TownView(transform,map);
             focus=TerrainMap.Start;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
@@ -174,6 +181,7 @@ namespace ProjectCounty.Foundation
                 return;
             }
             session.Pump();
+            if(townPending&&!session.IsGuest)townPending=false;
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
             Layout();
             ReadInputs();
@@ -183,6 +191,7 @@ namespace ProjectCounty.Foundation
             tiles.Update(focus,origin,range);
             water.Update();
             waterView.Update(focus,origin,range);
+            townView.Update(origin);
         }
 
         void Layout()
@@ -191,7 +200,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),115);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,roadTool?348:waterTool?218:editing?258:hasLegacyDemoSave?133:101);
+            inspector=new Rect(w-300,16,283,roadTool?348:cityTool?237:waterTool?218:editing?258:hasLegacyDemoSave?133:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -209,7 +218,7 @@ namespace ProjectCounty.Foundation
             simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
             (multiplayerOpen&&networkPanel.Contains(pointer))||
-            (boundaries.Selected!=null&&areaPanel.Contains(pointer));
+            ((boundaries.Selected!=null||selectedTown!=0)&&areaPanel.Contains(pointer));
 
         void ReadInputs()
         {
@@ -220,7 +229,7 @@ namespace ProjectCounty.Foundation
                 if(Input.GetKeyDown(KeyCode.Escape)&&!roadTool)
                 {
                     FinishStroke();
-                    editing=false;waterTool=false;picking=false;ResetRoadPlacement();
+                    editing=false;waterTool=false;cityTool=false;picking=false;ResetRoadPlacement();
                 }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
@@ -278,16 +287,21 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
-            if(!(editing||waterTool||roadTool)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
+            if(!(editing||waterTool||roadTool||cityTool)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
             {HideRoadPreview();return;}
             if(range>EditDistance)
             {
                 HideRoadPreview();
                 if(Input.GetMouseButtonDown(0)) Notify(roadTool?"Zoom closer to place roads.":
-                    waterTool?"Zoom closer to pour water.":"Zoom closer to sculpt terrain.");
+                    waterTool?"Zoom closer to pour water.":cityTool?"Zoom closer to place a city.":"Zoom closer to sculpt terrain.");
                 return;
             }
             if(!PickGround(out MapPoint point)){HideRoadPreview();return;}
+            if(cityTool)
+            {
+                ReadTown(point);
+                return;
+            }
             if(roadTool){ReadRoad(point);return;}
             if(waterTool)waterView.Marker(point,origin,map.Height(point),Mathf.Clamp(range*.009f,8,46),true);
             else DrawFootprint(point);
@@ -485,11 +499,40 @@ namespace ProjectCounty.Foundation
             return false;
         }
 
-        void DrawFootprint(MapPoint center)
+        void ReadTown(MapPoint point)
+        {
+            bool valid=session.CanPlaceTownOn(point)&&map.Towns.At(point)==null;
+            DrawFootprint(point,38,valid?Accent:new Color(1,.36f,.24f));
+            if(!Input.GetMouseButtonDown(0)||townPending)return;
+            if(!valid){Notify("Choose dry ground outside an existing town.");return;}
+            bool sent=session.PlaceTown(point);
+            townPending=sent&&session.IsGuest;
+        }
+
+        void TownPlacementStatus(string message,int id)
+        {
+            townPending=false;
+            Notify(message);
+            if(!cityTool||id==0||!map.Towns.Towns.TryGetValue(id,out var town))return;
+            cityTool=false;
+            SelectTown(id);
+            SetFocus(town.Center.X,town.Center.Z);
+            range=Mathf.Min(range,260);
+        }
+
+        void ResetTownSelection()
+        {
+            selectedTown=0;
+            townPending=false;
+        }
+
+        void DrawFootprint(MapPoint center)=>DrawFootprint(center,radius,picking?Warm:Accent);
+
+        void DrawFootprint(MapPoint center,float radius,Color color)
         {
             ring.enabled=true;
             ring.startWidth=ring.endWidth=Mathf.Clamp(range*.003f,.8f,23);
-            ring.startColor=ring.endColor=picking?Warm:Accent;
+            ring.startColor=ring.endColor=color;
             for(int i=0;i<ring.positionCount;i++)
             {
                 double angle=i*Math.PI*2/ring.positionCount;
@@ -513,7 +556,7 @@ namespace ProjectCounty.Foundation
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
         {
-            FinishStroke();editing=false;waterTool=false;roadTool=false;ResetRoadPlacement();
+            FinishStroke();editing=false;waterTool=false;roadTool=false;cityTool=false;ResetRoadPlacement();
             FrameRegion();
             Notify("Full region");
         }
@@ -631,12 +674,14 @@ namespace ProjectCounty.Foundation
             {
                 hudJurisdictions=catalog;
                 currentCounty=currentCity=null;
+                hoverOnMap=false;
                 hoverDirty=true;
             }
             Vector3 mouse=Input.mousePosition;
             if(mouse.x<0||mouse.y<0||mouse.x>=Screen.width||mouse.y>=Screen.height)
             {
                 currentCounty=currentCity=null;
+                hoverOnMap=false;
                 hoverDirty=true;
                 return;
             }
@@ -650,6 +695,8 @@ namespace ProjectCounty.Foundation
             hoverRay=ray;
             float distance=cameraView.farClipPlane/Vector3.Dot(ray.direction,cameraView.transform.forward);
             bool hit=TryHoverPoint(map,origin,ray,distance,out var point);
+            hoverOnMap=hit;
+            hoveredPoint=point;
             currentCounty=hit?catalog.CountyAt(point):null;
             currentCity=hit?catalog.CityAt(point):null;
         }
@@ -705,7 +752,10 @@ namespace ProjectCounty.Foundation
         {
             float width=(banner.width-35)*.5f,y=banner.y+83;
             DrawArea(new Rect(banner.x+14,y,width,23),currentCounty,false,"Outside county limits");
-            DrawArea(new Rect(banner.x+21+width,y,width,23),currentCity,true,currentCounty==null?"—":"Unincorporated");
+            var cityBox=new Rect(banner.x+21+width,y,width,23);
+            var town=hoverOnMap?map.Towns.At(hoveredPoint):null;
+            if(town==null)DrawArea(cityBox,currentCity,true,currentCounty==null?"—":"Unincorporated");
+            else if(GUI.Button(cityBox,"City · "+town.Name,selectedTown==town.Id?activeCityTag:cityTag))SelectTown(town.Id);
 
             void DrawArea(Rect rect,JurisdictionMap.Area area,bool city,string empty)
             {
@@ -749,7 +799,7 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(sessionButton);
             boundaryReservations.Add(boundaryButton);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
-            if(boundaries.Selected!=null)boundaryReservations.Add(areaPanel);
+            if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
                 area=>AreaStyle(area).CalcSize(new GUIContent(AreaTagText(area))).x);
@@ -772,9 +822,17 @@ namespace ProjectCounty.Foundation
         void SelectArea(string id)
         {
             FinishStroke();
+            selectedTown=0;
             if(id!=null)boundaries.Visible=true;
             boundaries.Select(id);
             areaScroll=Vector2.zero;
+        }
+
+        void SelectTown(int id)
+        {
+            FinishStroke();
+            boundaries.Select(null);
+            selectedTown=id;
         }
 
         void DrawAreaPanel()
@@ -783,6 +841,11 @@ namespace ProjectCounty.Foundation
             {
                 boundaries.Visible=!boundaries.Visible;
                 if(!boundaries.Visible)SelectArea(null);
+            }
+            if(map.Towns.Towns.TryGetValue(selectedTown,out var town))
+            {
+                DrawTownPanel(town);
+                return;
             }
             var area=boundaries.Selected;
             if(area==null)return;
@@ -809,6 +872,26 @@ namespace ProjectCounty.Foundation
                 if(GUI.Button(new Rect(0,i*29,contentW,25),related[i].Name,action))next=related[i].Id;
             GUI.EndScrollView();
             if(next!=null)SelectArea(next);
+        }
+
+        void DrawTownPanel(TownSimulation.Town town)
+        {
+            GUI.Box(areaPanel,GUIContent.none,panel);
+            float x=areaPanel.x+13,y=areaPanel.y+9,w=areaPanel.width-26;
+            GUI.Label(new Rect(x,y,w-56,17),"CITY",caption);
+            if(GUI.Button(new Rect(x+w-55,y,55,24),"Close",action))SelectTown(0);
+            GUI.Label(new Rect(x,y+19,w,37),town.Name,title);
+            GUI.Label(new Rect(x,y+60,w,21),$"{town.Homes.Count} houses  ·  {TownStreetCount(town)} local street segments",body);
+            GUI.Label(new Rect(x,y+86,w,20),town.Stalled?"Growth paused · No suitable land":"Growing",caption);
+            var county=map.Jurisdictions.CountyAt(town.Center);
+            if(county!=null&&GUI.Button(new Rect(x,y+123,w,25),county.Name,countyTag))SelectArea(county.Id);
+        }
+
+        int TownStreetCount(TownSimulation.Town town)
+        {
+            int count=0;
+            foreach(int id in town.Roads)if(map.Roads.Roads.ContainsKey(id))count++;
+            return count;
         }
 
         void DrawMultiplayer()
@@ -856,19 +939,21 @@ namespace ProjectCounty.Foundation
         void DrawToolbar()
         {
             GUI.Box(toolbar,GUIContent.none,panel);
-            string help=roadTool?RoadHelp():waterTool?"Hold left mouse to pour water • Release to stop adding it":
+            string help=cityTool?"Click dry ground to place a town • Esc cancels":
+                roadTool?RoadHelp():waterTool?"Hold left mouse to pour water • Release to stop adding it":
                 editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
                 "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
                 "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
             GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
                 Time.unscaledTime<noticeUntil?notice:help,body);
-            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads"};
+            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads","Place City"};
             float width=(toolbar.width-26)/names.Length;
             for(int i=0;i<names.Length;i++)
             {
-                bool selected=i==0?!editing&&!waterTool&&!roadTool:i==5?waterTool:i==6?roadTool:editing&&(int)brushMode==i-1;
+                bool selected=i==0?!editing&&!waterTool&&!roadTool&&!cityTool:
+                    i==5?waterTool:i==6?roadTool:i==7?cityTool:editing&&(int)brushMode==i-1;
                 if(!GUI.Button(new Rect(toolbar.x+10+i*width,toolbar.y+31,width-5,26),names[i],selected?activeAction:action))continue;
-                FinishStroke();ResetRoadPlacement();picking=false;waterTool=i==5;roadTool=i==6;editing=i>0&&i<5;
+                FinishStroke();ResetRoadPlacement();picking=false;waterTool=i==5;roadTool=i==6;cityTool=i==7;editing=i>0&&i<5;
                 if(editing)brushMode=(BrushMode)(i-1);
             }
         }
@@ -927,6 +1012,7 @@ namespace ProjectCounty.Foundation
             GUI.Box(inspector,GUIContent.none,panel);
             float x=inspector.x+13,y=inspector.y+9,w=inspector.width-26;
             if(roadTool){DrawRoadInspector(x,y,w);return;}
+            if(cityTool){DrawTownInspector(x,y,w);return;}
             if(waterTool)
             {
                 GUI.Label(new Rect(x,y,w,20),"WATER SOURCE",caption);
@@ -972,6 +1058,27 @@ namespace ProjectCounty.Foundation
             if(!editing&&hasLegacyDemoSave&&GUI.Button(new Rect(x,y+85,w,25),"Load old Boundary demo save",action))
                 Load(true);
             if(editing)GUI.Label(new Rect(x,y+86,w,20),map.EditCount.ToString("N0")+" edited elevation samples",caption);
+        }
+
+        void DrawTownInspector(float x,float y,float w)
+        {
+            GUI.Label(new Rect(x,y,w,20),"PLACE CITY",caption);
+            GUI.Label(new Rect(x,y+25,w,20),townPending?"Waiting for host…":"Click dry, mostly flat ground",body);
+            GUI.Label(new Rect(x,y+55,w,19),"SETTLEMENTS",caption);
+            int count=map.Towns.Towns.Count;
+            const float listHeight=139;
+            float listWidth=w-(count*27>listHeight?17:0);
+            townListScroll=GUI.BeginScrollView(new Rect(x,y+80,w,listHeight),townListScroll,new Rect(0,0,listWidth,count*27));
+            TownSimulation.Town next=null;
+            int row=0;
+            foreach(var town in map.Towns.Towns.Values)
+                if(GUI.Button(new Rect(0,row++*27,listWidth,23),$"{town.Name} · {town.Homes.Count} houses",cityTag))next=town;
+            GUI.EndScrollView();
+            if(next==null)return;
+            cityTool=false;
+            SelectTown(next.Id);
+            SetFocus(next.Center.X,next.Center.Z);
+            range=Mathf.Min(range,260);
         }
 
         void DrawRoadInspector(float x,float y,float w)
@@ -1071,8 +1178,10 @@ namespace ProjectCounty.Foundation
             {
                 map.Roads.Reset-=ResetRoadPlacement;
                 map.Changed-=InvalidateAreaHover;
+                map.Towns.Reset-=ResetTownSelection;
             }
             roadView?.Dispose();
+            townView?.Dispose();
             session?.Dispose();
             waterView?.Dispose();
             water?.Dispose();

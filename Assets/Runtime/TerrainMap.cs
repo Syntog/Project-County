@@ -45,6 +45,7 @@ namespace ProjectCounty.Foundation
             public List<SavedSample> samples = new();
             public WaterFrame[] water;
             public RoadRecord[] roads;
+            public TownRecord[] towns;
             public JurisdictionMap.Definition jurisdictions;
         }
 
@@ -60,6 +61,7 @@ namespace ProjectCounty.Foundation
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
         public RoadNetwork Roads {get;}=new();
+        public TownSimulation Towns {get;}
         public JurisdictionMap Jurisdictions {get;private set;}
         public event Action<SampleArea> Changed;
         public event Action<SavedSample[]> Committed;
@@ -71,6 +73,7 @@ namespace ProjectCounty.Foundation
         public TerrainMap(JurisdictionMap jurisdictions=null)
         {
             Jurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
+            Towns=new TownSimulation(this);
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
         }
 
@@ -309,6 +312,7 @@ namespace ProjectCounty.Foundation
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
+            Towns.Replace(null);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
         }
 
@@ -332,7 +336,7 @@ namespace ProjectCounty.Foundation
         {
             EndStroke();
             var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
-                jurisdictions=Jurisdictions.Export() };
+                jurisdictions=Jurisdictions.Export(),towns=Towns.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             string temporary=path+".tmp";
             File.WriteAllText(temporary,JsonUtility.ToJson(file));
@@ -357,12 +361,14 @@ namespace ProjectCounty.Foundation
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
                 if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
                     throw new InvalidDataException("The map save contains an invalid road segment.");
+            if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
             JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
             Jurisdictions=jurisdictions;
             Roads.Replace(file.roads);
+            Towns.Replace(file.towns);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
             Reloaded?.Invoke();
             return file.water;

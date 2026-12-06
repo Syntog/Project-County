@@ -535,6 +535,7 @@ namespace ProjectCounty.Foundation
             Blueprint blueprint=Plan(map,request,wet);
             error=blueprint.Error;
             if(!blueprint.CanBuild)return false;
+            if(map.Towns.BlocksRoad(blueprint.Path)){error="This road would cross a house.";return false;}
             if(nextId==int.MaxValue){error="Road ID limit reached.";return false;}
             RoadRecord road=blueprint.Path.Road;
             road.id=nextId;
