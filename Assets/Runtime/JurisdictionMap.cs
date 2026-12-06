@@ -93,7 +93,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static JurisdictionMap cedarCoast,cedarCoastDemo;
+        static JurisdictionMap cedarCoast,legacyCedarCoast;
         readonly Definition definition;
         readonly Dictionary<string,Area> byId=new(StringComparer.Ordinal);
         readonly Dictionary<string,IReadOnlyList<Area>> neighbors=new(StringComparer.Ordinal);
@@ -101,18 +101,30 @@ namespace ProjectCounty.Foundation
         public string MapId=>definition.mapId;
         public float ZoomScale=>definition.zoomScale;
 
-        public static JurisdictionMap CedarCoast(bool demo=false)
-        {
-            return demo
-                ? cedarCoastDemo??=Load("CedarCoastBoundaryDemo")
-                : cedarCoast??=Load("CedarCoastBoundaries");
+        public static JurisdictionMap CedarCoast()=>cedarCoast??=Load("CedarCoastBoundaryDemo");
 
-            static JurisdictionMap Load(string name)
+        internal static JurisdictionMap UpgradeCedarCoast(Definition definition)
+        {
+            var saved=new JurisdictionMap(definition);
+            if(saved.MapId!="cedar-coast"||saved.Areas.Count is <2 or >3||saved.ZoomScale!=1)return saved;
+            var previous=legacyCedarCoast??=Load("CedarCoastBoundaries");
+            var current=CedarCoast();
+            foreach(var area in saved.Areas)
             {
-                var resource=Resources.Load<TextAsset>(name);
-                if(!resource)throw new InvalidOperationException("Missing jurisdiction map resource: "+name);
-                return new JurisdictionMap(JsonUtility.FromJson<Definition>(resource.text));
+                var original=area.IsCity?current.Find("rosewood"):previous.Find(area.Id);
+                if(original==null||area.Id!=original.Id||area.Name!=original.Name||
+                    area.Perimeter.Count!=original.Perimeter.Count||!Same(area.Label,original.Label))return saved;
+                for(int i=0;i<area.Perimeter.Count;i++)
+                    if(!Same(area.Perimeter[i],original.Perimeter[i]))return saved;
             }
+            return current;
+        }
+
+        static JurisdictionMap Load(string name)
+        {
+            var resource=Resources.Load<TextAsset>(name);
+            if(!resource)throw new InvalidOperationException("Missing jurisdiction map resource: "+name);
+            return new JurisdictionMap(JsonUtility.FromJson<Definition>(resource.text));
         }
 
         internal Definition Export()=>definition;

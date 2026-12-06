@@ -30,6 +30,9 @@ at runtime. A Windows build is available under `Build/Windows` after running
 - Right mouse drag orbits. Middle mouse drag or WASD pans. Scroll to zoom.
 - **Coast** returns to the starter landscape. **Region** or Home fits the
   full map. Click the overview to jump to another location.
+- **Enter workshop** includes the expanded Cedar Coast map with 10 counties
+  and 35 named city areas. Click a name to open its area panel. **Boundaries**
+  toggles the map overlay.
 - At local zoom, choose **Raise**, **Lower**, **Smooth**, or **Flatten** and
   drag over the ground. Set the radius and strength in the brush panel.
   Hold Shift to reverse raise or lower. The **Sample** button in Flatten
@@ -46,10 +49,12 @@ at runtime. A Windows build is available under `Build/Windows` after running
   clicks. **Curved** uses a start, curve control point and end. **Parallel**
   follows the selected segment's alignment at the centerline spacing set in the panel.
   Move to the desired side and click to build. Snap to the centerline
-  anywhere on an existing road. Straight and curved placement continue from
-  the last segment's endpoint. Right-click to cancel an active placement.
+  anywhere on an existing road. At-grade crossings and branches form
+  junctions. End-to-end joins align the new bend with the existing road.
+  Straight and curved placement continue from the last segment's endpoint.
+  Right-click to cancel an active placement.
   The blueprint shows pavement, rock cuts in tan, and embankments in green.
-  The cursor box shows the grade and total turn with Interstate recommendations.
+  The cursor box shows the grade and total turn with recommendations for the selected road.
   Amber marks an advisory and red marks a blocked placement.
   **Remove** deletes a segment and releases its terrain grading.
 

@@ -24,6 +24,7 @@ namespace ProjectCounty.Foundation
         readonly MeshFilter ghost;
         readonly Mesh blueprint;
         readonly Dictionary<int,(MapPoint anchoring,MeshFilter filter)> meshes=new();
+        readonly Dictionary<RoadNetwork.Junction,MeshFilter> junctionMeshes=new();
         readonly List<Vector3> vertices=new();
         readonly List<Color> colors=new();
         readonly List<int> triangles=new();
@@ -43,6 +44,7 @@ namespace ProjectCounty.Foundation
             ghost.sharedMesh=blueprint;
             ghost.gameObject.SetActive(false);
             map.Roads.Changed+=OnChanged;
+            map.Roads.JunctionsChanged+=RefreshJunctions;
             map.Roads.Reset+=Reload;
             Reload();
         }
@@ -61,6 +63,7 @@ namespace ProjectCounty.Foundation
             ghost.transform.localPosition+=origin.RelativeTo(next);
             origin=next;
             foreach(var (anchoring,filter) in meshes.Values)filter.transform.localPosition=anchoring.RelativeTo(origin);
+            foreach(var (node,filter) in junctionMeshes)filter.transform.localPosition=node.Point.RelativeTo(origin);
         }
 
         void OnChanged(RoadNetwork.Path path,bool added)
@@ -69,12 +72,6 @@ namespace ProjectCounty.Foundation
             if(!added)
             {
                 if(meshes.Remove(id,out var view))DestroyView(view.filter);
-                foreach(var connected in map.Roads.Roads.Values)
-                {
-                    if(connected.Road.startRoadId!=id&&connected.Road.endRoadId!=id)continue;
-                    if(meshes.TryGetValue(connected.Road.id,out var remaining))
-                        Build(connected,remaining.anchoring,remaining.filter.sharedMesh,false,Color.white,1);
-                }
                 return;
             }
             var filter=Create(path.Profile.Name+" segment "+id,pavement);
@@ -86,11 +83,43 @@ namespace ProjectCounty.Foundation
             meshes.Add(id,(at,filter));
         }
 
+        void RefreshJunctions(HashSet<RoadNetwork.Path> paths,HashSet<RoadNetwork.Junction> nodes)
+        {
+            foreach(var path in paths)
+                if(map.Roads.Roads.ContainsKey(path.Road.id)&&meshes.TryGetValue(path.Road.id,out var view))
+                    Build(path,view.anchoring,view.filter.sharedMesh,false,Color.white,1);
+            foreach(var node in nodes)RefreshJunction(node);
+        }
+
+        void RefreshJunction(RoadNetwork.Junction node)
+        {
+            if(!node.Paved)
+            {
+                if(junctionMeshes.Remove(node,out var old))DestroyView(old);
+                return;
+            }
+            if(!junctionMeshes.TryGetValue(node,out var filter))
+            {
+                filter=Create("Road junction",pavement);
+                filter.sharedMesh=new Mesh{name="Junction pavement and corners"};
+                junctionMeshes.Add(node,filter);
+            }
+            filter.transform.localPosition=node.Point.RelativeTo(origin);
+            Clear();
+            Junction(node,node.Point,false,Color.white);
+            Upload(filter.sharedMesh);
+        }
+
         void Reload()
         {
             foreach(var (_,filter) in meshes.Values)DestroyView(filter);
+            foreach(var filter in junctionMeshes.Values)DestroyView(filter);
             meshes.Clear();
+            junctionMeshes.Clear();
+            var junctions=new HashSet<RoadNetwork.Junction>();
             foreach(var path in map.Roads.Roads.Values)OnChanged(path,true);
+            foreach(var path in map.Roads.Roads.Values)
+                foreach(var node in path.Junctions)if(junctions.Add(node))RefreshJunction(node);
         }
 
         public void Hide()=>ghost.gameObject.SetActive(false);
@@ -133,6 +162,17 @@ namespace ProjectCounty.Foundation
             Color medianColor=preview?new Color(tint.r,tint.g,tint.b,.14f):Grass;
             Color line=preview?new Color(tint.r,tint.g,tint.b,.98f):White;
             Color medianLine=preview?line:Yellow;
+            var openings=new List<(float from,float to)>();
+            foreach(var junction in path.Junctions)if(junction.Paved)openings.Add(junction.Cut(path));
+            openings.Sort((a,b)=>a.from.CompareTo(b.from));
+            var sections=new List<(float from,float to)>();
+            float cursor=0;
+            foreach(var (from,to) in openings)
+            {
+                if(from>cursor)sections.Add((cursor,from));
+                cursor=Mathf.Max(to,cursor);
+            }
+            if(cursor<path.Length)sections.Add((cursor,path.Length));
             if(preview)Earthwork();
             if(median>0)
             {
@@ -171,10 +211,10 @@ namespace ProjectCounty.Foundation
             }
             if(preview)
             {
-                EndCap(path.Stations[0]);EndCap(path.Stations[^1]);
+                if(sections.Count>0&&sections[0].from==0)EndCap(path.Stations[0]);
+                if(sections.Count>0&&sections[^1].to==path.Length)EndCap(path.Stations[^1]);
+                foreach(var junction in path.Junctions)if(junction.Paved)Junction(junction,at,true,tint);
             }
-            Junction(path.Road.startRoadId,path.Stations[0]);
-            Junction(path.Road.endRoadId,path.Stations[^1]);
             Upload(target);
 
             void Mark(float lateral,Color color)=>Strip(lateral-lineWidth*.5f,lateral+lineWidth*.5f,color,.035f);
@@ -184,10 +224,11 @@ namespace ProjectCounty.Foundation
                 float spacing=preview?Mathf.Max(14,scale*.009f):12;
                 for(float meters=2;meters<path.Length;meters+=spacing)
                 {
-                    var a=path.At(meters);
-                    var b=path.At(Math.Min(meters+spacing*.30f,path.Length));
-                    Quad(Point(a,lateral-lineWidth*.5f,.045f),Point(a,lateral+lineWidth*.5f,.045f),
-                        Point(b,lateral-lineWidth*.5f,.045f),Point(b,lateral+lineWidth*.5f,.045f),color);
+                    foreach(var (from,to) in sections)
+                    {
+                        float start=Mathf.Max(meters,from),end=Mathf.Min(meters+spacing*.30f,to);
+                        if(end>start)StripRange(lateral-lineWidth*.5f,lateral+lineWidth*.5f,color,.045f,start,end);
+                    }
                 }
             }
 
@@ -195,6 +236,7 @@ namespace ProjectCounty.Foundation
             {
                 for(float distance=24+(side>0?16:0);distance<path.Length-5;distance+=42)
                 {
+                    if(!sections.Exists(section=>distance-2>=section.from&&distance+2<=section.to))continue;
                     var tail=path.At(distance-side*1.65f);
                     var neck=path.At(distance);
                     float offset=-side*.45f;
@@ -206,39 +248,6 @@ namespace ProjectCounty.Foundation
                     Quad(Point(path.At(distance-.13f),offset,.045f),Point(path.At(distance+.13f),offset,.045f),
                         Point(path.At(distance-.13f),side*.36f,.045f),Point(path.At(distance+.13f),side*.36f,.045f),line);
                     Quad(left,right,tip,tip,line);
-                }
-            }
-
-            void Junction(int otherId,RoadNetwork.Station branch)
-            {
-                if(otherId==0||!map.Roads.Roads.TryGetValue(otherId,out var other))return;
-                float junctionEdge=other.Profile.TravelEdge+other.Profile.Shoulder;
-                var join=other.Nearest(branch.Point);
-                bool interior=join.Distance>1&&other.Length-join.Distance>1;
-                if(!interior&&Mathf.Abs(Vector2.Dot(join.Direction,branch.Direction))>.985f)return;
-                float cross=Mathf.Abs(join.Direction.x*branch.Direction.y-join.Direction.y*branch.Direction.x);
-                float halfLength=edge/Mathf.Max(.4f,cross);
-                float begin=Mathf.Max(0,join.Distance-halfLength),end=Mathf.Min(other.Length,join.Distance+halfLength);
-                int steps=Mathf.CeilToInt((end-begin)/6);
-                var a=other.At(begin);
-                Color surface=preview?new Color(tint.r,tint.g,tint.b,.38f):other.Profile.Gravel?Gravel:Asphalt;
-                for(int i=1;i<=steps;i++)
-                {
-                    var b=other.At(Mathf.Lerp(begin,end,i/(float)steps));
-                    Quad(Deck(a,-junctionEdge),Deck(a,0),Deck(b,-junctionEdge),Deck(b,0),surface);
-                    Quad(Deck(a,0),Deck(a,junctionEdge),Deck(b,0),Deck(b,junctionEdge),surface);
-                    if(preview)
-                    {
-                        Quad(Deck(a,-junctionEdge),Deck(a,-junctionEdge+lineWidth),Deck(b,-junctionEdge),Deck(b,-junctionEdge+lineWidth),line);
-                        Quad(Deck(a,junctionEdge-lineWidth),Deck(a,junctionEdge),Deck(b,junctionEdge-lineWidth),Deck(b,junctionEdge),line);
-                    }
-                    a=b;
-                }
-
-                Vector3 Deck(RoadNetwork.Station station,float lateral)
-                {
-                    float height=other.Profile.Elevation(station.Height,Mathf.Max(other.Profile.MedianHalf,Mathf.Abs(lateral)))+.10f;
-                    return station.Offset(lateral).RelativeTo(at,height);
                 }
             }
 
@@ -300,12 +309,22 @@ namespace ProjectCounty.Foundation
             }
             void Strip(float left,float right,Color color,float lift=0)
             {
-                for(int i=1;i<path.Stations.Length;i++)
+                foreach(var (from,to) in sections)StripRange(left,right,color,lift,from,to);
+            }
+
+            void StripRange(float left,float right,Color color,float lift,float from,float to)
+            {
+                var a=path.At(from);
+                int i=Array.BinarySearch(path.Stations,a,StationDistanceComparer.Instance);
+                i=i<0?~i:i+1;
+                for(;i<path.Stations.Length&&path.Stations[i].Distance<to;i++)
                 {
-                    var a=path.Stations[i-1];
                     var b=path.Stations[i];
                     Quad(Point(a,left,lift),Point(a,right,lift),Point(b,left,lift),Point(b,right,lift),color);
+                    a=b;
                 }
+                var end=path.At(to);
+                Quad(Point(a,left,lift),Point(a,right,lift),Point(end,left,lift),Point(end,right,lift),color);
             }
             Vector3 Point(RoadNetwork.Station station,float lateral,float lift)
             {
@@ -326,6 +345,84 @@ namespace ProjectCounty.Foundation
                 var direction=new Vector3(end.Direction.x,0,end.Direction.y)*lineWidth;
                 Quad(a-direction,b-direction,a+direction,b+direction,line);
             }
+        }
+
+        sealed class StationDistanceComparer : IComparer<RoadNetwork.Station>
+        {
+            public static readonly StationDistanceComparer Instance=new();
+            public int Compare(RoadNetwork.Station a,RoadNetwork.Station b)=>a.Distance.CompareTo(b.Distance);
+        }
+
+        void Junction(RoadNetwork.Junction node,MapPoint at,bool preview,Color tint)
+        {
+            float lift=preview?.18f:0;
+            var center=node.Point.RelativeTo(at,node.Height+lift);
+            Color fill=preview?new Color(tint.r,tint.g,tint.b,.54f):Asphalt;
+            Color curb=preview?new Color(tint.r,tint.g,tint.b,.77f):Concrete;
+            if(!preview)
+            {
+                bool gravel=true;
+                foreach(var road in node.Roads.Keys)gravel&=road.Profile.Gravel;
+                if(gravel)fill=Gravel;
+            }
+            for(int i=0;i<node.Arms.Length;i++)
+            {
+                var a=node.Arms[i];
+                var b=node.Arms[(i+1)%node.Arms.Length];
+                var ap=a.Portal;var bp=b.Portal;
+                Vector3 left=Edge(a,ap,1,0),right=Edge(a,ap,-1,0);
+                Vector3 mid=ap.Point.RelativeTo(at,ap.Height+lift);
+                Triangle(center,right,mid,fill);
+                Triangle(center,mid,left,fill);
+                Vector3 next=Edge(b,bp,-1,0);
+                Vector3 outerLeft=Edge(a,ap,1,a.Road.Profile.Sidewalk);
+                Vector3 outerNext=Edge(b,bp,-1,b.Road.Profile.Sidewalk);
+                Vector3 control=Corner(left,next,a,b),outerControl=Corner(outerLeft,outerNext,a,b);
+                bool hasWalk=a.Road.Profile.Sidewalk>0||b.Road.Profile.Sidewalk>0;
+                Vector3 previous=left,lastOuter=outerLeft;
+                for(int k=1;k<=10;k++)
+                {
+                    float t=k/10f;
+                    Vector3 p=Vector3.Lerp(Vector3.Lerp(left,control,t),Vector3.Lerp(control,next,t),t);
+                    Triangle(center,previous,p,fill);
+                    if(hasWalk)
+                    {
+                        Vector3 outer=Vector3.Lerp(Vector3.Lerp(outerLeft,outerControl,t),Vector3.Lerp(outerControl,outerNext,t),t);
+                        Vector3 raised=new(0,.13f,0);
+                        Quad(previous+raised,lastOuter+raised,p+raised,outer+raised,curb);
+                        Quad(previous,previous+raised,p,p+raised,curb*.80f);
+                        lastOuter=outer;
+                    }
+                    previous=p;
+                }
+            }
+
+            Vector3 Edge(RoadNetwork.Arm arm,RoadNetwork.Station station,int side,float extra)
+            {
+                var profile=arm.Road.Profile;
+                float offset=side*arm.Sign*(profile.TravelEdge+profile.Shoulder+extra);
+                return station.Offset(offset).RelativeTo(at,profile.Elevation(station.Height,offset)+lift);
+            }
+
+            static Vector3 Corner(Vector3 a,Vector3 b,RoadNetwork.Arm first,RoadNetwork.Arm second)
+            {
+                var u=first.Portal.Direction*first.Sign;
+                var v=second.Portal.Direction*second.Sign;
+                float cross=u.x*v.y-u.y*v.x;
+                if(cross<=.05f)return (a+b)*.5f;
+                Vector3 delta=a-b;
+                float t=(delta.x*v.y-delta.z*v.x)/cross,s=(delta.x*u.y-delta.z*u.x)/cross;
+                if(t<0||s<0||t>first.Trim+3||s>second.Trim+3)return (a+b)*.5f;
+                return new Vector3(a.x-t*u.x,(a.y+b.y)*.5f,a.z-t*u.y);
+            }
+        }
+
+        void Triangle(Vector3 a,Vector3 b,Vector3 c,Color color)
+        {
+            int i=vertices.Count;
+            vertices.Add(a);vertices.Add(b);vertices.Add(c);
+            colors.Add(color);colors.Add(color);colors.Add(color);
+            triangles.Add(i);triangles.Add(i+1);triangles.Add(i+2);
         }
 
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
@@ -358,9 +455,12 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Roads.Changed-=OnChanged;
+            map.Roads.JunctionsChanged-=RefreshJunctions;
             map.Roads.Reset-=Reload;
             foreach(var (_,filter) in meshes.Values)DestroyView(filter);
             meshes.Clear();
+            foreach(var filter in junctionMeshes.Values)DestroyView(filter);
+            junctionMeshes.Clear();
             root.gameObject.SetActive(false);
             Object.Destroy(blueprint);Object.Destroy(root.gameObject);
             Object.Destroy(pavement);Object.Destroy(guide);

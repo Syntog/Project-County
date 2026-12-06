@@ -21,6 +21,7 @@ public static class FoundationBuild
         VerifyWater();
         VerifyRoads();
         VerifyRoadTypes();
+        VerifyRoadJunctions();
         VerifyJurisdictions();
         VerifyMapCamera();
         var scene=EditorSceneManager.OpenScene(Scene);
@@ -59,7 +60,7 @@ public static class FoundationBuild
         var branch=RoadRequest.Between(At(-35,-280),At(-35,-350),null,type:RoadType.Collector);
         Require(host.PreviewRoad(branch).CanBuild,"A collector could not join a regional highway.");
         branch=RoadRequest.Between(At(-35,-420),At(-35,-360),null,type:RoadType.Collector);
-        Require(host.PreviewRoad(branch).Error?.Contains("ramp")==true,"A collector connected directly to an Interstate.");
+        Require(host.PreviewRoad(branch).CanBuild,"A collector could not make an at-grade junction with an Interstate.");
         var parallel=new RoadRequest{parallelTo=2,type=RoadType.LocalStreet};
         parallel.offset=RoadNetwork.ParallelMinimum(highway.Profile,RoadProfile.For(parallel.type));
         Require(host.PreviewRoad(parallel).CanBuild,"Mixed-width parallel clearance was rejected.");
@@ -88,7 +89,45 @@ public static class FoundationBuild
                 "Road type was lost on guest placement.");
         }
         finally {if(File.Exists(save))File.Delete(save);}
-        Debug.Log("Road types passed: widths, all seven profiles, mixed junctions, ramp restrictions, short lanes, curves, parallel placement, saves and multiplayer.");
+        Debug.Log("Road types passed: widths, all seven profiles, mixed junctions, short lanes, curves, parallel placement, saves and multiplayer.");
+    }
+
+    [MenuItem("Project County/Verify Road Junctions")]
+    public static void VerifyRoadJunctions()
+    {
+        var map=new TerrainMap();
+        using var session=new TerrainSession(map);
+        var start=new MapPoint(TerrainMap.ShoreX(TerrainMap.Extent*.5)+17000,TerrainMap.Extent*.5+9500);
+        MapPoint At(float x,float z)=>new(start.X+x,start.Z+z);
+        map.BeginStroke();map.Dab(start,1500,1,1.5f,BrushMode.Flatten,90);map.EndStroke();
+        Build(At(0,-270),At(0,270));
+        Build(At(0,0),At(200,0));
+        Build(At(-180,0),At(1,1));
+        Build(At(-140,145),At(0,145),RoadType.Collector);
+        Build(At(150,-130),At(-150,-130),RoadType.LocalStreet);
+        Build(At(310,-100),At(310,140));
+        var continuation=Build(At(310,140),At(368,255));
+        Require(continuation.Road.cubic&&Vector2.Dot(map.Roads.Roads[6].Stations[^1].Direction,
+            continuation.Stations[0].Direction)>.9999f,"A same-road bend did not match its incoming tangent.");
+        Build(At(500,-230),At(780,-230),RoadType.LocalStreet);
+        var loop=Build(At(780,-230),At(500,-230),RoadType.LocalStreet);
+        Require(loop.Road.loop&&loop.Length>400&&
+            Vector2.Dot(loop.Stations[0].Direction,map.Roads.Roads[8].Stations[^1].Direction)>.9999f,
+            "A same-road loop did not close smoothly.");
+        session.RemoveRoad(3);
+        Build(At(-180,0),At(0,0));
+        Build(At(155,100),At(0,0),RoadType.Collector);
+        Debug.Log("Road junctions passed: fourth and fifth arms, later branches, automatic crossings, tangent continuation, loop closure and removal.");
+
+        RoadNetwork.Path Build(MapPoint a,MapPoint b,RoadType type=RoadType.Arterial)
+        {
+            var request=RoadRequest.Between(a,b,null,type:type);
+            var preview=session.PreviewRoad(request);
+            Require(preview.CanBuild,"A junction fixture was blocked: "+preview.Error+" "+(a.X-start.X)+","+ (a.Z-start.Z));
+            RoadNetwork.Path built=null;
+            Require(session.BuildRoad(request,path=>built=path),"Approved junction failed to place.");
+            return built;
+        }
     }
 
     [MenuItem("Project County/Verify Whole Map Camera")]
@@ -135,12 +174,11 @@ public static class FoundationBuild
     [MenuItem("Project County/Verify County and City Boundaries")]
     public static void VerifyJurisdictions()
     {
-        var normal=JurisdictionMap.CedarCoast();
-        var demo=JurisdictionMap.CedarCoast(true);
+        var demo=JurisdictionMap.CedarCoast();
         var north=new MapPoint(719650,804090);
         var south=new MapPoint(719650,803440);
         var city=demo.CityAt(north);
-        Require(normal.Areas.Count==2&&normal.CityAt(north)==null,"The empty start has a pre-placed city.");
+        Require(new TerrainMap().Jurisdictions==demo,"The workshop did not load the expanded boundaries.");
         int countyCount=0,cityCount=0;
         double landArea=0,smallest=double.MaxValue,largest=0;
         foreach(var area in demo.Areas)
@@ -201,7 +239,11 @@ public static class FoundationBuild
             Require(guestMap.Jurisdictions.ToJson()==demo.ToJson(),"Jurisdiction geometry changed after saving.");
             File.WriteAllText(file,"{\"version\":1,\"generator\":1,\"samples\":[]}");
             guestMap.Load(file);
-            Require(guestMap.Jurisdictions.ToJson()==normal.ToJson(),"Legacy saves lost the default boundaries.");
+            Require(guestMap.Jurisdictions.ToJson()==demo.ToJson(),"Legacy saves did not load the expanded boundaries.");
+            var previous=Resources.Load<TextAsset>("CedarCoastBoundaries").text;
+            File.WriteAllText(file,"{\"version\":2,\"generator\":1,\"samples\":[],\"jurisdictions\":"+previous+"}");
+            guestMap.Load(file);
+            Require(guestMap.Jurisdictions==demo,"An existing two-county save was not upgraded.");
             using var guest=new TerrainSession(guestMap);
             host.Host(0);guest.Join("127.0.0.1",host.Port);
             var watch=Stopwatch.StartNew();
@@ -352,7 +394,7 @@ public static class FoundationBuild
         var overOtherRoad=sourceStation.Offset(70);
         Require(Mathf.Abs(b.SideAt(overOtherRoad)-70)<.5f,"Parallel side selection followed a different nearby road.");
         var crossing=host.PreviewRoad(RoadRequest.Between(At(130,-155),At(130,140),null));
-        Require(!crossing.CanBuild&&crossing.Error.Contains("Crossings"),"An at-grade Interstate crossing was accepted.");
+        Require(crossing.CanBuild,"An at-grade Interstate crossing was blocked: "+crossing.Error);
         Require(!map.Roads.Plan(map,RoadRequest.Between(At(-200,-145),At(200,-145),null),_=>true).CanBuild,
             "The first road tool accepted an unsupported water crossing.");
 

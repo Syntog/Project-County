@@ -83,7 +83,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=7;
+        const int ProtocolVersion=8;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();

@@ -357,7 +357,7 @@ namespace ProjectCounty.Foundation
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
                 if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
                     throw new InvalidDataException("The map save contains an invalid road segment.");
-            JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():new(file.jurisdictions);
+            JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);

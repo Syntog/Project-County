@@ -15,8 +15,9 @@ namespace ProjectCounty.Foundation
         public readonly bool Gravel,Ditches;
         public float TravelEdge=>MedianHalf+TurnHalf+InsideShoulder+LanesPerSide*Lane;
         public float HalfWidth=>TravelEdge+Shoulder+Sidewalk;
-        // The terrain mesh needs a wider foundation than the deck on narrow roads.
-        public float FoundationHalf=>Math.Max(HalfWidth,(float)TerrainMap.Spacing*.78f);
+        // Keep the heightfield triangles below the deck and curbs, even when
+        // a road edge lies between the vertices of a sloping terrain cell.
+        public float FoundationHalf=>HalfWidth+(float)TerrainMap.Spacing*1.45f;
         public float GradingEdge=>FoundationHalf+(Ditches?5:1.5f);
         public float GradeDepth=>Ditches?.85f:.36f;
 
@@ -54,15 +55,17 @@ namespace ProjectCounty.Foundation
     {
         public int id,startRoadId,endRoadId;
         public RoadType type;
-        public double x0,z0,x1,z1,bendX,bendZ;
+        public double x0,z0,x1,z1,bendX,bendZ,controlX,controlZ,viaX,viaZ;
         public float y0,y1;
         public float lateralOffset;
-        public bool curved;
+        public bool curved,cubic,loop;
         public MapPoint Start=>RoadNetwork.Center(this,0);
         public MapPoint End=>RoadNetwork.Center(this,1);
         internal MapPoint BaseStart=>new(x0,z0);
         internal MapPoint BaseEnd=>new(x1,z1);
         public MapPoint Bend=>new(bendX,bendZ);
+        internal MapPoint Control=>new(controlX,controlZ);
+        internal MapPoint Via=>new(viaX,viaZ);
     }
 
     [Serializable]
@@ -81,12 +84,12 @@ namespace ProjectCounty.Foundation
         }
     }
 
-    public sealed class RoadNetwork
+    public sealed partial class RoadNetwork
     {
-        const float MaximumFootprint=107;
+        const float MaximumFootprint=125;
         public const float MaximumSpacing=220;
         const float SnapDistance=25,MaximumLength=6500;
-        const float EndpointSnapDistance=12,JunctionApproach=115;
+        const float EndpointSnapDistance=12;
         const double BucketSize=128;
 
         public readonly struct Station
@@ -105,6 +108,7 @@ namespace ProjectCounty.Foundation
             public RoadProfile Profile=>RoadProfile.For(Road.type);
             public readonly Station[] Stations;
             public readonly TerrainMap.SampleArea Area;
+            internal readonly List<Junction> Junctions=new();
             public float Length=>Stations[^1].Distance;
             public float GradePercent=>Mathf.Abs(Road.y1-Road.y0)*100/Length;
             public float CurveAngle {get;}
@@ -113,8 +117,13 @@ namespace ProjectCounty.Foundation
             {
                 Road=road;
                 double length=Distance(road.BaseStart,road.BaseEnd);
-                if(road.curved)length=Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.BaseEnd)
-                    +Math.Abs(road.lateralOffset)*Math.PI;
+                if(road.curved)
+                {
+                    length=Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.cubic?road.Control:road.BaseEnd);
+                    if(road.cubic)length+=Distance(road.Control,road.BaseEnd);
+                    if(road.loop)length+=Distance(road.Bend,road.Via)+Distance(road.Via,road.Control);
+                    length+=Math.Abs(road.lateralOffset)*Math.PI;
+                }
                 double step=Math.Clamp(Profile.HalfWidth,2.5f,9);
                 int segments=Math.Clamp((int)Math.Ceiling(length/step),2,4000);
                 Stations=new Station[segments+1];
@@ -180,6 +189,8 @@ namespace ProjectCounty.Foundation
                 return (float)((point.Z-nearest.Point.Z)*nearest.Direction.x-
                     (point.X-nearest.Point.X)*nearest.Direction.y);
             }
+
+            internal float BaseElevation(float travel)=>Mathf.Lerp(Road.y0,Road.y1,travel/Length);
         }
 
         public readonly struct Blueprint
@@ -226,7 +237,14 @@ namespace ProjectCounty.Foundation
         static Vector2 Heading(RoadRecord road,double t)
         {
             double x=road.x1-road.x0,z=road.z1-road.z0;
-            if(road.curved)
+            if(road.cubic)
+            {
+                Cubic(road,ref t,out var a,out var b,out var c,out var d);
+                double s=1-t;
+                x=s*s*(b.X-a.X)+2*s*t*(c.X-b.X)+t*t*(d.X-c.X);
+                z=s*s*(b.Z-a.Z)+2*s*t*(c.Z-b.Z)+t*t*(d.Z-c.Z);
+            }
+            else if(road.curved)
             {
                 x=(1-t)*(road.bendX-road.x0)+t*(road.x1-road.bendX);
                 z=(1-t)*(road.bendZ-road.z0)+t*(road.z1-road.bendZ);
@@ -236,12 +254,36 @@ namespace ProjectCounty.Foundation
 
         internal static MapPoint Center(RoadRecord road,double t)
         {
-            double s=1-t;
-            MapPoint p=road.curved?new MapPoint(s*s*road.x0+2*s*t*road.bendX+t*t*road.x1,
-                s*s*road.z0+2*s*t*road.bendZ+t*t*road.z1):Mix(road.BaseStart,road.BaseEnd,t);
+            MapPoint p;
+            if(road.cubic)
+            {
+                double u=t;
+                Cubic(road,ref u,out var a,out var b,out var c,out var d);
+                p=Mix(Mix(Mix(a,b,u),Mix(b,c,u),u),Mix(Mix(b,c,u),Mix(c,d,u),u),u);
+            }
+            else
+                p=road.curved?Mix(Mix(road.BaseStart,road.Bend,t),Mix(road.Bend,road.BaseEnd,t),t):
+                    Mix(road.BaseStart,road.BaseEnd,t);
             if(road.lateralOffset==0)return p;
             Vector2 forward=Heading(road,t);
             return new MapPoint(p.X-forward.y*road.lateralOffset,p.Z+forward.x*road.lateralOffset);
+        }
+
+        static void Cubic(RoadRecord road,ref double t,out MapPoint a,out MapPoint b,out MapPoint c,out MapPoint d)
+        {
+            a=road.BaseStart;b=road.Bend;c=road.Control;d=road.BaseEnd;
+            if(!road.loop)return;
+            var tangent=new Vector2((float)(d.X-a.X),(float)(d.Z-a.Z));
+            double handle=tangent.magnitude*.24;
+            tangent.Normalize();
+            if(t<=.5)
+            {
+                d=road.Via;c=Along(d,-tangent,handle);t*=2;
+            }
+            else
+            {
+                a=road.Via;b=Along(a,tangent,handle);t=t*2-1;
+            }
         }
 
         static bool ValidShape(RoadRecord road)
@@ -250,6 +292,11 @@ namespace ProjectCounty.Foundation
                 !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
                 Distance(road.Start,road.End)>MaximumLength)return false;
+            if(road.cubic)
+                return road.curved&&ValidPoint(road.Bend)&&ValidPoint(road.Control)&&(!road.loop||ValidPoint(road.Via))&&
+                    Distance(road.BaseStart,road.Bend)>1&&Distance(road.BaseEnd,road.Control)>1&&
+                    Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.Control)+Distance(road.Control,road.BaseEnd)
+                        <MaximumLength*2.6;
             return !road.curved||(ValidPoint(road.Bend)&&Distance(road.BaseStart,road.Bend)>6&&
                 Distance(road.BaseEnd,road.Bend)>6&&
                 Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.BaseEnd)<MaximumLength*1.6);
@@ -269,6 +316,11 @@ namespace ProjectCounty.Foundation
 
         Connection FindConnection(MapPoint point)
         {
+            if(FindJunction(point,10) is Junction existing)
+            {
+                Path path=existing.Primary;
+                return new Connection(path,existing.Point,existing.Height);
+            }
             Connection endpoint=default,centerline=default;
             double nearestEndpoint=EndpointSnapDistance*EndpointSnapDistance;
             double nearest=SnapDistance*SnapDistance;
@@ -315,7 +367,7 @@ namespace ProjectCounty.Foundation
                 if(!ValidShape(parallel))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;
                 parallel.y1=map.GroundHeight(parallel.End)+.45f;
-                return Check(map,new Path(parallel),wet,default,default);
+                return Check(map,new Path(parallel),wet);
             }
             var start=new MapPoint(request.x0,request.z0);
             var end=new MapPoint(request.x1,request.z1);
@@ -324,7 +376,8 @@ namespace ProjectCounty.Foundation
             if(request.fromRoadEnd!=0&&roads.TryGetValue(request.fromRoadEnd,out var previous))
             {
                 var last=previous.Stations[^1];
-                if(Squared(start,last.Point)<1)aSnap=new Connection(previous,last.Point,last.Height,last.Direction);
+                if(Squared(start,last.Point)<1&&FindJunction(start,1)==null)
+                    aSnap=new Connection(previous,last.Point,last.Height,last.Direction);
             }
             var bSnap=FindConnection(end);
             bool joinsStart=aSnap.Id!=0,joinsEnd=bSnap.Id!=0;
@@ -342,18 +395,19 @@ namespace ProjectCounty.Foundation
                 bendX=request.curved?control.X:0,bendZ=request.curved?control.Z:0,
                 curved=request.curved,y0=joinsStart?aSnap.Height:map.GroundHeight(start)+.45f,
                 y1=joinsEnd?bSnap.Height:map.GroundHeight(end)+.45f};
+            SmoothJoin(ref road,aSnap,bSnap,control);
             if(!ValidShape(road))return new Blueprint(null,"Choose a longer segment or adjust its endpoints.");
-            return Check(map,new Path(road),wet,aSnap,bSnap);
+            return Check(map,new Path(road),wet);
         }
 
-        Blueprint Check(TerrainMap map,Path path,Func<MapPoint,bool> wet,Connection start,Connection end)
+        Blueprint Check(TerrainMap map,Path path,Func<MapPoint,bool> wet)
         {
             RoadRecord road=path.Road;
             var profile=path.Profile;
             string warning=path.GradePercent>profile.RecommendedGrade?"Above the recommended grade for this road.":
                 path.CurveAngle>profile.RecommendedTurn?"Above the recommended turn angle for this road.":null;
-            if(NeedsRamp(start)||NeedsRamp(end))
-                return new Blueprint(path,"Interstates need a ramp to join other road types.");
+            var contacts=FindContacts(path);
+            AttachPreview(path,contacts);
             for(int i=0;i<path.Stations.Length;i++)
             {
                 Station station=path.Stations[i];
@@ -375,13 +429,11 @@ namespace ProjectCounty.Foundation
                 if(!ValidPoint(left)||!ValidPoint(right))return new Blueprint(path,"Keep the pavement inside the map.");
                 if(wet!=null&&(wet(station.Point)||wet(left)||wet(right)))
                     return new Blueprint(path,"Water crossing needs a bridge.");
-                if(OverlapsPavement(station,profile.HalfWidth,start,end,path.Length-station.Distance))
-                    return new Blueprint(path,"Crossings need a junction. Snap the start or end to the existing road.");
+                if(OverlapsPavement(path,station,contacts))
+                    return new Blueprint(path,"This alignment overlaps existing pavement. Move it or make a clearer junction.");
             }
             return new Blueprint(path,null,warning);
 
-            bool NeedsRamp(Connection join)=>join.Id!=0&&
-                ((road.type==RoadType.Interstate)!=(join.Path.Road.type==RoadType.Interstate));
         }
 
         public static float ParallelMinimum(RoadProfile source,RoadProfile target)=>
@@ -406,35 +458,6 @@ namespace ProjectCounty.Foundation
             if(offset<=profile.GradingEdge)return Mathf.Lerp(profile.Elevation(elevation,profile.HalfWidth)-.32f,ditch,
                 (offset-profile.FoundationHalf)/(profile.GradingEdge-profile.FoundationHalf));
             return Mathf.Lerp(ditch,ground,Mathf.SmoothStep(0,1,(offset-profile.GradingEdge)/SlopeWidth(ground-ditch)));
-        }
-
-        bool OverlapsPavement(Station station,float halfWidth,Connection start,Connection end,float fromEnd)
-        {
-            MapPoint p=station.Point;
-            if(!buckets.TryGetValue(Key(Bucket(p.X),Bucket(p.Z)),out var spans))return false;
-            foreach(Span span in spans)
-            {
-                int id=span.Path.Road.id;
-                double separation=Project(span,p,out float t);
-                float clearance=halfWidth+span.Path.Profile.HalfWidth-.5f;
-                if(separation>=clearance*clearance)continue;
-                var road=span.Path.Road;
-                MapPoint projected=Mix(span.Path.Stations[span.Index].Point,span.Path.Stations[span.Index+1].Point,t);
-                if(Approaches(start,station.Distance)||Approaches(end,fromEnd))continue;
-                return true;
-
-                bool Approaches(Connection join,float travel)
-                {
-                    if(join.Id==0||travel>JunctionApproach||
-                        Squared(projected,join.Point)>JunctionApproach*JunctionApproach)return false;
-                    if(travel>8&&separation<.25&&Squared(projected,join.Point)>64)return false;
-                    return id==join.Id||
-                        (road.startRoadId==join.Id&&Squared(road.Start,join.Point)<1)||
-                        (road.endRoadId==join.Id&&Squared(road.End,join.Point)<1)||
-                        Squared(road.Start,join.Point)<1||Squared(road.End,join.Point)<1;
-                }
-            }
-            return false;
         }
 
         public Path Pick(MapPoint p,float radius,out float side)
@@ -468,6 +491,7 @@ namespace ProjectCounty.Foundation
             if(!buckets.TryGetValue(Key(Bucket(x),Bucket(z)),out var spans))return ground;
             var p=new MapPoint(x,z);
             double best=MaximumFootprint*MaximumFootprint;
+            double bestEdge=double.PositiveInfinity;
             float elevation=0;
             RoadProfile profile=null;
             bool underDeck=false;
@@ -476,12 +500,16 @@ namespace ProjectCounty.Foundation
                 double d=Project(span,p,out float t);
                 var candidate=span.Path.Profile;
                 bool deck=d<=candidate.HalfWidth*candidate.HalfWidth;
-                if((underDeck&&!deck)||(deck==underDeck&&d>=best))continue;
+                double distanceToEdge=Math.Sqrt(d)-candidate.HalfWidth;
+                if(d>=MaximumFootprint*MaximumFootprint||(underDeck&&!deck)||
+                    (underDeck&&deck&&d>=best)||(!underDeck&&!deck&&distanceToEdge>=bestEdge))continue;
                 underDeck=deck;
+                bestEdge=distanceToEdge;
                 best=d;profile=span.Path.Profile;
                 elevation=Mathf.Lerp(span.Path.Stations[span.Index].Height,span.Path.Stations[span.Index+1].Height,t);
             }
-            return profile==null?ground:GradedHeight(elevation,(float)Math.Sqrt(best),ground,profile);
+            float graded=profile==null?ground:GradedHeight(elevation,(float)Math.Sqrt(best),ground,profile);
+            return underDeck?graded:GradeJunction(p,graded);
         }
 
         internal bool ClearsTrees(MapPoint point)
@@ -522,6 +550,7 @@ namespace ProjectCounty.Foundation
             roads.Add(road.id,path);
             nextId=Math.Max(nextId,road.id+1);
             Index(path,true);
+            RegisterJunctions(path,true,notify);
             if(notify)Changed?.Invoke(path,true);
             return true;
         }
@@ -530,6 +559,7 @@ namespace ProjectCounty.Foundation
         {
             if(!roads.Remove(id,out Path path))return false;
             Index(path,false);
+            RegisterJunctions(path,false,true);
             Changed?.Invoke(path,false);
             return true;
         }
@@ -562,13 +592,19 @@ namespace ProjectCounty.Foundation
             var result=new RoadRecord[roads.Count];
             int i=0;
             foreach(Path path in roads.Values)result[i++]=path.Road;
+            Array.Sort(result,(a,b)=>a.id.CompareTo(b.id));
             return result;
         }
 
         internal void Replace(RoadRecord[] replacement)
         {
-            roads.Clear();buckets.Clear();nextId=1;
-            if(replacement!=null)foreach(RoadRecord road in replacement)Add(road,false);
+            roads.Clear();buckets.Clear();junctionBuckets.Clear();nextId=1;
+            if(replacement!=null)
+            {
+                var ordered=(RoadRecord[])replacement.Clone();
+                Array.Sort(ordered,(a,b)=>a.id.CompareTo(b.id));
+                foreach(RoadRecord road in ordered)Add(road,false);
+            }
             Reset?.Invoke();
         }
     }

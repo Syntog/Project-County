@@ -57,12 +57,13 @@ namespace ProjectCounty.Foundation
         Material ringMaterial;
         Texture2D overview,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade;
-        bool openWorkshop,boundaryDemo,framingRegion;
+        bool openWorkshop,framingRegion,hasLegacyDemoSave;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
-        string SavePath => Path.Combine(Application.persistentDataPath,boundaryDemo?"BoundaryDemo.json":"FoundationMap.json");
+        string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
+        string LegacyDemoPath => Path.Combine(Application.persistentDataPath,"BoundaryDemo.json");
 
         void Awake()
         {
@@ -78,7 +79,8 @@ namespace ProjectCounty.Foundation
 
         void EnterWorkshop()
         {
-            map=new TerrainMap(JurisdictionMap.CedarCoast(boundaryDemo));
+            map=new TerrainMap();
+            hasLegacyDemoSave=File.Exists(LegacyDemoPath);
             map.Changed+=InvalidateAreaHover;
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
             titleArtwork=null;
@@ -189,7 +191,7 @@ namespace ProjectCounty.Foundation
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(17,16,Mathf.Min(440,w*.55f),115);
             toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,roadTool?348:waterTool?218:editing?258:101);
+            inspector=new Rect(w-300,16,283,roadTool?348:waterTool?218:editing?258:hasLegacyDemoSave?133:101);
             navigation=new Rect(w-235,h-240,218,223);
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
@@ -537,15 +539,16 @@ namespace ProjectCounty.Foundation
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
         }
-        void Load()
+        void Load(bool legacy=false)
         {
             if(session.IsGuest){Notify("The host loads the shared map");return;}
             FinishStroke();
             session.CloseStroke();
             try
             {
-                if(!File.Exists(SavePath)){Notify("Create a terrain save first");return;}
-                water.Replace(map.Load(SavePath));
+                string path=!legacy&&File.Exists(SavePath)?SavePath:LegacyDemoPath;
+                if(!File.Exists(path)){Notify("Create a terrain save first");return;}
+                water.Replace(map.Load(path));
                 session.SyncWater();
                 Notify("Map loaded");
             }
@@ -732,9 +735,7 @@ namespace ProjectCounty.Foundation
             GUI.Label(new Rect(left-4,top,width-left,87*scale),label,title);
             title.fontSize=previousSize;
             if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"Enter workshop",activeAction))
-            { boundaryDemo=false;openWorkshop=true; }
-            if(GUI.Button(new Rect(left+193*scale,top+91*scale,166*scale,43*scale),"Boundary demo",action))
-            { boundaryDemo=true;openWorkshop=true; }
+                openWorkshop=true;
         }
 
         void DrawBoundaryLabels()
@@ -968,6 +969,8 @@ namespace ProjectCounty.Foundation
             GUI.enabled=map.CanRedo;
             if(GUI.Button(new Rect(x+w*.5f+3,y+53,w*.5f-3,27),"Redo",action))History(true);
             GUI.enabled=true;
+            if(!editing&&hasLegacyDemoSave&&GUI.Button(new Rect(x,y+85,w,25),"Load old Boundary demo save",action))
+                Load(true);
             if(editing)GUI.Label(new Rect(x,y+86,w,20),map.EditCount.ToString("N0")+" edited elevation samples",caption);
         }
 
