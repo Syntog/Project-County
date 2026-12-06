@@ -20,10 +20,11 @@ public static class FoundationBuild
         VerifyMultiplayer();
         VerifyWater();
         VerifyRoads();
+        VerifyJurisdictions();
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
-        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad"})
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         string output=Path.GetFullPath("Build/Windows/ProjectCounty.exe");
@@ -31,6 +32,68 @@ public static class FoundationBuild
         var report=BuildPipeline.BuildPlayer(new[]{Scene},output,BuildTarget.StandaloneWindows64,BuildOptions.None);
         Require(report.summary.result==BuildResult.Succeeded,"Unity Windows build failed: "+report.summary.result);
         Debug.Log("Project County built at "+output);
+    }
+
+    [MenuItem("Project County/Verify County and City Boundaries")]
+    public static void VerifyJurisdictions()
+    {
+        var normal=JurisdictionMap.CedarCoast();
+        var demo=JurisdictionMap.CedarCoast(true);
+        var north=new MapPoint(719650,804090);
+        var south=new MapPoint(719650,803440);
+        var city=demo.CityAt(north);
+        Require(normal.Areas.Count==2&&normal.CityAt(north)==null,"The empty start has a pre-placed city.");
+        Require(city!=null&&city==demo.CityAt(south)&&demo.RelatedAreas(city).Count==2,
+            "The two counties do not share one city record.");
+        Require(demo.CountyAt(north).Id=="cedar"&&demo.CountyAt(south).Id=="mill",
+            "The city footprint overrides a county membership lookup.");
+        Require(demo.Find("cedar").Ring[0]==-demo.Find("mill").Ring[0],
+            "Two counties do not use opposing sides of a shared boundary.");
+        Require(demo.CountyAt(new MapPoint(719575,803802)).Id=="cedar",
+            "County membership on the common line is unstable.");
+        Require(demo.RelatedAreas(demo.Find("mill"))[0]==city&&demo.RelatedAreas(demo.Find("cedar"))[0]==city,
+            "County panels would link to different city records.");
+        var closest=JurisdictionOverlay.Appearance(true,false,5000,1);
+        var regional=JurisdictionOverlay.Appearance(true,false,94000,1);
+        var regionalCounty=JurisdictionOverlay.Appearance(false,false,94000,1);
+        var distantCounty=JurisdictionOverlay.Appearance(false,false,750000,1);
+        var pinnedClose=JurisdictionOverlay.Appearance(false,true,5000,1);
+        var pinnedFar=JurisdictionOverlay.Appearance(false,true,1850000,1);
+        Require(closest.Opacity>regional.Opacity&&regional.Opacity>0&&regional.Pixels<closest.Pixels&&
+            regionalCounty.Pixels>regional.Pixels&&JurisdictionOverlay.Appearance(false,false,5000,1).Opacity==0&&
+            JurisdictionOverlay.Appearance(true,false,750000,1).Opacity==0&&
+            distantCounty.Opacity>0&&distantCounty.Opacity<regionalCounty.Opacity&&distantCounty.Pixels<regionalCounty.Pixels&&
+            JurisdictionOverlay.Appearance(false,false,1850000,1).Opacity==0&&
+            pinnedFar.Pixels==pinnedClose.Pixels&&pinnedFar.Opacity==pinnedClose.Opacity,
+            "Boundary scale or the pinned style changed incorrectly.");
+
+        var hostMap=new TerrainMap(demo);
+        using var host=new TerrainSession(hostMap);
+        string file=Path.Combine(Path.GetTempPath(),"County-jurisdictions-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            hostMap.Save(file);
+            var guestMap=new TerrainMap();
+            guestMap.Load(file);
+            Require(guestMap.Jurisdictions.ToJson()==demo.ToJson(),"Jurisdiction geometry changed after saving.");
+            File.WriteAllText(file,"{\"version\":1,\"generator\":1,\"samples\":[]}");
+            guestMap.Load(file);
+            Require(guestMap.Jurisdictions.ToJson()==normal.ToJson(),"Legacy saves lost the default boundaries.");
+            using var guest=new TerrainSession(guestMap);
+            host.Host(0);guest.Join("127.0.0.1",host.Port);
+            var watch=Stopwatch.StartNew();
+            while(!guest.Ready&&watch.ElapsedMilliseconds<6000)
+            {host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(guest.Ready&&guestMap.Jurisdictions.ToJson()==demo.ToJson(),
+                "A joining client did not get the host's map boundaries.");
+            hostMap.BeginStroke();
+            hostMap.Dab(north,100,1,.1f,BrushMode.Raise,0);
+            hostMap.EndStroke();
+            Require(hostMap.Jurisdictions.CityAt(north)==city&&hostMap.Jurisdictions.CountyAt(north).Id=="cedar",
+                "A terrain edit moved a jurisdiction line.");
+        }
+        finally {if(File.Exists(file))File.Delete(file);}
+        Debug.Log("Jurisdictions passed: shared county border, cross-county city, zoom fades, pinned selection, terrain stability, saves, and host snapshots.");
     }
 
     [MenuItem("Project County/Verify Terrain Data")]

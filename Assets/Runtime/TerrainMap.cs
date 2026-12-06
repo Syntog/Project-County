@@ -24,7 +24,7 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
-        const int SaveVersion = 1;
+        const int SaveVersion = 2;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
         public static MapPoint LakeCenter {get;} = new(ShoreX(Mid) + 4500, Mid + 3700);
@@ -45,6 +45,7 @@ namespace ProjectCounty.Foundation
             public List<SavedSample> samples = new();
             public WaterFrame[] water;
             public RoadRecord[] roads;
+            public JurisdictionMap.Definition jurisdictions;
         }
 
         sealed class Stroke
@@ -59,6 +60,7 @@ namespace ProjectCounty.Foundation
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
         public RoadNetwork Roads {get;}=new();
+        public JurisdictionMap Jurisdictions {get;private set;}
         public event Action<SampleArea> Changed;
         public event Action<SavedSample[]> Committed;
         public event Action Reloaded;
@@ -66,7 +68,13 @@ namespace ProjectCounty.Foundation
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
 
-        public TerrainMap()=>Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
+        public TerrainMap(JurisdictionMap jurisdictions=null)
+        {
+            Jurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
+            Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
+        }
+
+        internal void SetJurisdictions(JurisdictionMap jurisdictions)=>Jurisdictions=jurisdictions;
 
         public static double ShoreX(double z)
         {
@@ -297,8 +305,9 @@ namespace ProjectCounty.Foundation
             return samples;
         }
 
-        internal void ReplaceRemote()
+        internal void ReplaceRemote(JurisdictionMap jurisdictions)
         {
+            Jurisdictions=jurisdictions;
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
@@ -324,7 +333,8 @@ namespace ProjectCounty.Foundation
         public void Save(string path,WaterFrame[] water=null)
         {
             EndStroke();
-            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export() };
+            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
+                jurisdictions=Jurisdictions.Export() };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             string temporary=path+".tmp";
             File.WriteAllText(temporary,JsonUtility.ToJson(file));
@@ -335,7 +345,7 @@ namespace ProjectCounty.Foundation
         public WaterFrame[] Load(string path)
         {
             SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
-            if(file==null || file.version!=SaveVersion || file.generator!=GeneratorVersion || file.samples==null)
+            if(file==null || (file.version!=1&&file.version!=SaveVersion) || file.generator!=GeneratorVersion || file.samples==null)
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
             var replacement=new Dictionary<long,float>(file.samples.Count);
             foreach(SavedSample sample in file.samples)
@@ -349,9 +359,11 @@ namespace ProjectCounty.Foundation
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
                 if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
                     throw new InvalidDataException("The map save contains an invalid Interstate segment.");
+            JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():new(file.jurisdictions);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
+            Jurisdictions=jurisdictions;
             Roads.Replace(file.roads);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
             Reloaded?.Invoke();

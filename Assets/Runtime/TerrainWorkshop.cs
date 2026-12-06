@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -20,6 +21,9 @@ namespace ProjectCounty.Foundation
         WaterWorld water;
         WaterView waterView;
         RoadView roadView;
+        JurisdictionOverlay boundaries;
+        readonly List<Rect> boundaryReservations=new(10);
+        Vector2 areaScroll;
         RoadMode roadMode;
         bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible,waitingForRoad,cancelingRoad;
         int parallelRoad,parallelSide=1,roadPlacementVersion,continuationRoad;
@@ -32,7 +36,7 @@ namespace ProjectCounty.Foundation
         bool guestSculpting;
         string address="127.0.0.1",portText="7777",networkNotice="";
         float uiScale=1;
-        Rect sessionButton,networkPanel;
+        Rect sessionButton,networkPanel,boundaryButton,areaPanel;
         TerrainTiles tiles;
         Camera cameraView;
         MapPoint focus,origin;
@@ -47,11 +51,11 @@ namespace ProjectCounty.Foundation
         Material ringMaterial;
         Texture2D overview,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade;
-        bool openWorkshop;
+        bool openWorkshop,boundaryDemo;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
-        string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
+        string SavePath => Path.Combine(Application.persistentDataPath,boundaryDemo?"BoundaryDemo.json":"FoundationMap.json");
 
         void Awake()
         {
@@ -71,6 +75,8 @@ namespace ProjectCounty.Foundation
             titleArtwork=null;
             Destroy(titleShade);
             titleShade=null;
+            if(boundaryDemo)map.SetJurisdictions(JurisdictionMap.CedarCoast(true));
+            boundaries=new JurisdictionOverlay(map);
             Clock=new SimulationClock();
             water=new WaterWorld(map,Clock);
             session=new TerrainSession(map,water);
@@ -164,12 +170,17 @@ namespace ProjectCounty.Foundation
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
             networkPanel=new Rect(banner.x,sessionButton.yMax+4,315,158);
+            boundaryButton=new Rect(sessionButton.xMax+7,sessionButton.y,126,28);
+            float areaTop=multiplayerOpen?networkPanel.yMax+8:sessionButton.yMax+8;
+            areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
         }
 
         bool OnInterface(Vector2 pointer) =>
             banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
             simulationControls.Contains(pointer)||
-            sessionButton.Contains(pointer)||(multiplayerOpen&&networkPanel.Contains(pointer));
+            sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
+            (multiplayerOpen&&networkPanel.Contains(pointer))||
+            (boundaries.Selected!=null&&areaPanel.Contains(pointer))||boundaries.IsLabel(pointer);
 
         void ReadInputs()
         {
@@ -475,7 +486,7 @@ namespace ProjectCounty.Foundation
             if(session.IsGuest){Notify("The host saves the shared map");return;}
             FinishStroke();
             session.CloseStroke();
-            try { map.Save(SavePath,water.Export());Notify("Terrain, water, and roads saved"); }
+            try { map.Save(SavePath,water.Export());Notify("Map saved"); }
             catch(IOException error) { Notify("Save failed · "+error.Message); }
             catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
         }
@@ -489,7 +500,7 @@ namespace ProjectCounty.Foundation
                 if(!File.Exists(SavePath)){Notify("Create a terrain save first");return;}
                 water.Replace(map.Load(SavePath));
                 session.SyncWater();
-                Notify("Terrain, water, and roads loaded");
+                Notify("Map loaded");
             }
             catch(Exception error) { Notify("Load failed · "+error.Message); }
         }
@@ -532,8 +543,11 @@ namespace ProjectCounty.Foundation
                 return;
             }
             Layout();
+            boundaries.Prepare(cameraView,focus,origin,range,Screen.width,Screen.height);
+            boundaries.Draw(Screen.width,Screen.height,range);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
+            DrawBoundaryLabels();
             GUI.Box(banner,GUIContent.none,panel);
             GUI.Label(new Rect(banner.x+14,banner.y+8,banner.width-28,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
             GUI.Label(new Rect(banner.x+12,banner.y+24,banner.width-24,43),"Cedar Coast",title);
@@ -543,6 +557,7 @@ namespace ProjectCounty.Foundation
             DrawNavigation();
             DrawSimulationSpeed();
             DrawMultiplayer();
+            DrawAreaPanel();
             DrawRoadMeasurements();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
@@ -565,7 +580,81 @@ namespace ProjectCounty.Foundation
             GUI.Label(new Rect(left-4,top,width-left,87*scale),label,title);
             title.fontSize=previousSize;
             if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"Enter workshop",activeAction))
-                openWorkshop=true;
+            { boundaryDemo=false;openWorkshop=true; }
+            if(GUI.Button(new Rect(left+193*scale,top+91*scale,166*scale,43*scale),"Boundary demo",action))
+            { boundaryDemo=true;openWorkshop=true; }
+        }
+
+        void DrawBoundaryLabels()
+        {
+            boundaryReservations.Clear();
+            boundaryReservations.Add(banner);
+            boundaryReservations.Add(toolbar);
+            boundaryReservations.Add(inspector);
+            boundaryReservations.Add(navigation);
+            boundaryReservations.Add(simulationControls);
+            boundaryReservations.Add(sessionButton);
+            boundaryReservations.Add(boundaryButton);
+            if(multiplayerOpen)boundaryReservations.Add(networkPanel);
+            if(boundaries.Selected!=null)boundaryReservations.Add(areaPanel);
+            boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
+                new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
+                name=>action.CalcSize(new GUIContent(name)).x);
+            foreach(var label in boundaries.Labels)
+            {
+                var box=label.Box;
+                bool selected=boundaries.Selected==label.Area;
+                if(GUI.Button(box,label.Area.Name+"   ⓘ",selected?activeAction:action))
+                    SelectArea(label.Area.Id);
+                if(!selected&&Event.current.type==EventType.Repaint)
+                {
+                    Color color=GUI.color;
+                    GUI.color=label.Area.IsCity?Accent:Warm;
+                    GUI.DrawTexture(new Rect(box.x+2,box.y+4,2,box.height-8),Texture2D.whiteTexture);
+                    GUI.color=color;
+                }
+            }
+        }
+
+        void SelectArea(string id)
+        {
+            FinishStroke();
+            boundaries.Select(id);
+            areaScroll=Vector2.zero;
+        }
+
+        void DrawAreaPanel()
+        {
+            if(GUI.Button(boundaryButton,"Boundaries",boundaries.Visible?activeAction:action))
+            {
+                boundaries.Visible=!boundaries.Visible;
+                if(!boundaries.Visible)SelectArea(null);
+            }
+            var area=boundaries.Selected;
+            if(area==null)return;
+            GUI.Box(areaPanel,GUIContent.none,panel);
+            float x=areaPanel.x+13,y=areaPanel.y+9,w=areaPanel.width-26;
+            GUI.Label(new Rect(x,y,w-56,17),area.IsCity?"CITY":"COUNTY",caption);
+            if(GUI.Button(new Rect(x+w-55,y,55,24),"Close",action))SelectArea(null);
+            GUI.Label(new Rect(x,y+19,w,37),area.Name,title);
+            GUI.Label(new Rect(x,y+59,w,18),$"{area.SquareMiles:N1} square miles",body);
+            var related=map.Jurisdictions.RelatedAreas(area);
+            GUI.Label(new Rect(x,y+86,w,18),area.IsCity?"COUNTIES":"CITIES",caption);
+            if(related.Count==0)
+            {
+                GUI.Label(new Rect(x,y+110,w,22),area.IsCity?"Outside county areas":"Unincorporated land",body);
+                return;
+            }
+            float listHeight=areaPanel.yMax-y-117;
+            if(listHeight<24)return;
+            var list=new Rect(x,y+111,w,listHeight);
+            float contentW=w-(related.Count*29>listHeight?17:0);
+            areaScroll=GUI.BeginScrollView(list,areaScroll,new Rect(0,0,contentW,related.Count*29));
+            string next=null;
+            for(int i=0;i<related.Count;i++)
+                if(GUI.Button(new Rect(0,i*29,contentW,25),related[i].Name,action))next=related[i].Id;
+            GUI.EndScrollView();
+            if(next!=null)SelectArea(next);
         }
 
         void DrawMultiplayer()
@@ -806,6 +895,7 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             tiles?.Dispose();
+            boundaries?.Dispose();
             map.Roads.Reset-=ResetRoadPlacement;
             roadView?.Dispose();
             session?.Dispose();

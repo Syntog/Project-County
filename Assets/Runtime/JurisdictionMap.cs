@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed class JurisdictionMap
+    {
+        [Serializable] public struct Vertex
+        {
+            public double x,z;
+            public MapPoint Point=>new(x,z);
+        }
+
+        [Serializable] public sealed class Border { public Vertex[] points; }
+
+        [Serializable] public sealed class AreaDefinition
+        {
+            public string id,name;
+            public bool city;
+            public Vertex label;
+            // Rings reference a border by one-based index. Negative indices reverse it.
+            public int[] ring;
+        }
+
+        [Serializable] public sealed class Definition
+        {
+            public string mapId;
+            public float zoomScale=1;
+            public Border[] borders;
+            public AreaDefinition[] areas;
+            public AreaDefinition demoCity;
+        }
+
+        public sealed class Area
+        {
+            public readonly string Id,Name;
+            public readonly bool IsCity;
+            public readonly MapPoint Label;
+            public readonly IReadOnlyList<int> Ring;
+            public readonly IReadOnlyList<MapPoint> Perimeter;
+            public readonly double SquareMiles;
+            readonly double minX,minZ,maxX,maxZ;
+
+            internal Area(AreaDefinition definition,MapPoint[] perimeter)
+            {
+                Id=definition.id;Name=definition.name;IsCity=definition.city;Label=definition.label.Point;
+                Ring=Array.AsReadOnly(definition.ring);
+                Perimeter=Array.AsReadOnly(perimeter);
+                minX=maxX=perimeter[0].X;minZ=maxZ=perimeter[0].Z;
+                double area=0;
+                for(int i=1;i<perimeter.Length;i++)
+                {
+                    var a=perimeter[i-1];var b=perimeter[i];
+                    area+=(a.X-perimeter[0].X)*(b.Z-perimeter[0].Z)-(b.X-perimeter[0].X)*(a.Z-perimeter[0].Z);
+                    minX=Math.Min(minX,b.X);minZ=Math.Min(minZ,b.Z);
+                    maxX=Math.Max(maxX,b.X);maxZ=Math.Max(maxZ,b.Z);
+                }
+                SquareMiles=Math.Abs(area)*.5/(1609.344*1609.344);
+            }
+
+            public bool Contains(MapPoint point,bool includeEdge=true)
+            {
+                if(point.X<minX||point.X>maxX||point.Z<minZ||point.Z>maxZ)return false;
+                bool inside=false;
+                for(int i=1;i<Perimeter.Count;i++)
+                {
+                    var a=Perimeter[i-1];var b=Perimeter[i];
+                    if(Math.Abs(Cross(a,b,point))<.00001&&
+                        point.X>=Math.Min(a.X,b.X)&&point.X<=Math.Max(a.X,b.X)&&
+                        point.Z>=Math.Min(a.Z,b.Z)&&point.Z<=Math.Max(a.Z,b.Z))return includeEdge;
+                    if((a.Z>point.Z)!=(b.Z>point.Z)&&point.X<(b.X-a.X)*(point.Z-a.Z)/(b.Z-a.Z)+a.X)
+                        inside=!inside;
+                }
+                return inside;
+            }
+
+            internal bool Overlaps(Area other)
+            {
+                if(minX>=other.maxX||maxX<=other.minX||minZ>=other.maxZ||maxZ<=other.minZ)return false;
+                if(Contains(other.Label,false)||other.Contains(Label,false))return true;
+                for(int i=1;i<Perimeter.Count;i++)
+                {
+                    var a=Perimeter[i-1];var b=Perimeter[i];
+                    if(other.Contains(a,false))return true;
+                    for(int j=1;j<other.Perimeter.Count;j++)
+                    {
+                        var c=other.Perimeter[j-1];var d=other.Perimeter[j];
+                        if(Cross(a,b,c)*Cross(a,b,d)<0&&Cross(c,d,a)*Cross(c,d,b)<0)return true;
+                    }
+                }
+                foreach(var point in other.Perimeter)if(Contains(point,false))return true;
+                return false;
+            }
+        }
+
+        static JurisdictionMap cedarCoast,cedarCoastDemo;
+        readonly Definition definition;
+        readonly Dictionary<string,Area> byId=new(StringComparer.Ordinal);
+        readonly Dictionary<string,IReadOnlyList<Area>> neighbors=new(StringComparer.Ordinal);
+        public readonly IReadOnlyList<Area> Areas;
+        public string MapId=>definition.mapId;
+        public float ZoomScale=>definition.zoomScale;
+
+        public static JurisdictionMap CedarCoast(bool demo=false)
+        {
+            if(cedarCoast==null)
+            {
+                var resource=Resources.Load<TextAsset>("CedarCoastBoundaries");
+                var source=JsonUtility.FromJson<Definition>(resource.text);
+                var cities=new List<AreaDefinition>(source.areas){source.demoCity};
+                cedarCoastDemo=new JurisdictionMap(new Definition{mapId=source.mapId,zoomScale=source.zoomScale,
+                    borders=source.borders,areas=cities.ToArray()});
+                source.demoCity=null;
+                cedarCoast=new JurisdictionMap(source);
+            }
+            return demo?cedarCoastDemo:cedarCoast;
+        }
+
+        internal Definition Export()=>definition;
+        public string ToJson()=>JsonUtility.ToJson(definition);
+
+        internal JurisdictionMap(Definition definition)
+        {
+            if(definition==null||string.IsNullOrWhiteSpace(definition.mapId)||definition.mapId.Length>80||
+                !float.IsFinite(definition.zoomScale)||definition.zoomScale<=0||definition.borders==null||
+                definition.borders.Length>4096||definition.areas==null||definition.areas.Length>512)
+                throw new ArgumentException("Invalid jurisdiction map.");
+            this.definition=definition;
+            foreach(var border in definition.borders)
+            {
+                if(border?.points==null||border.points.Length<2||border.points.Length>8192)
+                    throw new ArgumentException("Invalid border geometry.");
+                foreach(var point in border.points)if(!InMap(point.Point))throw new ArgumentException("Invalid border point.");
+            }
+
+            var areas=new List<Area>(definition.areas.Length);
+            foreach(var item in definition.areas)
+            {
+                if(item==null||string.IsNullOrWhiteSpace(item.id)||item.id.Length>80||
+                    string.IsNullOrWhiteSpace(item.name)||item.name.Length>80||
+                    !InMap(item.label.Point)||item.ring==null||item.ring.Length==0||item.ring.Length>4096)
+                    throw new ArgumentException("Invalid jurisdiction.");
+                var points=new List<MapPoint>();
+                foreach(int index in item.ring)
+                {
+                    if(index==0||index < -definition.borders.Length||index>definition.borders.Length)
+                        throw new ArgumentException("A jurisdiction references an unknown border.");
+                    var border=definition.borders[Math.Abs(index)-1].points;
+                    var first=border[index>0?0:border.Length-1].Point;
+                    if(points.Count>0&&!Same(points[^1],first))throw new ArgumentException("A border ring has a gap.");
+                    int start=points.Count==0?0:1;
+                    for(int i=start;i<border.Length;i++)points.Add(border[index>0?i:border.Length-1-i].Point);
+                    if(points.Count>16000)throw new ArgumentException("A jurisdiction has too many boundary points.");
+                }
+                if(points.Count<4||!Same(points[0],points[^1]))throw new ArgumentException("A jurisdiction ring is open.");
+                var area=new Area(item,points.ToArray());
+                if(area.SquareMiles<=0||!area.Contains(area.Label,false)||!byId.TryAdd(area.Id,area))
+                    throw new ArgumentException("Invalid jurisdiction perimeter, label or duplicate ID.");
+                areas.Add(area);
+            }
+            areas.Sort((a,b)=>string.CompareOrdinal(a.Id,b.Id));
+            Areas=areas.AsReadOnly();
+        }
+
+        public IReadOnlyList<Vertex> BorderPoints(int index)=>definition.borders[index].points;
+        public Area Find(string id)=>id!=null&&byId.TryGetValue(id,out var area)?area:null;
+        public Area CountyAt(MapPoint point)=>At(point,false);
+        public Area CityAt(MapPoint point)=>At(point,true);
+
+        Area At(MapPoint point,bool city)
+        {
+            foreach(var area in Areas)if(area.IsCity==city&&area.Contains(point))return area;
+            return null;
+        }
+
+        public IReadOnlyList<Area> RelatedAreas(Area area)
+        {
+            if(neighbors.TryGetValue(area.Id,out var cached))return cached;
+            var related=new List<Area>();
+            foreach(var other in Areas)if(area.IsCity!=other.IsCity&&area.Overlaps(other))related.Add(other);
+            return neighbors[area.Id]=related.AsReadOnly();
+        }
+
+        static bool Same(MapPoint a,MapPoint b)=>a.X==b.X&&a.Z==b.Z;
+        static bool InMap(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
+            p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
+        static double Cross(MapPoint a,MapPoint b,MapPoint c)=>(b.X-a.X)*(c.Z-a.Z)-(b.Z-a.Z)*(c.X-a.X);
+    }
+}

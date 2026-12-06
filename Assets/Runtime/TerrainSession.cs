@@ -34,6 +34,7 @@ namespace ProjectCounty.Foundation
             public int roadId;
             public int requestId;
             public string roadStatus;
+            public JurisdictionMap.Definition jurisdictions;
         }
 
         const int MaxPacket=2*1024*1024;
@@ -82,7 +83,7 @@ namespace ProjectCounty.Foundation
 
         readonly TerrainMap map;
         readonly WaterWorld water;
-        const int ProtocolVersion=5;
+        const int ProtocolVersion=6;
         readonly Dictionary<int,Action<RoadNetwork.Path>> roadRequests=new();
         int nextRoadRequest;
         readonly Dictionary<WaterFlow.TileKey,WaterFrame> waterUpdates=new();
@@ -248,7 +249,11 @@ namespace ProjectCounty.Foundation
                 }
                 if(peer!=host)return;
                 if(message.kind=="reset")
-                { Ready=false;FailRoadRequests();water?.SetAuthority(false);map.ReplaceRemote();water?.Replace(null); }
+                {
+                    var jurisdictions=new JurisdictionMap(message.jurisdictions);
+                    Ready=false;FailRoadRequests();water?.SetAuthority(false);
+                    map.ReplaceRemote(jurisdictions);water?.Replace(null);
+                }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
                 else if(message.kind=="speed"&&ValidSpeed(message.speed))ApplySimulationSpeed(message.speed);
@@ -461,7 +466,7 @@ namespace ProjectCounty.Foundation
 
         void Snapshot(Peer peer)
         {
-            peer.Send(Encode(new Message{kind="reset"}));
+            peer.Send(Encode(new Message{kind="reset",jurisdictions=map.Jurisdictions.Export()}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
             RoadRecord[] roads=map.Roads.Export();
             for(int i=0;i<roads.Length;i+=128)
