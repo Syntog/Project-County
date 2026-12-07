@@ -30,14 +30,13 @@ namespace ProjectCounty.Foundation
         internal const double YardHalf=15;
         const double BucketWidth=512,LegacyFieldSize=24*TerrainMap.Spacing;
         const double MinFrontage=42,MaxFrontage=200;
-        const int SurveySpacing=560;
         readonly TerrainMap map;
         readonly Dictionary<int,Farm> farms=new();
         readonly Dictionary<long,List<Plot>> spatial=new();
         readonly Dictionary<long,List<Farm>> yards=new();
         readonly SortedSet<(double due,int id)> schedule=new();
         readonly Queue<int> surveys=new();
-        readonly Dictionary<int,int> surveySteps=new();
+        readonly HashSet<int> surveyedRoads=new();
         int nextId=1;
         double now,nextSurvey,nextFounding,lastSimulationTime=double.NaN;
         int surveyTurn,regionSite;
@@ -127,17 +126,16 @@ namespace ProjectCounty.Foundation
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
-            if(added&&!path.Road.farmConnector&&PublicAccess(path)&&YardAt(path.Road.End,30)==null&&
-                !surveySteps.ContainsKey(path.Road.id))
+            if(added&&!map.Roads.PublishingFarmAccess&&!path.Road.farmConnector&&PublicAccess(path)&&
+                YardAt(path.Road.End,30)==null&&surveyedRoads.Add(path.Road.id))
             {
-                surveySteps.Add(path.Road.id,0);
                 surveys.Enqueue(path.Road.id);
             }
         }
 
         void ResetSurveys()
         {
-            surveys.Clear();surveySteps.Clear();
+            surveys.Clear();surveyedRoads.Clear();
             CancelRemoteSurvey();
             foreach(var path in map.Roads.Roads.Values)RoadChanged(path,true);
             nextSurvey=now+2;
@@ -214,32 +212,39 @@ namespace ProjectCounty.Foundation
             }
         }
 
+
         bool Survey(Func<MapPoint,bool> wet)
         {
             int turn=++surveyTurn;
-            if((turn&1)==1&&remoteSurvey==null&&StartRemoteSurvey(wet))return false;
-            int id=surveys.Dequeue();
-            if(!map.Roads.Roads.TryGetValue(id,out var path)){surveySteps.Remove(id);return false;}
-            int step=surveySteps[id];
-            int sites=Math.Max(1,(int)Math.Ceiling(path.Length/SurveySpacing));
-            surveySteps[id]=(step+1)%(sites*2);
-            surveys.Enqueue(id);
-            float offset=(FarmPlotGeometry.Roll((uint)(id*983+step/2))-.5f)*.34f;
-            float station=path.Length*((step/2+.5f+offset)/sites);
-            int side=step%2==0?1:-1;
-            if(turn%3==0&&map.Roads.HasNetworkAccess(path))
+            bool starterNetwork=surveyedRoads.Count<=3;
+            if(!starterNetwork||turn%3==0)
             {
-                float reach=350+FarmPlotGeometry.Roll(unchecked((uint)(id*733+turn)))*950;
-                if(TryFoundOffRoad(path.At(station).Offset(side*reach),wet))return true;
+                if(remoteSurvey!=null||StartRemoteSurvey(wet))return false;
+                if(!starterNetwork&&turn%7!=0)return false;
             }
-            return Found(path,station,side,wet);
+            int id=surveys.Dequeue();
+            if(!map.Roads.Roads.TryGetValue(id,out var path)){surveyedRoads.Remove(id);return false;}
+            surveys.Enqueue(id);
+            uint seed=unchecked((uint)path.Road.id*15485863u+(uint)turn*32452843u+(uint)nextId*49979687u);
+            float margin=Mathf.Min(350,path.Length*.30f);
+            float station=Mathf.Lerp(margin,path.Length-margin,FarmPlotGeometry.Roll(seed));
+            int side=FarmPlotGeometry.Roll(seed^0xeb44accbu)<.5f?1:-1;
+            bool localFrontage=!path.Road.generated&&path.Road.type is
+                RoadType.RuralGravel or RoadType.LocalStreet or RoadType.NarrowLane;
+            if(localFrontage&&(starterNetwork&&path.Length<2500||FarmPlotGeometry.Roll(seed^0xa13fc49bu)<.13f))
+                return Found(path,station,side,wet);
+            float offset=FarmPlotGeometry.Roll(seed^0x9137fe21u);
+            float reach=650+offset*offset*3000;
+            var home=path.At(station).Offset(side*reach);
+            if(reach<1650)return TryFoundOffRoad(home,wet);
+            QueueRemoteSurvey(home,wet);
+            return false;
         }
 
         bool Found(RoadNetwork.Path road,float station,int side,Func<MapPoint,bool> wet)
         {
             var entry=road.At(station);
-            if(nextId==int.MaxValue||YardAt(entry.Point,430)!=null||
-                map.Roads.Roads.Count>1&&!map.Roads.HasNetworkAccess(road))return false;
+            if(!OpenFarmEntrance(road,entry)||!CanReachNetwork(road))return false;
             MapPoint home=entry.Offset(side*55);
             if(!CanFoundAt(home,wet))return false;
             float variation=FarmPlotGeometry.Roll((uint)(road.Road.id*9841+(int)station));

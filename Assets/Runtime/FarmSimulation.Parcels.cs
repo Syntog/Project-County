@@ -219,9 +219,9 @@ namespace ProjectCounty.Foundation
         {
             farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextFounding=now+2;
             foundingCooldowns.Clear();
-            ResetSurveys();
             Reset?.Invoke();
             if(records!=null)foreach(var record in records)Receive(record);
+            ResetSurveys();
         }
 
         static bool Valid(FarmRecord record)

@@ -95,6 +95,9 @@ namespace ProjectCounty.Foundation
             if(!VerifyOffRoadFarm())
             {Fail("An off-road farm did not join the grid with a driveway and gravel connector.");yield break;}
             Debug.Log("Remote farm passed: a dry inland site received its farmhouse and both gravel access legs.");
+            if(!VerifyFarmPlacement())
+            {Fail("Farm sites did not vary at multiple scales or reused occupied frontage.");yield break;}
+            Debug.Log("Farm placement passed: regional clusters, small groups, isolated sites, rural road preference and separate access points.");
             if(!VerifyOppositeField())
             {Fail("A farm did not keep both sides of the road under the same ownership.");yield break;}
             Debug.Log("Cross-road farm passed: opposite field shares the existing farmhouse and leaves the road clear.");
@@ -254,6 +257,62 @@ namespace ProjectCounty.Foundation
                     if(other.Roads.ContainsKey(map.Roads.Roads[main]))return true;
             }
             return false;
+        }
+
+
+        static bool VerifyFarmPlacement()
+        {
+            const double cell=6400;
+            var clustered=new Dictionary<(int x,int z),int>();
+            var sparse=new Dictionary<(int x,int z),int>();
+            int groups=0,isolated=0,dense=0,closeClusterPairs=0,closeSparsePairs=0;
+            for(uint i=1;i<=24000;i++)
+            {
+                var site=FarmSimulation.SampleFarmSite(unchecked(i*2654435761u),out double spacing,out int limit);
+                if(site.X<0||site.Z<0||site.X>TerrainMap.Extent||site.Z>TerrainMap.Extent)continue;
+                var key=((int)(site.X/cell),(int)(site.Z/cell));
+                if(limit>1){groups++;continue;}
+                bool pocket=spacing<2000;
+                var bins=pocket?clustered:sparse;
+                int existing=bins.TryGetValue(key,out int value)?value:0;
+                bins[key]=existing+1;
+                if(pocket){dense++;closeClusterPairs+=existing;}
+                else {isolated++;closeSparsePairs+=existing;}
+            }
+            double clusteredRate=closeClusterPairs/(double)dense/dense;
+            double sparseRate=closeSparsePairs/(double)isolated/isolated;
+            if(groups<3900||isolated<6000||dense<10000||clusteredRate<2*sparseRate||
+                closeSparsePairs==0||sparse.Count<5000)return false;
+
+            var map=new TerrainMap();
+            double middle=TerrainMap.Extent*.5;
+            MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+            MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();
+            map.Dab(center,1900,1,7,BrushMode.Flatten,100);
+            map.EndStroke();
+            bool Wet(MapPoint _) => false;
+            bool Add(MapPoint a,MapPoint b,RoadType type,out int id)=>
+                map.Roads.Build(map,RoadRequest.Between(a,b,null,type:type),Wet,out _,out id);
+
+            if(!Add(At(-700,0),At(750,0),RoadType.RuralGravel,out int gravel)||
+                !Add(At(-700,850),At(750,850),RoadType.Arterial,out int arterial)||
+                !Add(At(-700,0),At(-700,850),RoadType.RuralGravel,out int cross))return false;
+            if(!map.Farms.TryFoundOffRoad(At(0,505),Wet)||!map.Farms.Farms.TryGetValue(1,out var first))return false;
+            if(!GetEntry(first,out var firstEntry,out int firstRoad)||firstRoad!=gravel||firstRoad==arterial)return false;
+            if(!map.Farms.TryFoundOffRoad(At(0,-650),Wet)||!map.Farms.Farms.TryGetValue(2,out var second))return false;
+            return GetEntry(second,out var secondEntry,out int secondRoad)&&secondRoad==gravel&&
+                Math.Abs(firstEntry.X-secondEntry.X)>180;
+
+            bool GetEntry(FarmSimulation.Farm farm,out MapPoint entry,out int road)
+            {
+                var path=map.Roads.Roads[farm.AccessRoad];
+                while(path.Road.startRoadId>cross&&map.Roads.Roads.TryGetValue(path.Road.startRoadId,out var before)&&
+                    before.Road.id<path.Road.id)path=before;
+                entry=path.Road.Start;
+                road=path.Road.startRoadId;
+                return road>0;
+            }
         }
 
         static bool VerifyOppositeField()
@@ -430,9 +489,19 @@ namespace ProjectCounty.Foundation
             view.Update(origin,focus,950,null);
             if(wheat.r<wheat.g*1.05f||wheat.b>wheat.r*.8f||property.activeSelf)
             {Fail("The wheat texture or hover state did not match the farm property. Wheat pixel: "+wheat);yield break;}
-            var boundary=farm.Fields[0];
-            if(!VerifyMask(boundary,out var closeEdge))
+            if(!VerifyMask())
             {Fail("The close-up crop mask did not preserve the parcel edge at sub-pixel offsets.");yield break;}
+            var outline=farm.Fields[0].Outline;
+            double longest=0;
+            MapPoint closeEdge=field;
+            for(int i=0,j=outline.Count-1;i<outline.Count;j=i++)
+            {
+                var a=outline[j];var b=outline[i];
+                double dx=b.x-a.x,dz=b.z-a.z,length=dx*dx+dz*dz;
+                if(length<=longest)continue;
+                longest=length;
+                closeEdge=new MapPoint((a.x+b.x)*.5,(a.z+b.z)*.5);
+            }
             if(!VerifySharedBoundary())
             {Fail("The shared field edge disappeared or shifted across mask resolutions.");yield break;}
             if(!VerifyParcelOutlines())
@@ -471,42 +540,40 @@ namespace ProjectCounty.Foundation
 
             void Fail(string error){Debug.LogError(error+" "+root);Application.Quit(1);}
 
-            bool VerifyMask(FarmSimulation.Plot plot,out MapPoint midpoint)
-            {
-                midpoint=default;
-                var vertices=plot.Outline;
-                for(int i=0,j=vertices.Count-1;i<vertices.Count;j=i++)
-                {
-                    var a=vertices[j];var b=vertices[i];
-                    double dx=b.x-a.x,dz=b.z-a.z,length=Math.Sqrt(dx*dx+dz*dz);
-                    if(length<30)continue;
-                    double x=(a.x+b.x)*.5,z=(a.z+b.z)*.5,nx=-dz/length,nz=dx/length;
-                    if(map.Farms.PlotAt(new MapPoint(x+nx*2,z+nz*2))!=plot)
-                    {nx=-nx;nz=-nz;}
-                    if(map.Farms.PlotAt(new MapPoint(x-nx*2,z-nz*2))!=null)continue;
-                    const int size=128,side=size+2;
-                    const double span=392.9296875,spacing=span/size;
-                    double left=x-span*.5,bottom=z-span*.5;
-                    Color32[] pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,size,out _);
-                    if(pixels==null)continue;
-                    for(int k=-7;k<=7;k++)
-                    {
-                        double along=k*1.5,tx=x+dx/length*along,tz=z+dz/length*along;
-                        if(Sample(tx+nx*.85,tz+nz*.85)<=.5f||Sample(tx-nx*.85,tz-nz*.85)>=.5f)return false;
-                    }
-                    midpoint=new MapPoint(x,z);
-                    return true;
+        }
 
-                    float Sample(double px,double pz)
-                    {
-                        double u=(px-left)/spacing+.5,v=(pz-bottom)/spacing+.5;
-                        int ix=(int)u,iz=(int)v,at=iz*side+ix;
-                        float horiz=(float)(u-ix),vert=(float)(v-iz);
-                        return Mathf.Lerp(Mathf.Lerp(pixels[at].r,pixels[at+1].r,horiz),
-                            Mathf.Lerp(pixels[at+side].r,pixels[at+side+1].r,horiz),vert)/255;
-                    }
-                }
-                return false;
+        static bool VerifyMask()
+        {
+            var map=new TerrainMap();
+            var start=new MapPoint(1100,1050);
+            var tangent=new Vector2(.8f,.6f);
+            var inward=new Vector2(-tangent.y,tangent.x);
+            var end=FarmPlotGeometry.Move(start,tangent,150);
+            var path=FarmPlotGeometry.Path(new[]{new FarmVertex(start),new FarmVertex(end),
+                new FarmVertex(FarmPlotGeometry.Move(end,inward,90)),new FarmVertex(FarmPlotGeometry.Move(start,inward,90))});
+            map.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=1500,z=1500,
+                parcels=new[]{new FarmParcel{id=1,land=FarmLand.Wheat,rings=FarmPlotGeometry.Rings(new Paths64{path})}}});
+            const int size=128,side=size+2;
+            const double span=392.9296875,spacing=span/size;
+            var edge=FarmPlotGeometry.Move(start,tangent,75);
+            double left=edge.X-span*.5,bottom=edge.Z-span*.5;
+            Color32[] pixels=FarmFieldMask.Bake(map.Farms,left,bottom,span,size,out _);
+            if(pixels==null)return false;
+            for(int k=-7;k<=7;k++)
+            {
+                var along=FarmPlotGeometry.Move(edge,tangent,k*1.5);
+                if(Sample(FarmPlotGeometry.Move(along,inward,.85))<=.5f||
+                    Sample(FarmPlotGeometry.Move(along,inward,-.85))>=.5f)return false;
+            }
+            return true;
+
+            float Sample(MapPoint point)
+            {
+                double u=(point.X-left)/spacing+.5,v=(point.Z-bottom)/spacing+.5;
+                int x=(int)u,z=(int)v,at=z*side+x;
+                float horiz=(float)(u-x),vert=(float)(v-z);
+                return Mathf.Lerp(Mathf.Lerp(pixels[at].r,pixels[at+1].r,horiz),
+                    Mathf.Lerp(pixels[at+side].r,pixels[at+side+1].r,horiz),vert)/255;
             }
         }
 

@@ -20,22 +20,99 @@ namespace ProjectCounty.Foundation
 
         bool CanFoundAt(MapPoint home,Func<MapPoint,bool> wet)
         {
+            if(home.X<YardHalf||home.Z<YardHalf||home.X>TerrainMap.Extent-YardHalf||home.Z>TerrainMap.Extent-YardHalf)
+                return false;
             while(foundingCooldowns.TryPeek(out var cooled)&&cooled.until<=now)foundingCooldowns.Dequeue();
             foreach(var recent in foundingCooldowns)
                 if(Distance(home,recent.home)<900)return false;
             return nextId<int.MaxValue&&YardAt(home,440)==null&&SuitableYard(home,wet);
         }
 
+
         bool StartRemoteSurvey(Func<MapPoint,bool> wet)
         {
             for(int attempt=0;attempt<3;attempt++)
             {
-                int site=++regionSite;
-                var home=new MapPoint((.171+site*.7548776662466927)%1*TerrainMap.Extent,
-                    (.372+site*.5698402909980532)%1*TerrainMap.Extent);
+                uint seed=unchecked((uint)++regionSite*2654435761u+(uint)nextId*2246822519u);
+                var home=SampleFarmSite(seed,out double spacing,out int nearbyLimit);
+                if(!RoomForFarmGroup(home,spacing,nearbyLimit))continue;
                 if(QueueRemoteSurvey(home,wet))return true;
             }
             return false;
+        }
+
+        internal static MapPoint SampleFarmSite(uint seed,out double spacing,out int nearbyLimit)
+        {
+            double roll=FarmPlotGeometry.Roll(seed^0xb414405bu);
+            if(roll<.28)
+            {
+                spacing=5500+6500*FarmPlotGeometry.Roll(seed^0xf3d42ab1u);
+                nearbyLimit=1;
+                return new MapPoint(FarmPlotGeometry.Roll(seed^0xf991fd97u)*TerrainMap.Extent,
+                    FarmPlotGeometry.Roll(seed^0x51a47125u)*TerrainMap.Extent);
+            }
+
+            const int regionsPerSide=14;
+            const double regionSize=TerrainMap.Extent/regionsPerSide;
+            int x=(int)(FarmPlotGeometry.Roll(seed^0x329b7e47u)*regionsPerSide);
+            int z=(int)(FarmPlotGeometry.Roll(seed^0xd235a1ebu)*regionsPerSide);
+            uint region=unchecked((uint)(1+x+z*regionsPerSide)*2654435761u);
+            if(roll<.47)
+            {
+                int pair=(int)(FarmPlotGeometry.Roll(seed^0x131a1d37u)*4);
+                var small=InRegion(region^unchecked((uint)(pair+1)*31636373u));
+                spacing=5200;
+                nearbyLimit=2+Math.Min(1,(int)(FarmPlotGeometry.Roll(region^(uint)pair^0xde93147bu)*2));
+                return Offset(small,seed^0x869cd16bu,380,2400);
+            }
+
+            var district=InRegion(region);
+            int communities=2+(int)(FarmPlotGeometry.Roll(region^0xc597622du)*3);
+            int community=(int)(FarmPlotGeometry.Roll(seed^0xe32ab86du)*communities);
+            uint communitySeed=region^unchecked((uint)(community+1)*32452843u);
+            var communityCenter=Offset(district,communitySeed,6000,37000);
+            int pockets=2+(int)(FarmPlotGeometry.Roll(communitySeed^0x791afb03u)*3);
+            int pocket=(int)(FarmPlotGeometry.Roll(seed^0x6251297bu)*pockets);
+            var pocketCenter=Offset(communityCenter,communitySeed^unchecked((uint)(pocket+1)*49979687u),1250,7800);
+            spacing=620+FarmPlotGeometry.Roll(seed^0x97d33e91u)*1200;
+            nearbyLimit=1;
+            return Offset(pocketCenter,seed^0xda4b68afu,0,3400);
+
+            MapPoint InRegion(uint key)=>new(
+                (x+.10+.80*FarmPlotGeometry.Roll(key^0x9c8ce8c5u))*regionSize,
+                (z+.10+.80*FarmPlotGeometry.Roll(key^0x272442a7u))*regionSize);
+
+            static MapPoint Offset(MapPoint center,uint key,double near,double far)
+            {
+                double angle=2*Math.PI*FarmPlotGeometry.Roll(key^0x715e464fu);
+                double distance=near+(far-near)*Math.Sqrt(FarmPlotGeometry.Roll(key^0x3d591db5u));
+                return new MapPoint(center.X+Math.Cos(angle)*distance,center.Z+Math.Sin(angle)*distance);
+            }
+        }
+
+        bool RoomForFarmGroup(MapPoint site,double radius,int limit)
+        {
+            if(farms.Count<limit)return true;
+            int count=0;
+            double squared=radius*radius;
+            foreach(long key in Buckets(Around(site,radius)))
+                if(yards.TryGetValue(key,out var nearby))
+                    foreach(var farm in nearby)
+                    {
+                        double dx=farm.Home.X-site.X,dz=farm.Home.Z-site.Z;
+                        if(dx*dx+dz*dz<squared&&++count>=limit)return false;
+                    }
+            return true;
+        }
+
+        bool CanReachNetwork(RoadNetwork.Path road)=>map.Roads.Roads.Count==1||map.Roads.HasNetworkAccess(road);
+
+        bool OpenFarmEntrance(RoadNetwork.Path road,RoadNetwork.Station entry)
+        {
+            if(YardAt(entry.Point,460)!=null)return false;
+            foreach(var junction in road.Junctions)
+                if(junction.Roads.TryGetValue(road,out float travel)&&Mathf.Abs(travel-entry.Distance)<105)return false;
+            return true;
         }
 
         internal bool QueueRemoteSurvey(MapPoint home,Func<MapPoint,bool> wet)
@@ -60,7 +137,7 @@ namespace ProjectCounty.Foundation
             if(task.IsFaulted){_ = task.Exception;return false;}
             if(!task.IsCompletedSuccessfully||task.Result is not { } plan||
                 !map.Roads.Roads.TryGetValue(plan.Target.Road.id,out var road)||road!=plan.Target||
-                !map.Roads.HasNetworkAccess(road)||!CanFoundAt(plan.Home,wet))return false;
+                !CanReachNetwork(road)||!CanFoundAt(plan.Home,wet)||!OpenFarmEntrance(road,road.Nearest(plan.Entry)))return false;
             return TryFoundWithAccess(plan.Home,road,plan.Entry,wet,plan.Route);
         }
 
@@ -246,27 +323,53 @@ namespace ProjectCounty.Foundation
             return false;
         }
 
+
         List<(RoadNetwork.Path road,MapPoint entry,double distance)> AccessTargets(MapPoint home)
         {
-            const int targets=3;
-            var nearby=new List<(RoadNetwork.Path road,MapPoint entry,double distance)>(targets+1);
+            const int limit=3;
+            var nearby=new List<(RoadNetwork.Path road,MapPoint entry,double distance)>(limit+1);
             foreach(var road in map.Roads.Roads.Values)
             {
-                var a=road.Area;
-                double dx=home.X-Math.Clamp(home.X,a.MinX*TerrainMap.Spacing,a.MaxX*TerrainMap.Spacing);
-                double dz=home.Z-Math.Clamp(home.Z,a.MinZ*TerrainMap.Spacing,a.MaxZ*TerrainMap.Spacing);
-                if(nearby.Count==targets&&dx*dx+dz*dz>=nearby[^1].distance*nearby[^1].distance)continue;
-                if(!PublicAccess(road)||!map.Roads.HasNetworkAccess(road))continue;
-                MapPoint entry=road.Nearest(home).Point;
-                double distance=Distance(home,entry);
-                int position=0;
-                while(position<nearby.Count&&(nearby[position].distance<distance||
-                    nearby[position].distance==distance&&nearby[position].road.Road.id<road.Road.id))position++;
-                if(position==targets)continue;
-                nearby.Insert(position,(road,entry,distance));
-                if(nearby.Count>targets)nearby.RemoveAt(targets);
+                if(!PublicAccess(road))continue;
+                double penalty=road.Road.type switch
+                {
+                    RoadType.Arterial=>2500,
+                    RoadType.Collector=>road.Road.generated?1050:620,
+                    _=>0
+                };
+                var area=road.Area;
+                double dx=home.X-Math.Clamp(home.X,area.MinX*TerrainMap.Spacing,area.MaxX*TerrainMap.Spacing);
+                double dz=home.Z-Math.Clamp(home.Z,area.MinZ*TerrainMap.Spacing,area.MaxZ*TerrainMap.Spacing);
+                if(nearby.Count==limit&&Math.Sqrt(dx*dx+dz*dz)+penalty>=nearby[^1].distance)continue;
+                if(!CanReachNetwork(road))continue;
+                var station=road.Nearest(home);
+                if(Consider(station))continue;
+                // Move the junction along the road if this frontage is occupied.
+                for(int i=1;i<=4;i++)
+                {
+                    float meters=station.Distance+((i+1)/2)*(i%2==1?310:-310);
+                    if(meters>=28&&meters<=road.Length-28)Consider(road.At(meters));
+                }
+
+                bool Consider(RoadNetwork.Station entry)
+                {
+                    double distance=Distance(home,entry.Point);
+                    double score=distance+penalty;
+                    int position=0;
+                    while(position<nearby.Count&&(nearby[position].distance<score||
+                        nearby[position].distance==score&&nearby[position].road.Road.id<road.Road.id))position++;
+                    if(position==limit||distance<75||!OpenFarmEntrance(road,entry))return false;
+                    int existing=nearby.FindIndex(candidate=>candidate.road==road);
+                    if(existing>=0)
+                    {
+                        if(existing<position)return true;
+                        nearby.RemoveAt(existing);
+                    }
+                    nearby.Insert(position,(road,entry.Point,score));
+                    if(nearby.Count>limit)nearby.RemoveAt(limit);
+                    return true;
+                }
             }
-            if(nearby.Count>0&&nearby[0].distance<75)nearby.Clear();
             return nearby;
         }
 
