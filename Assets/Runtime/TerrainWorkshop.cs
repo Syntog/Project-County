@@ -74,6 +74,7 @@ namespace ProjectCounty.Foundation
         bool roadOverlay,farmOverlay;
         Material regionalOverlayMaterial;
         bool overviewRoadsDirty=true;
+        readonly Plane[] overlayFrustum=new Plane[6];
         string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
         string LegacyDemoPath => Path.Combine(Application.persistentDataPath,"BoundaryDemo.json");
 
@@ -245,7 +246,7 @@ namespace ProjectCounty.Foundation
             Layout();
             if(!debugOptions)ReadInputs();
             UpdateCamera();
-            roadView.UpdatePending(focus);
+            roadView.UpdatePending(focus,range);
             RefreshOverviewRoads();
             UpdateCurrentAreas();
             long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1152,17 +1153,29 @@ namespace ProjectCounty.Foundation
             GL.LoadPixelMatrix(0,Screen.width,0,Screen.height);
             if(roadOverlay)
             {
+                GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);
                 GL.Begin(GL.QUADS);
                 GL.Color(new Color(1f,.80f,.43f,1f));
                 foreach(var road in map.Roads.Roads.Values)
                 {
+                    var area=road.Area;
+                    double spacing=TerrainMap.Spacing;
+                    var center=new MapPoint((area.MinX+area.MaxX)*spacing*.5,(area.MinZ+area.MaxZ)*spacing*.5);
+                    const float minHeight=TerrainMap.MinHeight,maxHeight=TerrainMap.MaxHeight;
+                    var bounds=new Bounds(center.RelativeTo(origin,(minHeight+maxHeight)*.5f),
+                        new Vector3((float)((area.MaxX-area.MinX)*spacing),maxHeight-minHeight,
+                            (float)((area.MaxZ-area.MinZ)*spacing)));
+                    if(!GeometryUtility.TestPlanesAABB(overlayFrustum,bounds))continue;
                     var stations=road.Stations;
-                    int step=Math.Clamp((int)(range*.001f*stations.Length/road.Length),1,20);
+                    int step=range>=10000&&!road.Road.curved?stations.Length-1:
+                        Math.Clamp((int)(range*.002f*stations.Length/road.Length),1,40);
                     var previous=Project(stations[0].Point,stations[0].Height);
                     for(int i=Math.Min(step,stations.Length-1);;i=Math.Min(i+step,stations.Length-1))
                     {
                         var next=Project(stations[i].Point,stations[i].Height);
-                        if(previous.z>cameraView.nearClipPlane&&next.z>cameraView.nearClipPlane)
+                        if(previous.z>cameraView.nearClipPlane&&next.z>cameraView.nearClipPlane&&
+                            Mathf.Max(previous.x,next.x)>=-2&&Mathf.Min(previous.x,next.x)<=Screen.width+2&&
+                            Mathf.Max(previous.y,next.y)>=-2&&Mathf.Min(previous.y,next.y)<=Screen.height+2)
                         {
                             Vector2 direction=((Vector2)next-(Vector2)previous).normalized;
                             Vector3 side=new(-direction.y,direction.x,0);

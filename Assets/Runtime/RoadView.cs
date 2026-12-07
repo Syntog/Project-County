@@ -8,6 +8,18 @@ namespace ProjectCounty.Foundation
 {
     public sealed class RoadView : IDisposable
     {
+        const float OverviewStart=12000,DetailStart=11000;
+        const int OverviewChunkSize=16384;
+        const float DetailBuffer=640;
+
+        sealed class OverviewChunk
+        {
+            public readonly MapPoint Anchor;
+            public readonly HashSet<RoadNetwork.Path> Roads=new();
+            public MeshFilter Filter;
+            public OverviewChunk(Vector2Int key)=>Anchor=new MapPoint(key.x*(double)OverviewChunkSize,key.y*(double)OverviewChunkSize);
+        }
+
         static readonly Color Asphalt=new(.205f,.216f,.222f);
         static readonly Color Shoulder=new(.267f,.277f,.279f);
         static readonly Color Grass=new(.33f,.42f,.24f);
@@ -20,7 +32,12 @@ namespace ProjectCounty.Foundation
         static readonly Color CutRock=new(.76f,.65f,.54f);
         static readonly Color EarthFill=new(.50f,.77f,.60f);
         readonly TerrainMap map;
-        readonly Transform root;
+        readonly Transform root,detailRoot,overviewRoot;
+        readonly Dictionary<Vector2Int,OverviewChunk> overviewChunks=new();
+        readonly HashSet<OverviewChunk> dirtyOverview=new();
+        readonly Queue<MeshFilter> retiredDetail=new();
+        readonly List<int> outsideRoads=new();
+        readonly List<RoadNetwork.Junction> outsideJunctions=new();
         readonly Material pavement,guide;
         readonly MeshFilter ghost;
         readonly Mesh blueprint;
@@ -31,7 +48,10 @@ namespace ProjectCounty.Foundation
         readonly List<Vector3> vertices=new();
         readonly List<Color> colors=new();
         readonly List<int> triangles=new();
-        MapPoint origin;
+        MapPoint origin,detailFocus;
+        double detailRadius;
+        bool showDetail,detailAreaReady;
+        int overviewMeshCount;
         RoadNetwork.Path diagnosticPath;
         MapPoint diagnosticAnchor;
         bool diagnosticAttached,diagnosticValid,diagnosticWarning;
@@ -41,10 +61,16 @@ namespace ProjectCounty.Foundation
             this.map=map;
             root=new GameObject("Road network").transform;
             root.SetParent(parent,false);
+            detailRoot=new GameObject("Detailed roads").transform;
+            detailRoot.SetParent(root,false);
+            detailRoot.gameObject.SetActive(false);
+            overviewRoot=new GameObject("Regional roads").transform;
+            overviewRoot.SetParent(root,false);
+            overviewRoot.gameObject.SetActive(false);
             pavement=new Material(Resources.Load<Shader>("CountyRoad"));
             guide=new Material(Resources.Load<Shader>("CountyGuide"));
             guide.SetInt("_DepthTest",(int)UnityEngine.Rendering.CompareFunction.Always);
-            ghost=Create("Road blueprint",guide);
+            ghost=Create("Road blueprint",guide,root);
             ghost.gameObject.layer=WorkshopCapture.OverlayLayer;
             blueprint=new Mesh{name="Road placement preview"};
             blueprint.MarkDynamic();
@@ -56,10 +82,10 @@ namespace ProjectCounty.Foundation
             Reload();
         }
 
-        MeshFilter Create(string label,Material material)
+        MeshFilter Create(string label,Material material,Transform parent)
         {
             var item=new GameObject(label,typeof(MeshFilter),typeof(MeshRenderer));
-            item.transform.SetParent(root,false);
+            item.transform.SetParent(parent,false);
             item.GetComponent<MeshRenderer>().sharedMaterial=material;
             return item.GetComponent<MeshFilter>();
         }
@@ -71,10 +97,13 @@ namespace ProjectCounty.Foundation
             origin=next;
             foreach(var (anchoring,filter) in meshes.Values)filter.transform.localPosition=anchoring.RelativeTo(origin);
             foreach(var (node,filter) in junctionMeshes)filter.transform.localPosition=node.Point.RelativeTo(origin);
+            foreach(var chunk in overviewChunks.Values)
+                if(chunk.Filter)chunk.Filter.transform.localPosition=chunk.Anchor.RelativeTo(origin);
         }
 
         void OnChanged(RoadNetwork.Path path,bool added)
         {
+            IndexOverview(path,added);
             int id=path.Road.id;
             if(!added)
             {
@@ -82,8 +111,13 @@ namespace ProjectCounty.Foundation
                 if(meshes.Remove(id,out var view))DestroyView(view.filter);
                 return;
             }
-            if(path.Road.generated||path.Road.farmConnector){pendingRoads.Add(id);return;}
-            Show(path);
+            if(!showDetail||!InDetailArea(path))return;
+            if(!path.Road.generated&&!path.Road.farmConnector)
+            {
+                pendingRoads.Remove(id);
+                Show(path);
+            }
+            else pendingRoads.Add(id);
         }
 
         void Show(RoadNetwork.Path path)
@@ -94,7 +128,7 @@ namespace ProjectCounty.Foundation
                 Build(path,existing.anchoring,existing.filter.sharedMesh,false,Color.white,1);
                 return;
             }
-            var filter=Create(path.Profile.Name+" segment "+id,pavement);
+            var filter=Create(path.Profile.Name+" segment "+id,pavement,detailRoot);
             MapPoint at=path.Road.Start;
             filter.transform.localPosition=at.RelativeTo(origin);
             var mesh=new Mesh{name=path.Profile.Name};
@@ -106,24 +140,27 @@ namespace ProjectCounty.Foundation
         void RefreshJunctions(HashSet<RoadNetwork.Path> paths,HashSet<RoadNetwork.Junction> nodes)
         {
             foreach(var path in paths)
-                if(map.Roads.Roads.ContainsKey(path.Road.id))
+            {
+                if(overviewChunks.TryGetValue(OverviewKey(path),out var chunk))dirtyOverview.Add(chunk);
+                if(showDetail&&map.Roads.Roads.ContainsKey(path.Road.id)&&InDetailArea(path))
+                    pendingRoads.Add(path.Road.id);
+            }
+            foreach(var node in nodes)
+            {
+                if(!node.Paved)
                 {
-                    if(path.Road.generated||path.Road.farmConnector)pendingRoads.Add(path.Road.id);
-                    else if(meshes.ContainsKey(path.Road.id))Show(path);
+                    pendingJunctions.Remove(node);
+                    if(junctionMeshes.Remove(node,out var old))DestroyView(old);
                 }
-            foreach(var node in nodes)pendingJunctions.Add(node);
+                else if(showDetail&&InDetailArea(node.Point))pendingJunctions.Add(node);
+            }
         }
 
         void RefreshJunction(RoadNetwork.Junction node)
         {
-            if(!node.Paved)
-            {
-                if(junctionMeshes.Remove(node,out var old))DestroyView(old);
-                return;
-            }
             if(!junctionMeshes.TryGetValue(node,out var filter))
             {
-                filter=Create("Road junction",pavement);
+                filter=Create("Road junction",pavement,detailRoot);
                 filter.sharedMesh=new Mesh{name="Junction pavement and corners"};
                 junctionMeshes.Add(node,filter);
             }
@@ -135,22 +172,170 @@ namespace ProjectCounty.Foundation
 
         void Reload()
         {
-            foreach(var (_,filter) in meshes.Values)DestroyView(filter);
-            foreach(var filter in junctionMeshes.Values)DestroyView(filter);
+            ClearDetail();
+            foreach(var chunk in overviewChunks.Values)
+                if(chunk.Filter)DestroyView(chunk.Filter);
+            overviewChunks.Clear();
+            dirtyOverview.Clear();
+            overviewMeshCount=0;
+            foreach(var path in map.Roads.Roads.Values)IndexOverview(path,true);
+        }
+
+        void ClearDetail()
+        {
+            foreach(var (_,filter) in meshes.Values)RetireDetail(filter);
+            foreach(var filter in junctionMeshes.Values)RetireDetail(filter);
             meshes.Clear();
             junctionMeshes.Clear();
             pendingRoads.Clear();
             pendingJunctions.Clear();
-            foreach(var path in map.Roads.Roads.Values)
-            {
-                pendingRoads.Add(path.Road.id);
-                foreach(var node in path.Junctions)pendingJunctions.Add(node);
-            }
+            detailAreaReady=false;
         }
 
-        internal void UpdatePending(MapPoint focus)
+        void RetireDetail(MeshFilter filter)
         {
-            if(pendingRoads.Count==0&&pendingJunctions.Count==0)return;
+            filter.gameObject.SetActive(false);
+            retiredDetail.Enqueue(filter);
+        }
+
+        bool InDetailArea(MapPoint point)=>Math.Abs(point.X-detailFocus.X)<=detailRadius&&
+            Math.Abs(point.Z-detailFocus.Z)<=detailRadius;
+
+        bool InDetailArea(RoadNetwork.Path path)
+        {
+            var area=path.Area;
+            return area.MinX*TerrainMap.Spacing<=detailFocus.X+detailRadius&&
+                area.MaxX*TerrainMap.Spacing>=detailFocus.X-detailRadius&&
+                area.MinZ*TerrainMap.Spacing<=detailFocus.Z+detailRadius&&
+                area.MaxZ*TerrainMap.Spacing>=detailFocus.Z-detailRadius;
+        }
+
+        void RefreshDetailArea(MapPoint focus,double radius)
+        {
+            detailFocus=focus;
+            detailRadius=radius;
+            pendingRoads.RemoveWhere(id=>!InDetailArea(map.Roads.Roads[id]));
+            pendingJunctions.RemoveWhere(node=>!InDetailArea(node.Point));
+            outsideRoads.Clear();
+            outsideJunctions.Clear();
+            foreach(var (id,view) in meshes)
+            {
+                if(InDetailArea(map.Roads.Roads[id]))continue;
+                RetireDetail(view.filter);
+                outsideRoads.Add(id);
+            }
+            foreach(int id in outsideRoads)meshes.Remove(id);
+            foreach(var (node,view) in junctionMeshes)
+            {
+                if(InDetailArea(node.Point))continue;
+                RetireDetail(view);
+                outsideJunctions.Add(node);
+            }
+            foreach(var node in outsideJunctions)junctionMeshes.Remove(node);
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(!InDetailArea(path))continue;
+                if(!meshes.ContainsKey(path.Road.id))pendingRoads.Add(path.Road.id);
+                foreach(var node in path.Junctions)
+                    if(node.Paved&&InDetailArea(node.Point)&&!junctionMeshes.ContainsKey(node))pendingJunctions.Add(node);
+            }
+            detailAreaReady=true;
+        }
+
+        static Vector2Int OverviewKey(RoadNetwork.Path path)=>new(
+            (int)(path.Road.x0/OverviewChunkSize),(int)(path.Road.z0/OverviewChunkSize));
+
+        void IndexOverview(RoadNetwork.Path path,bool added)
+        {
+            var key=OverviewKey(path);
+            if(added)
+            {
+                if(!overviewChunks.TryGetValue(key,out var newChunk))
+                    overviewChunks.Add(key,newChunk=new OverviewChunk(key));
+                newChunk.Roads.Add(path);
+                dirtyOverview.Add(newChunk);
+                return;
+            }
+            if(!overviewChunks.TryGetValue(key,out var chunk))return;
+            chunk.Roads.Remove(path);
+            if(chunk.Roads.Count>0){dirtyOverview.Add(chunk);return;}
+            dirtyOverview.Remove(chunk);
+            overviewChunks.Remove(key);
+            if(chunk.Filter){DestroyView(chunk.Filter);overviewMeshCount--;}
+        }
+
+        void UpdateOverview(MapPoint focus)
+        {
+            if(dirtyOverview.Count==0)return;
+            OverviewChunk nearest=null;
+            double best=double.PositiveInfinity;
+            foreach(var chunk in dirtyOverview)
+            {
+                double dx=chunk.Anchor.X+OverviewChunkSize*.5-focus.X;
+                double dz=chunk.Anchor.Z+OverviewChunkSize*.5-focus.Z;
+                double distance=dx*dx+dz*dz;
+                if(distance>=best)continue;
+                nearest=chunk;best=distance;
+            }
+            dirtyOverview.Remove(nearest);
+            if(!nearest.Filter)
+            {
+                nearest.Filter=Create("Regional road mesh",pavement,overviewRoot);
+                nearest.Filter.transform.localPosition=nearest.Anchor.RelativeTo(origin);
+                nearest.Filter.sharedMesh=new Mesh{name="Regional road surfaces"};
+                overviewMeshCount++;
+            }
+            Clear();
+            foreach(var path in nearest.Roads)
+            {
+                var stations=path.Stations;
+                int step=Math.Max(1,Math.Min((stations.Length-1)/4,(int)(128*(stations.Length-1)/path.Length)));
+                float width=path.Profile.HalfWidth;
+                Color color=path.Profile.Gravel?Gravel:Asphalt;
+                var first=stations[0];
+                for(int i=0;i<stations.Length-1;)
+                {
+                    i=Math.Min(i+step,stations.Length-1);
+                    var last=stations[i];
+                    Quad(first.Offset(-width).RelativeTo(nearest.Anchor,first.Height+.35f),
+                        first.Offset(width).RelativeTo(nearest.Anchor,first.Height+.35f),
+                        last.Offset(-width).RelativeTo(nearest.Anchor,last.Height+.35f),
+                        last.Offset(width).RelativeTo(nearest.Anchor,last.Height+.35f),color);
+                    first=last;
+                }
+            }
+            Upload(nearest.Filter.sharedMesh);
+        }
+
+        internal void UpdatePending(MapPoint focus,float range)
+        {
+            for(int i=0;i<32&&retiredDetail.TryDequeue(out var retired);i++)DestroyView(retired);
+            bool detail=range<(showDetail?OverviewStart:DetailStart);
+            if(detail!=showDetail)
+            {
+                showDetail=detail;
+                if(!detail)
+                {
+                    detailRoot.gameObject.SetActive(false);
+                    ClearDetail();
+                }
+            }
+            if(!showDetail)
+            {
+                overviewRoot.gameObject.SetActive(true);
+                UpdateOverview(focus);
+                return;
+            }
+            double radius=Math.Clamp(range*1.45,700,14500)+DetailBuffer;
+            if(!detailAreaReady||Math.Abs(radius-detailRadius)>DetailBuffer*.5||
+                Math.Abs(focus.X-detailFocus.X)>DetailBuffer*.5||Math.Abs(focus.Z-detailFocus.Z)>DetailBuffer*.5)
+                RefreshDetailArea(focus,radius);
+            if(pendingRoads.Count==0&&pendingJunctions.Count==0)
+            {
+                overviewRoot.gameObject.SetActive(false);
+                detailRoot.gameObject.SetActive(true);
+                return;
+            }
             long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/450;
             for(int count=0;count<2&&pendingRoads.Count!=0&&(count==0||Stopwatch.GetTimestamp()<deadline);count++)
             {
@@ -183,6 +368,11 @@ namespace ProjectCounty.Foundation
                 }
                 pendingJunctions.Remove(nearest);
                 RefreshJunction(nearest);
+            }
+            if(meshes.Count>0)
+            {
+                overviewRoot.gameObject.SetActive(false);
+                detailRoot.gameObject.SetActive(true);
             }
         }
 
@@ -226,6 +416,7 @@ namespace ProjectCounty.Foundation
             var state=new WorkshopRenderDiagnostics.RoadState {
                 roadShader=pavement.shader.name,guideShader=guide.shader.name,
                 previewVisible=active,roadMeshes=meshes.Count,junctionMeshes=junctionMeshes.Count,
+                regionalRoadMeshes=overviewRoot.gameObject.activeSelf?overviewMeshCount:0,
                 placementMessage=active?rejection:null
             };
             if(!active)return state;
@@ -597,10 +788,10 @@ namespace ProjectCounty.Foundation
             map.Roads.Changed-=OnChanged;
             map.Roads.JunctionsChanged-=RefreshJunctions;
             map.Roads.Reset-=Reload;
-            foreach(var (_,filter) in meshes.Values)DestroyView(filter);
-            meshes.Clear();
-            foreach(var filter in junctionMeshes.Values)DestroyView(filter);
-            junctionMeshes.Clear();
+            ClearDetail();
+            while(retiredDetail.TryDequeue(out var retired))DestroyView(retired);
+            foreach(var chunk in overviewChunks.Values)
+                if(chunk.Filter)DestroyView(chunk.Filter);
             root.gameObject.SetActive(false);
             Object.Destroy(blueprint);Object.Destroy(root.gameObject);
             Object.Destroy(pavement);Object.Destroy(guide);

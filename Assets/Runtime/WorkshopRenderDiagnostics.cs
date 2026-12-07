@@ -60,7 +60,7 @@ namespace ProjectCounty.Foundation
         {
             public string roadShader,guideShader,previewKind,previewRoadType,placementMessage;
             public bool previewVisible,anchorSnapped,previewAccepted,previewWarning;
-            public int roadMeshes,junctionMeshes;
+            public int roadMeshes,junctionMeshes,regionalRoadMeshes;
             public double anchorX,anchorZ,startX,startZ,endX,endZ;
             public float previewLengthMeters,previewGradePercent,previewTurnDegrees;
             public RoadJunction[] junctions;

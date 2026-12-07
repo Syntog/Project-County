@@ -90,6 +90,8 @@ namespace ProjectCounty.Foundation
             guest.Stop();
             session.Stop();
             Debug.Log("Road reset passed: old network stayed usable during planning and reset kept a manual road.");
+            if(!VerifyRoadRendering())
+            {Fail("A growing road network exceeded its regional or local rendering bounds.");yield break;}
             if(!VerifyOffRoadFarm())
             {Fail("An off-road farm did not join the grid with a driveway and gravel connector.");yield break;}
             Debug.Log("Remote farm passed: a dry inland site received its farmhouse and both gravel access legs.");
@@ -285,6 +287,54 @@ namespace ProjectCounty.Foundation
                 map.Farms.Farms.Count==1&&farm.Fields.Count==2&&farm.Acres>before&&clear;
             if(!passed)Debug.LogError($"Cross-road fixture result: {farm.Fields.Count} fields, clear={clear}, center offset={opposite.Center.Z-center.Z:F1}.");
             return passed;
+        }
+
+
+        bool VerifyRoadRendering()
+        {
+            const int sites=2220;
+            var map=new TerrainMap();
+            var focus=new MapPoint(965000,1037000);
+            using var view=new RoadView(transform,map);
+            for(int i=0;i<sites;i++)
+            {
+                int group=i%24,local=i/24,id=200000+i*3;
+                double x=focus.X+group%6*32768+local%10*115;
+                double z=focus.Z+group/6*32768+local/10*115;
+                if(!AddRoad(id,x,z,x+45,z)||!AddRoad(id+1,x,z,x,z+45)||!AddRoad(id+2,x,z,x-45,z))return false;
+            }
+            view.MoveOrigin(focus);
+            var cameraFocus=focus;
+            for(int frame=0;frame<72;frame++)
+            {
+                cameraFocus=new MapPoint(focus.X+frame*300,focus.Z+frame*500);
+                view.UpdatePending(cameraFocus,47300);
+            }
+            var broad=view.DiagnosticState(null);
+            if(broad.roadMeshes!=0||broad.junctionMeshes!=0||
+                broad.regionalRoadMeshes<24||broad.regionalRoadMeshes>48)return false;
+            view.MoveOrigin(cameraFocus);
+            view.UpdatePending(focus,950);
+            var localView=view.DiagnosticState(null);
+            if(localView.roadMeshes==0||localView.roadMeshes>2||localView.regionalRoadMeshes!=0)return false;
+            for(int i=0;i<160;i++)view.UpdatePending(focus,950);
+            localView=view.DiagnosticState(null);
+            if(localView.roadMeshes<250||localView.roadMeshes>300||localView.junctionMeshes<90||localView.junctionMeshes>93)
+                return false;
+            double farX=focus.X-23100,farZ=focus.Z;
+            if(!AddRoad(999999,farX,farZ,farX+70,farZ))return false;
+            view.UpdatePending(new MapPoint(farX,farZ),47300);
+            var afterGrowth=view.DiagnosticState(null);
+            if(afterGrowth.roadMeshes!=0||afterGrowth.junctionMeshes!=0||
+                afterGrowth.regionalRoadMeshes!=broad.regionalRoadMeshes+1||!map.Roads.Remove(999999))return false;
+            view.UpdatePending(new MapPoint(farX,farZ),47300);
+            if(view.DiagnosticState(null).regionalRoadMeshes!=broad.regionalRoadMeshes)return false;
+            Debug.Log($"Road streaming passed: {map.Roads.Roads.Count} roads drawn in {broad.regionalRoadMeshes} regional meshes; local detail restored and live growth/removal reflected.");
+            return true;
+
+            bool AddRoad(int id,double x0,double z0,double x1,double z1)=>map.Roads.Add(new RoadRecord{
+                id=id,type=RoadType.Collector,generated=true,x0=x0,z0=z0,x1=x1,z1=z1,y0=100,y1=100
+            });
         }
 
         static TerrainMap PrepareRemoteFarmFixture(out MapPoint home)

@@ -22,6 +22,7 @@ namespace ProjectCounty.Foundation
         bool refresh=true,outlineDirty;
         FarmParcelChange[] previewCuts=Array.Empty<FarmParcelChange>();
         float nextRefresh;
+        int knownFarmCount;
 
         public FarmView(Transform parent,TerrainMap map)
         {
@@ -72,6 +73,8 @@ namespace ProjectCounty.Foundation
         void SyncHouses(MapPoint focus,float range)
         {
             const double limit=15000;
+            double radius=Math.Clamp(range*1.4+500,1500,limit);
+            knownFarmCount=map.Farms.Farms.Count;
             distant.Clear();
             foreach(var (id,view) in houses)
             {
@@ -85,9 +88,12 @@ namespace ProjectCounty.Foundation
                 houses.Remove(id);
             }
             if(range>limit)return;
+            int loaded=0;
             foreach(var farm in map.Farms.Farms.Values)
             {
                 if(!Near(farm)||houses.ContainsKey(farm.Id))continue;
+                if(loaded==4){refresh=true;break;}
+                loaded++;
                 var house=new GameObject("Farmhouse "+farm.Id,typeof(MeshFilter),typeof(MeshRenderer));
                 house.transform.SetParent(root,false);
                 house.transform.localPosition=farm.Home.RelativeTo(origin);
@@ -98,7 +104,7 @@ namespace ProjectCounty.Foundation
                 BuildHouse(view,farm);
             }
 
-            bool Near(FarmSimulation.Farm farm)=>range<=limit&&Math.Abs(farm.Home.X-focus.X)<=limit&&Math.Abs(farm.Home.Z-focus.Z)<=limit;
+            bool Near(FarmSimulation.Farm farm)=>range<=limit&&Math.Abs(farm.Home.X-focus.X)<=radius&&Math.Abs(farm.Home.Z-focus.Z)<=radius;
         }
 
         void BuildHouse(MeshFilter view,FarmSimulation.Farm farm)
@@ -218,7 +224,7 @@ namespace ProjectCounty.Foundation
 
         void FarmChanged(FarmSimulation.Farm farm,FarmParcel[] added)
         {
-            refresh=true;
+            if(knownFarmCount!=map.Farms.Farms.Count)refresh=true;
             if(hovered==farm)outlineDirty=true;
         }
 

@@ -340,7 +340,7 @@ namespace ProjectCounty.Foundation
 
         bool Buildable(MapPoint point,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,List<TownHome> pending)
         {
-            if(!LotInside(limits,point)||!Dry(point,wet)||HasHomeNear(point,11)||
+            if(HasHomeNear(point,11)||!LotInside(limits,point)||!Dry(point,wet)||
                 map.Farms.At(point)!=null||map.Roads.CoversPavement(point))return false;
             if(pending!=null)foreach(var home in pending)if(DistanceSquared(home.Point,point)<121)return false;
             float center=map.GroundHeight(point);

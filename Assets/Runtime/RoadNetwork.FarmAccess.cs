@@ -122,6 +122,13 @@ namespace ProjectCounty.Foundation
             nextId=previousNextId;
         }
 
+        bool OnlyExtendsConnectedNetwork(HashSet<Path> affected,int newRoads)
+        {
+            int connectedRoads=0;
+            foreach(var path in affected)if(connected.Contains(path.Road.id))connectedRoads++;
+            return connectedRoads>0&&affected.Count-connectedRoads==newRoads;
+        }
+
         void PublishFarmAccess(TerrainMap map,List<Path> staged,FarmRecord farm)
         {
             PublishingFarmAccess=true;
@@ -135,6 +142,13 @@ namespace ProjectCounty.Foundation
                 {
                     junctions.Add(junction);
                     affected.UnionWith(junction.Roads.Keys);
+                }
+                // Keep the cached network when a farm only extends its existing component.
+                if(networkRevision==Revision-staged.Count&&connected.Count>0&&
+                    OnlyExtendsConnectedNetwork(affected,staged.Count))
+                {
+                    foreach(var path in staged)connected.Add(path.Road.id);
+                    networkRevision=Revision;
                 }
                 JunctionsChanged?.Invoke(affected,junctions);
                 foreach(var path in staged)Changed?.Invoke(path,true);
