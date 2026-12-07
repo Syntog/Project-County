@@ -25,6 +25,7 @@ public static class FoundationBuild
         VerifyRoadJunctions();
         VerifyTownGrowth();
         VerifyTownLimitsAndDensity();
+        VerifyTownLayouts();
         VerifyFarms();
         VerifyFarmRoadCuts();
         VerifyJurisdictions();
@@ -297,7 +298,9 @@ public static class FoundationBuild
         for(int i=0;i<3;i++)Next();
         Require(town.Homes.Count==6&&town.Roads.Count==1,"The starter street did not fill first.");
         RoadNetwork.Path playerRoad=null;
-        Require(session.BuildRoad(RoadRequest.Between(At(24,0),At(24,260),null,type:RoadType.LocalStreet),
+        var starter=map.Roads.Roads[town.Roads[0]];
+        var junction=starter.At(starter.Length-12);
+        Require(session.BuildRoad(RoadRequest.Between(junction.Point,junction.Offset(160),null,type:RoadType.LocalStreet),
             path=>playerRoad=path),"The player-built road did not place.");
         int homes=town.Homes.Count;
         Next();
@@ -430,6 +433,35 @@ public static class FoundationBuild
         }
         finally {if(File.Exists(save))File.Delete(save);}
         Debug.Log("Town growth passed: placement, timed houses, automatic street extension, blocked growth, recovery, saves and multiplayer.");
+    }
+
+    [MenuItem("Project County/Verify Town Layout Variety")]
+    public static void VerifyTownLayouts()
+    {
+        var headings=new System.Collections.Generic.HashSet<int>();
+        var lengths=new System.Collections.Generic.HashSet<int>();
+        double middle=TerrainMap.Extent*.5;
+        for(int i=0;i<6;i++)
+        {
+            var map=new TerrainMap();
+            var site=new MapPoint(TerrainMap.ShoreX(middle)+18000+i*723,middle+16400+i*911);
+            map.BeginStroke();map.Dab(site,700,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+            using var session=new TerrainSession(map);
+            Require(session.PlaceTown(site),"The layout fixture could not found town "+i+".");
+            var town=map.Towns.Towns[1];
+            double now=session.Clock.Seconds;
+            for(int tick=1;tick<=10;tick++)map.Towns.Advance(now+tick*5.1,_=>false);
+            Require(town.Roads.Count>=2,"The layout fixture did not grow a connected street.");
+            var spine=map.Roads.Roads[town.Roads[0]];
+            var extension=map.Roads.Roads[town.Roads[1]];
+            Require(extension.Road.startRoadId==spine.Road.id&&town.Limits.Contains(extension.Road.End),
+                "A varied street either lost its junction or extended outside the city.");
+            Vector2 heading=spine.Stations[0].Direction;
+            headings.Add(Mathf.RoundToInt(Mathf.Atan2(heading.y,heading.x)*Mathf.Rad2Deg));
+            lengths.Add(Mathf.RoundToInt(extension.Length));
+        }
+        Require(headings.Count>=2&&lengths.Count>=2,"Towns repeated the same starting alignment and extension length.");
+        Debug.Log("Town layouts passed: location-seeded alignments, varying block lengths, connected streets, and city limits.");
     }
 
     [MenuItem("Project County/Verify Road Types")]

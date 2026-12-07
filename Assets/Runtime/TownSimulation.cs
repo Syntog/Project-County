@@ -31,9 +31,16 @@ namespace ProjectCounty.Foundation
         const float StreetLength=72,LotPitch=17,Setback=7;
         const int MaximumHomes=2048,MaximumTowns=256;
         const int MinimumDensity=6;
-        static readonly float[] Headings={0,90,45,-45};
-        static readonly float[] StreetTurns={0,28,-28,55,-55};
-        static readonly float[] StreetLengths={StreetLength,54,36};
+        static readonly float[] Headings={0,-16,18,-30,32,45};
+        static readonly float[][] StreetTurns={
+            new[]{90f,-90f,0f,28f,-28f,55f,-55f},
+            new[]{70f,-70f,0f,35f,-35f,90f,-90f},
+            new[]{0f,30f,-30f,66f,-66f,90f,-90f}
+        };
+        static readonly float[][] StreetLengths={
+            new[]{84f,60f,40f},new[]{66f,52f,38f},new[]{96f,68f,45f}
+        };
+        static readonly float[] Spacing={47,42,52};
         readonly TerrainMap map;
         readonly Dictionary<int,Town> towns=new();
         int nextId=1;
@@ -49,6 +56,8 @@ namespace ProjectCounty.Foundation
             public readonly JurisdictionMap.Area Limits;
             internal readonly List<int> roads;
             internal readonly List<TownHome> homes;
+            internal readonly uint LayoutSeed;
+            internal int Layout => (int)(LayoutSeed%3);
             internal double Due;
             double minX,minZ,maxX,maxZ;
             public string Name=>Limits.Name;
@@ -59,6 +68,7 @@ namespace ProjectCounty.Foundation
             internal Town(TownRecord record,double clock,JurisdictionMap.Area limits)
             {
                 Id=record.id;Center=new MapPoint(record.x,record.z);Limits=limits;
+                LayoutSeed=SiteSeed(Center);
                 roads=new List<int>(record.roads);
                 homes=new List<TownHome>(record.homes);
                 Stalled=record.stalled;
@@ -115,8 +125,10 @@ namespace ProjectCounty.Foundation
             foreach(var other in towns.Values)
                 if(other.Near(site,80)){error="Choose a spot farther from the existing town.";return false;}
 
-            foreach(float angle in Headings)
+            int firstHeading=(int)(SiteSeed(site)%Headings.Length);
+            for(int option=0;option<Headings.Length;option++)
             {
+                float angle=Headings[(firstHeading+option)%Headings.Length];
                 Vector2 direction=Rotate(Vector2.right,angle);
                 var start=Move(site,direction,-StreetLength*.5f);
                 var end=Move(site,direction,StreetLength*.5f);
@@ -184,30 +196,61 @@ namespace ProjectCounty.Foundation
                 return true;
             }
             bool reachedLimits=false;
+            bool preferJunction=town.roads.Count>1&&(town.Layout!=2||town.roads.Count%3==0);
             foreach(var path in streets)
             {
                 var start=path.Stations[0];var end=path.Stations[^1];
+                if(preferJunction&&TrySideStreet(path))return true;
                 if(TryEnd(end,end.Direction,path.Road.id)||TryEnd(start,-start.Direction,0))return true;
+                if(!preferJunction&&town.roads.Count>1&&TrySideStreet(path))return true;
             }
             return reachedLimits&&Upgrade(town,wet);
+
+            bool TrySideStreet(RoadNetwork.Path path)
+            {
+                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway||path.Length<70)return false;
+                var near=path.Nearest(town.Center);
+                float middle=Mathf.Clamp(near.Distance,25,path.Length-25);
+                float gap=Spacing[town.Layout];
+                for(int i=0;i<3;i++)
+                {
+                    float distance=middle+(i==0?0:i==1?gap:-gap);
+                    if(distance<25||distance>path.Length-25)continue;
+                    var at=path.At(distance);
+                    if(!town.Limits.Contains(at.Point)||path.Junctions.Exists(node=>DistanceSquared(at.Point,node.Point)<gap*gap))
+                        continue;
+                    Vector2 across=new(-at.Direction.y,at.Direction.x);
+                    if(((town.LayoutSeed+(uint)town.roads.Count)&1)==0)across=-across;
+                    if(Extend(at,across,0,true)||Extend(at,-across,0,true))return true;
+                }
+                return false;
+            }
 
             bool TryEnd(RoadNetwork.Station end,Vector2 outward,int continuation)
             {
                 if(!town.Limits.Contains(end.Point))return false;
                 reachedLimits|=town.Limits.NearEdge(end.Point,StreetLength+6);
-                return town.homes.Count<MaximumHomes&&town.roads.Count<MaximumHomes&&Extend(end,outward,continuation);
+                return town.homes.Count<MaximumHomes&&town.roads.Count<MaximumHomes&&Extend(end,outward,continuation,false);
             }
 
-            bool Extend(RoadNetwork.Station end,Vector2 outward,int continuation)
+            bool Extend(RoadNetwork.Station end,Vector2 outward,int continuation,bool sideStreet)
             {
-                foreach(float length in StreetLengths)
-                foreach(float turn in StreetTurns)
+                if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes)return false;
+                float[] turns=StreetTurns[town.Layout],lengths=StreetLengths[town.Layout];
+                bool firstExtension=town.roads.Count==1;
+                int turnCount=sideStreet?1:turns.Length;
+                float handedness=((town.LayoutSeed+(uint)town.roads.Count)&1)==0?1:-1;
+                foreach(float length in lengths)
+                for(int i=0;i<turnCount;i++)
                 {
+                    float turn=i==0&&(sideStreet||firstExtension)?0:turns[i]*handedness;
+                    if(firstExtension&&i>0&&turn==0)turn=turns[0]*handedness;
                     MapPoint destination=Move(end.Point,Rotate(outward,turn),length);
-                    // The extension must open up vacant frontage instead of looping into the old street.
-                    if(!town.Limits.ContainsSegment(end.Point,destination)||map.Roads.Pick(destination,14,out _)!=null)continue;
+                    if(!town.Limits.ContainsSegment(end.Point,destination))continue;
                     var request=RoadRequest.Between(end.Point,destination,null,continuation,RoadType.LocalStreet);
-                    if(!TryStreet(request,town.Limits,wet,out var proposal))continue;
+                    if(!TryStreet(request,town.Limits,wet,out var proposal)||
+                        proposal.Road.startRoadId==0||proposal.Road.endRoadId==proposal.Road.startRoadId||
+                        !HasStreetRoom(proposal,Spacing[town.Layout]))continue;
                     int sites=0;
                     foreach(var lot in Lots(proposal,town.Limits))
                     {
@@ -220,6 +263,22 @@ namespace ProjectCounty.Foundation
                 }
                 return false;
             }
+        }
+
+        bool HasStreetRoom(RoadNetwork.Path proposal,float spacing)
+        {
+            // The shared junction is expected. Check parallel clearance once the
+            // streets have separate frontage.
+            for(float distance=18;distance<proposal.Length-10;distance+=12)
+            {
+                var section=proposal.At(distance);
+                var nearby=map.Roads.Pick(section.Point,spacing,out _);
+                if(nearby==null)continue;
+                var other=nearby.Nearest(section.Point);
+                if(other.Distance>9&&other.Distance<nearby.Length-9&&
+                    Mathf.Abs(Vector2.Dot(section.Direction,other.Direction))>.82f)return false;
+            }
+            return true;
         }
 
         bool Upgrade(Town town,Func<MapPoint,bool> wet)
@@ -396,6 +455,13 @@ namespace ProjectCounty.Foundation
         static MapPoint Move(MapPoint point,Vector2 direction,float distance)=>
             new(point.X+direction.x*distance,point.Z+direction.y*distance);
         static double DistanceSquared(MapPoint a,MapPoint b)=>(a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z);
+        static uint SiteSeed(MapPoint point)
+        {
+            uint seed=unchecked((uint)Math.Round(point.X)*52733u^(uint)Math.Round(point.Z)*7867u);
+            seed=(seed^(seed>>16))*0x7feb352du;
+            seed=(seed^(seed>>15))*0x846ca68bu;
+            return seed^(seed>>16);
+        }
         static bool ValidPoint(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
             p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
     }

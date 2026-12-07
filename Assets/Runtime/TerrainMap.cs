@@ -48,6 +48,7 @@ namespace ProjectCounty.Foundation
             public TownRecord[] towns;
             public FarmRecord[] farms;
             public JurisdictionMap.Definition jurisdictions;
+            public bool automaticFarmsOff,starterRoadsInitialized;
         }
 
         sealed class Stroke
@@ -64,6 +65,8 @@ namespace ProjectCounty.Foundation
         public RoadNetwork Roads {get;}=new();
         public TownSimulation Towns {get;}
         public FarmSimulation Farms {get;}
+        public bool AutomaticFarmsEnabled {get;internal set;}=true;
+        internal bool StarterRoadsInitialized {get;set;}
         public JurisdictionMap Jurisdictions {get;private set;}
         internal JurisdictionMap BaseJurisdictions {get;private set;}
         public event Action<SampleArea> Changed;
@@ -317,9 +320,11 @@ namespace ProjectCounty.Foundation
             return samples;
         }
 
-        internal void ReplaceRemote(JurisdictionMap jurisdictions)
+        internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=false,bool starterRoadsInitialized=false)
         {
             Jurisdictions=BaseJurisdictions=jurisdictions;
+            AutomaticFarmsEnabled=!automaticFarmsOff;
+            StarterRoadsInitialized=starterRoadsInitialized;
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
@@ -356,7 +361,8 @@ namespace ProjectCounty.Foundation
         internal string CreateSave(WaterFrame[] water)
         {
             var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
-                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export() };
+                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export(),
+                automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
             return JsonUtility.ToJson(file);
         }
@@ -385,6 +391,8 @@ namespace ProjectCounty.Foundation
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);
             Jurisdictions=BaseJurisdictions=jurisdictions;
+            AutomaticFarmsEnabled=!file.automaticFarmsOff;
+            StarterRoadsInitialized=file.starterRoadsInitialized;
             Roads.Replace(file.roads);
             Towns.Replace(file.towns);
             Farms.Replace(file.farms);

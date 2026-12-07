@@ -62,13 +62,15 @@ namespace ProjectCounty.Foundation
         BrushMode brushMode;
         LineRenderer ring;
         Material ringMaterial;
-        Texture2D overview,panelTexture,buttonTexture,highlightTexture;
+        Texture2D overview,overviewRoads,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade,brandLogo;
         bool openWorkshop,framingRegion,hasLegacyDemoSave;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
+        Rect automaticFarmsButton,generatedRoadsButton;
+        bool overviewRoadsDirty=true;
         string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
         string LegacyDemoPath => Path.Combine(Application.persistentDataPath,"BoundaryDemo.json");
 
@@ -102,6 +104,8 @@ namespace ProjectCounty.Foundation
             session.RoadStatus+=Notify;
             session.TownStatus+=TownPlacementStatus;
             map.Roads.Reset+=ResetRoadPlacement;
+            map.Roads.Reset+=InvalidateOverviewRoads;
+            map.Roads.Changed+=InvalidateOverviewRoad;
             map.Towns.Reset+=ResetTownSelection;
             waterView=new WaterView(transform,water,map);
             capture=new WorkshopCapture();
@@ -128,6 +132,7 @@ namespace ProjectCounty.Foundation
             ring.loop=true;ring.positionCount=80;ring.enabled=false;
             CreateOverview();
             UpdateCamera();
+            session.StartGeneratedRoads();
         }
 
         void CreateOverview()
@@ -144,6 +149,47 @@ namespace ProjectCounty.Foundation
             }
             overview.SetPixels32(pixels);
             overview.Apply();
+        }
+
+        void InvalidateOverviewRoads()=>overviewRoadsDirty=true;
+        void InvalidateOverviewRoad(RoadNetwork.Path path,bool added)
+        {
+            if(path.Road.generated)overviewRoadsDirty=true;
+        }
+
+        void RefreshOverviewRoads()
+        {
+            if(!overviewRoadsDirty)return;
+            overviewRoadsDirty=false;
+            const int size=256;
+            if(!overviewRoads)overviewRoads=new Texture2D(size,size,TextureFormat.RGBA32,false){
+                wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+            var pixels=new Color32[size*size];
+            var color=new Color32(224,195,139,220);
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(!path.Road.generated)continue;
+                var last=Project(path.Stations[0].Point);
+                int stride=Math.Max(1,(int)(path.Stations.Length*550/path.Length));
+                for(int segment=Math.Min(stride,path.Stations.Length-1);;segment=Math.Min(segment+stride,path.Stations.Length-1))
+                {
+                    Vector2Int next=Project(path.Stations[segment].Point);
+                    int steps=Mathf.Max(Mathf.Abs(next.x-last.x),Mathf.Abs(next.y-last.y));
+                    for(int i=0;i<=steps&&steps>0;i++)
+                    {
+                        float t=i/(float)steps;
+                        int x=Mathf.RoundToInt(Mathf.Lerp(last.x,next.x,t)),z=Mathf.RoundToInt(Mathf.Lerp(last.y,next.y,t));
+                        pixels[z*size+x]=color;
+                    }
+                    last=next;
+                    if(segment==path.Stations.Length-1)break;
+                }
+            }
+            overviewRoads.SetPixels32(pixels);
+            overviewRoads.Apply(false);
+            static Vector2Int Project(MapPoint p)=>new(
+                Mathf.Clamp((int)(p.X/TerrainMap.Extent*size),0,size-1),
+                Mathf.Clamp((int)(p.Z/TerrainMap.Extent*size),0,size-1));
         }
 
         void UpdateCamera()
@@ -196,6 +242,8 @@ namespace ProjectCounty.Foundation
             Layout();
             if(!debugOptions)ReadInputs();
             UpdateCamera();
+            roadView.UpdatePending(focus);
+            RefreshOverviewRoads();
             UpdateCurrentAreas();
             long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
             tiles.Contours=contours;
@@ -236,6 +284,8 @@ namespace ProjectCounty.Foundation
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
             networkPanel=new Rect(banner.x,sessionButton.yMax+4,315,158);
             boundaryButton=new Rect(sessionButton.xMax+7,sessionButton.y,126,28);
+            automaticFarmsButton=new Rect(boundaryButton.xMax+7,sessionButton.y,147,28);
+            generatedRoadsButton=new Rect(automaticFarmsButton.xMax+7,sessionButton.y,159,28);
             float areaTop=multiplayerOpen?networkPanel.yMax+8:sessionButton.yMax+8;
             areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
         }
@@ -246,6 +296,7 @@ namespace ProjectCounty.Foundation
             banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
             simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
+            automaticFarmsButton.Contains(pointer)||generatedRoadsButton.Contains(pointer)||
             (multiplayerOpen&&networkPanel.Contains(pointer))||
             ((boundaries.Selected!=null||selectedTown!=0)&&areaPanel.Contains(pointer));
 
@@ -628,6 +679,7 @@ namespace ProjectCounty.Foundation
                 if(!File.Exists(path)){Notify("Create a terrain save first");return;}
                 water.Replace(map.Load(path));
                 session.SyncWater();
+                session.StartGeneratedRoads();
                 session.RecordDebugAction("Map loaded");
                 Notify("Map loaded");
             }
@@ -698,6 +750,7 @@ namespace ProjectCounty.Foundation
             DrawNavigation();
             DrawSimulationSpeed();
             DrawMultiplayer();
+            DrawAutomationControls();
             DrawAreaPanel();
             DrawRoadMeasurements();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
@@ -841,6 +894,8 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(simulationControls);
             boundaryReservations.Add(sessionButton);
             boundaryReservations.Add(boundaryButton);
+            boundaryReservations.Add(automaticFarmsButton);
+            boundaryReservations.Add(generatedRoadsButton);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
@@ -1059,6 +1114,23 @@ namespace ProjectCounty.Foundation
             GUI.enabled=enabled;
         }
 
+        void DrawAutomationControls()
+        {
+            bool enabled=GUI.enabled;
+            GUI.enabled=enabled&&!session.IsGuest;
+            if(GUI.Button(automaticFarmsButton,session.AutomaticFarmsEnabled?"Automatic farms · On":"Automatic farms · Off",
+                session.AutomaticFarmsEnabled?activeAction:action))
+                session.SetAutomaticFarms(!session.AutomaticFarmsEnabled);
+            GUI.enabled=GUI.enabled&&!session.GeneratingRoads;
+            string label=session.GeneratingRoads?"Generating roads…":"Reset generated roads";
+            if(GUI.Button(generatedRoadsButton,new GUIContent(label,session.GeneratedRoadStatus),action))
+            {
+                FinishStroke();
+                if(!session.StartGeneratedRoads(reset:true))Notify(session.GeneratedRoadStatus);
+            }
+            GUI.enabled=enabled;
+        }
+
         void DrawInspector()
         {
             GUI.Box(inspector,GUIContent.none,panel);
@@ -1199,6 +1271,7 @@ namespace ProjectCounty.Foundation
             GUI.Box(navigation,GUIContent.none,panel);
             GUI.Label(new Rect(navigation.x+13,navigation.y+6,192,20),"REGIONAL OVERVIEW",caption);
             GUI.DrawTexture(overviewRect,overview,ScaleMode.StretchToFill);
+            if(overviewRoads)GUI.DrawTexture(overviewRect,overviewRoads,ScaleMode.StretchToFill);
             float nx=(float)(focus.X/TerrainMap.Extent),nz=(float)(focus.Z/TerrainMap.Extent);
             float ox=overviewRect.x+nx*overviewRect.width,oy=overviewRect.yMax-nz*overviewRect.height;
             Color color=GUI.color;GUI.color=Warm;
@@ -1230,6 +1303,8 @@ namespace ProjectCounty.Foundation
             if(map!=null)
             {
                 map.Roads.Reset-=ResetRoadPlacement;
+                map.Roads.Reset-=InvalidateOverviewRoads;
+                map.Roads.Changed-=InvalidateOverviewRoad;
                 map.Changed-=InvalidateAreaHover;
                 map.Towns.Reset-=ResetTownSelection;
             }
@@ -1240,7 +1315,7 @@ namespace ProjectCounty.Foundation
             waterView?.Dispose();
             water?.Dispose();
             Destroy(titleShade);
-            Destroy(ringMaterial);Destroy(overview);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
+            Destroy(ringMaterial);Destroy(overview);Destroy(overviewRoads);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
         }
     }
 }

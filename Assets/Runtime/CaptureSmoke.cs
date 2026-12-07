@@ -1,6 +1,7 @@
 #if COUNTY_CAPTURE_SMOKE
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -24,6 +25,79 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<28;i++)yield return null;
             var camera=Camera.main;
             var root=Path.Combine(Path.GetTempPath(),"CountyScreenshotSmoke-"+Guid.NewGuid().ToString("N"));
+            var map=(TerrainMap)workshopType.GetField("map",privateInstance).GetValue(workshop);
+            var session=(TerrainSession)workshopType.GetField("session",privateInstance).GetValue(workshop);
+            session.SetSimulationSpeed(10);
+            int generationFrames=0;
+            float expires=Time.realtimeSinceStartup+28;
+            while(session.GeneratingRoads&&Time.realtimeSinceStartup<expires)
+            {
+                double seconds=generationFrames*.017;
+                workshopType.GetField("focus",privateInstance).SetValue(workshop,new MapPoint(
+                    TerrainMap.Start.X+Math.Sin(seconds)*3500,TerrainMap.Start.Z+Math.Cos(seconds)*3500));
+                generationFrames++;
+                yield return null;
+            }
+            if(session.GeneratingRoads||!map.StarterRoadsInitialized||!AllCitiesConnected(map)||map.Farms.Farms.Count!=0)
+            {Fail("Starter roads failed at 10×: "+session.GeneratedRoadStatus);yield break;}
+            session.SetAutomaticFarms(false);
+            Directory.CreateDirectory(root);
+            string mapPath=Path.Combine(root,"generated-map.json");
+            map.Save(mapPath);
+            var restored=new TerrainMap();
+            restored.Load(mapPath);
+            if(restored.AutomaticFarmsEnabled||!restored.StarterRoadsInitialized||
+                restored.Roads.Roads.Count!=map.Roads.Roads.Count||!AllCitiesConnected(restored))
+            {Fail("Saving the generated map lost roads, city connections or the farm toggle.");yield break;}
+            Debug.Log("Starter roads passed: all "+CountCities(map)+" cities in one junction grid, "+generationFrames+
+                " interactive generation frames at 10×, and saved roads and farm setting.");
+
+            var mirror=new TerrainMap();
+            using var guest=new TerrainSession(mirror);
+            session.Host(0);
+            guest.Join("127.0.0.1",session.Port);
+            expires=Time.realtimeSinceStartup+12;
+            while(!guest.Ready&&Time.realtimeSinceStartup<expires){guest.Pump();yield return null;}
+            if(!guest.Ready||guest.AutomaticFarmsEnabled||!AllCitiesConnected(mirror))
+            {Fail("A late multiplayer guest did not receive the network and farm toggle.");yield break;}
+            const int manualRoadId=100000;
+            var manualStart=new MapPoint(TerrainMap.Extent*.8,TerrainMap.Extent*.7);
+            var manualEnd=new MapPoint(manualStart.X+110,manualStart.Z);
+            var manual=new RoadRecord{id=manualRoadId,type=RoadType.LocalStreet,x0=manualStart.X,z0=manualStart.Z,
+                x1=manualEnd.X,z1=manualEnd.Z,y0=map.GroundHeight(manualStart),y1=map.GroundHeight(manualEnd)};
+            if(!map.Roads.Add(manual)||!session.StartGeneratedRoads(reset:true))
+            {Fail("The generated road reset could not start.");yield break;}
+            var existing=map.Roads.Roads[manualRoadId];
+            int resetRevision=map.Roads.Revision;
+            expires=Time.realtimeSinceStartup+28;
+            while(session.GeneratingRoads&&Time.realtimeSinceStartup<expires)
+            {
+                guest.Pump();
+                if(!map.Roads.Roads.TryGetValue(manualRoadId,out var current)||current!=existing)
+                {Fail("The reset exposed a partially replaced network.");yield break;}
+                yield return null;
+            }
+            if(session.GeneratingRoads||map.Roads.Revision==resetRevision||!map.Roads.Roads.ContainsKey(manualRoadId)||!AllCitiesConnected(map)||
+                map.Farms.Farms.Count!=0)
+            {Fail("Reset lost a manual road or a city connection: "+session.GeneratedRoadStatus);yield break;}
+            int newest=0;
+            foreach(int id in map.Roads.Roads.Keys)if(id>newest)newest=id;
+            expires=Time.realtimeSinceStartup+12;
+            while((guest.GeneratingRoads||!mirror.Roads.Roads.ContainsKey(newest))&&Time.realtimeSinceStartup<expires)
+            {guest.Pump();yield return null;}
+            if(guest.GeneratingRoads||!mirror.Roads.Roads.ContainsKey(newest)||!AllCitiesConnected(mirror))
+            {Fail("The replacement road network did not reach the multiplayer guest.");yield break;}
+            guest.Stop();
+            session.Stop();
+            Debug.Log("Road reset passed: old network stayed usable during planning and reset kept a manual road.");
+            if(!VerifyOffRoadFarm())
+            {Fail("An off-road farm did not join the grid with a driveway and gravel connector.");yield break;}
+            Debug.Log("Remote farm passed: a dry inland site received its farmhouse and both gravel access legs.");
+            map.Roads.Replace(null);
+            session.SetSimulationSpeed(1);
+            session.SetAutomaticFarms(true);
+            workshopType.GetField("focus",privateInstance).SetValue(workshop,TerrainMap.Start);
+            for(int i=0;i<28;i++)yield return null;
             var build=new CaptureBuild{id=new string('d',40),title="Screenshot test",releasedAt="2026-12-06T18:00:00Z"};
             var capture=new WorkshopCapture(build,root);
             workshopType.GetField("capture",privateInstance).SetValue(workshop,capture);
@@ -94,6 +168,74 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
+        static int CountCities(TerrainMap map)
+        {
+            int count=0;
+            foreach(var area in map.Jurisdictions.Areas)if(area.IsCity)count++;
+            return count;
+        }
+
+        static bool AllCitiesConnected(TerrainMap map)
+        {
+            var pending=new Queue<RoadNetwork.Path>();
+            var reached=new HashSet<RoadNetwork.Path>();
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(!path.Road.generated)continue;
+                pending.Enqueue(path);reached.Add(path);
+                break;
+            }
+            if(pending.Count==0)return false;
+            while(pending.TryDequeue(out var path))
+                foreach(var junction in path.Junctions)
+                    foreach(var neighbor in junction.Roads.Keys)
+                        if(reached.Add(neighbor))pending.Enqueue(neighbor);
+            foreach(var city in map.Jurisdictions.Areas)
+            {
+                if(!city.IsCity)continue;
+                bool linked=false;
+                var area=city.SampleBounds;
+                foreach(var path in reached)
+                {
+                    var box=path.Area;
+                    if(box.MinX>area.MaxX||box.MaxX<area.MinX||box.MinZ>area.MaxZ||box.MaxZ<area.MinZ)continue;
+                    foreach(var at in path.Stations)
+                        if(city.Contains(at.Point)){linked=true;break;}
+                    if(linked)break;
+                }
+                if(!linked)return false;
+            }
+            return true;
+        }
+
+        static bool VerifyOffRoadFarm()
+        {
+            var map=new TerrainMap();
+            double middle=TerrainMap.Extent*.5;
+            MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+            MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();
+            map.Dab(center,1900,1,7,BrushMode.Flatten,100);
+            map.EndStroke();
+            bool Wet(MapPoint p)=>false;
+            if(!map.Roads.Build(map,RoadRequest.Between(At(-350,0),At(350,0),null,type:RoadType.RuralGravel),
+                Wet,out _,out int main)||
+                !map.Roads.Build(map,RoadRequest.Between(At(350,0),At(350,-265),null,type:RoadType.RuralGravel),
+                Wet,out _,out _))return false;
+            if(!map.Farms.TryFoundOffRoad(At(0,500),Wet)||map.Farms.Farms.Count!=1||map.Roads.Roads.Count!=4)return false;
+            var farm=map.Farms.Farms[1];
+            if(farm.Fields.Count<2||!map.Roads.Roads.TryGetValue(farm.AccessRoad,out var drive)||
+                drive.Road.type!=RoadType.RuralGravel)return false;
+            foreach(var junction in drive.Junctions)
+            foreach(var connector in junction.Roads.Keys)
+            {
+                if(connector==drive||connector.Road.type!=RoadType.RuralGravel)continue;
+                foreach(var other in connector.Junctions)
+                    if(other.Roads.ContainsKey(map.Roads.Roads[main]))return true;
+            }
+            return false;
+        }
+
         static IEnumerator FarmGraphics(TerrainWorkshop workshop,Camera camera,string root)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -110,8 +252,15 @@ namespace ProjectCounty.Foundation
                 new MapPoint(center.X-70,center.Z-510),type:RoadType.RuralGravel));
             for(int i=0;i<16;i++)map.Farms.Advance(i*2,_=>false);
             if(!map.Farms.Farms.TryGetValue(1,out var farm)){Fail("The graphics fixture did not found a farm.");yield break;}
-            for(int i=-1;i<=1;i++)session.PlaceTown(new MapPoint(center.X+i*550,center.Z-1000));
-            if(map.Towns.Towns.Count!=3){Fail("The streaming fixture did not establish three growing towns.");yield break;}
+            string townResult="";
+            void RecordTownResult(string message,int id){townResult+=message+" | ";}
+            session.TownStatus+=RecordTownResult;
+            for(int row=0;row<3&&map.Towns.Towns.Count<3;row++)
+            for(int i=-1;i<=1&&map.Towns.Towns.Count<3;i++)
+                session.PlaceTown(new MapPoint(center.X+i*610,center.Z-1000-row*260));
+            session.TownStatus-=RecordTownResult;
+            if(map.Towns.Towns.Count!=3)
+            {Fail("The streaming fixture did not establish three growing towns. "+townResult);yield break;}
             session.SetSimulationSpeed(10);
             int actualMeshes=0;
             for(int i=0;i<145;i++)

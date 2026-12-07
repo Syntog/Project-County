@@ -106,7 +106,7 @@ namespace ProjectCounty.Foundation
             {Other=other;Point=point;Travel=travel;OtherTravel=otherTravel;}
         }
 
-        readonly Dictionary<long,List<Junction>> junctionBuckets=new();
+        Dictionary<long,List<Junction>> junctionBuckets=new();
         internal event Action<HashSet<Path>,HashSet<Junction>> JunctionsChanged;
 
         Junction FindJunction(MapPoint point,float radius)

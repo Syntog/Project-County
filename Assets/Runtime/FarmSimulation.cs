@@ -39,7 +39,9 @@ namespace ProjectCounty.Foundation
         readonly Queue<int> surveys=new();
         readonly Dictionary<int,int> surveySteps=new();
         int nextId=1;
-        double now,nextSurvey;
+        double now,nextSurvey,nextFounding,lastSimulationTime=double.NaN;
+        int surveyTurn,regionSite;
+        bool wasSimulating,preferGrowth;
 
         public IReadOnlyDictionary<int,Farm> Farms=>farms;
         public event Action<Farm,FarmParcel[]> Changed;
@@ -135,6 +137,9 @@ namespace ProjectCounty.Foundation
         {
             surveys.Clear();surveySteps.Clear();
             foreach(var path in map.Roads.Roads.Values)RoadChanged(path,true);
+            nextSurvey=now+2;
+            surveyTurn=regionSite=0;
+            preferGrowth=false;
         }
 
         Farm YardAt(MapPoint point,double radius=YardHalf)
@@ -171,36 +176,64 @@ namespace ProjectCounty.Foundation
 
         public void Advance(double simulationTime,Func<MapPoint,bool> wet,bool simulate=true)
         {
-            now=simulationTime;
+            if(simulate&&wasSimulating&&simulationTime>=lastSimulationTime)now+=simulationTime-lastSimulationTime;
+            if(simulate&&!wasSimulating&&double.IsFinite(lastSimulationTime))nextSurvey=Math.Max(nextSurvey,now+2);
+            lastSimulationTime=simulationTime;
+            wasSimulating=simulate;
             if(!simulate)return;
-            if(schedule.Count>0&&schedule.Min.due<=now)
+            bool canGrow=schedule.Count>0&&schedule.Min.due<=now;
+            if(now>=nextSurvey&&now>=nextFounding&&surveys.Count>0&&(!canGrow||!preferGrowth))
+            {
+                nextSurvey=now+3;
+                if(Survey(wet))nextFounding=now+9;
+                preferGrowth=true;
+                return;
+            }
+            if(canGrow)
             {
                 var current=schedule.Min;
                 schedule.Remove(current);
                 var farm=farms[current.id];
-                farm.Due+=GrowthInterval;
+                farm.Due=now+GrowthInterval;
                 schedule.Add((farm.Due,farm.Id));
+                preferGrowth=false;
                 Grow(farm,wet);
-                return;
             }
-            if(now<nextSurvey||surveys.Count==0)return;
-            nextSurvey=now+2;
+        }
+
+        bool Survey(Func<MapPoint,bool> wet)
+        {
             int id=surveys.Dequeue();
-            if(!map.Roads.Roads.TryGetValue(id,out var path)){surveySteps.Remove(id);return;}
+            if(!map.Roads.Roads.TryGetValue(id,out var path)){surveySteps.Remove(id);return false;}
             int step=surveySteps[id];
             int sites=Math.Max(1,(int)Math.Ceiling(path.Length/SurveySpacing));
             surveySteps[id]=(step+1)%(sites*2);
             surveys.Enqueue(id);
             float offset=(FarmPlotGeometry.Roll((uint)(id*983+step/2))-.5f)*.34f;
-            Found(path,path.Length*((step/2+.5f+offset)/sites),step%2==0?1:-1,wet);
+            float station=path.Length*((step/2+.5f+offset)/sites);
+            int side=step%2==0?1:-1;
+            int turn=++surveyTurn;
+            if(turn%5==0)
+            {
+                int site=++regionSite;
+                double x=(.171+site*.7548776662466927)%1,z=(.372+site*.5698402909980532)%1;
+                if(TryFoundOffRoad(new MapPoint(x*TerrainMap.Extent,z*TerrainMap.Extent),wet))return true;
+            }
+            if(turn%3==0&&map.Roads.HasNetworkAccess(path))
+            {
+                float reach=350+FarmPlotGeometry.Roll(unchecked((uint)(id*733+turn)))*950;
+                if(TryFoundOffRoad(path.At(station).Offset(side*reach),wet))return true;
+            }
+            return Found(path,station,side,wet);
         }
 
-        void Found(RoadNetwork.Path road,float station,int side,Func<MapPoint,bool> wet)
+        bool Found(RoadNetwork.Path road,float station,int side,Func<MapPoint,bool> wet)
         {
             var entry=road.At(station);
-            if(nextId==int.MaxValue||YardAt(entry.Point,430)!=null)return;
+            if(nextId==int.MaxValue||YardAt(entry.Point,430)!=null||
+                map.Roads.Roads.Count>1&&!map.Roads.HasNetworkAccess(road))return false;
             MapPoint home=entry.Offset(side*55);
-            if(YardAt(home,440)!=null||!SuitableYard(home,wet))return;
+            if(YardAt(home,440)!=null||!SuitableYard(home,wet))return false;
             float variation=FarmPlotGeometry.Roll((uint)(road.Road.id*9841+(int)station));
             float firstLength=160+variation*128,secondLength=190+(1-variation)*90;
             double depth=255+variation*140;
@@ -228,25 +261,14 @@ namespace ProjectCounty.Foundation
                     }
                 }
             }
-            if(first==null&&second==null)return;
+            if(first==null&&second==null)return false;
             if(first==null)first=Adjacent(second,depth*.72,entry.Direction,land);
             if(second==null)second=Adjacent(first,depth*.72,entry.Direction,land);
-            if(first==null||second==null||FarmPlotGeometry.Acres(first)+FarmPlotGeometry.Acres(second)<24)return;
-            if(FarmPlotGeometry.Overlaps(first,second)||!CanClaim(first)||!CanClaim(second))return;
+            if(first==null||second==null||FarmPlotGeometry.Acres(first)+FarmPlotGeometry.Acres(second)<24)return false;
+            if(FarmPlotGeometry.Overlaps(first,second)||!CanClaim(first)||!CanClaim(second))return false;
             var driveway=entry.Offset(side*(55-(float)YardHalf));
             var request=RoadRequest.Between(entry.Point,driveway,null,type:RoadType.RuralGravel);
-            var preview=map.Roads.Plan(map,request,wet);
-            if(!preview.CanBuild||preview.Path.GradePercent>9||preview.Path.Road.startRoadId!=road.Road.id)return;
-            foreach(var at in preview.Path.Stations)
-                if(!Dry(at.Point,wet)||Math.Abs(at.Height-map.GroundHeight(at.Point))>4)return;
-            Paths64 access=FarmPlotGeometry.Road(preview.Path);
-            if(FarmPlotGeometry.Acres(Clipper.Intersect(first,access,FillRule.NonZero))>.002||
-                FarmPlotGeometry.Acres(Clipper.Intersect(second,access,FillRule.NonZero))>.002)return;
-            if(!map.Roads.Build(map,request,wet,out _,out int accessRoad))return;
-            float heading=Mathf.Atan2((float)(driveway.X-home.X),(float)(driveway.Z-home.Z))*Mathf.Rad2Deg;
-            int id=nextId;
-            Receive(new FarmRecord{id=id,accessRoad=accessRoad,x=home.X,z=home.Z,heading=heading,wait=GrowthInterval,
-                parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)}});
+            return CommitFarm(home,Direction(home,driveway),angle,first,second,road.Road.id,new[]{request},wet);
         }
 
         Paths64 Roadside(RoadNetwork.Path road,float start,float end,int side,double depth,MapPoint home,
@@ -546,12 +568,13 @@ namespace ProjectCounty.Foundation
 
         bool HasAccess(Farm farm)
         {
-            if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var access))
+            if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var access)&&map.Roads.HasNetworkAccess(access))
                 foreach(var junction in access.Junctions)
                     foreach(var road in junction.Roads.Keys)
                         if(road!=access&&PublicAccess(road))return true;
             foreach(var road in map.Roads.PathsNear(farm.Home,65))
-                if(road.Road.id!=farm.AccessRoad&&PublicAccess(road)&&Distance(road.Nearest(farm.Home).Point,farm.Home)<=42)
+                if(road.Road.id!=farm.AccessRoad&&PublicAccess(road)&&map.Roads.HasNetworkAccess(road)&&
+                    Distance(road.Nearest(farm.Home).Point,farm.Home)<=42)
                     return true;
             return false;
         }
@@ -564,7 +587,7 @@ namespace ProjectCounty.Foundation
             double best=205;
             foreach(var road in map.Roads.PathsNear(plot.Center,325))
             {
-                if(!PublicAccess(road))continue;
+                if(!PublicAccess(road)||!map.Roads.HasNetworkAccess(road))continue;
                 var station=road.Nearest(plot.Center);
                 foreach(var vertex in plot.Outline)
                 {

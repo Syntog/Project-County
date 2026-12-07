@@ -217,7 +217,7 @@ namespace ProjectCounty.Foundation
 
         internal void Replace(FarmRecord[] records)
         {
-            farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextSurvey=now+2;
+            farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextFounding=now+2;
             ResetSurveys();
             Reset?.Invoke();
             if(records!=null)foreach(var record in records)Receive(record);

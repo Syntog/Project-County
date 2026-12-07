@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 using Object=UnityEngine.Object;
 
@@ -25,6 +26,8 @@ namespace ProjectCounty.Foundation
         readonly Mesh blueprint;
         readonly Dictionary<int,(MapPoint anchoring,MeshFilter filter)> meshes=new();
         readonly Dictionary<RoadNetwork.Junction,MeshFilter> junctionMeshes=new();
+        readonly HashSet<int> pendingRoads=new();
+        readonly HashSet<RoadNetwork.Junction> pendingJunctions=new();
         readonly List<Vector3> vertices=new();
         readonly List<Color> colors=new();
         readonly List<int> triangles=new();
@@ -75,7 +78,20 @@ namespace ProjectCounty.Foundation
             int id=path.Road.id;
             if(!added)
             {
+                pendingRoads.Remove(id);
                 if(meshes.Remove(id,out var view))DestroyView(view.filter);
+                return;
+            }
+            if(path.Road.generated){pendingRoads.Add(id);return;}
+            Show(path);
+        }
+
+        void Show(RoadNetwork.Path path)
+        {
+            int id=path.Road.id;
+            if(meshes.TryGetValue(id,out var existing))
+            {
+                Build(path,existing.anchoring,existing.filter.sharedMesh,false,Color.white,1);
                 return;
             }
             var filter=Create(path.Profile.Name+" segment "+id,pavement);
@@ -90,9 +106,12 @@ namespace ProjectCounty.Foundation
         void RefreshJunctions(HashSet<RoadNetwork.Path> paths,HashSet<RoadNetwork.Junction> nodes)
         {
             foreach(var path in paths)
-                if(map.Roads.Roads.ContainsKey(path.Road.id)&&meshes.TryGetValue(path.Road.id,out var view))
-                    Build(path,view.anchoring,view.filter.sharedMesh,false,Color.white,1);
-            foreach(var node in nodes)RefreshJunction(node);
+                if(map.Roads.Roads.ContainsKey(path.Road.id))
+                {
+                    if(path.Road.generated)pendingRoads.Add(path.Road.id);
+                    else if(meshes.ContainsKey(path.Road.id))Show(path);
+                }
+            foreach(var node in nodes)pendingJunctions.Add(node);
         }
 
         void RefreshJunction(RoadNetwork.Junction node)
@@ -120,10 +139,51 @@ namespace ProjectCounty.Foundation
             foreach(var filter in junctionMeshes.Values)DestroyView(filter);
             meshes.Clear();
             junctionMeshes.Clear();
-            var junctions=new HashSet<RoadNetwork.Junction>();
-            foreach(var path in map.Roads.Roads.Values)OnChanged(path,true);
+            pendingRoads.Clear();
+            pendingJunctions.Clear();
             foreach(var path in map.Roads.Roads.Values)
-                foreach(var node in path.Junctions)if(junctions.Add(node))RefreshJunction(node);
+            {
+                pendingRoads.Add(path.Road.id);
+                foreach(var node in path.Junctions)pendingJunctions.Add(node);
+            }
+        }
+
+        internal void UpdatePending(MapPoint focus)
+        {
+            if(pendingRoads.Count==0&&pendingJunctions.Count==0)return;
+            long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/450;
+            for(int count=0;count<2&&pendingRoads.Count!=0&&(count==0||Stopwatch.GetTimestamp()<deadline);count++)
+            {
+                RoadNetwork.Path nearest=null;
+                double best=double.PositiveInfinity;
+                foreach(int id in pendingRoads)
+                {
+                    var path=map.Roads.Roads[id];
+                    var box=path.Area;
+                    double dx=focus.X-Math.Clamp(focus.X,box.MinX*TerrainMap.Spacing,box.MaxX*TerrainMap.Spacing);
+                    double dz=focus.Z-Math.Clamp(focus.Z,box.MinZ*TerrainMap.Spacing,box.MaxZ*TerrainMap.Spacing);
+                    double distance=dx*dx+dz*dz;
+                    if(distance>=best)continue;
+                    nearest=path;best=distance;
+                }
+                pendingRoads.Remove(nearest.Road.id);
+                Show(nearest);
+            }
+            for(int count=0;count<4&&pendingJunctions.Count!=0&&
+                (count==0&&pendingRoads.Count==0||Stopwatch.GetTimestamp()<deadline);count++)
+            {
+                RoadNetwork.Junction nearest=null;
+                double best=double.PositiveInfinity;
+                foreach(var node in pendingJunctions)
+                {
+                    double dx=focus.X-node.Point.X,dz=focus.Z-node.Point.Z;
+                    double distance=dx*dx+dz*dz;
+                    if(distance>=best)continue;
+                    nearest=node;best=distance;
+                }
+                pendingJunctions.Remove(nearest);
+                RefreshJunction(nearest);
+            }
         }
 
         public void Hide()=>ghost.gameObject.SetActive(false);

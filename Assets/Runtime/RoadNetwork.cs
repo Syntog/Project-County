@@ -59,6 +59,8 @@ namespace ProjectCounty.Foundation
         public float y0,y1;
         public float lateralOffset;
         public bool curved,cubic,loop;
+        public bool generated;
+        public float[] groundProfile;
         public MapPoint Start=>RoadNetwork.Center(this,0);
         public MapPoint End=>RoadNetwork.Center(this,1);
         internal MapPoint BaseStart=>new(x0,z0);
@@ -125,7 +127,7 @@ namespace ProjectCounty.Foundation
                     if(road.loop)length+=Distance(road.Bend,road.Via)+Distance(road.Via,road.Control);
                     length+=Math.Abs(road.lateralOffset)*Math.PI;
                 }
-                double step=Math.Clamp(Profile.HalfWidth,2.5f,9);
+                double step=road.generated?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
                 int segments=Math.Clamp((int)Math.Ceiling(length/step),2,4000);
                 Stations=new Station[segments+1];
                 float traveled=0;
@@ -148,7 +150,7 @@ namespace ProjectCounty.Foundation
                 {
                     Station a=Stations[i];
                     Stations[i]=new Station(a.Point,a.Direction,
-                        Mathf.Lerp(road.y0,road.y1,traveled>0?a.Distance/traveled:0),a.Distance);
+                        BaseElevation(a.Distance),a.Distance);
                 }
                 Area=new TerrainMap.SampleArea((int)Math.Floor((minX-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Floor((minZ-MaximumFootprint)/TerrainMap.Spacing),
@@ -191,7 +193,14 @@ namespace ProjectCounty.Foundation
                     (point.X-nearest.Point.X)*nearest.Direction.y);
             }
 
-            internal float BaseElevation(float travel)=>Mathf.Lerp(Road.y0,Road.y1,travel/Length);
+            internal float BaseElevation(float travel)
+            {
+                float ratio=Length>0?Mathf.Clamp01(travel/Length):0;
+                if(Road.groundProfile is not {Length:>=2})return Mathf.Lerp(Road.y0,Road.y1,ratio);
+                float position=ratio*(Road.groundProfile.Length-1);
+                int index=Math.Min((int)position,Road.groundProfile.Length-2);
+                return Mathf.Lerp(Road.groundProfile[index],Road.groundProfile[index+1],position-index);
+            }
         }
 
         public readonly struct Blueprint
@@ -220,9 +229,12 @@ namespace ProjectCounty.Foundation
             {Path=path;Point=point;Height=height;Outward=outward;}
         }
 
-        readonly Dictionary<int,Path> roads=new();
-        readonly Dictionary<long,List<Span>> buckets=new();
+        Dictionary<int,Path> roads=new();
+        Dictionary<long,List<Span>> buckets=new();
         int nextId=1;
+        int networkRevision=-1;
+        HashSet<int> connected;
+        internal int Revision {get;private set;}
         public IReadOnlyDictionary<int,Path> Roads=>roads;
         public event Action<Path,bool> Changed;
         internal event Action<Path,FarmParcelChange[]> Built;
@@ -294,7 +306,9 @@ namespace ProjectCounty.Foundation
             if(!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>TerrainMap.Extent||
                 !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
-                Distance(road.Start,road.End)>MaximumLength)return false;
+                Distance(road.Start,road.End)>(road.generated?14000:MaximumLength))return false;
+            if(road.groundProfile is {Length:>0}&&(!road.generated||road.groundProfile.Length is <2 or >256||
+                Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
                 return road.curved&&ValidPoint(road.Bend)&&ValidPoint(road.Control)&&(!road.loop||ValidPoint(road.Via))&&
                     Distance(road.BaseStart,road.Bend)>1&&Distance(road.BaseEnd,road.Control)>1&&
@@ -366,6 +380,7 @@ namespace ProjectCounty.Foundation
                 parallel.type=request.type;
                 parallel.id=0;
                 parallel.startRoadId=parallel.endRoadId=0;
+                parallel.generated=false;parallel.groundProfile=null;
                 parallel.lateralOffset+=request.offset;
                 if(!ValidShape(parallel))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;
@@ -584,6 +599,7 @@ namespace ProjectCounty.Foundation
             nextId=Math.Max(nextId,road.id+1);
             Index(path,true);
             RegisterJunctions(path,true,notify);
+            Revision++;
             if(notify)Changed?.Invoke(path,true);
             return true;
         }
@@ -593,6 +609,7 @@ namespace ProjectCounty.Foundation
             if(!roads.Remove(id,out Path path))return false;
             Index(path,false);
             RegisterJunctions(path,false,true);
+            Revision++;
             Changed?.Invoke(path,false);
             return true;
         }
@@ -638,7 +655,56 @@ namespace ProjectCounty.Foundation
                 Array.Sort(ordered,(a,b)=>a.id.CompareTo(b.id));
                 foreach(RoadRecord road in ordered)Add(road,false);
             }
+            Revision++;
             Reset?.Invoke();
+        }
+
+        internal void Accept(RoadNetwork ready)
+        {
+            roads=ready.roads;
+            buckets=ready.buckets;
+            junctionBuckets=ready.junctionBuckets;
+            nextId=Math.Max(nextId,ready.nextId);
+            Revision++;
+            Reset?.Invoke();
+        }
+
+        internal bool HasNetworkAccess(Path path)
+        {
+            if(networkRevision!=Revision)
+            {
+                networkRevision=Revision;
+                connected=new HashSet<int>();
+                var visited=new HashSet<int>();
+                foreach(var road in roads.Values)
+                {
+                    if(!road.Road.generated||visited.Contains(road.Road.id))continue;
+                    var component=ConnectedTo(road);
+                    visited.UnionWith(component);
+                    if(component.Count>connected.Count)connected=component;
+                }
+            }
+            return connected.Count==0?path.Junctions.Count>0:connected.Contains(path.Road.id);
+        }
+
+        internal bool AddGenerated(TerrainMap map,RoadRecord road,Func<MapPoint,bool> wet)
+        {
+            if(!ValidRecord(road))return false;
+            var path=new Path(road);
+            return Check(map,path,wet).CanBuild&&!map.Towns.BlocksRoad(path)&&!map.Farms.BlocksRoad(path)&&
+                map.Farms.PlanCuts(path).Length==0&&Add(road,false);
+        }
+
+        internal static HashSet<int> ConnectedTo(Path root)
+        {
+            var reached=new HashSet<int>{root.Road.id};
+            var pending=new Queue<Path>();
+            pending.Enqueue(root);
+            while(pending.Count>0)
+                foreach(var junction in pending.Dequeue().Junctions)
+                    foreach(var road in junction.Roads.Keys)
+                        if(reached.Add(road.Road.id))pending.Enqueue(road);
+            return reached;
         }
     }
 }
