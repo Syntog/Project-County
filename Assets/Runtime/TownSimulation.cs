@@ -43,15 +43,6 @@ namespace ProjectCounty.Foundation
         const int MaximumTowns=256;
         const int MinimumDensity=6;
         static readonly float[] Headings={0,-16,18,-30,32,45};
-        static readonly float[][] StreetTurns={
-            new[]{90f,-90f,0f,28f,-28f,55f,-55f},
-            new[]{70f,-70f,0f,35f,-35f,90f,-90f},
-            new[]{0f,30f,-30f,66f,-66f,90f,-90f}
-        };
-        static readonly float[][] StreetLengths={
-            new[]{84f,60f,40f},new[]{66f,52f,38f},new[]{96f,68f,45f}
-        };
-        static readonly float[] Spacing={47,42,52};
         readonly TerrainMap map;
         readonly Dictionary<int,Town> towns=new();
         int nextId=1;
@@ -305,29 +296,31 @@ namespace ProjectCounty.Foundation
             var bounds=town.Limits.SampleBounds;
             streets.RemoveAll(path=>!HasFrontage(path)||path.Area.MinX>bounds.MaxX||path.Area.MaxX<bounds.MinX||
                 path.Area.MinZ>bounds.MaxZ||path.Area.MaxZ<bounds.MinZ);
+            var frontage=new FrontageChoice();
             if(town.homes.Count<MaximumHomes)
+                foreach(byte step in FindFrontage(town,streets,wet,frontage))yield return step;
+
+            bool planned=NeedsStreetReview(town,frontage.Site);
+            if(planned)
             {
-                var candidates=new List<LotSite>();
-                foreach(var path in streets)
+                var plan=new StreetPlan();
+                foreach(byte step in PlanStreet(town,streets,frontage.Site,wet,plan))yield return step;
+                if(plan.Request.HasValue&&TryStreet(plan.Request.Value,town.Limits,wet,out _)&&
+                    plan.Sites.FindAll(home=>DryParcel(FarmPlotGeometry.Paths(home.parcel.boundary),
+                        map.GroundHeight(home.Point),wet)).Count>=TownGrowthRules.Current.tuning.version_one.minimum_street_sites&&
+                    map.Roads.Build(map,plan.Request.Value,wet,out _,out int id))
                 {
-                    candidates.AddRange(LotSites(path,town.Limits,town.Center,town.LayoutSeed));
-                    yield return 0;
+                    town.roads.Add(id);
+                    Decide(town,"Opened street",plan.Reason,id);
+                    work.Grew=true;
+                    yield break;
                 }
-                candidates.Sort((a,b)=>
+            }
+            if(frontage.Site is LotSite site)
+            {
+                var home=frontage.Home;
+                if(!planned||FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,null,out home))
                 {
-                    int order=a.Score.CompareTo(b.Score);
-                    if(order==0)order=a.Road.Road.id.CompareTo(b.Road.Road.id);
-                    if(order==0)order=a.Travel.CompareTo(b.Travel);
-                    if(order==0)order=a.Side.CompareTo(b.Side);
-                    return order;
-                });
-                foreach(var site in candidates)
-                {
-                    if(!FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,null,out var home))
-                    {
-                        yield return 0;
-                        continue;
-                    }
                     town.Add(home);
                     IndexHome(town,home);
                     Decide(town,"Built home","Filled available street frontage",home.parcel.roadId,town.Homes.Count-1);
@@ -337,127 +330,9 @@ namespace ProjectCounty.Foundation
             }
 
             bool reachedLimits=town.homes.Count>=MaximumHomes||streets.Exists(path=>
-                NearTownEdge(path.Road.Start)||NearTownEdge(path.Road.End));
-            bool NearTownEdge(MapPoint point)=>town.Limits.Contains(point)&&town.Limits.NearEdge(point,StreetLength+6);
-            RoadRequest? street=null;
-            double bestStreet=double.PositiveInfinity;
-            string streetReason=null;
-            List<TownHome> streetSites=null;
-            int reviewed=0;
-            bool preferJunction=town.roads.Count>1&&(town.Layout!=2||town.roads.Count%3==0);
-            int first=town.LastDecision.action=="Waited"&&streets.Count>0?
-                town.LastDecision.review%streets.Count:0;
-            for(int i=0;i<streets.Count;i++)
-            {
-                var path=streets[(first+i)%streets.Count];
-                var start=path.Stations[0];var end=path.Stations[^1];
-                if(preferJunction)
-                    foreach(byte step in TrySideStreet(path))yield return step;
-                foreach(byte step in TryEnd(end,end.Direction,path.Road.id))yield return step;
-                foreach(byte step in TryEnd(start,-start.Direction,0))yield return step;
-                if(!preferJunction&&town.roads.Count>1)
-                    foreach(byte step in TrySideStreet(path))yield return step;
-                if(reviewed>=24)break;
-            }
-            if(street.HasValue&&TryStreet(street.Value,town.Limits,wet,out _)&&
-                streetSites.FindAll(home=>DryParcel(FarmPlotGeometry.Paths(home.parcel.boundary),
-                    map.GroundHeight(home.Point),wet)).Count>=TownGrowthRules.Current.tuning.version_one.minimum_street_sites&&
-                map.Roads.Build(map,street.Value,wet,out _,out int id))
-            {
-                town.roads.Add(id);
-                Decide(town,"Opened street",streetReason,id);
-                work.Grew=true;
-                yield break;
-            }
+                Array.Exists(path.Stations,s=>town.Limits.Contains(s.Point)&&town.Limits.NearEdge(s.Point,StreetLength+6)));
             if(reachedLimits&&Upgrade(town,wet)){work.Grew=true;yield break;}
             Decide(town,"Waited","No usable frontage or street fit");
-
-            IEnumerable<byte> TrySideStreet(RoadNetwork.Path path)
-            {
-                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway||path.Length<70)yield break;
-                var near=path.Nearest(town.Center);
-                float middle=Mathf.Clamp(near.Distance,25,path.Length-25);
-                float gap=Spacing[town.Layout];
-                for(int i=0;i<3;i++)
-                {
-                    float distance=middle+(i==0?0:i==1?gap:-gap);
-                    if(distance<25||distance>path.Length-25)continue;
-                    var at=path.At(distance);
-                    if(!town.Limits.Contains(at.Point)||path.Junctions.Exists(node=>DistanceSquared(at.Point,node.Point)<gap*gap))
-                        continue;
-                    Vector2 across=new(-at.Direction.y,at.Direction.x);
-                    if(((town.LayoutSeed+(uint)town.roads.Count)&1)==0)across=-across;
-                    foreach(byte step in Extend(at,across,0,true))yield return step;
-                    foreach(byte step in Extend(at,-across,0,true))yield return step;
-                }
-            }
-
-            IEnumerable<byte> TryEnd(RoadNetwork.Station end,Vector2 outward,int continuation)
-            {
-                if(!town.Limits.Contains(end.Point))yield break;
-                foreach(byte step in Extend(end,outward,continuation,false))yield return step;
-            }
-
-            IEnumerable<byte> Extend(RoadNetwork.Station end,Vector2 outward,int continuation,bool sideStreet)
-            {
-                if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes||reviewed>=24)yield break;
-                float[] turns=StreetTurns[town.Layout],lengths=StreetLengths[town.Layout];
-                bool firstExtension=town.roads.Count==1;
-                int turnCount=sideStreet?2:turns.Length;
-                float handedness=((town.LayoutSeed+(uint)town.roads.Count)&1)==0?1:-1;
-                int minimumSites=TownGrowthRules.Current.tuning.version_one.minimum_street_sites;
-                foreach(float length in lengths)
-                for(int i=0;i<turnCount;i++)
-                {
-                    if(reviewed>=24)yield break;
-                    float turn=sideStreet?(i==0?0:26*handedness):i==0&&firstExtension?0:turns[i]*handedness;
-                    if(firstExtension&&!sideStreet&&i>0&&turn==0)turn=turns[0]*handedness;
-                    MapPoint destination=Move(end.Point,Rotate(outward,turn),length);
-                    if(!town.Limits.ContainsSegment(end.Point,destination))continue;
-                    bool curved=Mathf.Abs(turn) is >=24 and <=55;
-                    MapPoint? control=curved?Move(end.Point,outward,length*.55f):null;
-                    var request=RoadRequest.Between(end.Point,destination,control,continuation,RoadType.LocalStreet);
-                    reviewed++;
-                    bool valid=TryStreet(request,town.Limits,wet,out var proposal);
-                    yield return 0;
-                    if(!valid||
-                        proposal.Road.startRoadId==0||proposal.Road.endRoadId==proposal.Road.startRoadId||
-                        !HasStreetRoom(proposal,Spacing[town.Layout]))continue;
-                    var sites=new List<TownHome>(minimumSites+1);
-                    foreach(var site in LotSites(proposal,town.Limits,town.Center,town.LayoutSeed))
-                    {
-                        if(FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,sites,out var lot))sites.Add(lot);
-                        if(sites.Count>minimumSites)break;
-                        yield return 0;
-                    }
-                    if(sites.Count<minimumSites)continue;
-                    bool link=proposal.Road.endRoadId!=0;
-                    double score=proposal.Length/sites.Count+(sideStreet==preferJunction?0:7)+
-                        (curved?(town.Layout==1?-8:4):0)-(link?13:0)+Mathf.Abs(turn)*.07+
-                        Math.Sqrt(DistanceSquared(end.Point,town.Center))*.025;
-                    if(score>=bestStreet)continue;
-                    bestStreet=score;street=request;streetSites=sites;
-                    streetReason=link?"Linked existing streets and opened frontage":
-                        curved?"A curved branch opened usable lots":sideStreet?"A side street opened usable lots":
-                        "Extended a street to open usable lots";
-                }
-            }
-        }
-
-        bool HasStreetRoom(RoadNetwork.Path proposal,float spacing)
-        {
-            // The shared junction is expected. Check parallel clearance once the
-            // streets have separate frontage.
-            for(float distance=18;distance<proposal.Length-10;distance+=12)
-            {
-                var section=proposal.At(distance);
-                var nearby=map.Roads.Pick(section.Point,spacing,out _);
-                if(nearby==null)continue;
-                var other=nearby.Nearest(section.Point);
-                if(other.Distance>9&&other.Distance<nearby.Length-9&&
-                    Mathf.Abs(Vector2.Dot(section.Direction,other.Direction))>.82f)return false;
-            }
-            return true;
         }
 
         bool Upgrade(Town town,Func<MapPoint,bool> wet)

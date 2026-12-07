@@ -498,6 +498,32 @@ namespace ProjectCounty.Foundation
             return best;
         }
 
+        internal bool HasStreetRoom(Path proposal,float spacing)
+        {
+            for(float distance=18;distance<proposal.Length-10;distance+=12)
+            {
+                var section=proposal.At(distance);
+                if(!buckets.TryGetValue(Key(Bucket(section.Point.X),Bucket(section.Point.Z)),out var spans))continue;
+                foreach(var span in spans)
+                {
+                    if(Project(span,section.Point,out float t)>=spacing*spacing)continue;
+                    var a=span.Path.Stations[span.Index];
+                    var b=span.Path.Stations[span.Index+1];
+                    float along=Mathf.Lerp(a.Distance,b.Distance,t);
+                    if(along<=9||along>=span.Path.Length-9)continue;
+                    if(t<=0||t>=1)
+                    {
+                        var point=t<=0?a:b;
+                        double forward=(section.Point.X-point.Point.X)*point.Direction.x+
+                            (section.Point.Z-point.Point.Z)*point.Direction.y;
+                        if(Math.Abs(forward)>1)continue;
+                    }
+                    if(Mathf.Abs(Vector2.Dot(section.Direction,Vector2.Lerp(a.Direction,b.Direction,t)))>.82f)return false;
+                }
+            }
+            return true;
+        }
+
         static double Project(Span span,MapPoint p,out float t)
         {
             MapPoint a=span.Path.Stations[span.Index].Point,b=span.Path.Stations[span.Index+1].Point;

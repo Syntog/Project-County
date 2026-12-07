@@ -24,6 +24,7 @@ public static class FoundationBuild
         VerifyRoadTypes();
         VerifyRoadJunctions();
         VerifyTownGrowth();
+        VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
         VerifyTownLayouts();
         VerifyCityParcels();
@@ -369,6 +370,42 @@ public static class FoundationBuild
             foreach(var home in item.Homes)if(home.type==HousingType.Skyscraper)return true;
             return false;
         }
+    }
+
+    [MenuItem("Project County/Verify Through Road Growth")]
+    public static void VerifyThroughRoadGrowth()
+    {
+        var map=new TerrainMap();
+        double middle=TerrainMap.Extent*.5;
+        var center=new MapPoint(TerrainMap.ShoreX(middle)+17000,middle+9500);
+        var west=new MapPoint(center.X-620,center.Z);
+        var east=new MapPoint(center.X+620,center.Z);
+        map.BeginStroke();map.Dab(center,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+        using var session=new TerrainSession(map);
+        Require(session.BuildRoad(RoadRequest.Between(west,east,null,type:RoadType.Collector))&&
+            session.PlaceTown(center),"Could not found a town on the through road.");
+        var town=map.Towns.Towns[1];
+        Require(town.Roads.Count==1&&!town.Limits.Contains(west)&&!town.Limits.Contains(east),
+            "Expected a single starting road with both endpoints outside town.");
+        int trunk=town.Roads[0],branch=0;
+        double clock=session.Clock.Seconds;
+        for(int tick=1;tick<=70;tick++)
+        {
+            map.Towns.Advance(clock+tick*5.1,_=>false);
+            if(branch==0&&town.Roads.Count>1)
+            {
+                branch=town.Roads[1];
+                var street=map.Roads.Roads[branch].Road;
+                Require(street.startRoadId==trunk&&town.Limits.Contains(street.End)&&Math.Abs(street.End.Z-center.Z)>25,
+                    "The first branch did not connect into the town interior.");
+                Require(town.Homes.Count<=25&&town.Limits.Contains(new MapPoint(center.X+135,center.Z))&&
+                    !System.Linq.Enumerable.Any(town.Homes,h=>Math.Abs(h.x-center.X)>120),
+                    "The city waited for distant through-road frontage to fill.");
+                Debug.Log($"Through-road branch opened with {town.Homes.Count} homes on review {tick}.");
+            }
+            if(branch>0&&System.Linq.Enumerable.Any(town.Homes,h=>h.parcel?.roadId==branch))return;
+        }
+        throw new Exception("Through-road growth failed to open and populate a side street. "+town.LastDecision.reason);
     }
 
     [MenuItem("Project County/Verify Basic Town Growth")]

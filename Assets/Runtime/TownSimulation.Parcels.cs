@@ -53,6 +53,51 @@ namespace ProjectCounty.Foundation
             {Road=road;Travel=travel;Side=side;Edge=edge;Score=score;}
         }
 
+        sealed class FrontageChoice
+        {
+            internal LotSite? Site;
+            internal TownHome Home;
+        }
+
+        IEnumerable<byte> FindFrontage(Town town,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet,FrontageChoice choice)
+        {
+            var candidates=new List<LotSite>();
+            foreach(var path in streets)
+            {
+                candidates.AddRange(LotSites(path,town.Limits,town.Center,town.LayoutSeed));
+                yield return 0;
+            }
+            candidates.Sort((a,b)=>
+            {
+                int order=a.Score.CompareTo(b.Score);
+                if(order==0)order=a.Road.Road.id.CompareTo(b.Road.Road.id);
+                if(order==0)order=a.Travel.CompareTo(b.Travel);
+                if(order==0)order=a.Side.CompareTo(b.Side);
+                return order;
+            });
+            foreach(var site in candidates)
+            {
+                if(!FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,null,out var home))
+                {
+                    yield return 0;
+                    continue;
+                }
+                choice.Site=site;
+                choice.Home=home;
+                yield break;
+            }
+        }
+
+        IEnumerable<byte> PreviewStreetLots(Town town,RoadNetwork.Path street,Func<MapPoint,bool> wet,int limit,List<TownHome> lots)
+        {
+            foreach(var site in LotSites(street,town.Limits,town.Center,town.LayoutSeed))
+            {
+                if(FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,lots,out var home))lots.Add(home);
+                if(lots.Count>=limit)yield break;
+                yield return 0;
+            }
+        }
+
         static bool HasFrontage(RoadNetwork.Path path)=>!path.Road.farmConnector&&
             path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
 
