@@ -70,6 +70,9 @@ namespace ProjectCounty.Foundation
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
         Rect automaticFarmsButton,generatedRoadsButton;
+        Rect overlayControls;
+        bool roadOverlay,farmOverlay;
+        Material regionalOverlayMaterial;
         bool overviewRoadsDirty=true;
         string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
         string LegacyDemoPath => Path.Combine(Application.persistentDataPath,"BoundaryDemo.json");
@@ -282,11 +285,12 @@ namespace ProjectCounty.Foundation
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
-            networkPanel=new Rect(banner.x,sessionButton.yMax+4,315,158);
+            overlayControls=new Rect(banner.x,sessionButton.yMax+4,440,27);
+            networkPanel=new Rect(banner.x,overlayControls.yMax+4,315,158);
             boundaryButton=new Rect(sessionButton.xMax+7,sessionButton.y,126,28);
             automaticFarmsButton=new Rect(boundaryButton.xMax+7,sessionButton.y,147,28);
             generatedRoadsButton=new Rect(automaticFarmsButton.xMax+7,sessionButton.y,159,28);
-            float areaTop=multiplayerOpen?networkPanel.yMax+8:sessionButton.yMax+8;
+            float areaTop=multiplayerOpen?networkPanel.yMax+8:overlayControls.yMax+8;
             areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
         }
 
@@ -297,6 +301,7 @@ namespace ProjectCounty.Foundation
             simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
             automaticFarmsButton.Contains(pointer)||generatedRoadsButton.Contains(pointer)||
+            overlayControls.Contains(pointer)||
             (multiplayerOpen&&networkPanel.Contains(pointer))||
             ((boundaries.Selected!=null||selectedTown!=0)&&areaPanel.Contains(pointer));
 
@@ -732,6 +737,7 @@ namespace ProjectCounty.Foundation
                 return;
             }
             Layout();
+            DrawRegionalOverlays();
             boundaries.Prepare(cameraView,focus,origin,range,Screen.width,Screen.height);
             boundaries.Draw(Screen.width,Screen.height,range);
             Matrix4x4 previous=GUI.matrix;
@@ -751,6 +757,7 @@ namespace ProjectCounty.Foundation
             DrawSimulationSpeed();
             DrawMultiplayer();
             DrawAutomationControls();
+            DrawOverlayControls();
             DrawAreaPanel();
             DrawRoadMeasurements();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
@@ -896,6 +903,7 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(boundaryButton);
             boundaryReservations.Add(automaticFarmsButton);
             boundaryReservations.Add(generatedRoadsButton);
+            boundaryReservations.Add(overlayControls);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
@@ -1114,6 +1122,82 @@ namespace ProjectCounty.Foundation
             GUI.enabled=enabled;
         }
 
+        void DrawOverlayControls()
+        {
+            float x=overlayControls.x,y=overlayControls.y;
+            if(GUI.Button(new Rect(x,y,112,27),"Road overlay",roadOverlay?activeAction:action))roadOverlay=!roadOverlay;
+            if(GUI.Button(new Rect(x+118,y,112,27),"Farm overlay",farmOverlay?activeAction:action))farmOverlay=!farmOverlay;
+            if(!farmOverlay)return;
+            double acres=0;
+            foreach(var farm in map.Farms.Farms.Values)acres+=farm.Acres;
+            var summary=new Rect(x+236,y,204,27);
+            GUI.Box(summary,GUIContent.none,panel);
+            GUI.Label(new Rect(summary.x+8,y+4,190,20),$"{map.Farms.Farms.Count:N0} farms  ·  {acres:N0} acres",body);
+        }
+
+        void DrawRegionalOverlays()
+        {
+            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!farmOverlay))return;
+            if(!regionalOverlayMaterial)
+            {
+                Shader shader=Shader.Find("Hidden/Internal-Colored");
+                if(!shader)return;
+                regionalOverlayMaterial=new Material(shader);
+                regionalOverlayMaterial.SetInt("_ZTest",(int)UnityEngine.Rendering.CompareFunction.Always);
+                regionalOverlayMaterial.SetInt("_ZWrite",0);
+                regionalOverlayMaterial.SetInt("_Cull",0);
+            }
+            if(!regionalOverlayMaterial.SetPass(0))return;
+            GL.PushMatrix();
+            GL.LoadPixelMatrix(0,Screen.width,0,Screen.height);
+            if(roadOverlay)
+            {
+                GL.Begin(GL.QUADS);
+                GL.Color(new Color(1f,.80f,.43f,1f));
+                foreach(var road in map.Roads.Roads.Values)
+                {
+                    var stations=road.Stations;
+                    int step=Math.Clamp((int)(range*.001f*stations.Length/road.Length),1,20);
+                    var previous=Project(stations[0].Point,stations[0].Height);
+                    for(int i=Math.Min(step,stations.Length-1);;i=Math.Min(i+step,stations.Length-1))
+                    {
+                        var next=Project(stations[i].Point,stations[i].Height);
+                        if(previous.z>cameraView.nearClipPlane&&next.z>cameraView.nearClipPlane)
+                        {
+                            Vector2 direction=((Vector2)next-(Vector2)previous).normalized;
+                            Vector3 side=new(-direction.y,direction.x,0);
+                            Vertex(previous-side);Vertex(previous+side);Vertex(next+side);Vertex(next-side);
+                        }
+                        if(i==stations.Length-1)break;
+                        previous=next;
+                    }
+                }
+                GL.End();
+            }
+            if(farmOverlay&&range>=2500&&pitch>=54)
+            {
+                GL.Begin(GL.TRIANGLES);
+                GL.Color(new Color(.52f,1f,.79f,1f));
+                foreach(var farm in map.Farms.Farms.Values)
+                {
+                    var at=Project(farm.Home,TerrainMap.BaseHeight(farm.Home.X,farm.Home.Z));
+                    if(at.z<=cameraView.nearClipPlane||at.x<-6||at.y<-6||at.x>Screen.width+6||at.y>Screen.height+6)continue;
+                    for(int i=0;i<10;i++)
+                    {
+                        float a=i*Mathf.PI*.2f,b=(i+1)*Mathf.PI*.2f;
+                        Vertex(at);
+                        Vertex(new Vector3(at.x+4*Mathf.Cos(a),at.y+4*Mathf.Sin(a)));
+                        Vertex(new Vector3(at.x+4*Mathf.Cos(b),at.y+4*Mathf.Sin(b)));
+                    }
+                }
+                GL.End();
+            }
+            GL.PopMatrix();
+
+            Vector3 Project(MapPoint point,float height)=>cameraView.WorldToScreenPoint(point.RelativeTo(origin,height));
+            static void Vertex(Vector3 p)=>GL.Vertex3(p.x,p.y,0);
+        }
+
         void DrawAutomationControls()
         {
             bool enabled=GUI.enabled;
@@ -1315,7 +1399,7 @@ namespace ProjectCounty.Foundation
             waterView?.Dispose();
             water?.Dispose();
             Destroy(titleShade);
-            Destroy(ringMaterial);Destroy(overview);Destroy(overviewRoads);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
+            Destroy(ringMaterial);Destroy(regionalOverlayMaterial);Destroy(overview);Destroy(overviewRoads);Destroy(panelTexture);Destroy(buttonTexture);Destroy(highlightTexture);
         }
     }
 }
