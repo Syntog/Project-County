@@ -205,9 +205,29 @@ namespace ProjectCounty.Foundation
             float firstLength=160+variation*128,secondLength=190+(1-variation)*90;
             double depth=255+variation*140;
             float angle=Mathf.Atan2(entry.Direction.y,entry.Direction.x);
-            var land=new FarmPlotGeometry.WorkableGround(p=>Arable(p,wet));
+            var land=WorkableLand(wet);
             var first=Roadside(road,station-28-firstLength,station-28,side,depth,home,entry.Direction,land);
             var second=Roadside(road,station+28,station+28+secondLength,side,depth*.88,home,entry.Direction,land);
+            if(first!=null&&second!=null)
+            {
+                bool before=variation<.5f;
+                Vector2 outward=new(-entry.Direction.y*side,entry.Direction.x*side);
+                var cutout=FarmPlotGeometry.Homestead(home,before?entry.Direction:-entry.Direction,-outward,47);
+                var wrapped=Roadside(road,before?station-28-firstLength:station-28,
+                    before?station+28:station+28+secondLength,side,before?depth:depth*.88,home,entry.Direction,land,cutout);
+                if(wrapped!=null)
+                {
+                    var neighbor=before?second:first;
+                    var boundary=Clipper.InflatePaths(neighbor,.05*FarmPlotGeometry.Units,JoinType.Miter,EndType.Polygon);
+                    var fitted=FarmPlotGeometry.Parts(ClipType.Difference,wrapped,boundary);
+                    if(fitted.Count==1&&FarmPlotGeometry.Acres(fitted[0])>=FarmPlotGeometry.Acres(wrapped)*.99&&
+                        FarmPlotGeometry.Contains(fitted[0],FarmPlotGeometry.Move(home,outward,48)))
+                    {
+                        if(before)first=fitted[0];
+                        else second=fitted[0];
+                    }
+                }
+            }
             if(first==null&&second==null)return;
             if(first==null)first=Adjacent(second,depth*.72,entry.Direction,land);
             if(second==null)second=Adjacent(first,depth*.72,entry.Direction,land);
@@ -230,7 +250,7 @@ namespace ProjectCounty.Foundation
         }
 
         Paths64 Roadside(RoadNetwork.Path road,float start,float end,int side,double depth,MapPoint home,
-            Vector2 alignment,FarmPlotGeometry.WorkableGround land)
+            Vector2 alignment,FarmPlotGeometry.WorkableGround land,Paths64 cutout=null)
         {
             start=Mathf.Clamp(start,0,road.Length);end=Mathf.Clamp(end,0,road.Length);
             if(end-start<72)return null;
@@ -250,7 +270,8 @@ namespace ProjectCounty.Foundation
                 ring.Add(new FarmVertex(FarmPlotGeometry.Move(endPoint,away,back-FarmPlotGeometry.Project(front,endPoint,away))));
                 ring.Add(new FarmVertex(FarmPlotGeometry.Move(front,away,back)));
                 var proposal=new Paths64{FarmPlotGeometry.Path(ring)};
-                if(!CanClaim(proposal))continue;
+                if(cutout!=null)proposal=Clipper.Difference(proposal,cutout,FillRule.NonZero);
+                if(proposal.Count==0||!CanClaim(proposal))continue;
                 double minimumAcres=Math.Max(8,FarmPlotGeometry.Acres(proposal)*.90);
                 foreach(var piece in Available(proposal,home,land))
                 {
@@ -294,7 +315,7 @@ namespace ProjectCounty.Foundation
             double chance=ExpansionChance(farm.Acres);
             if(FarmPlotGeometry.Roll((uint)farm.Id)<.6&&farm.Acres>=58+20*FarmPlotGeometry.Roll((uint)farm.Id+921))chance*=.13;
             if(FarmPlotGeometry.Roll(seed)>=chance||!HasAccess(farm))return;
-            var land=new FarmPlotGeometry.WorkableGround(p=>Arable(p,wet));
+            var land=WorkableLand(wet);
             var infill=FindInfill(farm,land);
             if(infill!=null)
             {
@@ -415,7 +436,7 @@ namespace ProjectCounty.Foundation
                         ring.Add(new FarmVertex(FarmPlotGeometry.Move(begin,away,depths[first]+4)));
                         var proposal=new Paths64{FarmPlotGeometry.Path(ring)};
                         proposals++;
-                        foreach(var piece in Available(proposal,null,land,minAcres,yardBuffer:12))
+                        foreach(var piece in Available(proposal,null,land,minAcres,protectHomesteads:true))
                         {
                             if(Frontage(farm,piece,begin,finish,axis,away)<Math.Max(24,width*.55)||
                                 !FarmPlotGeometry.HasWorkingWidth(piece,8)||!CanClaim(piece))continue;
@@ -496,15 +517,21 @@ namespace ProjectCounty.Foundation
         }
 
         IEnumerable<Paths64> Available(Paths64 subject,MapPoint? pendingYard,FarmPlotGeometry.WorkableGround land,
-            double minAcres=2.5,double yardBuffer=0)
+            double minAcres=2.5,bool protectHomesteads=false)
         {
             if(subject.Count==0)yield break;
             FarmBounds bounds=FarmPlotGeometry.Bounds(subject);
             var blockers=new Paths64();
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
-            foreach(long key in Buckets(bounds.Expanded(YardHalf+yardBuffer)))
+            foreach(long key in Buckets(bounds.Expanded(protectHomesteads?66:YardHalf)))
                 if(yards.TryGetValue(key,out var list))
-                    foreach(var farm in list)blockers.AddRange(FarmPlotGeometry.Yard(farm.Home,yardBuffer));
+                    foreach(var farm in list)
+                    {
+                        Vector2 towardRoad=new(-farm.FieldAxis.y,farm.FieldAxis.x);
+                        blockers.AddRange(protectHomesteads
+                            ?FarmPlotGeometry.Homestead(farm.Home,farm.FieldAxis,towardRoad)
+                            :FarmPlotGeometry.Yard(farm.Home));
+                    }
             if(pendingYard.HasValue)blockers.AddRange(FarmPlotGeometry.Yard(pendingYard.Value));
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
                 blockers.AddRange(FarmPlotGeometry.Road(road));
@@ -558,8 +585,9 @@ namespace ProjectCounty.Foundation
             map.Roads.Build(map,request,wet,out _,out _);
         }
 
-        bool Arable(MapPoint point,Func<MapPoint,bool> wet)=>
-            Dry(point,wet)&&map.GroundGradient(point).sqrMagnitude<=.29f*.29f&&map.Jurisdictions.CityAt(point)==null;
+        FarmPlotGeometry.WorkableGround WorkableLand(Func<MapPoint,bool> wet)=>new(
+            point=>Dry(point,wet)&&map.Jurisdictions.CityAt(point)==null,
+            point=>map.GroundGradient(point,TerrainMap.Spacing*2).sqrMagnitude<=.29f*.29f);
 
         bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet)
         {

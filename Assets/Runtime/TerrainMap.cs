@@ -188,15 +188,15 @@ namespace ProjectCounty.Foundation
             return Mathf.Lerp(Mathf.Lerp(Sample(x,z),Sample(x+1,z),tx),Mathf.Lerp(Sample(x,z+1),Sample(x+1,z+1),tx),tz);
         }
 
-        public Vector2 Gradient(MapPoint point)=>Gradient(point,true);
-        internal Vector2 GroundGradient(MapPoint point)=>Gradient(point,false);
+        public Vector2 Gradient(MapPoint point)=>Gradient(point,Spacing,true);
+        internal Vector2 GroundGradient(MapPoint point,double radius)=>Gradient(point,radius,false);
 
-        Vector2 Gradient(MapPoint point,bool graded)
+        Vector2 Gradient(MapPoint point,double radius,bool graded)
         {
             return new Vector2(
-                Height(new MapPoint(point.X+Spacing,point.Z),graded)-Height(new MapPoint(point.X-Spacing,point.Z),graded),
-                Height(new MapPoint(point.X,point.Z+Spacing),graded)-Height(new MapPoint(point.X,point.Z-Spacing),graded)
-            ) / (float)(2*Spacing);
+                Height(new MapPoint(point.X+radius,point.Z),graded)-Height(new MapPoint(point.X-radius,point.Z),graded),
+                Height(new MapPoint(point.X,point.Z+radius),graded)-Height(new MapPoint(point.X,point.Z-radius),graded)
+            ) / (float)(2*radius);
         }
 
         public void BeginStroke()

@@ -170,6 +170,8 @@ namespace ProjectCounty.Foundation
             {Fail("Rectangular field proposals drifted or the land clip lost a usable irregular field.");yield break;}
             if(!VerifyFarmInfill())
             {Fail("Farm infill skipped a near gap, crossed a barrier, or lost the woodland cover tag.");yield break;}
+            if(!VerifyFarmTerrainAndHomestead())
+            {Fail("A farm field left a tongue on the bank or did not wrap cleanly behind its farmhouse.");yield break;}
             type.GetField("focus",flags).SetValue(workshop,closeEdge);
             type.GetField("range",flags).SetValue(workshop,62f);
             type.GetField("pitch",flags).SetValue(workshop,70f);
@@ -192,6 +194,7 @@ namespace ProjectCounty.Foundation
             Debug.Log("Farm edge passed: angled exterior and continuous shared boundaries at multiple resolutions.");
             Debug.Log("Farm layout passed: steady local alignment, rectangular land and an irregular field shaped by two land constraints.");
             Debug.Log("Farm infill passed: near gaps first, neighboring ownership, barriers, enclosed pockets, and wooded ground coverage.");
+            Debug.Log("Farm terrain passed: steep bank setback, narrow tongues, small grade patches, water protection, and farmhouse cutout.");
             Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
             Application.Quit(0);
 
@@ -376,6 +379,57 @@ namespace ProjectCounty.Foundation
 
             static FarmParcel Field(int id,double left,double bottom,double right,double top,FarmLand cover=FarmLand.Wheat)=>
                 new(){id=id,land=cover,rings=FarmPlotGeometry.Rings(FarmPlotGeometry.Box(new FarmBounds(left,bottom,right,top)))};
+        }
+
+        static bool VerifyFarmTerrainAndHomestead()
+        {
+            var smallRise=new MapPoint(170*TerrainMap.Spacing,170*TerrainMap.Spacing);
+            var pool=new MapPoint(2070,2170);
+            var land=new FarmPlotGeometry.WorkableGround(
+                p=>SquaredDistance(p,pool)>18*18,
+                p=>SquaredDistance(p,smallRise)>3*3&&(p.X<2170||p.Z>2082&&p.Z<2100&&p.X<2240));
+            var footprint=FarmPlotGeometry.Box(new FarmBounds(2020,2000,2250,2210));
+            var usable=new System.Collections.Generic.List<Paths64>(land.Clip(footprint));
+            if(usable.Count!=1||!FarmPlotGeometry.Contains(usable[0],smallRise)||
+                !FarmPlotGeometry.Contains(usable[0],new MapPoint(2145,2090))||
+                FarmPlotGeometry.Contains(usable[0],new MapPoint(2210,2090))||
+                FarmPlotGeometry.Contains(usable[0],new MapPoint(2180,2040))||FarmPlotGeometry.Contains(usable[0],pool))
+                return false;
+
+            return VerifyHomestead(false)&&VerifyHomestead(true);
+
+            static bool VerifyHomestead(bool curved)
+            {
+                var map=new TerrainMap();
+                double middle=TerrainMap.Extent*.5;
+                MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+                map.BeginStroke();
+                map.Dab(center,1900,1,7,BrushMode.Flatten,100);
+                map.EndStroke();
+                var road=RoadRequest.Between(new MapPoint(center.X-800,center.Z),
+                    new MapPoint(center.X+800,center.Z+(curved?290:0)),
+                    curved?new MapPoint(center.X-70,center.Z-510):null,type:RoadType.RuralGravel);
+                if(!map.Roads.Build(map,road,_=>false,out _,out _))return false;
+                for(int i=0;i<8;i++)map.Farms.Advance(i*2,_=>false);
+                if(!map.Farms.Farms.TryGetValue(1,out var farm)||farm.Fields.Count!=2)return false;
+                Vector2 away=new(farm.FieldAxis.y,-farm.FieldAxis.x);
+                var behind=map.Farms.PlotAt(FarmPlotGeometry.Move(farm.Home,away,48));
+                if(behind?.Owner!=farm||map.Farms.PlotAt(farm.Home)!=null||
+                    map.Farms.PlotAt(FarmPlotGeometry.Move(farm.Home,away,-28))!=null)
+                {
+                    Debug.LogWarning("Farmhouse cutout had no clear approach or connected field behind it (curved road: "+curved+").");
+                    return false;
+                }
+                MapPoint left=FarmPlotGeometry.Move(farm.Home,farm.FieldAxis,-50);
+                MapPoint right=FarmPlotGeometry.Move(farm.Home,farm.FieldAxis,50);
+                return map.Farms.PlotAt(left)==behind||map.Farms.PlotAt(right)==behind;
+            }
+
+            static double SquaredDistance(MapPoint a,MapPoint b)
+            {
+                double x=a.X-b.X,z=a.Z-b.Z;
+                return x*x+z*z;
+            }
         }
     }
 }

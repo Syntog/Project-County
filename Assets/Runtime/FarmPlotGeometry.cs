@@ -91,8 +91,17 @@ namespace ProjectCounty.Foundation
         public static Paths64 Box(FarmBounds b)=>new(){Path(new[]{new FarmVertex(b.Left,b.Bottom),
             new FarmVertex(b.Right,b.Bottom),new FarmVertex(b.Right,b.Top),new FarmVertex(b.Left,b.Top)})};
 
-        public static Paths64 Yard(MapPoint point,double buffer=0)=>
-            Box(new FarmBounds(point.X,point.Z,point.X,point.Z).Expanded(FarmSimulation.YardHalf+buffer));
+        public static Paths64 Yard(MapPoint point)=>
+            Box(new FarmBounds(point.X,point.Z,point.X,point.Z).Expanded(FarmSimulation.YardHalf));
+
+        public static Paths64 Homestead(MapPoint home,Vector2 along,Vector2 towardRoad,double wideSide=27)
+        {
+            var left=Move(home,along,-27);
+            var right=Move(home,along,wideSide);
+            return new Paths64{Path(new[]{
+                new FarmVertex(Move(left,towardRoad,-26)),new FarmVertex(Move(right,towardRoad,-26)),
+                new FarmVertex(Move(right,towardRoad,66)),new FarmVertex(Move(left,towardRoad,66))})};
+        }
 
         public static Paths64 Road(RoadNetwork.Path path)
         {
@@ -274,24 +283,56 @@ namespace ProjectCounty.Foundation
         internal sealed class WorkableGround
         {
             const double Step=TerrainMap.Spacing;
+            const double SteepPatchRadius=4,SteepSetback=5,CropReach=11;
             readonly Func<MapPoint,bool> isWorkable;
+            readonly Func<MapPoint,bool> isGentle;
             readonly Dictionary<(int x,int z),bool> sampled=new();
+            readonly Dictionary<(int x,int z),bool> sampledGrade=new();
 
-            public WorkableGround(Func<MapPoint,bool> isWorkable)=>this.isWorkable=isWorkable;
-
-            bool Workable(int x,int z)
+            public WorkableGround(Func<MapPoint,bool> isWorkable,Func<MapPoint,bool> isGentle=null)
             {
-                if(sampled.TryGetValue((x,z),out bool value))return value;
-                value=isWorkable(new MapPoint(x*Step,z*Step));
-                sampled.Add((x,z),value);
-                return value;
+                this.isWorkable=isWorkable;
+                this.isGentle=isGentle;
+            }
+
+            public IEnumerable<Paths64> Clip(Paths64 footprint)
+            {
+                var bounds=Bounds(footprint);
+                var hardLimits=CollectBlocked(bounds,isWorkable,sampled);
+                var workable=hardLimits.Count==0?new List<Paths64>{footprint}:Parts(ClipType.Difference,footprint,hardLimits);
+                if(workable.Count==0)yield break;
+
+                var bank=new Paths64();
+                if(isGentle!=null)
+                {
+                    var rough=CollectBlocked(bounds.Expanded(SteepPatchRadius+SteepSetback+Step),isGentle,sampledGrade);
+                    if(rough.Count>0)
+                    {
+                        var sustained=Clipper.InflatePaths(Clipper.Union(rough,FillRule.NonZero),-SteepPatchRadius*Units,
+                            JoinType.Round,EndType.Polygon,2,.4*Units);
+                        bank=Clipper.InflatePaths(sustained,(SteepPatchRadius+SteepSetback)*Units,
+                            JoinType.Round,EndType.Polygon,2,.4*Units);
+                    }
+                }
+                foreach(var region in workable)
+                {
+                    if(bank.Count==0||!Overlaps(region,bank)){yield return region;continue;}
+                    foreach(var piece in Parts(ClipType.Difference,region,bank))
+                    {
+                        // Open the clipped shape to drop narrow peninsulas, then
+                        // intersect it with the original so the bank stays clear.
+                        var core=Clipper.InflatePaths(piece,-CropReach*Units,JoinType.Miter,EndType.Polygon);
+                        var crop=Clipper.InflatePaths(core,CropReach*Units,JoinType.Miter,EndType.Polygon);
+                        if(crop.Count==0)continue;
+                        foreach(var part in Parts(ClipType.Intersection,piece,crop))yield return part;
+                    }
+                }
             }
 
             // Sample only the proposed footprint's vicinity. The final boundary is
             // a polygon through the land transitions, independent of the sample grid.
-            public IEnumerable<Paths64> Clip(Paths64 footprint)
+            static Paths64 CollectBlocked(FarmBounds b,Func<MapPoint,bool> allowed,Dictionary<(int x,int z),bool> cache)
             {
-                FarmBounds b=Bounds(footprint);
                 int left=(int)Math.Floor(b.Left/Step),right=(int)Math.Ceiling(b.Right/Step);
                 int bottom=(int)Math.Floor(b.Bottom/Step),top=(int)Math.Ceiling(b.Top/Step);
                 var blocked=new Paths64();
@@ -322,8 +363,15 @@ namespace ProjectCounty.Foundation
                         run=right;
                     }
                 }
-                if(blocked.Count==0){yield return footprint;yield break;}
-                foreach(var piece in Parts(ClipType.Difference,footprint,blocked))yield return piece;
+                return blocked;
+
+                bool Workable(int x,int z)
+                {
+                    if(cache.TryGetValue((x,z),out bool value))return value;
+                    value=allowed(new MapPoint(x*Step,z*Step));
+                    cache.Add((x,z),value);
+                    return value;
+                }
 
                 void AddTriangle(MapPoint a,bool allowedA,MapPoint b1,bool allowedB,MapPoint c,bool allowedC)
                 {
@@ -342,7 +390,7 @@ namespace ProjectCounty.Foundation
                         for(int i=0;i<4;i++)
                         {
                             var midpoint=new MapPoint((inside.X+outside.X)*.5,(inside.Z+outside.Z)*.5);
-                            if(isWorkable(midpoint))inside=midpoint;
+                            if(allowed(midpoint))inside=midpoint;
                             else outside=midpoint;
                         }
                         ring.Add(Point(inside.X,inside.Z));
