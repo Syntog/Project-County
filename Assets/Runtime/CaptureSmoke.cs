@@ -442,6 +442,18 @@ namespace ProjectCounty.Foundation
             session.TownStatus-=RecordTownResult;
             if(map.Towns.Towns.Count!=3)
             {Fail("The streaming fixture did not establish three growing towns. "+townResult);yield break;}
+            var town=map.Towns.Towns[1];
+            type.GetField("focus",flags).SetValue(workshop,town.Center);
+            type.GetField("range",flags).SetValue(workshop,320f);
+            type.GetMethod("SelectTown",flags).Invoke(workshop,new object[]{town.Id});
+            for(int frame=0;frame<12;frame++)yield return null;
+            var townOverlay=GameObject.Find("City parcel boundaries");
+            if(!townOverlay||townOverlay.GetComponent<MeshFilter>().sharedMesh.vertexCount<12)
+            {Fail("Selecting a city did not show its property outlines.");yield break;}
+            type.GetMethod("SelectTown",flags).Invoke(workshop,new object[]{0});
+            yield return null;
+            if(townOverlay.activeSelf){Fail("The city property overlay did not follow selection.");yield break;}
+            Debug.Log("City graphics passed: property lines draw at local zoom and close with the city selection.");
             session.SetSimulationSpeed(10);
             int actualMeshes=0;
             for(int i=0;i<145;i++)

@@ -65,6 +65,11 @@ namespace ProjectCounty.Foundation
             public JurisdictionMap.Definition jurisdictions;
             public TownRecord town;
             public TownRecord[] towns;
+            public int townHomeCount,townHomeOffset;
+            public TownHome[] townHomes;
+            public TownHome townHome;
+            public TownGrowthDecision townDecision;
+            public bool townStalled;
             public FarmRecord farm;
             public FarmRecord[] farms;
             public FarmParcelChange[] parcelChanges;
@@ -72,6 +77,9 @@ namespace ProjectCounty.Foundation
             public string townStatus;
             public long terrainEditId,probeId;
         }
+
+        TownRecord incomingTown;
+        int incomingTownHomes;
 
         const int MaxPacket=2*1024*1024;
         const int BatchSize=4096;
@@ -131,7 +139,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=15;
+        const int ProtocolVersion=16;
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -301,7 +309,7 @@ namespace ProjectCounty.Foundation
                 if(IsHost&&water!=null)water.PublishFrames=ready.Count>0;
                 if(peer==host)
                 {
-                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;
+                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
                     host=null;Ready=false;
                     FailRoadRequests();
                     ApplySimulationSpeed(localSpeed);
@@ -362,9 +370,10 @@ namespace ProjectCounty.Foundation
                     }
                     else if(message.kind=="road-remove"&&ready.Contains(peer))
                     {
-                        bool removed=map.Roads.Remove(message.roadId);
+                        bool protectedAccess=map.Towns.RequiresRoad(message.roadId);
+                        bool removed=!protectedAccess&&map.Roads.Remove(message.roadId);
                         RecordAction("road.remove",removed?"host-applied":"rejected",objectId:message.roadId);
-                        peer.Send(Encode(new Message{kind="road-status",roadStatus=removed?"Segment removed":"Segment already removed"}));
+                        peer.Send(Encode(new Message{kind="road-status",roadStatus=removed?"Segment removed":protectedAccess?"City lots need this road for access.":"Segment already removed"}));
                     }
                     else if(message.kind=="end"&&remoteStroke==peer)CloseStroke();
                     else if(message.kind=="dab"&&ready.Contains(peer)&&Valid(message.dab))
@@ -392,7 +401,7 @@ namespace ProjectCounty.Foundation
                 {
                     var jurisdictions=new JurisdictionMap(message.jurisdictions);
                     Ready=false;FailRoadRequests();water?.SetAuthority(false);
-                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;
+                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
                     map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized);
                     water?.Replace(null);
                     RecordAction("map.snapshot","received");
@@ -446,6 +455,31 @@ namespace ProjectCounty.Foundation
                         throw new ArgumentException("Invalid farm access update.");
                 }
                 else if(message.kind=="town")map.Towns.Receive(message.town);
+                else if(message.kind=="town-growth")
+                    map.Towns.ReceiveGrowth(message.townDecision,message.townHome,message.townStalled);
+                else if(message.kind=="town-start")
+                {
+                    if(incomingTown!=null||message.town==null||
+                        message.townHomeCount is <3 or >TownSimulation.MaximumHomes)
+                        throw new ArgumentException("Invalid city snapshot.");
+                    incomingTown=message.town;
+                    incomingTown.homes=new TownHome[message.townHomeCount];
+                    incomingTownHomes=0;
+                }
+                else if(message.kind=="town-homes")
+                {
+                    if(incomingTown==null||message.townHomeOffset!=incomingTownHomes||
+                        message.townHomes is not {Length:>0}||
+                        message.townHomes.Length>incomingTown.homes.Length-incomingTownHomes)
+                        throw new ArgumentException("Invalid property snapshot.");
+                    Array.Copy(message.townHomes,0,incomingTown.homes,incomingTownHomes,message.townHomes.Length);
+                    incomingTownHomes+=message.townHomes.Length;
+                    if(incomingTownHomes==incomingTown.homes.Length)
+                    {
+                        map.Towns.Receive(incomingTown);
+                        incomingTown=null;
+                    }
+                }
                 else if(message.kind=="town-batch"&&message.towns!=null&&message.towns.Length<=8)
                 {
                     foreach(var town in message.towns)map.Towns.Receive(town);
@@ -615,7 +649,7 @@ namespace ProjectCounty.Foundation
             var blueprint=map.Roads.Plan(map,request,WaterCover);
             if(!blueprint.CanBuild)return blueprint;
             if(map.Towns.BlocksRoad(blueprint.Path))
-                return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a house.");
+                return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a city property.");
             if(map.Farms.BlocksRoad(blueprint.Path))
                 return new RoadNetwork.Blueprint(blueprint.Path,"This road would cross a farmhouse.");
             return blueprint;
@@ -647,7 +681,13 @@ namespace ProjectCounty.Foundation
         void PublishTown(TownSimulation.Town town)
         {
             if(!IsHost||ready.Count==0)return;
-            byte[] update=Encode(new Message{kind="town",town=map.Towns.Export(town)});
+            var decision=town.LastDecision;
+            var message=new Message{kind="town-growth",townDecision=decision,townStalled=town.Stalled};
+            if(decision.review==0)
+                message=new Message{kind="town",town=map.Towns.Export(town)};
+            else if(decision.action=="Built home")message.townHome=town.Homes[decision.homeIndex];
+            else if(decision.action=="Added density")message.townHome=new TownHome{type=town.Homes[decision.homeIndex].type};
+            byte[] update=Encode(message);
             foreach(Peer peer in ready)peer.Send(update);
         }
 
@@ -709,6 +749,7 @@ namespace ProjectCounty.Foundation
                 }
                 return;
             }
+            if(map.Towns.RequiresRoad(id)){RoadStatus?.Invoke("City lots need this road for access.");return;}
             CloseStroke();
             if(map.Roads.Remove(id))
             {
@@ -880,7 +921,9 @@ namespace ProjectCounty.Foundation
             {
                 var batch=new TownRecord[Math.Min(8,towns.Length-i)];
                 Array.Copy(towns,i,batch,0,batch.Length);
-                peer.Send(Encode(new Message{kind="town-batch",towns=batch}));
+                byte[] packet=Encode(new Message{kind="town-batch",towns=batch});
+                if(packet.Length<=MaxPacket)peer.Send(packet);
+                else foreach(var town in batch)SendTownSnapshot(peer,town);
             }
             var farmBatch=new List<FarmRecord>(8);
             int farmVertices=0;
@@ -918,6 +961,31 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        void SendTownSnapshot(Peer peer,TownRecord town)
+        {
+            var packet=Encode(new Message{kind="town",town=town});
+            if(packet.Length<=MaxPacket){peer.Send(packet);return;}
+            var homes=town.homes;
+            town.homes=Array.Empty<TownHome>();
+            peer.Send(Encode(new Message{kind="town-start",town=town,townHomeCount=homes.Length}));
+            for(int i=0;i<homes.Length;)
+            {
+                int count=Math.Min(64,homes.Length-i);
+                byte[] chunk;
+                do
+                {
+                    var part=new TownHome[count];
+                    Array.Copy(homes,i,part,0,count);
+                    chunk=Encode(new Message{kind="town-homes",townHomes=part,townHomeOffset=i});
+                    if(chunk.Length<=MaxPacket)break;
+                    count/=2;
+                }while(count>0);
+                if(count==0)throw new InvalidOperationException("A city property exceeds the multiplayer packet size.");
+                peer.Send(chunk);
+                i+=count;
+            }
+        }
+
         public void Pump()
         {
             long start=Stopwatch.GetTimestamp();
@@ -951,6 +1019,7 @@ namespace ProjectCounty.Foundation
 
         public void Stop()
         {
+            incomingTown=null;
             if(IsGuest)generatedRoads.Cancel();
             deferredRoadMessages.Clear();
             receivedNetwork=null;

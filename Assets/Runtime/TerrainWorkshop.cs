@@ -257,7 +257,7 @@ namespace ProjectCounty.Foundation
             long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
-            townView.Update(origin);
+            townView.Update(origin,selectedTown,range);
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
@@ -1003,9 +1003,10 @@ namespace ProjectCounty.Foundation
             foreach(var home in town.Homes)counts[(int)home.type]++;
             GUI.Label(new Rect(x,y+60,w,20),$"{counts[0]} houses  ·  {counts[1]} duplexes",body);
             GUI.Label(new Rect(x,y+83,w,20),$"{counts[2]} apartments  ·  {counts[3]} skyscrapers",body);
-            GUI.Label(new Rect(x,y+110,w,20),town.Stalled?"Growth paused":"Growing within city limits",caption);
+            GUI.Label(new Rect(x,y+108,w,20),town.LastDecision.action??"Growing within city limits",caption);
+            GUI.Label(new Rect(x,y+129,w,20),town.LastDecision.reason??"",body);
             var county=map.Jurisdictions.CountyAt(town.Center);
-            if(county!=null&&GUI.Button(new Rect(x,y+140,w,25),county.Name,countyTag))SelectArea(county.Id);
+            if(county!=null&&GUI.Button(new Rect(x,y+161,w,25),county.Name,countyTag))SelectArea(county.Id);
         }
 
         void DrawMultiplayer()

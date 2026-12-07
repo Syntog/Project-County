@@ -38,7 +38,7 @@ namespace ProjectCounty.Foundation
             var edits=map.Export();
             var towns=map.Towns.Export();
             var farms=map.Farms.Export();
-            var retained=RetainedRoads(farms,out int lastId,out int[] requiredAccess);
+            var retained=RetainedRoads(farms,towns,out int lastId,out int[] requiredAccess);
             sourceRevision=map.Roads.Revision;
             liveWater=wet;
             remote=false;
@@ -151,11 +151,14 @@ namespace ProjectCounty.Foundation
             Completed?.Invoke();
         }
 
-        RoadRecord[] RetainedRoads(FarmRecord[] farms,out int lastId,out int[] requiredAccess)
+        RoadRecord[] RetainedRoads(FarmRecord[] farms,TownRecord[] towns,out int lastId,out int[] requiredAccess)
         {
             var keep=new HashSet<int>();
             var hasGenerated=false;
             foreach(var farm in farms)keep.Add(farm.accessRoad);
+            foreach(var town in towns)
+                foreach(var home in town.homes)
+                    if(home.parcel?.roadId>0)keep.Add(home.parcel.roadId);
             lastId=0;
             foreach(var path in map.Roads.Roads.Values)
             {

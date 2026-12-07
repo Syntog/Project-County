@@ -26,6 +26,7 @@ public static class FoundationBuild
         VerifyTownGrowth();
         VerifyTownLimitsAndDensity();
         VerifyTownLayouts();
+        VerifyCityParcels();
         VerifyFarms();
         VerifyFarmRoadCuts();
         VerifyJurisdictions();
@@ -296,23 +297,21 @@ public static class FoundationBuild
             "A new town does not have fixed, visible city limits.");
         double clock=session.Clock.Seconds;
         for(int i=0;i<3;i++)Next();
-        Require(town.Homes.Count==6&&town.Roads.Count==1,"The starter street did not fill first.");
+        Require(town.Homes.Count>=6&&town.Roads.Count==1,"The starter street did not fill first.");
         RoadNetwork.Path playerRoad=null;
-        var starter=map.Roads.Roads[town.Roads[0]];
-        var junction=starter.At(starter.Length-12);
-        Require(session.BuildRoad(RoadRequest.Between(junction.Point,junction.Offset(160),null,type:RoadType.LocalStreet),
+        Require(session.BuildRoad(RoadRequest.Between(At(-145,112),At(145,112),null,type:RoadType.LocalStreet),
             path=>playerRoad=path),"The player-built road did not place.");
-        int homes=town.Homes.Count;
-        Next();
-        Require(town.Homes.Count==homes+1&&town.Roads.Count==1&&
-            Math.Abs(playerRoad.SideAt(town.Homes[^1].Point))<13,
-            "Growth ignored a newly placed road or made an unnecessary automatic extension.");
-        for(int i=0;i<58;i++)Next();
+        for(int i=0;i<61;i++)Next();
+        bool usedPlayerRoad=false;
+        foreach(var home in town.Homes)if(home.parcel?.roadId==playerRoad.Road.id)usedPlayerRoad=true;
+        Require(usedPlayerRoad,"Growth ignored a newly placed road.");
         foreach(var home in town.Homes)
         {
             var city=map.Jurisdictions.CityAt(home.Point);
             Require(city?.Id==cityId&&city.Contains(new MapPoint(home.x+5,home.z+5))&&
                 city.Contains(new MapPoint(home.x-5,home.z-5)),"A home was built across the city limits.");
+            foreach(var ring in home.parcel.boundary)
+                foreach(var p in ring.points)Require(city.Contains(p.Point),"A parcel crossed the municipal limit.");
         }
         foreach(int id in town.Roads)
         {
@@ -392,16 +391,18 @@ public static class FoundationBuild
         double time=host.Clock.Seconds;
         map.Towns.Advance(time+3,dry);
         Require(town.Homes.Count==3,"A town grew before the first simulation interval.");
-        for(int i=1;i<=3;i++)map.Towns.Advance(time+i*5.1,dry);
-        Require(town.Homes.Count==6&&town.Roads.Count==1,"The starter street was not filled before expanding.");
-        map.Towns.Advance(time+20.4,dry);
-        Require(town.Homes.Count==6&&town.Roads.Count==2,"The town did not build a connected extension.");
+        int tick=0;
+        while(town.Roads.Count==1&&tick<16)map.Towns.Advance(time+(++tick)*5.1,dry);
+        Require(town.Homes.Count>=6&&town.Roads.Count==2,"The town did not fill its starter frontage before extending. "+
+            town.Homes.Count+" homes, "+town.LastDecision.reason);
         var extension=map.Roads.Roads[town.Roads[1]].Road;
         Require(extension.startRoadId==town.Roads[0],"The new street was detached.");
-        map.Towns.Advance(time+25.5,_=>true);
-        Require(town.Stalled&&town.Homes.Count==6,"Growth did not pause when nearby land became unusable.");
-        map.Towns.Advance(time+30.6,dry);
-        Require(!town.Stalled&&town.Homes.Count==7,"A new house did not appear beside the extension.");
+        int homes=town.Homes.Count;
+        map.Towns.Advance(time+(++tick)*5.1,_=>true);
+        Require(town.Stalled&&town.Homes.Count==homes,"Growth did not pause when nearby land became unusable.");
+        map.Towns.Advance(time+(++tick)*5.1,dry);
+        Require(!town.Stalled&&town.Homes.Count==homes+1,"A new house did not appear beside the extension.");
+        int grown=town.Homes.Count;
 
         string save=Path.Combine(Path.GetTempPath(),"County-town-"+Guid.NewGuid().ToString("N")+".json");
         try
@@ -409,7 +410,7 @@ public static class FoundationBuild
             map.Save(save);
             var guestMap=new TerrainMap();
             guestMap.Load(save);
-            Require(guestMap.Towns.Towns[1].Homes.Count==7&&guestMap.Towns.Towns[1].Roads[1]==extension.id,
+            Require(guestMap.Towns.Towns[1].Homes.Count==grown&&guestMap.Towns.Towns[1].Roads[1]==extension.id,
                 "Town growth and street ownership did not persist.");
             using var synchronizedHost=new TerrainSession(guestMap);
             synchronizedHost.Host(0);
@@ -417,11 +418,15 @@ public static class FoundationBuild
             using var guest=new TerrainSession(joined);
             guest.Join("127.0.0.1",synchronizedHost.Port);
             Wait(()=>guest.Ready,"Guest did not join the town fixture.");
-            Require(joined.Towns.Towns[1].Homes.Count==7,"A late join did not receive the grown town.");
+            Require(joined.Towns.Towns[1].Homes.Count==grown,"A late join did not receive the grown town.");
             Require(guest.PlaceTown(new MapPoint(origin.X,origin.Z+290)),"Guest could not request town placement.");
             Wait(()=>joined.Towns.Towns.Count==2&&guestMap.Towns.Towns.Count==2,"Guest town was not replicated.");
             Require(joined.Towns.Towns[2].Homes.Count==3&&joined.Roads.Roads.ContainsKey(joined.Towns.Towns[2].Roads[0]),
                 "Guest did not receive the town and its starter street.");
+            synchronizedHost.SetSimulationSpeed(10);
+            Wait(()=>joined.Towns.Towns[2].Homes.Count>=4,"The guest did not receive the next property update.");
+            Require(JsonUtility.ToJson(joined.Towns.Towns[2].Homes[3].parcel)==
+                JsonUtility.ToJson(guestMap.Towns.Towns[2].Homes[3].parcel),"The guest parcel differed from the host parcel.");
 
             void Wait(Func<bool> done,string error)
             {
@@ -462,6 +467,84 @@ public static class FoundationBuild
         }
         Require(headings.Count>=2&&lengths.Count>=2,"Towns repeated the same starting alignment and extension length.");
         Debug.Log("Town layouts passed: location-seeded alignments, varying block lengths, connected streets, and city limits.");
+    }
+
+    public static void VerifyCityParcels()
+    {
+        var map=new TerrainMap();
+        double middle=TerrainMap.Extent*.5;
+        var origin=new MapPoint(TerrainMap.ShoreX(middle)+17500,middle+9800);
+        MapPoint At(double x,double z)=>new(origin.X+x,origin.Z+z);
+        map.BeginStroke();map.Dab(origin,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+        using var session=new TerrainSession(map);
+        Require(session.BuildRoad(RoadRequest.Between(At(-155,0),At(155,0),At(12,-43),type:RoadType.LocalStreet)),
+            "The curved frontage fixture could not place a street.");
+        string file=Path.Combine(Path.GetTempPath(),"County-city-parcels-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            var field=new FarmParcel{id=1,land=FarmLand.Wheat,rings=new[]{new FarmRing{points=new[]{
+                new FarmVertex(At(-139,45)),new FarmVertex(At(132,45)),
+                new FarmVertex(At(132,140)),new FarmVertex(At(-139,140))
+            }}}};
+            var farm=new FarmRecord{id=1,accessRoad=1,x=origin.X-155,z=origin.Z+145,parcels=new[]{field}};
+            map.Save(file);
+            string before=File.ReadAllText(file).Replace("\"farms\":[]","\"farms\":["+JsonUtility.ToJson(farm)+"]");
+            File.WriteAllText(file,before);
+            map.Load(file);
+            double acreage=map.Farms.Farms[1].Acres;
+            Require(session.PlaceTown(origin),"Manual founding could not use a curved street.");
+            var town=map.Towns.Towns[1];
+            Require(map.Roads.Roads.Count==1&&town.Homes.Count==3,"Founding did not reuse the existing street.");
+            double clock=session.Clock.Seconds;
+            for(int i=1;i<=12;i++)map.Towns.Advance(clock+i*5.05,_=>false);
+            double savedAt=clock+12*5.05;
+            map.Save(file);
+            var restored=new TerrainMap();
+            restored.Load(file);
+            var replay=restored.Towns.Towns[1];
+            for(int i=1;i<=12;i++)
+            {
+                double time=i*5.05;
+                for(int step=2;step>=0;step--)map.Towns.Advance(savedAt+time-step*1.3,_=>false);
+                restored.Towns.Advance(time,_=>false);
+                Require(town.Homes.Count==replay.Homes.Count&&town.Roads.Count==replay.Roads.Count&&
+                    town.LastDecision.action==replay.LastDecision.action&&town.LastDecision.reason==replay.LastDecision.reason,
+                    "Different tick spacing or save restoration changed the city decisions.");
+            }
+            var existing=new Paths64{Polygon(field.rings[0].points)};
+            var types=new System.Collections.Generic.HashSet<string>();
+            int followingCurve=0;
+            for(int i=0;i<town.Homes.Count;i++)
+            {
+                var home=town.Homes[i];
+                var parcel=home.parcel;
+                Require(parcel?.boundary is {Length:>0}&&map.Roads.Roads.ContainsKey(parcel.roadId)&&
+                    JsonUtility.ToJson(parcel)==JsonUtility.ToJson(replay.Homes[i].parcel),
+                    "A property lost its frontage, geometry or determinism after a reload.");
+                var interior=new Paths64();
+                foreach(var ring in parcel.boundary)interior.Add(Polygon(ring.points));
+                Require(Math.Abs(Clipper.Area(interior))>10000&&
+                    Math.Abs(Clipper.Area(Clipper.Intersect(interior,existing,FillRule.NonZero)))<=.5,
+                    $"Parcel {i+1} ({parcel.template}, road {parcel.roadId}) has area {Clipper.Area(interior)} and overlap {Clipper.Area(Clipper.Intersect(interior,existing,FillRule.NonZero))} in squared centimeters.");
+                existing.AddRange(interior);
+                if(parcel.roadId==1&&parcel.boundary[0].points.Length>4)followingCurve++;
+                types.Add(parcel.template);
+            }
+            Require(types.Count>=2&&followingCurve>0&&map.Farms.Farms[1].Acres==acreage,
+                "City lot sizes or curved frontage did not vary, or automatic growth cut a farm.");
+            int access=town.Homes[0].parcel.roadId;
+            session.RemoveRoad(access);
+            Require(map.Roads.Roads.ContainsKey(access),"The road tool removed a street used by existing parcels.");
+        }
+        finally {if(File.Exists(file))File.Delete(file);}
+        Debug.Log("City parcels passed: manual founding, curved frontage, farm and city ownership, persisted access, and deterministic reviews after reload.");
+
+        static Path64 Polygon(FarmVertex[] ring)
+        {
+            var path=new Path64();
+            foreach(var vertex in ring)path.Add(new Point64(Math.Round(vertex.x*100),Math.Round(vertex.z*100)));
+            return path;
+        }
     }
 
     [MenuItem("Project County/Verify Road Types")]

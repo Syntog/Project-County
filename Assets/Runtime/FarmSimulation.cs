@@ -544,12 +544,20 @@ namespace ProjectCounty.Foundation
         static Vector2 Direction(MapPoint start,MapPoint end)=>
             new Vector2((float)(end.X-start.X),(float)(end.Z-start.Z)).normalized;
 
+        internal void CollectTownBlockers(FarmBounds bounds,Paths64 blockers)
+        {
+            foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
+            foreach(long key in Buckets(bounds.Expanded(YardHalf)))
+                if(yards.TryGetValue(key,out var list))
+                    foreach(var farm in list)blockers.AddRange(FarmPlotGeometry.Yard(farm.Home));
+        }
+
         bool CanClaim(Paths64 paths)
         {
             var bounds=FarmPlotGeometry.Bounds(paths);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))
                 if(FarmPlotGeometry.Overlaps(paths,plot.Paths))return false;
-            return true;
+            return !map.Towns.OverlapsProperty(paths);
         }
 
         IEnumerable<Paths64> Available(Paths64 subject,MapPoint? pendingYard,FarmPlotGeometry.WorkableGround land,
@@ -558,6 +566,7 @@ namespace ProjectCounty.Foundation
             if(subject.Count==0)yield break;
             FarmBounds bounds=FarmPlotGeometry.Bounds(subject);
             var blockers=new Paths64();
+            map.Towns.CollectPropertyBlockers(bounds,blockers);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
             foreach(long key in Buckets(bounds.Expanded(protectHomesteads?66:YardHalf)))
                 if(yards.TryGetValue(key,out var list))

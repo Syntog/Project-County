@@ -12,13 +12,16 @@ namespace ProjectCounty.Foundation
         static readonly Color Glass=new(.18f,.26f,.33f);
         readonly TerrainMap map;
         readonly Transform root;
-        readonly Material material;
+        readonly Material material,parcelMaterial;
+        readonly MeshFilter parcelLines;
         readonly Dictionary<int,MeshFilter> meshes=new();
         readonly HashSet<int> dirty=new();
         readonly List<Vector3> vertices=new();
         readonly List<Color> colors=new();
         readonly List<int> triangles=new();
         MapPoint origin;
+        int outlinedTown;
+        bool outlineDirty=true;
 
         public TownView(Transform parent,TerrainMap map)
         {
@@ -26,13 +29,22 @@ namespace ProjectCounty.Foundation
             root=new GameObject("Town buildings").transform;
             root.SetParent(parent,false);
             material=new Material(Resources.Load<Shader>("CountyRoad"));
+            parcelMaterial=new Material(Resources.Load<Shader>("CountyGuide"));
+            var outlines=new GameObject("City parcel boundaries",typeof(MeshFilter),typeof(MeshRenderer));
+            outlines.layer=WorkshopCapture.OverlayLayer;
+            outlines.transform.SetParent(root,false);
+            outlines.GetComponent<MeshRenderer>().sharedMaterial=parcelMaterial;
+            parcelLines=outlines.GetComponent<MeshFilter>();
+            parcelLines.sharedMesh=new Mesh{name="City parcels"};
+            parcelLines.sharedMesh.MarkDynamic();
+            outlines.SetActive(false);
             map.Towns.Changed+=Mark;
             map.Towns.Reset+=Reload;
             map.Changed+=TerrainChanged;
             Reload();
         }
 
-        public void Update(MapPoint next)
+        public void Update(MapPoint next,int selectedTown,float range)
         {
             bool moved=origin.X!=next.X||origin.Z!=next.Z;
             origin=next;
@@ -42,12 +54,65 @@ namespace ProjectCounty.Foundation
             foreach(int id in dirty)
                 if(map.Towns.Towns.TryGetValue(id,out var town))Build(town);
             dirty.Clear();
+            int active=range<=2600?selectedTown:0;
+            if(active!=outlinedTown){outlinedTown=active;outlineDirty=true;}
+            parcelLines.gameObject.SetActive(active!=0);
+            if(active!=0&&map.Towns.Towns.TryGetValue(active,out var selected))
+            {
+                if(outlineDirty)BuildParcelLines(selected);
+                if(outlineDirty||moved)parcelLines.transform.localPosition=selected.Center.RelativeTo(origin);
+                outlineDirty=false;
+            }
         }
 
-        void Mark(TownSimulation.Town town)=>dirty.Add(town.Id);
+        void Mark(TownSimulation.Town town)
+        {
+            string action=town.LastDecision.action;
+            if((action=="Waited"||action=="Opened street")&&meshes.ContainsKey(town.Id))return;
+            dirty.Add(town.Id);
+            if(town.Id==outlinedTown&&action!="Added density")outlineDirty=true;
+        }
+
+        void BuildParcelLines(TownSimulation.Town town)
+        {
+            vertices.Clear();colors.Clear();triangles.Clear();
+            Color tint=new(.55f,1f,.89f,.80f);
+            foreach(var home in town.Homes)
+            {
+                if(home.parcel?.boundary is not {Length:>0} rings)continue;
+                foreach(var ring in rings)
+                {
+                    var points=ring.points;
+                    for(int i=0,j=points.Length-1;i<points.Length;j=i++)
+                    {
+                        var a=points[j];var b=points[i];
+                        double dx=b.x-a.x,dz=b.z-a.z;
+                        int segments=Math.Max(1,(int)Math.Ceiling(Math.Sqrt(dx*dx+dz*dz)/7));
+                        for(int step=0;step<segments;step++)
+                        {
+                            Add(step/(double)segments);
+                            Add((step+1d)/segments);
+                        }
+
+                        void Add(double t)
+                        {
+                            var p=new MapPoint(a.x+dx*t,a.z+dz*t);
+                            triangles.Add(vertices.Count);
+                            vertices.Add(p.RelativeTo(town.Center,map.Height(p)+.35f));
+                            colors.Add(tint);
+                        }
+                    }
+                }
+            }
+            var mesh=parcelLines.sharedMesh;
+            mesh.Clear();
+            mesh.indexFormat=vertices.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16;
+            mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetIndices(triangles,MeshTopology.Lines,0);
+        }
 
         void TerrainChanged(TerrainMap.SampleArea area)
         {
+            if(outlinedTown!=0)outlineDirty=true;
             foreach(var town in map.Towns.Towns.Values)
             {
                 if(dirty.Contains(town.Id))continue;
@@ -89,6 +154,14 @@ namespace ProjectCounty.Foundation
             bool duplex=home.type==HousingType.Duplex;
             float width=duplex?4.3f:3.2f+variant%3*.36f,depth=3.6f+variant%2*.52f;
             float top=(duplex?4.4f:3.6f)+variant%3*.35f,peak=top+1.6f;
+            bool hasParcel=home.parcel?.boundary is {Length:>0};
+            if(hasParcel)
+            {
+                // Leave the eaves inside the footprint used for parcel fitting.
+                width=home.parcel.buildingWidth*.5f-.28f;depth=home.parcel.buildingDepth*.5f-.28f;
+                top=Mathf.Max(3,home.parcel.stories*2.72f);
+                peak=top+1.45f;
+            }
             Vector3 location=home.Point.RelativeTo(origin,map.Height(home.Point)+.16f);
             Quaternion turn=Quaternion.Euler(0,home.heading,0);
             Vector3 At(float x,float y,float z)=>location+turn*new Vector3(x,y,z);
@@ -121,7 +194,7 @@ namespace ProjectCounty.Foundation
             {
                 bool tower=home.type==HousingType.Skyscraper;
                 int floors=tower?10+variant%4:3+variant%2;
-                width=depth=4.2f;
+                if(!hasParcel)width=depth=4.2f;
                 top=floors*3f;
                 Color exterior=tower?new Color(.55f,.65f,.68f):wall;
                 Quad(At(-width,-.8f,depth),At(width,-.8f,depth),At(width,top,depth),At(-width,top,depth),exterior);
@@ -174,6 +247,7 @@ namespace ProjectCounty.Foundation
                 Object.Destroy(filter.gameObject);
             }
             meshes.Clear();dirty.Clear();
+            outlinedTown=0;outlineDirty=true;parcelLines.gameObject.SetActive(false);
         }
 
         public void Dispose()
@@ -184,6 +258,8 @@ namespace ProjectCounty.Foundation
             Clear();
             Object.Destroy(root.gameObject);
             Object.Destroy(material);
+            Object.Destroy(parcelLines.sharedMesh);
+            Object.Destroy(parcelMaterial);
         }
     }
 }

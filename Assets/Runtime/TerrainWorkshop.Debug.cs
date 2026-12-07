@@ -25,6 +25,7 @@ namespace ProjectCounty.Foundation
             public GraphicsInfo graphics;
             public TerrainSession.DebugSnapshot session;
             public WorkshopRenderDiagnostics.State render;
+            public TownGrowthDecision[] cityGrowth;
         }
 
         [Serializable]
@@ -133,7 +134,7 @@ namespace ProjectCounty.Foundation
                 cameraX=origin.X+cameraPosition.x,cameraY=cameraPosition.y,cameraZ=origin.Z+cameraPosition.z,
                 heading=heading,pitch=pitch,range=range,verticalFov=cameraView.fieldOfView,nearClip=cameraView.nearClipPlane,
                 farClip=cameraView.farClipPlane,brushRadius=radius,brushStrength=strength,contours=contours,
-                unityVersion=Application.unityVersion,graphics=new GraphicsInfo(),session=session.GetDebugSnapshot()};
+                unityVersion=Application.unityVersion,graphics=new GraphicsInfo(),session=session.GetDebugSnapshot(),cityGrowth=map.Towns.GrowthDecisions()};
             var entries=new Dictionary<string,byte[]>{
                 ["player-log.txt"]=Bytes(debugHistory.RecentLogs(privateValues)),
                 ["frames.csv"]=Bytes(debugHistory.RecentFrames())

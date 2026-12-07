@@ -1,0 +1,247 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Project County city and rural growth ruleset",
+  "status": "design_only",
+  "sources": {
+    "planning_workbook": "https://docs.google.com/spreadsheets/d/14xD6XobbmgSSak4xerT29mO0kC95__Xg4FRsv7BixOg/edit?gid=63017#gid=63017",
+    "planning_tabs": ["Implementation Phases", "City Growth", "Property Development", "Traffic Routing", "Simulation Speed & Ticks", "Economy", "Industry Chains", "Governance"],
+    "road_research": "pre-interstate-road-growth-reference.json"
+  },
+  "conventions": {
+    "length_unit": "meters",
+    "area_unit": "square_meters",
+    "square_meters_per_acre": 4046.8564224,
+    "timing_unit_for_growth_and_review_parameters": "simulation_days",
+    "null_parameter_behavior": "Unresolved design input. Do not treat null as zero, as unlimited, or as a satisfied threshold. Supply a scenario value before evaluating a candidate that needs that parameter.",
+    "template_dimensions": "Frontage and depth are equivalent rectangular references. Actual parcel geometry is freeform. The table is not a set of zoning minimums, acreage caps, or observed occurrence rates.",
+    "rule_format": "All entries in checks_all must pass. At least one candidate action must be feasible. Condition and action IDs name capabilities for a future evaluator. parameters contains dot-separated references into tuning."
+  },
+  "invariants": {
+    "allow_positive_area_parcel_overlap": false,
+    "allow_shared_edge_or_corner": true,
+    "allow_irregular_parcels": true,
+    "irregular_shape_score_penalty": 0,
+    "global_grid_or_curvature_quota": "none",
+    "household_acreage_policy": "no_fixed_cap",
+    "measure_frontage_along_road_right_of_way_edge": true,
+    "require_usable_access_for_new_and_retained_parcels": true,
+    "require_explicit_access_at_grade_separated_crossings": true,
+    "controlled_access_mainline_connections": "ramps_only",
+    "historical_protection_blocks": ["parcel_sale", "subdivision", "boundary_change", "building_demolition", "redevelopment"],
+    "manual_control_policy": "Manual zoning takes priority. Pausing an area's autonomy prevents its automatic development without pausing the rest of the map.",
+    "commit_policy": "Recheck the complete change against current parcel boundaries, access and protections. Apply parcel replacements and any linked road or access changes atomically. Leave existing parcels intact if the proposal fails.",
+    "determinism": "Use stable IDs and seed-dependent tie breaking. Identical starting state, commands, active ruleset and simulation ticks must produce the same decisions at 1x and 3x, including across save and reload."
+  },
+  "layout": {
+    "frontage_candidates": ["existing_usable_frontage", "lawfully_subdivided_frontage", "frontage_on_a_proposed_local_street"],
+    "boundary_constraints": ["road_right_of_way", "existing_parcels", "site_terrain", "water_and_other_barriers", "applicable_access_and_zoning"],
+    "district_patterns": ["local_grid", "curved_streets", "main_road_growth", "mixed_network"],
+    "pattern_selection": "Evaluate each district locally. Use existing alignment, terrain, crossings, and usable frontage. A road can be nearly straight or curved. Let neighborhoods link at different angles, and allow both gradual edges and locally sharp edges where a site boundary explains them.",
+    "development_transition": "Use overlapping choices along each road. Small lots, large yards, and retained fields may coexist. Road connectivity, municipal boundaries, and continuous development are separate state.",
+    "parcel_generation_strategies_under_review": ["layout_first", "boundary_first"],
+    "gross_area_accounting": "Estimate subdivision yield after reserving access, streets, utilities and shared land. A 50-acre holding with 200 homes is an illustrative outcome at four homes per gross acre. It is not a target or minimum."
+  },
+  "road_profiles": {
+    "NarrowLane": "Short local access where the available space and the required trips fit",
+    "LocalStreet": "Property access and circulation within a neighborhood",
+    "RuralGravel": "Homes, farms, and low-volume rural links",
+    "Collector": "Connect local streets, rural roads, jobs, and settlement approaches",
+    "Arterial": "Carry higher demand between districts and connect to regional approaches",
+    "RegionalHighway": "Carry longer trips between towns and support surface bypasses",
+    "Interstate": "Serve regional and off-map trips through explicit ramps and feeder roads"
+  },
+  "state_contract": {
+    "settlement": ["id", "county_id", "center", "municipal_boundary", "developed_footprint", "district_ids", "entry_node_ids", "residents", "jobs", "local_autonomy_mode"],
+    "district": ["id", "settlement_id", "inherited_street_alignment", "street_spacing", "terrain_constraints", "frontier_street_ends"],
+    "property": ["id", "parcel_ids", "owner_id", "land_use", "historical_protection", "building_ids"],
+    "parcel": ["id", "boundary", "frontage_segments", "access_points", "homesite_area", "buildable_area", "parent_parcel_id", "created_tick"],
+    "building": ["id", "parcel_id", "footprint", "gross_floor_area", "stories", "use", "operating_capacity", "opened_tick"],
+    "road_link": ["id", "from_node_id", "to_node_id", "geometry", "profile", "access_control", "grade_level", "opened_tick", "upgrade_history"],
+    "route": ["id", "designation", "ordered_directed_road_link_ids"],
+    "household": ["id", "home_id", "home_settlement_id", "workplace_ids", "combined_home_and_land_budget"],
+    "decision_record": ["id", "simulation_tick", "rule_id", "affected_ids", "inputs", "alternatives", "selected_action", "reason_codes", "queued_since_tick"]
+  },
+  "tuning": {
+    "version_one": {
+      "growth_interval_seconds": 5,
+      "minimum_street_sites": 2,
+      "frontage_search_step_m": 6,
+      "compact_radius_m": 80,
+      "outskirts_radius_m": 155,
+      "rural_radius_m": 280,
+      "minimum_template_fit_fraction": 0.58
+    },
+    "prototype_values_from_the_workbook": {
+      "scheduler_ticks_per_real_second_at_1x": 10,
+      "scheduler_ticks_per_real_second_at_3x": 30,
+      "comparable_route_travel_time_difference_minutes": 2
+    },
+    "scenario": {
+      "start_mode_options": ["empty_unincorporated", "preset_settlements"],
+      "illustration_region_side_miles": 5,
+      "default_local_autonomy": true,
+      "autonomy_conflict_resolution": null
+    },
+    "settlement": {
+      "site_potential_weights": {"buildable_ground": null, "road_access": null, "navigable_water_access": null, "crossing_access": null, "nearby_producers_and_jobs": null, "external_market_access": null, "flood_exposure_cost": null},
+      "scenic_attraction_weight": null,
+      "activity_weights": {"recurring_local_jobs": null, "in_migration": null, "resident_spending": null, "trade_and_throughput": null, "service_access": null, "housing_cost": null, "commute_cost": null, "congestion": null, "pollution": null},
+      "municipal_boundary_change_policy": null
+    },
+    "housing": {
+      "routine_review_interval_days": null,
+      "demand_persistence_days": null,
+      "vacancy_target_fraction": null,
+      "affordability_and_commute_weights": null,
+      "surplus_acreage_preference_weights": null,
+      "rural_template_selection_weights": null,
+      "infill_preference_weight": null,
+      "local_street_min_new_buildable_sites": null,
+      "upzoning_or_redevelopment_demand_threshold": null
+    },
+    "property_market": {
+      "parcel_generation_strategy": null,
+      "zoning_and_setback_profiles": null,
+      "land_price_model": null,
+      "owner_retention_value_weights": null,
+      "full_sale_moving_cost": null,
+      "credible_offer_review_threshold": null,
+      "industrial_expansion_land_policy": null
+    },
+    "business": {
+      "review_interval_days": null,
+      "minimum_sustained_margin": null,
+      "margin_persistence_days": null,
+      "freight_observation_window_days": null,
+      "freight_and_throughput_thresholds_by_industry": null,
+      "production_relocation_margin_advantage": null,
+      "temporary_vs_permanent_closure_policy": null
+    },
+    "roads": {
+      "district_alignment_preference_weight": null,
+      "district_connector_min_saved_minutes": null,
+      "route_upgrade_demand_persistence_days": null,
+      "mid_trip_reroute_min_saved_minutes": null,
+      "new_driveway_spacing_and_corner_clearances_by_profile": null,
+      "project_score_weights": {"new_access": null, "travel_time_saved": null, "network_reliability": null, "freight_savings": null, "construction_cost": null, "maintenance_cost": null, "displacement_cost": null, "severance_cost": null},
+      "project_budget_by_sponsor": null,
+      "interstate_program_eligibility": null
+    }
+  },
+  "parcel_templates": {
+    "urban_infill": {"use": "house", "frontage_m": 7.5, "depth_m": 18, "footprint_m2": 50, "stories": 2},
+    "compact_detached": {"use": "house", "frontage_m": 12, "depth_m": 30, "footprint_m2": 88, "stories": 1},
+    "standard_detached": {"use": "house", "frontage_m": 20, "depth_m": 30, "footprint_m2": 120, "stories": 2},
+    "detached_deep_yard": {"use": "house", "frontage_m": 17, "depth_m": 48, "footprint_m2": 100, "stories": 2},
+    "duplex": {"use": "duplex", "frontage_m": 22, "depth_m": 38, "footprint_m2": 126, "stories": 2, "dwellings": 2},
+    "small_apartments": {"use": "apartments", "frontage_m": 35, "depth_m": 55, "footprint_m2": 450, "stories": 3, "dwellings": 12},
+    "suburban_yard": {"use": "house", "frontage_m": 25, "depth_m": 40},
+    "edge_of_town": {"use": "house", "frontage_m": 45, "depth_m": 45},
+    "outskirts_house": {"use": "house", "frontage_m": 60, "depth_m": 120},
+    "country_home": {"use": "house", "reference_acres": [2, 3, 5]},
+    "rural_holdings": {"use": "house", "reference_acres": [10, 20, 40, 80, 160, 320]},
+    "main_street_shop": {"use": "retail", "frontage_m": 8, "depth_m": 30, "footprint_m2": 126},
+    "strip_center": {"use": "retail", "frontage_m": 70, "depth_m": 90, "footprint_m2": 1200},
+    "standalone_grocery": {"use": "retail", "frontage_m": 120, "depth_m": 120, "footprint_m2": 2400},
+    "neighborhood_center": {"use": "retail", "frontage_m": 140, "depth_m": 140, "combined_footprint_m2": 5500},
+    "community_center": {"use": "retail", "reference_acres": [10, 40], "gross_leasable_area_m2_range": [11613, 37161]},
+    "small_warehouse": {"use": "warehouse", "frontage_m": 60, "depth_m": 90, "footprint_m2": 1000},
+    "local_factory": {"use": "manufacturing", "frontage_m": 175, "depth_m": 185, "footprint_m2": 5600},
+    "large_processing_plant": {"use": "manufacturing", "frontage_m": 450, "depth_m": 495, "main_building_footprint_m2": 23250}
+  },
+  "rules": {
+    "form_settlement": {
+      "earliest_roadmap_phase": 2,
+      "on": ["scenario_start", "site_access_changed", "settlement_review_due"],
+      "checks_all": ["autonomous_growth_allowed", "buildable_site_near_useful_access", "settlement_potential_supports_growth"],
+      "compare_actions": ["defer", "establish_small_settlement"],
+      "parameters": ["settlement.site_potential_weights"],
+      "notes": "Potential access can attract initial settlement. Count actual customers, freight and jobs only after the activity exists."
+    },
+    "meet_housing_demand": {
+      "earliest_roadmap_phase": 2,
+      "on": ["housing_review_due", "persistent_housing_demand_changed", "frontage_opened"],
+      "checks_all": ["autonomous_growth_allowed", "sustained_housing_need", "property_fit_and_access_valid", "parcel_invariants_pass"],
+      "compare_actions": ["defer", "occupy_available_home", "build_on_existing_frontage", "add_units_where_feasible", "propose_local_street"],
+      "parameters": ["housing.demand_persistence_days", "housing.vacancy_target_fraction", "housing.infill_preference_weight", "housing.surplus_acreage_preference_weights", "housing.rural_template_selection_weights", "housing.upzoning_or_redevelopment_demand_threshold"],
+      "notes": "Use qualifying existing frontage as the baseline. When land is inexpensive, compare optional extra acreage within a household's combined home and land budget."
+    },
+    "open_local_street": {
+      "earliest_roadmap_phase": 2,
+      "on": ["local_street_requested", "local_detour_review_due"],
+      "checks_all": ["autonomous_growth_allowed", "terrain_and_road_profile_pass", "opens_usable_sites_or_improves_local_connectivity", "rights_and_parcel_invariants_pass"],
+      "compare_actions": ["defer", "extend_existing_street", "add_cross_street", "build_curved_branch", "connect_existing_districts"],
+      "parameters": ["housing.local_street_min_new_buildable_sites", "roads.district_alignment_preference_weight", "roads.district_connector_min_saved_minutes"]
+    },
+    "open_expand_or_move_business": {
+      "earliest_roadmap_phase": 2,
+      "on": ["business_review_due", "recurring_demand_or_freight_changed", "persistent_access_cost_changed"],
+      "checks_all": ["autonomous_growth_allowed", "sustained_business_viability", "site_fits_use_and_service_access", "parcel_invariants_pass"],
+      "compare_actions": ["defer", "retain_site", "open_facility", "expand_facility", "shift_production"],
+      "parameters": ["business.review_interval_days", "business.minimum_sustained_margin", "business.margin_persistence_days", "business.freight_observation_window_days", "business.freight_and_throughput_thresholds_by_industry", "business.production_relocation_margin_advantage"],
+      "notes": "Facility viability and household growth are separate. Evaluate jobs and freight at both sites after production moves. A single harvest spike does not establish sustained mill demand."
+    },
+    "connect_or_improve_regional_route": {
+      "earliest_roadmap_phase": 3,
+      "on": ["regional_access_review_due", "sustained_detour_or_congestion", "regional_program_available"],
+      "checks_all": ["sponsor_can_fund_project", "terrain_and_crossing_feasible", "usable_network_connections", "rights_and_parcel_invariants_pass"],
+      "compare_actions": ["defer", "connect_town_entries", "pave_existing_route", "improve_junction", "add_crossing", "build_surface_bypass", "build_controlled_access_route_if_eligible"],
+      "parameters": ["roads.route_upgrade_demand_persistence_days", "roads.project_score_weights", "roads.project_budget_by_sponsor", "roads.interstate_program_eligibility"],
+      "notes": "A regional route can reuse local streets and cross open land between towns. The interstate option requires a separate applicable program eligibility policy. Preserve local access where feasible."
+    },
+    "commute_or_relocate": {
+      "earliest_roadmap_phase": 3,
+      "on": ["household_review_due", "workplace_opened", "permanent_job_loss", "persistent_commute_cost_changed"],
+      "checks_all": ["affected_household_and_destinations_known"],
+      "compare_actions": ["stay", "commute", "seek_new_work", "relocate_if_housing_available"],
+      "parameters": ["housing.routine_review_interval_days", "housing.affordability_and_commute_weights"],
+      "notes": "Assign residence and workplace independently. Only an actual move changes a household's resident town. Temporary missed trips do not trigger immediate job loss or relocation."
+    },
+    "review_property_offer": {
+      "earliest_roadmap_phase": 4,
+      "on": ["credible_offer_received", "owner_circumstances_changed"],
+      "checks_all": ["transaction_allowed_by_control_mode", "property_is_not_historically_protected", "buyer_use_is_viable"],
+      "compare_actions": ["keep_property", "accept_partial_sale_and_retain_homesite", "accept_full_sale"],
+      "parameters": ["property_market.land_price_model", "property_market.credible_offer_review_threshold", "property_market.owner_retention_value_weights", "property_market.full_sale_moving_cost"],
+      "notes": "A partial sale may proceed only if both parts remain usable and accessible. Retained buildings and the driveway must still work."
+    },
+    "commit_parcel_change": {
+      "earliest_roadmap_phase": 2,
+      "on": ["generated_parcel_proposed", "subdivision_approved", "boundary_adjustment_proposed", "road_acquisition_proposed", "manual_parcel_edit_proposed"],
+      "checks_all": ["parcel_geometry_valid", "all_interiors_disjoint", "affected_land_and_buildings_unprotected", "applicable_development_rules_pass", "new_and_retained_access_usable", "referenced_state_still_current"],
+      "compare_actions": ["reject_change", "commit_change_atomically"],
+      "parameters": [],
+      "notes": "Apply this gate to automatic and player proposals. Later phases add transactions and player controls without weakening the parcel invariant."
+    },
+    "respond_to_access_disruption": {
+      "earliest_roadmap_phase": 3,
+      "on": ["road_closed", "road_reopened", "local_access_blocked", "crossing_capacity_changed"],
+      "checks_all": ["affected_graph_links_known", "routing_state_current"],
+      "compare_actions": ["keep_valid_route", "refresh_affected_route", "wait_when_no_route_exists"],
+      "parameters": [],
+      "notes": "A closure changes access immediately. Recheck affected trips, including final approaches. Deduplicate overlapping invalidations and discard stale queued results. Phase 5 adds hazard and recovery inputs."
+    }
+  },
+  "validation_scenarios": {
+    "mill_creek_first_growth": {
+      "phase": 2,
+      "setup": "Road, farms, households and jobs on buildable land.",
+      "expect": ["Record why a home or mill opens or waits", "A single freight spike does not justify a mill", "Same results at the same simulation tick at 1x, 3x and after save/reload"]
+    },
+    "connected_towns_rural_gap": {
+      "phase": 3,
+      "setup": "5 by 5 mile review area. Two town centers with different street angles, a crossing and rural land between them.",
+      "expect": ["Towns connect before developed footprints meet", "Commuters do not change resident counts", "Development can thin at different rates along different roads", "A bridge closure changes affected trips across both towns"]
+    },
+    "fifty_acre_farmhouse": {
+      "phase": 4,
+      "setup": "A household owns a 50-acre holding facing a road. Compare a frontage offer, full-site purchase and keeping the land.",
+      "expect": ["An accepted partial sale leaves a usable farmhouse and driveway", "No parcel interiors overlap", "Historical Protection preserves the entire parcel and buildings", "Subdivision yield follows the actual layout"]
+    },
+    "overpass_and_old_main_street": {
+      "phase": 3,
+      "setup": "Eligible regional program, a surface route through town, a bypass candidate and an overpass without ramps.",
+      "expect": ["An overpass is not an interchange", "Old Main Street stays available when the bypass opens", "Paving or splitting a link preserves its original opening tick"]
+    }
+  }
+}
