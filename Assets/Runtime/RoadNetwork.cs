@@ -60,6 +60,7 @@ namespace ProjectCounty.Foundation
         public float lateralOffset;
         public bool curved,cubic,loop;
         public bool generated;
+        public bool farmConnector;
         public float[] groundProfile;
         public MapPoint Start=>RoadNetwork.Center(this,0);
         public MapPoint End=>RoadNetwork.Center(this,1);
@@ -127,7 +128,7 @@ namespace ProjectCounty.Foundation
                     if(road.loop)length+=Distance(road.Bend,road.Via)+Distance(road.Via,road.Control);
                     length+=Math.Abs(road.lateralOffset)*Math.PI;
                 }
-                double step=road.generated?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
+                double step=road.generated||road.farmConnector?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
                 int segments=Math.Clamp((int)Math.Ceiling(length/step),2,4000);
                 Stations=new Station[segments+1];
                 float traveled=0;
@@ -306,8 +307,9 @@ namespace ProjectCounty.Foundation
             if(!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>TerrainMap.Extent||
                 !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
-                Distance(road.Start,road.End)>(road.generated?14000:MaximumLength))return false;
-            if(road.groundProfile is {Length:>0}&&(!road.generated||road.groundProfile.Length is <2 or >256||
+                Distance(road.Start,road.End)>(road.generated||road.farmConnector?14000:MaximumLength))return false;
+            if(road.farmConnector&&(road.type!=RoadType.RuralGravel||road.generated||road.curved||road.lateralOffset!=0))return false;
+            if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector)||road.groundProfile.Length is <2 or >256||
                 Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
                 return road.curved&&ValidPoint(road.Bend)&&ValidPoint(road.Control)&&(!road.loop||ValidPoint(road.Via))&&
@@ -380,7 +382,7 @@ namespace ProjectCounty.Foundation
                 parallel.type=request.type;
                 parallel.id=0;
                 parallel.startRoadId=parallel.endRoadId=0;
-                parallel.generated=false;parallel.groundProfile=null;
+                parallel.generated=false;parallel.farmConnector=false;parallel.groundProfile=null;
                 parallel.lateralOffset+=request.offset;
                 if(!ValidShape(parallel))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;

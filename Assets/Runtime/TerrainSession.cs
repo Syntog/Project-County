@@ -131,7 +131,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=14;
+        const int ProtocolVersion=15;
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -441,7 +441,7 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="road-remove")map.Roads.Remove(message.roadId);
                 else if(message.kind=="farm-founded")
                 {
-                    if(message.roads is not {Length:>=1 and <=8}||
+                    if(message.roads is not {Length:>=1 and <=RoadNetwork.MaxFarmAccessLegs}||
                         !map.Roads.ReceiveFarmAccess(map,message.roads,message.farm))
                         throw new ArgumentException("Invalid farm access update.");
                 }

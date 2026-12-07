@@ -41,6 +41,7 @@ namespace ProjectCounty.Foundation
         int nextId=1;
         double now,nextSurvey,nextFounding,lastSimulationTime=double.NaN;
         int surveyTurn,regionSite;
+        readonly Queue<(MapPoint home,double until)> foundingCooldowns=new();
         bool wasSimulating,preferGrowth;
 
         public IReadOnlyDictionary<int,Farm> Farms=>farms;
@@ -126,7 +127,8 @@ namespace ProjectCounty.Foundation
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
-            if(added&&PublicAccess(path)&&!surveySteps.ContainsKey(path.Road.id))
+            if(added&&!path.Road.farmConnector&&PublicAccess(path)&&YardAt(path.Road.End,30)==null&&
+                !surveySteps.ContainsKey(path.Road.id))
             {
                 surveySteps.Add(path.Road.id,0);
                 surveys.Enqueue(path.Road.id);
@@ -136,6 +138,7 @@ namespace ProjectCounty.Foundation
         void ResetSurveys()
         {
             surveys.Clear();surveySteps.Clear();
+            CancelRemoteSurvey();
             foreach(var path in map.Roads.Roads.Values)RoadChanged(path,true);
             nextSurvey=now+2;
             surveyTurn=regionSite=0;
@@ -177,15 +180,25 @@ namespace ProjectCounty.Foundation
         public void Advance(double simulationTime,Func<MapPoint,bool> wet,bool simulate=true)
         {
             if(simulate&&wasSimulating&&simulationTime>=lastSimulationTime)now+=simulationTime-lastSimulationTime;
-            if(simulate&&!wasSimulating&&double.IsFinite(lastSimulationTime))nextSurvey=Math.Max(nextSurvey,now+2);
+            if(simulate&&!wasSimulating&&double.IsFinite(lastSimulationTime))
+            {
+                nextSurvey=Math.Max(nextSurvey,now+2);
+                nextFounding=Math.Max(nextFounding,now+2);
+            }
             lastSimulationTime=simulationTime;
             wasSimulating=simulate;
             if(!simulate)return;
+            if(FinishRemoteSurvey(wet))
+            {
+                nextFounding=now+1.4;
+                preferGrowth=true;
+                return;
+            }
             bool canGrow=schedule.Count>0&&schedule.Min.due<=now;
             if(now>=nextSurvey&&now>=nextFounding&&surveys.Count>0&&(!canGrow||!preferGrowth))
             {
-                nextSurvey=now+3;
-                if(Survey(wet))nextFounding=now+9;
+                nextSurvey=now+.75;
+                if(Survey(wet))nextFounding=now+1.4;
                 preferGrowth=true;
                 return;
             }
@@ -203,6 +216,8 @@ namespace ProjectCounty.Foundation
 
         bool Survey(Func<MapPoint,bool> wet)
         {
+            int turn=++surveyTurn;
+            if((turn&1)==1&&remoteSurvey==null&&StartRemoteSurvey(wet))return false;
             int id=surveys.Dequeue();
             if(!map.Roads.Roads.TryGetValue(id,out var path)){surveySteps.Remove(id);return false;}
             int step=surveySteps[id];
@@ -212,13 +227,6 @@ namespace ProjectCounty.Foundation
             float offset=(FarmPlotGeometry.Roll((uint)(id*983+step/2))-.5f)*.34f;
             float station=path.Length*((step/2+.5f+offset)/sites);
             int side=step%2==0?1:-1;
-            int turn=++surveyTurn;
-            if(turn%5==0)
-            {
-                int site=++regionSite;
-                double x=(.171+site*.7548776662466927)%1,z=(.372+site*.5698402909980532)%1;
-                if(TryFoundOffRoad(new MapPoint(x*TerrainMap.Extent,z*TerrainMap.Extent),wet))return true;
-            }
             if(turn%3==0&&map.Roads.HasNetworkAccess(path))
             {
                 float reach=350+FarmPlotGeometry.Roll(unchecked((uint)(id*733+turn)))*950;
@@ -233,7 +241,7 @@ namespace ProjectCounty.Foundation
             if(nextId==int.MaxValue||YardAt(entry.Point,430)!=null||
                 map.Roads.Roads.Count>1&&!map.Roads.HasNetworkAccess(road))return false;
             MapPoint home=entry.Offset(side*55);
-            if(YardAt(home,440)!=null||!SuitableYard(home,wet))return false;
+            if(!CanFoundAt(home,wet))return false;
             float variation=FarmPlotGeometry.Roll((uint)(road.Road.id*9841+(int)station));
             float firstLength=160+variation*128,secondLength=190+(1-variation)*90;
             double depth=255+variation*140;
@@ -272,7 +280,7 @@ namespace ProjectCounty.Foundation
         }
 
         Paths64 Roadside(RoadNetwork.Path road,float start,float end,int side,double depth,MapPoint home,
-            Vector2 alignment,FarmPlotGeometry.WorkableGround land,Paths64 cutout=null)
+            Vector2 alignment,FarmPlotGeometry.WorkableGround land,Paths64 cutout=null,double minAcres=8)
         {
             start=Mathf.Clamp(start,0,road.Length);end=Mathf.Clamp(end,0,road.Length);
             if(end-start<72)return null;
@@ -294,12 +302,12 @@ namespace ProjectCounty.Foundation
                 var proposal=new Paths64{FarmPlotGeometry.Path(ring)};
                 if(cutout!=null)proposal=Clipper.Difference(proposal,cutout,FillRule.NonZero);
                 if(proposal.Count==0||!CanClaim(proposal))continue;
-                double minimumAcres=Math.Max(8,FarmPlotGeometry.Acres(proposal)*.90);
-                foreach(var piece in Available(proposal,home,land))
+                double minimumAcres=Math.Max(minAcres,FarmPlotGeometry.Acres(proposal)*.90);
+                foreach(var piece in Available(proposal,home,land,minAcres))
                 {
                     double acres=FarmPlotGeometry.Acres(piece);
                     if(piece.Count==1&&acres>=minimumAcres)return piece;
-                    if(acres>=8&&(fallback==null||acres>FarmPlotGeometry.Acres(fallback)))fallback=piece;
+                    if(acres>=minAcres&&(fallback==null||acres>FarmPlotGeometry.Acres(fallback)))fallback=piece;
                 }
             }
             return fallback;
@@ -344,6 +352,7 @@ namespace ProjectCounty.Foundation
                 Add(infill);
                 return;
             }
+            if(FarmPlotGeometry.Roll(seed+479)<.72f&&TryGrowAcrossRoad(farm,land,wet))return;
             var frontier=farm.Frontier;
             int offset=(int)(FarmPlotGeometry.Roll(seed+17)*frontier.Count);
             int proposals=0;

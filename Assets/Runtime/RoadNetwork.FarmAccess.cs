@@ -7,18 +7,21 @@ namespace ProjectCounty.Foundation
     {
         internal bool PublishingFarmAccess {get;private set;}
         internal event Action<RoadRecord[],FarmRecord> FarmAccessBuilt;
+        internal const int MaxFarmAccessLegs=384;
 
         internal bool BuildFarmAccess(TerrainMap map,IReadOnlyList<RoadRequest> legs,int connectedRoad,
-            Func<MapPoint,bool> wet,Func<Path,bool> acceptable,Func<int,FarmRecord> farmRecord)
+            Func<MapPoint,bool> wet,Func<Path,bool> acceptable,Func<int,FarmRecord> farmRecord,bool terrainFollowing=false)
         {
             var staged=new List<Path>(legs.Count);
             int previousNextId=nextId,entry=connectedRoad;
             bool committed=false;
             try
             {
-                foreach(var request in legs)
+                for(int i=0;i<legs.Count;i++)
                 {
-                    var blueprint=Plan(map,request,wet);
+                    var request=legs[i];
+                    var blueprint=terrainFollowing&&i<legs.Count-1?PlanFarmConnector(map,request,wet):
+                        Plan(map,request,wet);
                     if(!blueprint.CanBuild||nextId==int.MaxValue||!acceptable(blueprint.Path)||
                         blueprint.Path.Road.startRoadId==0||
                         Distance(blueprint.Path.Road.End,new MapPoint(request.x1,request.z1))>2||
@@ -43,6 +46,34 @@ namespace ProjectCounty.Foundation
             {
                 if(!committed)RollbackFarmAccess(staged,previousNextId);
             }
+        }
+
+        Blueprint PlanFarmConnector(TerrainMap map,RoadRequest request,Func<MapPoint,bool> wet)
+        {
+            var start=FindConnection(new MapPoint(request.x0,request.z0));
+            if(start.Id==0)return new Blueprint(null,"The farm connector has no road access.");
+            var target=new MapPoint(request.x1,request.z1);
+            var end=FindConnection(target);
+            if(end.Id!=0)target=end.Point;
+            double length=Distance(start.Point,target);
+            if(length<12||length>14000)return new Blueprint(null,"Farm connector segment is outside the supported length.");
+            int count=(int)Math.Ceiling(length/96)+1;
+            var profile=new float[count];
+            profile[0]=start.Height;
+            for(int i=1;i<count;i++)
+            {
+                double t=i/(double)(count-1);
+                var point=new MapPoint(start.Point.X+(target.X-start.Point.X)*t,
+                    start.Point.Z+(target.Z-start.Point.Z)*t);
+                profile[i]=map.GroundHeight(point)+.45f;
+            }
+            if(end.Id!=0)profile[^1]=end.Height;
+            for(int i=1;i<count;i++)
+                if(Math.Abs(profile[i]-profile[i-1])>length/(count-1)*.21)
+                    return new Blueprint(null,"The gravel route encounters a steep slope.");
+            var record=new RoadRecord{type=RoadType.RuralGravel,farmConnector=true,startRoadId=start.Id,endRoadId=end.Id,
+                x0=start.Point.X,z0=start.Point.Z,x1=target.X,z1=target.Z,y0=profile[0],y1=profile[^1],groundProfile=profile};
+            return ValidShape(record)?Check(map,new Path(record),wet):new Blueprint(null,"The farm connector cannot fit here.");
         }
 
         internal bool ReceiveFarmAccess(TerrainMap map,RoadRecord[] records,FarmRecord farm)

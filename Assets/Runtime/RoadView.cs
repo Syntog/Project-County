@@ -82,7 +82,7 @@ namespace ProjectCounty.Foundation
                 if(meshes.Remove(id,out var view))DestroyView(view.filter);
                 return;
             }
-            if(path.Road.generated){pendingRoads.Add(id);return;}
+            if(path.Road.generated||path.Road.farmConnector){pendingRoads.Add(id);return;}
             Show(path);
         }
 
@@ -108,7 +108,7 @@ namespace ProjectCounty.Foundation
             foreach(var path in paths)
                 if(map.Roads.Roads.ContainsKey(path.Road.id))
                 {
-                    if(path.Road.generated)pendingRoads.Add(path.Road.id);
+                    if(path.Road.generated||path.Road.farmConnector)pendingRoads.Add(path.Road.id);
                     else if(meshes.ContainsKey(path.Road.id))Show(path);
                 }
             foreach(var node in nodes)pendingJunctions.Add(node);

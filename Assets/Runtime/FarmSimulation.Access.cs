@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Clipper2Lib;
 using UnityEngine;
 
@@ -7,10 +9,245 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class FarmSimulation
     {
+        Task<RemoteAccess> remoteSurvey;
+        CancellationTokenSource remoteSurveyCancellation;
+        sealed class RemoteAccess
+        {
+            public MapPoint Home,Entry;
+            public RoadNetwork.Path Target;
+            public List<RoadRequest> Route;
+        }
+
+        bool CanFoundAt(MapPoint home,Func<MapPoint,bool> wet)
+        {
+            while(foundingCooldowns.TryPeek(out var cooled)&&cooled.until<=now)foundingCooldowns.Dequeue();
+            foreach(var recent in foundingCooldowns)
+                if(Distance(home,recent.home)<900)return false;
+            return nextId<int.MaxValue&&YardAt(home,440)==null&&SuitableYard(home,wet);
+        }
+
+        bool StartRemoteSurvey(Func<MapPoint,bool> wet)
+        {
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                int site=++regionSite;
+                var home=new MapPoint((.171+site*.7548776662466927)%1*TerrainMap.Extent,
+                    (.372+site*.5698402909980532)%1*TerrainMap.Extent);
+                if(QueueRemoteSurvey(home,wet))return true;
+            }
+            return false;
+        }
+
+        internal bool QueueRemoteSurvey(MapPoint home,Func<MapPoint,bool> wet)
+        {
+            if(remoteSurvey!=null||!CanFoundAt(home,wet))return false;
+            var targets=AccessTargets(home);
+            if(targets.Count==0)return false;
+            var edits=map.Export();
+            remoteSurveyCancellation=new CancellationTokenSource();
+            var token=remoteSurveyCancellation.Token;
+            remoteSurvey=Task.Run(()=>PlanRemoteAccess(home,targets,edits,token),token);
+            return true;
+        }
+
+        internal bool FinishRemoteSurvey(Func<MapPoint,bool> wet)
+        {
+            if(remoteSurvey==null||!remoteSurvey.IsCompleted||now<nextFounding)return false;
+            var task=remoteSurvey;
+            remoteSurvey=null;
+            remoteSurveyCancellation?.Dispose();
+            remoteSurveyCancellation=null;
+            if(task.IsFaulted){_ = task.Exception;return false;}
+            if(!task.IsCompletedSuccessfully||task.Result is not { } plan||
+                !map.Roads.Roads.TryGetValue(plan.Target.Road.id,out var road)||road!=plan.Target||
+                !map.Roads.HasNetworkAccess(road)||!CanFoundAt(plan.Home,wet))return false;
+            return TryFoundWithAccess(plan.Home,road,plan.Entry,wet,plan.Route);
+        }
+
+        void CancelRemoteSurvey()
+        {
+            remoteSurveyCancellation?.Cancel();
+            remoteSurveyCancellation?.Dispose();
+            remoteSurveyCancellation=null;
+            remoteSurvey=null;
+        }
+
+        static RemoteAccess PlanRemoteAccess(MapPoint home,
+            List<(RoadNetwork.Path road,MapPoint entry,double distance)> targets,TerrainMap.SavedSample[] edits,
+            CancellationToken token)
+        {
+            var terrain=new TerrainMap();
+            terrain.ApplyRemote(edits);
+            const double grid=3600,legLength=10500;
+            var heights=new Dictionary<(double x,double z),float>();
+            foreach(var target in targets)
+            {
+                token.ThrowIfCancellationRequested();
+                var facing=Direction(home,target.entry);
+                var approach=FarmPlotGeometry.Move(home,facing,62);
+                var waypoints=DryLine(target.entry,approach)?new List<MapPoint>{target.entry,approach}:
+                    Detour(target.entry,approach);
+                if(waypoints==null)continue;
+                var requests=new List<RoadRequest>();
+                for(int i=1;i<waypoints.Count;i++)
+                {
+                    var a=waypoints[i-1];var b=waypoints[i];
+                    double distance=Distance(a,b);
+                    if(distance<14)continue;
+                    int legs=(int)Math.Ceiling(distance/legLength);
+                    for(int j=0;j<legs;j++)
+                        requests.Add(RoadRequest.Between(Mix(a,b,j/(double)legs),Mix(a,b,(j+1)/(double)legs),
+                            null,type:RoadType.RuralGravel));
+                }
+                if(requests.Count==0||requests.Count>=RoadNetwork.MaxFarmAccessLegs)continue;
+                requests.Add(RoadRequest.Between(approach,FarmPlotGeometry.Move(home,facing,22),null,type:RoadType.RuralGravel));
+                return new RemoteAccess{Home=home,Entry=target.entry,Target=target.road,Route=requests};
+            }
+            return null;
+
+            float Height(MapPoint point)
+            {
+                var key=(point.X,point.Z);
+                if(heights.TryGetValue(key,out float result))return result;
+                if(heights.Count>=120000)heights.Clear();
+                return heights[key]=terrain.GroundHeight(point);
+            }
+
+            bool DryLine(MapPoint a,MapPoint b)
+            {
+                double distance=Distance(a,b);
+                int steps=Math.Max(1,(int)Math.Ceiling(distance/105));
+                float previous=Height(a);
+                for(int i=0;i<=steps;i++)
+                {
+                    if((i&127)==0)token.ThrowIfCancellationRequested();
+                    var point=Mix(a,b,i/(double)steps);
+                    if(point.X<10||point.Z<10||point.X>TerrainMap.Extent-10||point.Z>TerrainMap.Extent-10)return false;
+                    float height=Height(point);
+                    if(height<2||terrain.InitialWater(point.X,point.Z)==1&&height<TerrainMap.LakeHeight||
+                        i>0&&Math.Abs(height-previous)>Math.Max(3,distance/steps*.19))return false;
+                    previous=height;
+                }
+                return true;
+            }
+
+            List<MapPoint> Detour(MapPoint a,MapPoint b)
+            {
+                var open=new SortedSet<(double score,int order,int x,int z)>();
+                var costs=new Dictionary<(int x,int z),double>();
+                var previous=new Dictionary<(int x,int z),(int x,int z)>();
+                var visited=new HashSet<(int x,int z)>();
+                int order=0,ax=(int)Math.Round(a.X/grid),az=(int)Math.Round(a.Z/grid);
+                for(int x=ax-1;x<=ax+1;x++)
+                for(int z=az-1;z<=az+1;z++)
+                {
+                    var cell=(x,z);
+                    var point=At(cell);
+                    if(!DryLine(a,point))continue;
+                    double cost=Distance(a,point);
+                    costs[cell]=cost;
+                    open.Add((cost+Distance(point,b),order++,x,z));
+                }
+                while(open.Count!=0&&visited.Count<6500)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var item=open.Min;
+                    open.Remove(item);
+                    var cell=(x:item.x,z:item.z);
+                    if(!visited.Add(cell))continue;
+                    var point=At(cell);
+                    if(Distance(point,b)<grid*2.2&&DryLine(point,b))
+                    {
+                        var route=new List<MapPoint>{b,point};
+                        while(previous.TryGetValue(cell,out var from)){cell=from;route.Add(At(cell));}
+                        route.Add(a);route.Reverse();
+                        var smooth=new List<MapPoint>{a};
+                        for(int i=0;i<route.Count-1;)
+                        {
+                            int next=Math.Min(i+5,route.Count-1);
+                            while(next>i+1&&!DryLine(route[i],route[next]))next--;
+                            smooth.Add(route[next]);i=next;
+                        }
+                        return smooth;
+                    }
+                    for(int x=-1;x<=1;x++)
+                    for(int z=-1;z<=1;z++)
+                    {
+                        if(x==0&&z==0)continue;
+                        var next=(x:cell.x+x,z:cell.z+z);
+                        if(visited.Contains(next))continue;
+                        var dest=At(next);
+                        double cost=costs[cell]+Distance(point,dest);
+                        if(costs.TryGetValue(next,out double old)&&old<=cost||!DryLine(point,dest))continue;
+                        costs[next]=cost;previous[next]=cell;
+                        open.Add((cost+Distance(dest,b),order++,next.x,next.z));
+                    }
+                }
+                return null;
+
+                static MapPoint At((int x,int z) cell)=>new(cell.x*grid,cell.z*grid);
+            }
+
+            static MapPoint Mix(MapPoint a,MapPoint b,double t)=>new(a.X+(b.X-a.X)*t,a.Z+(b.Z-a.Z)*t);
+        }
+
+        internal bool TryGrowAcrossRoad(Farm farm,FarmPlotGeometry.WorkableGround land,Func<MapPoint,bool> wet)
+        {
+            var piece=FindAcrossRoad(farm,land);
+            if(piece==null)return false;
+            float angle=Mathf.Atan2(farm.FieldAxis.y,farm.FieldAxis.x);
+            var parcel=NewParcel(farm.Id,farm.NextParcel,piece,angle);
+            Claim(farm,parcel);
+            Changed?.Invoke(farm,new[]{parcel});
+            AddGravelAccess(farm,parcel,wet);
+            return true;
+        }
+
+        internal Paths64 FindAcrossRoad(Farm farm,FarmPlotGeometry.WorkableGround land)
+        {
+            var frontier=farm.Frontier??=BuildFrontier(farm);
+            int count=Math.Min(20,frontier.Count);
+            for(int i=0;i<count;i++)
+            {
+                var (start,end)=frontier[i];
+                double length=Distance(start,end);
+                if(length<58)continue;
+                var axis=Direction(start,end);
+                Vector2 outward=new(axis.y,-axis.x);
+                var middle=FarmPlotGeometry.Move(start,axis,length*.5);
+                foreach(var road in map.Roads.PathsNear(middle,42))
+                {
+                    if(!PublicAccess(road)||!map.Roads.HasNetworkAccess(road))continue;
+                    var entry=road.Nearest(middle);
+                    if(Mathf.Abs(Vector2.Dot(axis,entry.Direction))<.94f||
+                        Distance(entry.Point,middle)>road.Profile.HalfWidth+22||
+                        FarmPlotGeometry.Project(middle,entry.Point,outward)<1)continue;
+                    if(Distance(road.Nearest(FarmPlotGeometry.Move(start,axis,length*.20)).Point,
+                            FarmPlotGeometry.Move(start,axis,length*.20))>road.Profile.HalfWidth+26||
+                        Distance(road.Nearest(FarmPlotGeometry.Move(start,axis,length*.80)).Point,
+                            FarmPlotGeometry.Move(start,axis,length*.80))>road.Profile.HalfWidth+26)continue;
+                    Vector2 left=new(-entry.Direction.y,entry.Direction.x);
+                    int side=Vector2.Dot(left,outward)>0?1:-1;
+                    float half=(float)Math.Clamp(length*.6,51,125);
+                    var piece=Roadside(road,entry.Distance-half,entry.Distance+half,side,
+                        Math.Clamp(length*1.26,120,280),farm.Home,entry.Direction,land,minAcres:4);
+                    if(piece!=null&&FarmPlotGeometry.Contains(piece,entry.Offset(side*(road.Profile.HalfWidth+15))))
+                        return piece;
+                }
+            }
+            return null;
+        }
+
         internal bool TryFoundOffRoad(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(nextId==int.MaxValue||YardAt(home,440)!=null||!SuitableYard(home,wet))return false;
+            if(!CanFoundAt(home,wet))return false;
+            foreach(var target in AccessTargets(home))
+                if(TryFoundWithAccess(home,target.road,target.entry,wet))return true;
+            return false;
+        }
 
+        List<(RoadNetwork.Path road,MapPoint entry,double distance)> AccessTargets(MapPoint home)
+        {
             const int targets=3;
             var nearby=new List<(RoadNetwork.Path road,MapPoint entry,double distance)>(targets+1);
             foreach(var road in map.Roads.Roads.Values)
@@ -22,7 +259,6 @@ namespace ProjectCounty.Foundation
                 if(!PublicAccess(road)||!map.Roads.HasNetworkAccess(road))continue;
                 MapPoint entry=road.Nearest(home).Point;
                 double distance=Distance(home,entry);
-                if(distance<75)return false;
                 int position=0;
                 while(position<nearby.Count&&(nearby[position].distance<distance||
                     nearby[position].distance==distance&&nearby[position].road.Road.id<road.Road.id))position++;
@@ -30,45 +266,50 @@ namespace ProjectCounty.Foundation
                 nearby.Insert(position,(road,entry,distance));
                 if(nearby.Count>targets)nearby.RemoveAt(targets);
             }
+            if(nearby.Count>0&&nearby[0].distance<75)nearby.Clear();
+            return nearby;
+        }
 
+        bool TryFoundWithAccess(MapPoint home,RoadNetwork.Path road,MapPoint entry,Func<MapPoint,bool> wet,
+            List<RoadRequest> prepared=null)
+        {
             var land=WorkableLand(wet);
-            foreach(var target in nearby)
+            Vector2 facing=Direction(home,entry);
+            Vector2 across=new(facing.y,-facing.x);
+            MapPoint approach=FarmPlotGeometry.Move(home,facing,62);
+            MapPoint driveway=FarmPlotGeometry.Move(home,facing,22);
+            if(!Dry(approach,wet)||!Dry(driveway,wet))return false;
+            uint seed=unchecked((uint)nextId*997u+(uint)(home.X+home.Z));
+            double depth=235+FarmPlotGeometry.Roll(seed)*65;
+            var clear=FarmPlotGeometry.Homestead(home,across,facing);
+            var left=StarterField(-215,27,depth);
+            var right=StarterField(27,231,depth*.93);
+            if(left==null||right==null||FarmPlotGeometry.Acres(left)+FarmPlotGeometry.Acres(right)<24||
+                FarmPlotGeometry.Overlaps(left,right))return false;
+
+            float angle=Mathf.Atan2(across.y,across.x);
+            if(prepared!=null)return CommitFarm(home,facing,angle,left,right,road.Road.id,prepared,wet,true);
+            double reach=Distance(entry,approach);
+            for(int route=0;route<3;route++)
             {
-                Vector2 facing=Direction(home,target.entry);
-                Vector2 across=new(facing.y,-facing.x);
-                MapPoint approach=FarmPlotGeometry.Move(home,facing,62);
-                MapPoint driveway=FarmPlotGeometry.Move(home,facing,22);
-                if(!Dry(approach,wet)||!Dry(driveway,wet))continue;
-                uint seed=unchecked((uint)nextId*997u+(uint)(home.X+home.Z));
-                double depth=235+FarmPlotGeometry.Roll(seed)*65;
-                var clear=FarmPlotGeometry.Homestead(home,across,facing);
-                var left=StarterField(-215,27,depth);
-                var right=StarterField(27,231,depth*.93);
-                if(left==null||right==null||FarmPlotGeometry.Acres(left)+FarmPlotGeometry.Acres(right)<24||
-                    FarmPlotGeometry.Overlaps(left,right))continue;
+                double bend=route==0?0:Math.Min(reach*.27,460)*(route==1?1:-1);
+                var requests=AccessRoute(entry,approach,driveway,bend,wet);
+                if(requests==null)continue;
+                if(CommitFarm(home,facing,angle,left,right,road.Road.id,requests,wet))
+                    return true;
+            }
 
-                double reach=Distance(target.entry,approach);
-                for(int route=0;route<3;route++)
-                {
-                    double bend=route==0?0:Math.Min(reach*.27,460)*(route==1?1:-1);
-                    var requests=AccessRoute(target.entry,approach,driveway,bend,wet);
-                    if(requests==null)continue;
-                    if(CommitFarm(home,facing,Mathf.Atan2(across.y,across.x),left,right,target.road.Road.id,requests,wet))
-                        return true;
-                }
-
-                Paths64 StarterField(double min,double max,double length)
-                {
-                    MapPoint leftEdge=FarmPlotGeometry.Move(home,across,min),rightEdge=FarmPlotGeometry.Move(home,across,max);
-                    var shape=new Paths64{FarmPlotGeometry.Path(new[]{
-                        new FarmVertex(FarmPlotGeometry.Move(leftEdge,facing,-length)),
-                        new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,-length)),
-                        new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,34)),
-                        new FarmVertex(FarmPlotGeometry.Move(leftEdge,facing,34))})};
-                    foreach(var piece in Available(Clipper.Difference(shape,clear,FillRule.NonZero),home,land))
-                        if(FarmPlotGeometry.Acres(piece)>=8&&CanClaim(piece))return piece;
-                    return null;
-                }
+            Paths64 StarterField(double min,double max,double length)
+            {
+                MapPoint leftEdge=FarmPlotGeometry.Move(home,across,min),rightEdge=FarmPlotGeometry.Move(home,across,max);
+                var shape=new Paths64{FarmPlotGeometry.Path(new[]{
+                    new FarmVertex(FarmPlotGeometry.Move(leftEdge,facing,-length)),
+                    new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,-length)),
+                    new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,34)),
+                    new FarmVertex(FarmPlotGeometry.Move(leftEdge,facing,34))})};
+                foreach(var piece in Available(Clipper.Difference(shape,clear,FillRule.NonZero),home,land))
+                    if(FarmPlotGeometry.Acres(piece)>=8&&CanClaim(piece))return piece;
+                return null;
             }
             return false;
         }
@@ -115,14 +356,16 @@ namespace ProjectCounty.Foundation
         }
 
         bool CommitFarm(MapPoint home,Vector2 facing,float angle,Paths64 first,Paths64 second,int road,
-            IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet)
+            IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet,bool terrainFollowing=false)
         {
             int id=nextId;
             float heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
             var parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)};
-            return map.Roads.BuildFarmAccess(map,requests,road,wet,SuitableAccess,
+            bool built=map.Roads.BuildFarmAccess(map,requests,road,wet,SuitableAccess,
                 access=>new FarmRecord{id=id,accessRoad=access,x=home.X,z=home.Z,heading=heading,
-                    wait=GrowthInterval,parcels=parcels});
+                    wait=GrowthInterval,parcels=parcels},terrainFollowing);
+            if(built)foundingCooldowns.Enqueue((home,now+5));
+            return built;
 
             bool SuitableAccess(RoadNetwork.Path path)
             {

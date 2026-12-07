@@ -93,6 +93,24 @@ namespace ProjectCounty.Foundation
             if(!VerifyOffRoadFarm())
             {Fail("An off-road farm did not join the grid with a driveway and gravel connector.");yield break;}
             Debug.Log("Remote farm passed: a dry inland site received its farmhouse and both gravel access legs.");
+            if(!VerifyOppositeField())
+            {Fail("A farm did not keep both sides of the road under the same ownership.");yield break;}
+            Debug.Log("Cross-road farm passed: opposite field shares the existing farmhouse and leaves the road clear.");
+            var remoteMap=PrepareRemoteFarmFixture(out var remoteHome);
+            if(remoteMap==null||!remoteMap.Farms.QueueRemoteSurvey(remoteHome,_=>false))
+            {Fail("The survey could not queue a farm beyond the old road distance limit.");yield break;}
+            expires=Time.realtimeSinceStartup+8;
+            while(!remoteMap.Farms.FinishRemoteSurvey(_=>false)&&Time.realtimeSinceStartup<expires)yield return null;
+            double connectorLength=0;
+            foreach(var path in remoteMap.Roads.Roads.Values)
+                if(path.Road.farmConnector)connectorLength+=path.Length;
+            if(remoteMap.Farms.Farms.Count!=1||connectorLength<30000)
+            {Fail("The background survey did not connect the remote farm over 30 km from the network.");yield break;}
+            remoteMap.Save(mapPath);
+            restored.Load(mapPath);
+            if(restored.Farms.Farms.Count!=1||restored.Roads.Roads.Count!=remoteMap.Roads.Roads.Count)
+            {Fail("The long gravel connection did not survive a save and reload.");yield break;}
+            Debug.Log("Long farm access passed: more than 30 km of gravel planned in the background and restored from a save.");
             map.Roads.Replace(null);
             session.SetSimulationSpeed(1);
             session.SetAutomaticFarms(true);
@@ -234,6 +252,60 @@ namespace ProjectCounty.Foundation
                     if(other.Roads.ContainsKey(map.Roads.Roads[main]))return true;
             }
             return false;
+        }
+
+        static bool VerifyOppositeField()
+        {
+            var map=new TerrainMap();
+            double middle=TerrainMap.Extent*.5;
+            MapPoint center=new(TerrainMap.ShoreX(middle)+21500,middle+8000);
+            MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();
+            map.Dab(center,850,1,7,BrushMode.Flatten,100);
+            map.EndStroke();
+            bool Wet(MapPoint p)=>false;
+            if(!map.Roads.Build(map,RoadRequest.Between(At(-350,0),At(350,0),null,type:RoadType.RuralGravel),
+                Wet,out string firstError,out int main))
+            { Debug.LogError("Cross-road fixture main road: "+firstError);return false; }
+            if(
+                !map.Roads.Build(map,RoadRequest.Between(At(350,0),At(350,-175),null,type:RoadType.RuralGravel),
+                Wet,out string secondError,out _))
+            { Debug.LogError("Cross-road fixture connecting road: "+secondError);return false; }
+            var path=FarmPlotGeometry.Box(new FarmBounds(center.X-112,center.Z-220,center.X+112,center.Z-9));
+            MapPoint home=At(-165,-85);
+            map.Farms.Receive(new FarmRecord{id=1,accessRoad=main,x=home.X,z=home.Z,parcels=new[]{
+                new FarmParcel{id=1,land=FarmLand.Wheat,rings=FarmPlotGeometry.Rings(path)}}});
+            var farm=map.Farms.Farms[1];
+            double before=farm.Acres;
+            if(!map.Farms.TryGrowAcrossRoad(farm,new FarmPlotGeometry.WorkableGround(_=>true),Wet))
+            { Debug.LogError("Cross-road fixture did not find a field across the road.");return false; }
+            var opposite=farm.Fields[^1];
+            bool clear=!FarmPlotGeometry.Overlaps(opposite.Paths,FarmPlotGeometry.Road(map.Roads.Roads[main]));
+            bool passed=map.Farms.PlotAt(opposite.Center)?.Owner==farm&&opposite.Center.Z>center.Z+10&&
+                map.Farms.Farms.Count==1&&farm.Fields.Count==2&&farm.Acres>before&&clear;
+            if(!passed)Debug.LogError($"Cross-road fixture result: {farm.Fields.Count} fields, clear={clear}, center offset={opposite.Center.Z-center.Z:F1}.");
+            return passed;
+        }
+
+        static TerrainMap PrepareRemoteFarmFixture(out MapPoint home)
+        {
+            var map=new TerrainMap();
+            double step=TerrainMap.Spacing;
+            const int startX=92300,centerZ=65000,delta=2650;
+            home=new MapPoint((startX+delta)*step,centerZ*step);
+            var edits=new List<TerrainMap.SavedSample>();
+            for(int x=startX-27;x<=startX+delta+45;x++)
+            for(int z=centerZ-24;z<=centerZ+24;z++)
+            {
+                if(x>startX+25&&x<startX+delta-35&&Math.Abs(z-centerZ)>3)continue;
+                edits.Add(new TerrainMap.SavedSample{x=x,z=z,height=100});
+            }
+            map.ApplyRemote(edits.ToArray());
+            MapPoint At(int x,int z)=>new(x*step,z*step);
+            var road=RoadRequest.Between(At(startX,centerZ-16),At(startX,centerZ+16),null,type:RoadType.RuralGravel);
+            var second=RoadRequest.Between(At(startX,centerZ-16),At(startX-18,centerZ-16),null,type:RoadType.RuralGravel);
+            return map.Roads.Build(map,road,_=>false,out _,out _)&&
+                map.Roads.Build(map,second,_=>false,out _,out _)?map:null;
         }
 
         static IEnumerator FarmGraphics(TerrainWorkshop workshop,Camera camera,string root)
