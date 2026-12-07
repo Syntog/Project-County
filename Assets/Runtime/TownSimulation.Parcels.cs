@@ -22,17 +22,23 @@ namespace ProjectCounty.Foundation
         const double ClaimBucket=96;
         const float ParcelClearance=.09f;
         readonly Dictionary<long,List<Claim>> parcelIndex=new();
+        internal event Action<FarmBounds> ParcelSurfaceChanged;
 
         internal sealed class Claim
         {
             internal readonly Paths64 Shape;
             internal readonly FarmBounds Bounds;
+            internal readonly FarmRing[] Boundary;
+            internal readonly byte SurfaceVariant;
             internal Claim(TownHome home)
             {
-                Shape=home.parcel?.boundary is {Length:>0} boundary?
-                    FarmPlotGeometry.Paths(boundary):
+                Boundary=home.parcel?.boundary;
+                Shape=Boundary is {Length:>0}?
+                    FarmPlotGeometry.Paths(Boundary):
                     FarmPlotGeometry.Box(new FarmBounds(home.x-5,home.z-5,home.x+5,home.z+5));
                 Bounds=FarmPlotGeometry.Bounds(Shape);
+                uint seed=unchecked((uint)Math.Round(home.x*100)*73856093u^(uint)Math.Round(home.z*100)*19349663u);
+                SurfaceVariant=(byte)(FarmPlotGeometry.Roll(seed)*6);
             }
         }
 
@@ -250,14 +256,20 @@ namespace ProjectCounty.Foundation
 
         internal void CollectPropertyBlockers(FarmBounds area,Paths64 result)
         {
+            foreach(var claim in ClaimsIn(area))result.AddRange(claim.Shape);
+        }
+
+        internal IEnumerable<Claim> ClaimsIn(FarmBounds area)
+        {
+            if(parcelIndex.Count==0)yield break;
             HashSet<Claim> seen=null;
             foreach(long key in ClaimKeys(area))
                 if(parcelIndex.TryGetValue(key,out var entries))
                     foreach(var claim in entries)
-                        if(claim.Bounds.Overlaps(area)&&(seen??=new()).Add(claim))result.AddRange(claim.Shape);
+                        if(claim.Bounds.Overlaps(area)&&(seen??=new()).Add(claim))yield return claim;
         }
 
-        void IndexHome(Town town,TownHome home)
+        void IndexHome(Town town,TownHome home,bool notify=true)
         {
             var claim=new Claim(home);
             town.Claims.Add(claim);
@@ -266,17 +278,21 @@ namespace ProjectCounty.Foundation
                 if(!parcelIndex.TryGetValue(key,out var entries))parcelIndex[key]=entries=new();
                 entries.Add(claim);
             }
+            if(notify&&claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
         }
 
         void RemoveClaims(Town town)
         {
             foreach(var claim in town.Claims)
+            {
+                if(claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
                 foreach(long key in ClaimKeys(claim.Bounds))
                 {
                     var entries=parcelIndex[key];
                     entries.Remove(claim);
                     if(entries.Count==0)parcelIndex.Remove(key);
                 }
+            }
         }
 
         static long ClaimKey(int x,int z)=>((long)x<<32)|(uint)z;

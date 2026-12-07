@@ -169,6 +169,8 @@ namespace ProjectCounty.Foundation
         public int Port => listener?.LocalEndpoint is IPEndPoint endpoint?endpoint.Port:0;
         public SimulationClock Clock {get;}
         public int SimulationSpeed=>Clock.Speed;
+        internal double LastCityGrowthMilliseconds {get;private set;}
+        internal double LastFarmGrowthMilliseconds {get;private set;}
         public bool AutomaticFarmsEnabled=>map.AutomaticFarmsEnabled;
         public bool GeneratingRoads=>generatedRoads.Busy;
         public string GeneratedRoadStatus=>generatedRoads.Status;
@@ -1003,8 +1005,12 @@ namespace ProjectCounty.Foundation
             if(generating&&!generatedRoads.Busy)RoadStatus?.Invoke(generatedRoads.Status);
             bool advance=!IsGuest&&!localStroke&&remoteStroke==null;
             double time=Clock.Seconds;
-            map.Towns.Advance(time,WaterCover,advance&&!generating&&!generatedRoads.Busy);
+            long simulationStart=Stopwatch.GetTimestamp();
+            map.Towns.AdvanceFrame(time,WaterCover,advance&&!generating&&!generatedRoads.Busy);
+            long citiesEnd=Stopwatch.GetTimestamp();
             map.Farms.Advance(time,WaterCover,advance&&!generating&&!generatedRoads.Busy&&map.AutomaticFarmsEnabled);
+            LastCityGrowthMilliseconds=ElapsedMilliseconds(simulationStart,citiesEnd);
+            LastFarmGrowthMilliseconds=ElapsedMilliseconds(citiesEnd,Stopwatch.GetTimestamp());
             if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;
             nextWater=start+Stopwatch.Frequency/10;
             var frames=new WaterFrame[Math.Min(waterUpdates.Count,4)];

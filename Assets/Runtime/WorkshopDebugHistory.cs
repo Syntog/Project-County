@@ -24,7 +24,7 @@ namespace ProjectCounty.Foundation
             public long utcMilliseconds;
             public int frame,activeWaterTiles;
             public long waterSteps;
-            public double elapsed,network,terrain,water,waterMeshes,workshop,solverBatch;
+            public double elapsed,network,terrain,water,waterMeshes,workshop,solverBatch,cityGrowth,farmGrowth,townViews;
             public FrameTiming graphics;
         }
 
@@ -54,14 +54,15 @@ namespace ProjectCounty.Foundation
         static string Trim(string text)=>text!=null&&text.Length>MaxLogCharacters?text.Substring(0,MaxLogCharacters):text;
 
         public void Record(long start,long networkEnd,long terrainStart,long terrainEnd,long waterEnd,long waterMeshesEnd,
-            long finish,WaterWorld water)
+            long townsViewEnd,long finish,WaterWorld water,double cityGrowth,double farmGrowth)
         {
             int number=Time.frameCount;
             var sample=new Frame{utcMilliseconds=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 frame=number,elapsed=Time.unscaledDeltaTime*1000d,network=(networkEnd-start)*MillisecondsPerTick,
                 terrain=(terrainEnd-terrainStart)*MillisecondsPerTick,water=(waterEnd-terrainEnd)*MillisecondsPerTick,
                 waterMeshes=(waterMeshesEnd-waterEnd)*MillisecondsPerTick,workshop=(finish-start)*MillisecondsPerTick,
-                activeWaterTiles=water.ActiveCount,waterSteps=water.Steps,solverBatch=water.LastSolverBatchMilliseconds};
+                activeWaterTiles=water.ActiveCount,waterSteps=water.Steps,solverBatch=water.LastSolverBatchMilliseconds,
+                cityGrowth=cityGrowth,farmGrowth=farmGrowth,townViews=(townsViewEnd-waterMeshesEnd)*MillisecondsPerTick};
             if(graphicsEnabled&&number%8==0)
             {
                 FrameTimingManager.CaptureFrameTimings();
@@ -101,7 +102,7 @@ namespace ProjectCounty.Foundation
         public string RecentFrames()
         {
             long since=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-Seconds*1000;
-            var text=new StringBuilder("utc_unix_ms,frame,frame_interval_ms,network_pump_ms,terrain_update_ms,water_main_ms,water_mesh_update_ms,workshop_update_ms,active_water_tiles,water_steps,last_water_worker_batch_ms,gpu_sample_ms,cpu_render_thread_sample_ms,graphics_sample_timestamp,slow_frame\n");
+            var text=new StringBuilder("utc_unix_ms,frame,frame_interval_ms,network_pump_ms,terrain_update_ms,water_main_ms,water_mesh_update_ms,workshop_update_ms,active_water_tiles,water_steps,last_water_worker_batch_ms,gpu_sample_ms,cpu_render_thread_sample_ms,graphics_sample_timestamp,slow_frame,city_growth_ms,farm_growth_ms,town_view_ms\n");
             for(int i=0;i<frameCount;i++)
             {
                 var f=frames[Index(frameCursor,frameCount,i,frames.Length)];
@@ -118,7 +119,8 @@ namespace ProjectCounty.Foundation
                     text.Append(',').Append(f.graphics.frameStartTimestamp);
                 }
                 else text.Append(",,");
-                text.Append(f.elapsed>=33.3?",yes\n":",\n");
+                text.Append(f.elapsed>=33.3?",yes":",");
+                text.AppendFormat(CultureInfo.InvariantCulture,",{0:F3},{1:F3},{2:F3}\n",f.cityGrowth,f.farmGrowth,f.townViews);
             }
             return text.ToString();
         }

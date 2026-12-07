@@ -9,8 +9,49 @@ namespace ProjectCounty.Foundation
         const double EdgeBand=2.4;
         const double SegmentReach=1.25;
 
+        readonly struct ParcelCover
+        {
+            public readonly FarmBounds Bounds;
+            public readonly FarmRing[] Rings;
+            public readonly byte Tone,Pattern,Cover;
+            public ParcelCover(FarmBounds bounds,FarmRing[] rings,byte tone,byte pattern,byte cover)
+            {Bounds=bounds;Rings=rings;Tone=tone;Pattern=pattern;Cover=cover;}
+        }
+
         internal static Color32[] Bake(FarmSimulation farms,double left,double bottom,double span,int resolution,
             out Color32[] edges)
+        {
+            return Bake(Fields(),left,bottom,span,resolution,true,out edges);
+
+            IEnumerable<ParcelCover> Fields()
+            {
+                double padding=span/resolution*EdgeBand;
+                foreach(var plot in farms.PlotsIn(left-padding,bottom-padding,left+span+padding,bottom+span+padding))
+                {
+                    if(plot.Record.land==FarmLand.Verge)continue;
+                    byte tint=(byte)(FarmPlotGeometry.Roll(unchecked((uint)(plot.Owner.Id*8437+plot.Record.id)))*255);
+                    byte angle=(byte)Mathf.RoundToInt(Mathf.Repeat(plot.Record.rowAngle+Mathf.PI,Mathf.PI*2)/(Mathf.PI*2)*255);
+                    yield return new ParcelCover(plot.Bounds,plot.Record.rings,tint,angle,plot.Wooded?(byte)255:(byte)128);
+                }
+            }
+        }
+
+        internal static Color32[] BakeCity(TownSimulation towns,double left,double bottom,double span,int resolution)
+        {
+            return Bake(Lawns(),left,bottom,span,resolution,false,out _);
+
+            IEnumerable<ParcelCover> Lawns()
+            {
+                double padding=span/resolution*EdgeBand;
+                var area=new FarmBounds(left-padding,bottom-padding,left+span+padding,bottom+span+padding);
+                foreach(var claim in towns.ClaimsIn(area))
+                    if(claim.Boundary is {Length:>0})
+                        yield return new ParcelCover(claim.Bounds,claim.Boundary,(byte)(claim.SurfaceVariant*51),0,255);
+            }
+        }
+
+        static Color32[] Bake(IEnumerable<ParcelCover> parcels,double left,double bottom,double span,int resolution,
+            bool trackEdges,out Color32[] edges)
         {
             double spacing=span/resolution;
             int width=resolution+2,area=width*width;
@@ -21,15 +62,14 @@ namespace ProjectCounty.Foundation
             bool[] inside=null;
             float[] distance=null,nearestEdge=null;
             var cuts=new List<double>();
-            foreach(var plot in farms.PlotsIn(left-band,bottom-band,left+span+band,bottom+span+band))
+            foreach(var plot in parcels)
             {
-                if(plot.Record.land==FarmLand.Verge)continue;
                 var b=plot.Bounds;
                 int xMin=Math.Max(0,PixelMin(b.Left-band,left)),xMax=Math.Min(width-1,PixelMax(b.Right+band,left));
                 int zMin=Math.Max(0,PixelMin(b.Bottom-band,bottom)),zMax=Math.Min(width-1,PixelMax(b.Top+band,bottom));
                 if(xMin>xMax||zMin>zMax)continue;
                 pixels??=new Color32[area];inside??=new bool[area];distance??=new float[area];
-                if(edges==null)
+                if(trackEdges&&edges==null)
                 {
                     edges=new Color32[area];
                     nearestEdge=new float[area];
@@ -90,7 +130,7 @@ namespace ProjectCounty.Foundation
                                 double squared=px*px+pz*pz;
                                 if(squared<distance[at]*distance[at])distance[at]=(float)Math.Sqrt(squared);
                                 // Keep a field boundary even when both sides are cultivated.
-                                if(squared>=nearestEdge[at])continue;
+                                if(!trackEdges||squared>=nearestEdge[at])continue;
                                 nearestEdge[at]=(float)squared;
                                 double back=Math.Min(t*meters,reach),forward=Math.Min((1-t)*meters,reach);
                                 edges[at]=new Color32(Offset(-px-tx*back),Offset(-pz-tz*back),
@@ -99,16 +139,13 @@ namespace ProjectCounty.Foundation
                         }
                     }
                 }
-                byte tint=(byte)(FarmPlotGeometry.Roll(unchecked((uint)(plot.Owner.Id*8437+plot.Record.id)))*255);
-                byte angle=(byte)Mathf.RoundToInt(Mathf.Repeat(plot.Record.rowAngle+Mathf.PI,Mathf.PI*2)/(Mathf.PI*2)*255);
-                byte cover=plot.Wooded?(byte)255:(byte)128;
                 for(int z=zMin;z<=zMax;z++)
                 for(int x=xMin;x<=xMax;x++)
                 {
                     int at=z*width+x;
                     int coverage=(int)Math.Round(127.5*(1+(inside[at]?1:-1)*distance[at]/band));
                     if(coverage<=pixels[at].r)continue;
-                    pixels[at]=new Color32((byte)coverage,tint,angle,cover);
+                    pixels[at]=new Color32((byte)coverage,plot.Tone,plot.Pattern,plot.Cover);
                 }
             }
             return pixels;

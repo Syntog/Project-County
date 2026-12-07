@@ -9,6 +9,8 @@ Shader "County/Land"
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
         _CountyFarmEdges("Farm field boundaries", 2D) = "black" {}
         _CountyFarmGrid("Farm grid", Vector) = (0,0,0,0)
+        _CountyCityMask("City parcel surfaces", 2D) = "black" {}
+        _CountyCityGrid("City grid", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -23,8 +25,8 @@ Shader "County/Land"
             #include "../Shaders/SurfaceSampling.cginc"
             float _Contours, _Woodland, _SeaLevel;
             float _CountyDiagnosticMode, _CountyFarmSegmentRange;
-            float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid;
-            sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges;
+            float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
+            sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -148,6 +150,28 @@ Shader "County/Land"
                         float crop=smoothstep(1.6,2.5+borderWidth,border);
                         rgb=lerp(rgb,lerp(soil,cover,lerp(1,crop,headland))*light,
                             smoothstep(-edgeFilter,edgeFilter,distanceToEdge)*lerp(1,planted,headland));
+                    }
+                }
+                if(_CountyCityGrid.z>0)
+                {
+                    float2 tilePosition=mul(unity_WorldToObject,float4(input.world,1)).xz;
+                    float2 uv=tilePosition*_CountyCityGrid.x+_CountyCityGrid.y;
+                    float edge=(tex2Dlod(_CountyCityMask,float4(uv,0,0)).r-.5)*(2*_CountyCityGrid.w);
+                    float spread=max(.11,fwidth(edge)*.6);
+                    if(edge>-spread)
+                    {
+                        float2 sampleUV=(floor(uv/_CountyCityGrid.y)+.5)*_CountyCityGrid.y;
+                        float variant=floor(tex2Dlod(_CountyCityMask,float4(sampleUV,0,0)).g*5+.5);
+                        float3 tint=variant<.5?float3(.97,1.10,.97):
+                            variant<1.5?float3(1.09,1.05,.91):
+                            variant<2.5?float3(.94,.99,.96):
+                            variant<3.5?float3(1.07,.97,.88):
+                            variant<4.5?float3(1.02,1.09,.95):float3(.95,1.04,1.09);
+                        float stripeAxis=variant<2.5?dot(local,float2(.8,.6)):dot(local,float2(-.6,.8));
+                        float striped=(cos(stripeAxis*2.0+variant)-.10)*(.012+variant*.003);
+                        float textureVariation=(near.g-.5)*(.055+variant*.012)+(fine.r-.5)*.035;
+                        float pattern=textureVariation+striped*(1-smoothstep(.2,1.6,footprint));
+                        rgb=lerp(rgb,rgb*tint*(1+pattern),smoothstep(-spread,spread,edge));
                     }
                 }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;

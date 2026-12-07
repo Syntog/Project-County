@@ -148,6 +148,7 @@ namespace ProjectCounty.Foundation
             string json=Text("report.json");
             string logs=Text("player-log.txt");
             if(!json.Contains("\"schemaVersion\": 1")||!json.Contains("County/Land")||
+                !Text("frames.csv").Contains("city_growth_ms,farm_growth_ms,town_view_ms")||
                 !Text("frames.csv").Contains("water_mesh_update_ms")||!Text("map-save.json").Contains("\"samples\"")||
                 !Text("note.txt").Contains("Water shoreline test")||!logs.Contains("Debug capture test warning")||
                 logs.Contains("127.0.0.2"))
@@ -171,6 +172,8 @@ namespace ProjectCounty.Foundation
                 Destroy(image);
             }
             Debug.Log("Capture smoke passed: F10 clean render and F9 ZIP, screenshot, diagnostics, redacted log, timing data, map, and note. "+root);
+            if(!VerifyCityGrowthFrameBudget())
+            {Fail("City growth did not finish in bounded frame slices or the six parcel textures changed after reload.");yield break;}
             yield return FarmGraphics(workshop,camera,root);
 
             string Find(string archive,string pattern)=>Directory.GetFiles(Path.Combine(root,archive),pattern,SearchOption.AllDirectories)[0];
@@ -417,6 +420,65 @@ namespace ProjectCounty.Foundation
                 map.Roads.Build(map,second,_=>false,out _,out _)?map:null;
         }
 
+        static bool VerifyCityGrowthFrameBudget()
+        {
+            var map=new TerrainMap();
+            var center=map.Jurisdictions.Find("rosewood").Label;
+            map.BeginStroke();map.Dab(center,1050,1,1.5f,BrushMode.Flatten,120);map.EndStroke();
+            bool Dry(MapPoint _)=>false;
+            if(!map.Roads.Build(map,RoadRequest.Between(new MapPoint(center.X-655,center.Z),
+                new MapPoint(center.X+655,center.Z),null,type:RoadType.LocalStreet),Dry,out _,out _)||
+                !map.Towns.TryPlace(center,0,Dry,out var town,out _))return false;
+            const int reviews=72;
+            double interval=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
+            int multiFrame=0,totalSlices=0;
+            double longest=0;
+            for(int i=1;i<=reviews;i++)
+            {
+                double due=i*interval+.01;
+                int slices=0;
+                int previous=town.LastDecision.review;
+                do
+                {
+                    long started=System.Diagnostics.Stopwatch.GetTimestamp();
+                    map.Towns.AdvanceFrame(due,Dry,true);
+                    longest=Math.Max(longest,(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000d/
+                        System.Diagnostics.Stopwatch.Frequency);
+                    if(map.Towns.LastFrameEvaluationCount>12||++slices>800)return false;
+                }while(town.LastDecision.review==previous);
+                if(slices>1)multiFrame++;
+                totalSlices+=slices;
+            }
+            Debug.Log($"City frame fixture: {town.Homes.Count} households, {multiFrame} staged, {totalSlices} slices, {longest:F2} ms peak.");
+            if(town.Homes.Count<60||multiFrame<6)return false;
+
+            var area=new FarmBounds(center.X-650,center.Z-650,center.X+650,center.Z+650);
+            var variants=new HashSet<byte>();
+            foreach(var claim in map.Towns.ClaimsIn(area))
+                if(claim.Boundary is {Length:>0})variants.Add(claim.SurfaceVariant);
+            if(variants.Count!=6){Debug.Log("City lots carry "+variants.Count+" textures.");return false;}
+            Color32[] pixels=FarmFieldMask.BakeCity(map.Towns,area.Left,area.Bottom,1300,256);
+            if(pixels==null)return false;
+            var visible=new HashSet<byte>();
+            foreach(var pixel in pixels)if(pixel.r>140)visible.Add(pixel.g);
+            if(visible.Count!=6){Debug.Log("City mask contains "+visible.Count+" textures.");return false;}
+
+            string path=Path.Combine(Path.GetTempPath(),"County-city-surfaces-"+Guid.NewGuid().ToString("N")+".json");
+            try
+            {
+                map.Save(path);
+                var restored=new TerrainMap();
+                restored.Load(path);
+                var again=FarmFieldMask.BakeCity(restored.Towns,area.Left,area.Bottom,1300,256);
+                if(again==null||again.Length!=pixels.Length)return false;
+                for(int i=0;i<pixels.Length;i++)if(!pixels[i].Equals(again[i]))
+                {Debug.Log($"City mask differed after reload at {i}: {pixels[i]} vs {again[i]}.");return false;}
+            }
+            finally {if(File.Exists(path))File.Delete(path);}
+            Debug.Log($"City frame budget passed: {town.Homes.Count} households, {multiFrame} staged reviews, {totalSlices} frame slices, slowest {longest:F2} ms. Six stable lawn textures survived save and reload.");
+            return true;
+        }
+
         static IEnumerator FarmGraphics(TerrainWorkshop workshop,Camera camera,string root)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -444,7 +506,9 @@ namespace ProjectCounty.Foundation
             {Fail("The streaming fixture did not establish three growing towns. "+townResult);yield break;}
             var town=map.Towns.Towns[1];
             type.GetField("focus",flags).SetValue(workshop,town.Center);
-            type.GetField("range",flags).SetValue(workshop,320f);
+            type.GetField("range",flags).SetValue(workshop,155f);
+            float previousPitch=(float)type.GetField("pitch",flags).GetValue(workshop);
+            type.GetField("pitch",flags).SetValue(workshop,86f);
             type.GetMethod("SelectTown",flags).Invoke(workshop,new object[]{town.Id});
             for(int frame=0;frame<12;frame++)yield return null;
             var townOverlay=GameObject.Find("City parcel boundaries");
@@ -453,7 +517,37 @@ namespace ProjectCounty.Foundation
             type.GetMethod("SelectTown",flags).Invoke(workshop,new object[]{0});
             yield return null;
             if(townOverlay.activeSelf){Fail("The city property overlay did not follow selection.");yield break;}
-            Debug.Log("City graphics passed: property lines draw at local zoom and close with the city selection.");
+            bool citySurface=false;
+            var properties=new MaterialPropertyBlock();
+            for(int frame=0;frame<240&&!citySurface;frame++)
+            {
+                yield return null;
+                foreach(var renderer in workshop.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if(renderer.name!="Land")continue;
+                    renderer.GetPropertyBlock(properties);
+                    if(!properties.GetTexture("_CountyCityMask"))continue;
+                    citySurface=true;break;
+                }
+            }
+            if(!citySurface){Fail("The city property texture was not bound to a visible terrain tile.");yield break;}
+            yield return new WaitForEndOfFrame();
+            var cityTarget=RenderTexture.GetTemporary(1024,768,24);
+            camera.targetTexture=cityTarget;
+            camera.aspect=1024f/768;
+            camera.Render();
+            RenderTexture savedTarget=RenderTexture.active;
+            RenderTexture.active=cityTarget;
+            var cityImage=new Texture2D(1024,768);
+            cityImage.ReadPixels(new Rect(0,0,1024,768),0,0);
+            RenderTexture.active=savedTarget;
+            camera.targetTexture=null;
+            camera.ResetAspect();
+            RenderTexture.ReleaseTemporary(cityTarget);
+            File.WriteAllBytes(Path.Combine(root,"city-parcel-preview.png"),cityImage.EncodeToPNG());
+            Destroy(cityImage);
+            type.GetField("pitch",flags).SetValue(workshop,previousPitch);
+            Debug.Log("City graphics passed: parcel textures on terrain and property lines at local zoom.");
             session.SetSimulationSpeed(10);
             int actualMeshes=0;
             for(int i=0;i<145;i++)

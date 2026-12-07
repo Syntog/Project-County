@@ -32,7 +32,9 @@ namespace ProjectCounty.Foundation
             public int LastUsed;
             public int LastMeshBuildFrame;
             public bool CropsDirty=true;
-            public Texture2D Crops,CropEdges;
+            public Texture2D Crops,CropEdges,CityParcels;
+            public bool CityParcelsDirty=true;
+            public Vector4 CityGrid;
             public Vector4 CropGrid;
             public float CropSegmentRange;
             public int Revision;
@@ -81,7 +83,8 @@ namespace ProjectCounty.Foundation
             map.Changed+=Invalidate;
             map.Roads.Changed+=RoadChanged;
             map.Roads.Reset+=RoadsReset;
-            map.Towns.Changed+=RefreshTownTrees;
+            map.Towns.ParcelSurfaceChanged+=RefreshCityParcels;
+            map.Towns.Reset+=ResetCityParcels;
             map.Farms.LandChanged+=RefreshFarm;
             map.Farms.Reset+=ResetFarms;
         }
@@ -112,6 +115,7 @@ namespace ProjectCounty.Foundation
             if(staging&&pending.Count==0)Publish();
 
             int remaining=2;
+            bool updatedCityParcels=false;
             foreach(var tile in displayed)
             {
                 if(remaining==0||Stopwatch.GetTimestamp()>=deadline)break;
@@ -128,6 +132,11 @@ namespace ProjectCounty.Foundation
                     Generate(build);
                     Apply(build);
                     break;
+                }
+                if(surface.CityParcelsDirty&&!updatedCityParcels)
+                {
+                    updatedCityParcels=UpdateCityParcels(tile,surface);
+                    if(updatedCityParcels){remaining--;continue;}
                 }
                 if(surface.TreesDirty&&Time.unscaledTime>=surface.RefreshTreesAt)
                 {
@@ -306,7 +315,7 @@ namespace ProjectCounty.Foundation
         void SetLandProperties(Tile tile,Surface surface,bool diagnostic=false)
         {
             var renderer=surface.Land.GetComponent<MeshRenderer>();
-            if(!surface.Crops&&!diagnostic){renderer.SetPropertyBlock(null);return;}
+            if(!surface.Crops&&!surface.CityParcels&&!diagnostic){renderer.SetPropertyBlock(null);return;}
             tileProperties.Clear();
             if(surface.Crops)
             {
@@ -314,6 +323,11 @@ namespace ProjectCounty.Foundation
                 tileProperties.SetTexture("_CountyFarmEdges",surface.CropEdges);
                 tileProperties.SetVector("_CountyFarmGrid",surface.CropGrid);
                 tileProperties.SetFloat("_CountyFarmSegmentRange",surface.CropSegmentRange);
+            }
+            if(surface.CityParcels)
+            {
+                tileProperties.SetTexture("_CountyCityMask",surface.CityParcels);
+                tileProperties.SetVector("_CountyCityGrid",surface.CityGrid);
             }
             if(diagnostic)tileProperties.SetVector("_CountyDiagnosticTile",new Vector4((float)(tile.Size*TerrainMap.Spacing),
                 tile.Level,surface.Dirty?1:0,surface.LastMeshBuildFrame==frame?1:0));
@@ -355,6 +369,52 @@ namespace ProjectCounty.Foundation
                 surface.Crops=null;
                 surface.CropEdges=null;
                 SetLandProperties(tile,surface);
+            }
+        }
+
+        bool UpdateCityParcels(Tile tile,Surface surface)
+        {
+            surface.CityParcelsDirty=false;
+            if(tile.Level<9)return false;
+            const int resolution=128,width=resolution+2;
+            double span=tile.Size*TerrainMap.Spacing;
+            var pixels=FarmFieldMask.BakeCity(map.Towns,tile.X*TerrainMap.Spacing,tile.Z*TerrainMap.Spacing,span,resolution);
+            if(pixels==null)
+            {
+                if(!surface.CityParcels)return false;
+                DestroyGeometry(surface.CityParcels);
+                surface.CityParcels=null;
+                SetLandProperties(tile,surface);
+                return true;
+            }
+            if(!surface.CityParcels)surface.CityParcels=new Texture2D(width,width,TextureFormat.RGBA32,false,true){
+                name="City parcel surfaces",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+            surface.CityParcels.SetPixels32(pixels);
+            surface.CityParcels.Apply(false);
+            surface.CityGrid=new Vector4((float)(resolution/(span*width)),1f/width,(float)(span/resolution),
+                FarmFieldMask.DistanceRange(span,resolution));
+            SetLandProperties(tile,surface);
+            return true;
+        }
+
+        void RefreshCityParcels(FarmBounds bounds)
+        {
+            foreach(var (tile,surface) in tiles)
+            {
+                if(tile.Level<9)continue;
+                var area=bounds.Expanded(Math.Max(8,tile.Step*TerrainMap.Spacing*.6)).Samples;
+                if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
+                surface.CityParcelsDirty=true;
+                if(surface.Grove)surface.TreesDirty=true;
+            }
+        }
+
+        void ResetCityParcels()
+        {
+            foreach(var surface in tiles.Values)
+            {
+                surface.CityParcelsDirty=true;
+                if(surface.Grove)surface.TreesDirty=true;
             }
         }
 
@@ -470,6 +530,7 @@ namespace ProjectCounty.Foundation
                 DestroyGeometry(filter.sharedMesh);
             DestroyGeometry(surface.Crops);
             DestroyGeometry(surface.CropEdges);
+            DestroyGeometry(surface.CityParcels);
             DestroyGeometry(surface.Root);
         }
 
@@ -507,21 +568,6 @@ namespace ProjectCounty.Foundation
         void RoadsReset()
         {
             foreach(var surface in tiles.Values)surface.RoadCoverageDirty=true;
-        }
-
-        void RefreshTownTrees(TownSimulation.Town town)
-        {
-            for(int i=Math.Max(0,town.Homes.Count-3);i<town.Homes.Count;i++)
-            {
-                var home=town.Homes[i];
-                int x=(int)(home.x/TerrainMap.Spacing),z=(int)(home.z/TerrainMap.Spacing);
-                foreach(var (tile,surface) in tiles)
-                {
-                    if(!surface.Grove||x<tile.X-1||x>tile.X+tile.Size+1||
-                        z<tile.Z-1||z>tile.Z+tile.Size+1)continue;
-                    surface.TreesDirty=true;
-                }
-            }
         }
 
         Mesh Land(Tile tile,(int south,int east,int north,int west) seams,out Vector3[] vertices)
@@ -749,7 +795,8 @@ namespace ProjectCounty.Foundation
             map.Changed-=Invalidate;
             map.Roads.Changed-=RoadChanged;
             map.Roads.Reset-=RoadsReset;
-            map.Towns.Changed-=RefreshTownTrees;
+            map.Towns.ParcelSurfaceChanged-=RefreshCityParcels;
+            map.Towns.Reset-=ResetCityParcels;
             map.Farms.LandChanged-=RefreshFarm;
             map.Farms.Reset-=ResetFarms;
             foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}

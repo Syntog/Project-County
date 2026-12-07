@@ -81,6 +81,7 @@ namespace ProjectCounty.Foundation
             Jurisdictions=BaseJurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);
+            Farms.LandChanged+=Towns.InvalidateReview;
             Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};
             Towns.Reset+=RebuildTownLimits;
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);

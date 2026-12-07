@@ -258,12 +258,14 @@ namespace ProjectCounty.Foundation
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             townView.Update(origin,selectedTown,range);
+            long townsViewEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
             farmView.Update(origin,focus,range,hoveredFarm);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
-                System.Diagnostics.Stopwatch.GetTimestamp(),water);
+                townsViewEnd,System.Diagnostics.Stopwatch.GetTimestamp(),water,
+                session.LastCityGrowthMilliseconds,session.LastFarmGrowthMilliseconds);
             ReadCaptureHotkeys();
         }
 

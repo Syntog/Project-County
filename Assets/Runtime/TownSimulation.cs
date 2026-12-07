@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Stopwatch=System.Diagnostics.Stopwatch;
 
 namespace ProjectCounty.Foundation
 {
@@ -55,6 +56,16 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,Town> towns=new();
         int nextId=1;
         double currentTime;
+        GrowthReview review;
+        internal int LastFrameEvaluationCount {get;private set;}
+        internal bool ReviewingGrowth=>review!=null;
+
+        sealed class GrowthReview
+        {
+            internal Town Town;
+            internal IEnumerator<byte> Steps;
+            internal bool Grew,Invalidated;
+        }
         public IReadOnlyDictionary<int,Town> Towns=>towns;
         public event Action<Town> Changed;
         public event Action Reset;
@@ -105,7 +116,29 @@ namespace ProjectCounty.Foundation
                 point.Z>=minZ-pad&&point.Z<=maxZ+pad;
         }
 
-        internal TownSimulation(TerrainMap map)=>this.map=map;
+        internal TownSimulation(TerrainMap map)
+        {
+            this.map=map;
+            map.Changed+=InvalidateReview;
+            map.Roads.Reset+=CancelReview;
+        }
+
+        internal void InvalidateReview(TerrainMap.SampleArea area)
+        {
+            if(review==null)return;
+            var town=review.Town;
+            const double sample=TerrainMap.Spacing;
+            double radius=town.SearchRadius+512;
+            if(area.MaxX*sample<town.Center.X-radius||area.MinX*sample>town.Center.X+radius||
+                area.MaxZ*sample<town.Center.Z-radius||area.MinZ*sample>town.Center.Z+radius)return;
+            review.Invalidated=true;
+        }
+
+        void CancelReview()
+        {
+            review?.Steps.Dispose();
+            review=null;
+        }
 
         public Town At(MapPoint point)
         {
@@ -202,25 +235,48 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        public void Advance(double simulationTime,Func<MapPoint,bool> wet,bool simulate=true)
+        public void Advance(double simulationTime,Func<MapPoint,bool> wet,bool simulate=true)=>
+            AdvanceGrowth(simulationTime,wet,simulate,long.MaxValue,int.MaxValue);
+
+        internal void AdvanceFrame(double simulationTime,Func<MapPoint,bool> wet,bool simulate)=>
+            AdvanceGrowth(simulationTime,wet,simulate,Stopwatch.GetTimestamp()+Stopwatch.Frequency/550,12);
+
+        void AdvanceGrowth(double simulationTime,Func<MapPoint,bool> wet,bool simulate,long deadline,int stepLimit)
         {
+            LastFrameEvaluationCount=0;
             if(!simulate)
             {
                 if(simulationTime>currentTime)
                     foreach(var town in towns.Values)town.Due+=simulationTime-currentTime;
                 currentTime=simulationTime;
+                CancelReview();
                 return;
             }
             currentTime=simulationTime;
             if(towns.Count==0||TownGrowthRules.Current==null)return;
-            Town due=null;
-            foreach(var town in towns.Values)
-                if(town.Due<=simulationTime&&(due==null||town.Due<due.Due||town.Due==due.Due&&town.Id<due.Id))due=town;
-            if(due==null)return;
-            due.Due+=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
-            bool wasStalled=due.Stalled;
-            due.Stalled=!Grow(due,wet);
-            if(!due.Stalled||wasStalled!=due.Stalled)Changed?.Invoke(due);
+            if(review!=null&&review.Invalidated)CancelReview();
+            if(review==null)
+            {
+                Town due=null;
+                foreach(var town in towns.Values)
+                    if(town.Due<=simulationTime&&(due==null||town.Due<due.Due||town.Due==due.Due&&town.Id<due.Id))due=town;
+                if(due==null)return;
+                review=new GrowthReview{Town=due};
+                review.Steps=Grow(review,wet).GetEnumerator();
+            }
+            do
+            {
+                LastFrameEvaluationCount++;
+                if(review.Steps.MoveNext())continue;
+                var completed=review;
+                CancelReview();
+                var town=completed.Town;
+                town.Due+=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
+                bool wasStalled=town.Stalled;
+                town.Stalled=!completed.Grew;
+                if(completed.Grew||wasStalled!=town.Stalled)Changed?.Invoke(town);
+                return;
+            }while(LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline);
         }
 
         List<RoadNetwork.Path> NearbyStreets(MapPoint center,double radius)
@@ -242,30 +298,41 @@ namespace ProjectCounty.Foundation
             return result;
         }
 
-        bool Grow(Town town,Func<MapPoint,bool> wet)
+        IEnumerable<byte> Grow(GrowthReview work,Func<MapPoint,bool> wet)
         {
+            var town=work.Town;
             var streets=NearbyStreets(town.Center,town.SearchRadius);
             var bounds=town.Limits.SampleBounds;
             streets.RemoveAll(path=>!HasFrontage(path)||path.Area.MinX>bounds.MaxX||path.Area.MaxX<bounds.MinX||
                 path.Area.MinZ>bounds.MaxZ||path.Area.MaxZ<bounds.MinZ);
             if(town.homes.Count<MaximumHomes)
             {
-                TownHome? nearest=null;
-                double best=double.PositiveInfinity;
+                var candidates=new List<LotSite>();
                 foreach(var path in streets)
-                    foreach(var site in LotSites(path,town.Limits,town.Center,town.LayoutSeed))
-                    {
-                        if(site.Score>=best||!FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,null,out var home))continue;
-                        best=site.Score;
-                        nearest=home;
-                    }
-                if(nearest.HasValue)
                 {
-                    var home=nearest.Value;
+                    candidates.AddRange(LotSites(path,town.Limits,town.Center,town.LayoutSeed));
+                    yield return 0;
+                }
+                candidates.Sort((a,b)=>
+                {
+                    int order=a.Score.CompareTo(b.Score);
+                    if(order==0)order=a.Road.Road.id.CompareTo(b.Road.Road.id);
+                    if(order==0)order=a.Travel.CompareTo(b.Travel);
+                    if(order==0)order=a.Side.CompareTo(b.Side);
+                    return order;
+                });
+                foreach(var site in candidates)
+                {
+                    if(!FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,null,out var home))
+                    {
+                        yield return 0;
+                        continue;
+                    }
                     town.Add(home);
                     IndexHome(town,home);
                     Decide(town,"Built home","Filled available street frontage",home.parcel.roadId,town.Homes.Count-1);
-                    return true;
+                    work.Grew=true;
+                    yield break;
                 }
             }
 
@@ -275,6 +342,7 @@ namespace ProjectCounty.Foundation
             RoadRequest? street=null;
             double bestStreet=double.PositiveInfinity;
             string streetReason=null;
+            List<TownHome> streetSites=null;
             int reviewed=0;
             bool preferJunction=town.roads.Count>1&&(town.Layout!=2||town.roads.Count%3==0);
             int first=town.LastDecision.action=="Waited"&&streets.Count>0?
@@ -283,25 +351,30 @@ namespace ProjectCounty.Foundation
             {
                 var path=streets[(first+i)%streets.Count];
                 var start=path.Stations[0];var end=path.Stations[^1];
-                if(preferJunction)TrySideStreet(path);
-                TryEnd(end,end.Direction,path.Road.id);
-                TryEnd(start,-start.Direction,0);
-                if(!preferJunction&&town.roads.Count>1)TrySideStreet(path);
+                if(preferJunction)
+                    foreach(byte step in TrySideStreet(path))yield return step;
+                foreach(byte step in TryEnd(end,end.Direction,path.Road.id))yield return step;
+                foreach(byte step in TryEnd(start,-start.Direction,0))yield return step;
+                if(!preferJunction&&town.roads.Count>1)
+                    foreach(byte step in TrySideStreet(path))yield return step;
                 if(reviewed>=24)break;
             }
-            if(street.HasValue&&map.Roads.Build(map,street.Value,wet,out _,out int id))
+            if(street.HasValue&&TryStreet(street.Value,town.Limits,wet,out _)&&
+                streetSites.FindAll(home=>DryParcel(FarmPlotGeometry.Paths(home.parcel.boundary),
+                    map.GroundHeight(home.Point),wet)).Count>=TownGrowthRules.Current.tuning.version_one.minimum_street_sites&&
+                map.Roads.Build(map,street.Value,wet,out _,out int id))
             {
                 town.roads.Add(id);
                 Decide(town,"Opened street",streetReason,id);
-                return true;
+                work.Grew=true;
+                yield break;
             }
-            if(reachedLimits&&Upgrade(town,wet))return true;
+            if(reachedLimits&&Upgrade(town,wet)){work.Grew=true;yield break;}
             Decide(town,"Waited","No usable frontage or street fit");
-            return false;
 
-            void TrySideStreet(RoadNetwork.Path path)
+            IEnumerable<byte> TrySideStreet(RoadNetwork.Path path)
             {
-                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway||path.Length<70)return;
+                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway||path.Length<70)yield break;
                 var near=path.Nearest(town.Center);
                 float middle=Mathf.Clamp(near.Distance,25,path.Length-25);
                 float gap=Spacing[town.Layout];
@@ -314,20 +387,20 @@ namespace ProjectCounty.Foundation
                         continue;
                     Vector2 across=new(-at.Direction.y,at.Direction.x);
                     if(((town.LayoutSeed+(uint)town.roads.Count)&1)==0)across=-across;
-                    Extend(at,across,0,true);
-                    Extend(at,-across,0,true);
+                    foreach(byte step in Extend(at,across,0,true))yield return step;
+                    foreach(byte step in Extend(at,-across,0,true))yield return step;
                 }
             }
 
-            void TryEnd(RoadNetwork.Station end,Vector2 outward,int continuation)
+            IEnumerable<byte> TryEnd(RoadNetwork.Station end,Vector2 outward,int continuation)
             {
-                if(!town.Limits.Contains(end.Point))return;
-                Extend(end,outward,continuation,false);
+                if(!town.Limits.Contains(end.Point))yield break;
+                foreach(byte step in Extend(end,outward,continuation,false))yield return step;
             }
 
-            void Extend(RoadNetwork.Station end,Vector2 outward,int continuation,bool sideStreet)
+            IEnumerable<byte> Extend(RoadNetwork.Station end,Vector2 outward,int continuation,bool sideStreet)
             {
-                if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes||reviewed>=24)return;
+                if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes||reviewed>=24)yield break;
                 float[] turns=StreetTurns[town.Layout],lengths=StreetLengths[town.Layout];
                 bool firstExtension=town.roads.Count==1;
                 int turnCount=sideStreet?2:turns.Length;
@@ -336,7 +409,7 @@ namespace ProjectCounty.Foundation
                 foreach(float length in lengths)
                 for(int i=0;i<turnCount;i++)
                 {
-                    if(reviewed>=24)return;
+                    if(reviewed>=24)yield break;
                     float turn=sideStreet?(i==0?0:26*handedness):i==0&&firstExtension?0:turns[i]*handedness;
                     if(firstExtension&&!sideStreet&&i>0&&turn==0)turn=turns[0]*handedness;
                     MapPoint destination=Move(end.Point,Rotate(outward,turn),length);
@@ -345,7 +418,9 @@ namespace ProjectCounty.Foundation
                     MapPoint? control=curved?Move(end.Point,outward,length*.55f):null;
                     var request=RoadRequest.Between(end.Point,destination,control,continuation,RoadType.LocalStreet);
                     reviewed++;
-                    if(!TryStreet(request,town.Limits,wet,out var proposal)||
+                    bool valid=TryStreet(request,town.Limits,wet,out var proposal);
+                    yield return 0;
+                    if(!valid||
                         proposal.Road.startRoadId==0||proposal.Road.endRoadId==proposal.Road.startRoadId||
                         !HasStreetRoom(proposal,Spacing[town.Layout]))continue;
                     var sites=new List<TownHome>(minimumSites+1);
@@ -353,6 +428,7 @@ namespace ProjectCounty.Foundation
                     {
                         if(FitHome(site,town.Limits,town.Center,town.LayoutSeed,wet,sites,out var lot))sites.Add(lot);
                         if(sites.Count>minimumSites)break;
+                        yield return 0;
                     }
                     if(sites.Count<minimumSites)continue;
                     bool link=proposal.Road.endRoadId!=0;
@@ -360,7 +436,7 @@ namespace ProjectCounty.Foundation
                         (curved?(town.Layout==1?-8:4):0)-(link?13:0)+Mathf.Abs(turn)*.07+
                         Math.Sqrt(DistanceSquared(end.Point,town.Center))*.025;
                     if(score>=bestStreet)continue;
-                    bestStreet=score;street=request;
+                    bestStreet=score;street=request;streetSites=sites;
                     streetReason=link?"Linked existing streets and opened frontage":
                         curved?"A curved branch opened usable lots":sideStreet?"A side street opened usable lots":
                         "Extended a street to open usable lots";
@@ -560,6 +636,7 @@ namespace ProjectCounty.Foundation
 
         internal void Replace(TownRecord[] records)
         {
+            CancelReview();
             towns.Clear();
             parcelIndex.Clear();
             nextId=1;
@@ -567,7 +644,7 @@ namespace ProjectCounty.Foundation
             {
                 var town=Read(record);
                 towns.Add(record.id,town);
-                foreach(var home in town.Homes)IndexHome(town,home);
+                foreach(var home in town.Homes)IndexHome(town,home,false);
                 nextId=Math.Max(nextId,record.id+1);
             }
             Reset?.Invoke();
