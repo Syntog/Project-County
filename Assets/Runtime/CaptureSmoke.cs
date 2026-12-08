@@ -27,6 +27,11 @@ namespace ProjectCounty.Foundation
             var root=Path.Combine(Path.GetTempPath(),"CountyScreenshotSmoke-"+Guid.NewGuid().ToString("N"));
             var map=(TerrainMap)workshopType.GetField("map",privateInstance).GetValue(workshop);
             var session=(TerrainSession)workshopType.GetField("session",privateInstance).GetValue(workshop);
+            if(!map.ManualRoadsOnly||session.GeneratingRoads||map.Roads.Roads.Count!=0||session.StartGeneratedRoads())
+            {Fail("A new workshop should open with manual roads only.");yield break;}
+            // Exercise the regional generator separately from the manual workshop startup.
+            map.ManualRoadsOnly=false;
+            if(!session.StartGeneratedRoads()){Fail("Road generation fixture failed to start.");yield break;}
             session.SetSimulationSpeed(10);
             int generationFrames=0;
             float expires=Time.realtimeSinceStartup+28;
@@ -41,6 +46,79 @@ namespace ProjectCounty.Foundation
             if(session.GeneratingRoads||!map.StarterRoadsInitialized||!AllCitiesConnected(map)||map.Farms.Farms.Count!=0)
             {Fail("Starter roads failed at 10×: "+session.GeneratedRoadStatus);yield break;}
             session.SetAutomaticFarms(false);
+            var city=map.Jurisdictions.Find("kingsford");
+            var originalFocus=workshopType.GetField("focus",privateInstance).GetValue(workshop);
+            var originalRange=workshopType.GetField("range",privateInstance).GetValue(workshop);
+            var originalPitch=workshopType.GetField("pitch",privateInstance).GetValue(workshop);
+            var phases=camera.GetComponent<CityPhaseOverlay>();
+            if(city==null||!phases||phases.enabled){Fail("Missing municipal overlay or unexpected initial view.");yield break;}
+            workshopType.GetField("focus",privateInstance).SetValue(workshop,city.Label);
+            workshopType.GetField("range",privateInstance).SetValue(workshop,(float)(city.maxZ-city.minZ)*2);
+            workshopType.GetField("pitch",privateInstance).SetValue(workshop,65f);
+            phases.enabled=true;
+            for(int i=0;i<12;i++)yield return null;
+            var target=RenderTexture.GetTemporary(520,360,24);
+            var previousTarget=camera.targetTexture;
+            var previousActive=RenderTexture.active;
+            var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            bool valid=true;
+            try
+            {
+                camera.targetTexture=target;
+                camera.Render();
+                RenderTexture.active=target;
+                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);pixels.Apply();
+                int inner=0,outer=0,exterior=0,misses=0;
+                for(int iz=0;iz<13;iz++)
+                for(int ix=0;ix<13;ix++)
+                {
+                    var p=new MapPoint(city.minX+(city.maxX-city.minX)*(ix-.5)/11,
+                        city.minZ+(city.maxZ-city.minZ)*(iz-.5)/11);
+                    if(city.NearEdge(p,95))continue;
+                    var screen=camera.WorldToViewportPoint(p.RelativeTo(phases.Origin,map.Height(p)));
+                    if(screen.z<=0||screen.x<=.02f||screen.x>=.98f||screen.y<=.02f||screen.y>=.98f)continue;
+                    var c=pixels.GetPixel((int)(screen.x*target.width),(int)(screen.y*target.height));
+                    if(!city.Contains(p))
+                    {
+                        exterior++;
+                        if(Mathf.Abs(c.r-c.b)>.035f)misses++;
+                    }
+                    else
+                    {
+                        double ex=p.X-city.Label.X,ez=p.Z-city.Label.Z;
+                        float cityWidth=(float)Math.Min(city.maxX-city.minX,city.maxZ-city.minZ);
+                        // Compare the actual overlay at this position to the household
+                        // planner's phase sample, independent of the terrain luminance.
+                        float phase=city.SettlementPhase(p);
+                        var core=new Color(.88f,.23f,.23f);
+                        var transition=new Color(.99f,.57f,.28f);
+                        var edge=new Color(1,.89f,.49f);
+                        var tint=Color.Lerp(Color.Lerp(core,transition,phase),Color.Lerp(transition,edge,phase),phase);
+                        if(Mathf.Abs(c.g/Mathf.Max(c.r,.001f)-tint.g/tint.r)>.08f)misses++;
+                        if(ex*ex+ez*ez<cityWidth*cityWidth*.016){inner++;if(c.r-c.g<.20f)misses++;}
+                        if(city.NearEdge(p,cityWidth*.09f)){outer++;if(c.g-c.b<.13f||c.r-c.b<.22f)misses++;}
+                    }
+                }
+                valid=inner>0&&outer>0&&exterior>0&&misses<=2;
+                var coreColor=pixels.GetPixel(target.width/2,target.height/2);
+                phases.enabled=false;
+                camera.Render();
+                RenderTexture.active=target;
+                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);pixels.Apply();
+                var terrainColor=pixels.GetPixel(target.width/2,target.height/2);
+                valid&=coreColor.r-coreColor.g>terrainColor.r-terrainColor.g+.12f;
+                Debug.Log($"Phase render samples: {inner} inner, {outer} fringe, {exterior} exterior, {misses} mismatches.");
+            }
+            finally
+            {
+                phases.enabled=false;
+                camera.targetTexture=previousTarget;RenderTexture.active=previousActive;
+                RenderTexture.ReleaseTemporary(target);Destroy(pixels);
+                workshopType.GetField("focus",privateInstance).SetValue(workshop,originalFocus);
+                workshopType.GetField("range",privateInstance).SetValue(workshop,originalRange);
+                workshopType.GetField("pitch",privateInstance).SetValue(workshop,originalPitch);
+            }
+            if(!valid){Fail("City phase colors did not match municipal coordinates in the rendered player.");yield break;}
             Directory.CreateDirectory(root);
             string mapPath=Path.Combine(root,"generated-map.json");
             map.Save(mapPath);
@@ -444,7 +522,9 @@ namespace ProjectCounty.Foundation
                     map.Towns.AdvanceFrame(due,Dry,true);
                     longest=Math.Max(longest,(System.Diagnostics.Stopwatch.GetTimestamp()-started)*1000d/
                         System.Diagnostics.Stopwatch.Frequency);
-                    if(map.Towns.LastFrameEvaluationCount>12||++slices>800)return false;
+                    if(map.Towns.LastFrameEvaluationCount>TownSimulation.FrameSteps||++slices>5000)return false;
+                    // This synchronous fixture drives frame slices without a player loop.
+                    if(town.Review?.Waiting is {IsCompleted:false})System.Threading.Thread.Sleep(1);
                 }while(town.LastDecision.review==previous);
                 if(slices>1)multiFrame++;
                 totalSlices+=slices;
@@ -642,10 +722,95 @@ namespace ProjectCounty.Foundation
             Debug.Log("Farm infill passed: near gaps first, neighboring ownership, barriers, enclosed pockets, and wooded ground coverage.");
             Debug.Log("Farm terrain passed: steep bank setback, narrow tongues, small grade patches, water protection, and farmhouse cutout.");
             Debug.Log("Farm graphics passed: golden field material, visible farmhouse, hover perimeter and dismissal. "+root);
-            Application.Quit(0);
+            yield return StressCityGrowth(workshop,map,session,root);
+
 
             void Fail(string error){Debug.LogError(error+" "+root);Application.Quit(1);}
 
+        }
+
+        static IEnumerator StressCityGrowth(TerrainWorkshop workshop,TerrainMap live,TerrainSession session,string root)
+        {
+            live.ManualRoadsOnly=true;
+            var fixture=new TerrainMap(manualRoadsOnly:true);
+            var core=fixture.Jurisdictions.Find("kingsford").Label;
+            fixture.BeginStroke();fixture.Dab(core,1100,1,1.5f,BrushMode.Flatten,120);fixture.EndStroke();
+            bool Dry(MapPoint p)=>false;
+            var streets=new List<int>();
+            var homes=new List<TownHome>();
+            // A reproducible 200-parcel neighborhood with open ends on all five streets.
+            for(int row=0;row<5;row++)
+            {
+                double z=core.Z+(row-2)*100;
+                if(!fixture.Roads.Build(fixture,RoadRequest.Between(new MapPoint(core.X-365,z),new MapPoint(core.X+365,z),
+                    null,type:RoadType.LocalStreet),Dry,out _,out int id))throw new Exception("Stress street failed.");
+                streets.Add(id);
+                for(int column=0;column<20;column++)
+                foreach(int side in new[]{-1,1})
+                {
+                    double x=core.X+(column-9.5)*19,front=z+side*6,back=front+side*30;
+                    var bounds=new FarmBounds(x-9,Math.Min(front,back),x+9,Math.Max(front,back));
+                    homes.Add(new TownHome{x=x,z=front+side*8,heading=side>0?180:0,
+                        parcel=new TownParcel{template="standard_detached",roadId=id,accessX=x,accessZ=z,frontage=18,
+                        stories=1,buildingWidth=9,buildingDepth=8,boundary=FarmPlotGeometry.Rings(FarmPlotGeometry.Box(bounds))}});
+                }
+            }
+            fixture.Towns.Receive(new TownRecord{id=1,x=core.X,z=core.Z,roads=streets.ToArray(),homes=homes.ToArray(),
+                wait=-1000,decision=new TownGrowthDecision{townId=1,review=175,action="Built home",homeIndex=199,roadId=streets[4]}});
+            for(int i=0;fixture.Towns.Towns.Count<100&&i<180;i++)
+            {
+                var p=new MapPoint(core.X+14000+(i%15)*2400,core.Z+14000+(i/15)*2400);
+                if(fixture.Jurisdictions.CityAt(p)!=null)continue;
+                fixture.BeginStroke();fixture.Dab(p,410,1,1.5f,BrushMode.Flatten,120);fixture.EndStroke();
+                if(!fixture.Roads.Build(fixture,RoadRequest.Between(new MapPoint(p.X-175,p.Z),new MapPoint(p.X+175,p.Z),
+                    null,type:RoadType.LocalStreet),Dry,out _,out _)||!fixture.Towns.TryPlace(p,0,Dry,out _,out _))continue;
+            }
+            if(fixture.Towns.Towns.Count!=100){Debug.LogError("Could not seed 100 cities.");Application.Quit(1);yield break;}
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var focus=typeof(TerrainWorkshop).GetField("focus",flags);
+            session.SetAutomaticFarms(false);
+            string file=Path.Combine(root,"100-city-fixture.json");
+            fixture.Save(file);
+            live.Load(file);
+            session.SetAutomaticFarms(false);
+            session.SetSimulationSpeed(10);
+            typeof(TerrainWorkshop).GetMethod("SelectTown",flags).Invoke(workshop,new object[]{1});
+            typeof(TerrainWorkshop).GetField("range",flags).SetValue(workshop,700f);
+            focus.SetValue(workshop,core);
+            var view=(TownView)typeof(TerrainWorkshop).GetField("townView",flags).GetValue(workshop);
+            var times=new List<float>();
+            var served=new HashSet<int>();
+            // The setup above synchronously builds, serializes, and loads the test map.
+            // Its frame interval does not measure gameplay. Let the player present it first.
+            yield return null;
+            double setupFrame=Time.unscaledDeltaTime*1000;
+            double started=Time.realtimeSinceStartupAsDouble,simStart=workshop.Clock.Seconds;
+            long initial=live.Towns.CompletedReviews;
+            double fourth=-1,lastCity=-1;
+            int maxOutlineChanges=0;
+            while(Time.realtimeSinceStartupAsDouble-started<20)
+            {
+                double elapsed=Time.realtimeSinceStartupAsDouble-started;
+                focus.SetValue(workshop,new MapPoint(core.X+Math.Sin(elapsed)*180,core.Z+Math.Cos(elapsed)*90));
+                yield return null;
+                times.Add(Time.unscaledDeltaTime*1000);
+                maxOutlineChanges=Math.Max(maxOutlineChanges,view.LastOutlineParcelsBuilt);
+                foreach(var town in live.Towns.Towns.Values)
+                    if(town.Id!=1&&town.Homes.Count>=4&&served.Add(town.Id))
+                    {
+                        lastCity=Time.realtimeSinceStartupAsDouble-started;
+                        if(town.Id==2)fourth=lastCity;
+                    }
+            }
+            times.Sort();
+            double wall=Time.realtimeSinceStartupAsDouble-started;
+            Debug.Log($"100-city stress: {served.Count}/99 new cities placed a fourth home; city 2 {fourth:F2}s, last {lastCity:F2}s; "+
+                $"{live.Towns.CompletedReviews-initial} reviews in {wall:F2}s; sim clock {(workshop.Clock.Seconds-simStart)/wall:F2}x; "+
+                $"p99 frame {times[(int)(times.Count*.99)]:F2}ms, maximum {times[^1]:F2}ms; selected outlines {view.OutlineParcelCount}, "+
+                $"max outlines resampled per frame {maxOutlineChanges}; mature city {live.Towns.Towns[1].Homes.Count} homes, review {live.Towns.Towns[1].LastDecision.review}; setup frame {setupFrame:F0}ms.");
+            if(served.Count!=99||fourth<0||maxOutlineChanges!=1||view.OutlineParcelCount<200||live.Towns.Towns[1].Homes.Count<=200)
+            {Debug.LogError("Concurrent growth fairness or incremental outline regression.");Application.Quit(1);yield break;}
+            Application.Quit(0);
         }
 
         static bool VerifyMask()

@@ -66,6 +66,7 @@ namespace ProjectCounty.Foundation
         public TownSimulation Towns {get;}
         public FarmSimulation Farms {get;}
         public bool AutomaticFarmsEnabled {get;internal set;}=true;
+        internal bool ManualRoadsOnly {get;set;}
         internal bool StarterRoadsInitialized {get;set;}
         public JurisdictionMap Jurisdictions {get;private set;}
         internal JurisdictionMap BaseJurisdictions {get;private set;}
@@ -76,8 +77,9 @@ namespace ProjectCounty.Foundation
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
 
-        public TerrainMap(JurisdictionMap jurisdictions=null)
+        public TerrainMap(JurisdictionMap jurisdictions=null,bool manualRoadsOnly=false)
         {
+            ManualRoadsOnly=manualRoadsOnly;
             Jurisdictions=BaseJurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);

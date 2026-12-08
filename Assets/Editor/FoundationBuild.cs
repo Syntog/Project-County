@@ -24,10 +24,12 @@ public static class FoundationBuild
         VerifyRoadTypes();
         VerifyRoadJunctions();
         VerifyTownGrowth();
+        VerifyManualRoadGrowth();
         VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
         VerifyTownLayouts();
         VerifyCityParcels();
+        VerifyPhaseLotSizes();
         VerifyFarms();
         VerifyFarmRoadCuts();
         VerifyJurisdictions();
@@ -37,7 +39,7 @@ public static class FoundationBuild
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
-        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay"})
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay","CountyCityPhases"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         Require(Resources.Load<Texture2D>("ProjectCountyLogo"),"Missing Project County logo.");
@@ -408,6 +410,39 @@ public static class FoundationBuild
         throw new Exception("Through-road growth failed to open and populate a side street. "+town.LastDecision.reason);
     }
 
+    static void VerifyManualRoadGrowth()
+    {
+        var map=new TerrainMap(manualRoadsOnly:true);
+        double z=TerrainMap.Extent*.5;
+        var center=new MapPoint(TerrainMap.ShoreX(z)+17000,z+9500);
+        map.BeginStroke();map.Dab(center,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+        using var session=new TerrainSession(map);
+        Require(!session.StartGeneratedRoads()&&!session.StartGeneratedRoads(reset:true)&&
+            !session.PlaceTown(center)&&map.Roads.Roads.Count==0,"Manual mode created a starter road.");
+        Require(session.BuildRoad(RoadRequest.Between(new MapPoint(center.X-605,center.Z),
+            new MapPoint(center.X+605,center.Z),null,type:RoadType.LocalStreet))&&session.PlaceTown(center),
+            "Manual mode could not found a city on player frontage.");
+        double clock=session.Clock.Seconds;
+        for(int i=1;i<=65;i++)
+        {
+            map.Towns.Advance(clock+i*5.1,_=>false);
+            map.Farms.Advance(clock+i*5.1,_=>false);
+        }
+        Require(map.Towns.Towns[1].Homes.Count>3&&map.Roads.Roads.Count==1,
+            "A growing city or farm created a road, or manual frontage failed to develop.");
+        var rural=new TerrainMap(manualRoadsOnly:true);
+        using var farmSession=new TerrainSession(rural);
+        var ruralCenter=new MapPoint(TerrainMap.ShoreX(z)+21500,z+8000);
+        rural.BeginStroke();rural.Dab(ruralCenter,1900,1,7,BrushMode.Flatten,100);rural.EndStroke();
+        Require(farmSession.BuildRoad(RoadRequest.Between(new MapPoint(ruralCenter.X-800,ruralCenter.Z),
+            new MapPoint(ruralCenter.X+800,ruralCenter.Z+290),new MapPoint(ruralCenter.X-70,ruralCenter.Z-510),
+            type:RoadType.RuralGravel)),"Could not place the manual farm road.");
+        for(int tick=0;tick<90;tick++)rural.Farms.Advance(tick*5.1,_=>false);
+        Require(rural.Roads.Roads.Count==1&&rural.Farms.Farms.TryGetValue(1,out var farm)&&
+            farm.AccessRoad==1&&farm.Fields.Count>2,"Manual farm frontage failed to support founding and expansion.");
+        Debug.Log("Manual roads passed: starter and regional roads suppressed, cities and farms grew along player roads.");
+    }
+
     [MenuItem("Project County/Verify Basic Town Growth")]
     public static void VerifyTownGrowth()
     {
@@ -581,6 +616,55 @@ public static class FoundationBuild
             var path=new Path64();
             foreach(var vertex in ring)path.Add(new Point64(Math.Round(vertex.x*100),Math.Round(vertex.z*100)));
             return path;
+        }
+    }
+
+    static void VerifyPhaseLotSizes()
+    {
+        var core=Sample(0);var middle=Sample(1500);var fringe=Sample(2830);
+        Require(core.area>=200&&core.area<=800&&middle.area>core.area*1.4&&fringe.area>middle.area*2&&
+            middle.width>core.width&&fringe.width>middle.width,
+            $"Unexpected built area/frontage: core {core}, middle {middle}, fringe {fringe}.");
+        Debug.Log($"Phase frontage passed: median built area / frontage in meters, core {core}, middle {middle}, fringe {fringe}.");
+
+        static (double area,double width) Sample(double east)
+        {
+            var map=new TerrainMap(manualRoadsOnly:true);
+            var city=map.Jurisdictions.Find("kingsford");
+            var site=new MapPoint(city.Label.X+east,city.Label.Z);
+            MapPoint At(double x,double z)=>new(site.X+x,site.Z+z);
+            map.BeginStroke();map.Dab(site,950,1,1.5f,BrushMode.Flatten,160);map.EndStroke();
+            using var session=new TerrainSession(map);
+            Require(session.BuildRoad(RoadRequest.Between(At(0,-720),At(0,720),null,type:RoadType.LocalStreet)),
+                "Could not build the manual phase test road.");
+            if(east==2830)
+                for(int z=-180;z<=180;z+=36)
+                    Require(session.BuildRoad(RoadRequest.Between(At(0,z),At(38,z),null,type:RoadType.LocalStreet)),
+                        "Could not place a junction to constrain the fringe frontage.");
+            Require(session.PlaceTown(site),"Could not find three phase-appropriate properties on the test road.");
+            var town=map.Towns.Towns[1];
+            var first=town.Homes[0].parcel;
+            if(east==2830)Require(first.roadId==1&&Math.Abs(first.accessZ-site.Z)>180&&Math.Abs(first.accessZ-site.Z)<=609.6,
+                "The fringe search squeezed into a short gap or went beyond its maximum.");
+            if(east==0)Require(Math.Abs(first.accessZ-site.Z)<7.62,"The minimum search distance excluded an ideal nearby driveway.");
+            double clock=session.Clock.Seconds;
+            for(int i=1;i<=12;i++)map.Towns.Advance(clock+i*5.1,_=>false);
+            Require(town.Homes.Count>=10,"The median test needs ongoing household placements.");
+            var areas=new System.Collections.Generic.List<double>();
+            var widths=new System.Collections.Generic.List<double>();
+            foreach(var home in town.Homes)
+            {
+                double area=0;
+                foreach(var ring in home.parcel.boundary)
+                    for(int i=0,j=ring.points.Length-1;i<ring.points.Length;j=i++)
+                    {
+                        var a=ring.points[j];var b=ring.points[i];
+                        area+=(a.x-site.X)*(b.z-site.Z)-(a.z-site.Z)*(b.x-site.X);
+                    }
+                areas.Add(Math.Abs(area)*.5);widths.Add(home.parcel.frontage);
+            }
+            areas.Sort();widths.Sort();
+            return (Math.Round(areas[areas.Count/2]),Math.Round(widths[widths.Count/2],1));
         }
     }
 

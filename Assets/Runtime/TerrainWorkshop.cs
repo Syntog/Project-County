@@ -69,9 +69,10 @@ namespace ProjectCounty.Foundation
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
-        Rect automaticFarmsButton,generatedRoadsButton;
+        Rect automaticFarmsButton;
         Rect overlayControls;
         bool roadOverlay,farmOverlay;
+        CityPhaseOverlay cityPhases;
         Material regionalOverlayMaterial;
         bool overviewRoadsDirty=true;
         readonly Plane[] overlayFrustum=new Plane[6];
@@ -94,7 +95,7 @@ namespace ProjectCounty.Foundation
 
         void EnterWorkshop()
         {
-            map=new TerrainMap();
+            map=new TerrainMap(manualRoadsOnly:true);
             hasLegacyDemoSave=File.Exists(LegacyDemoPath);
             map.Changed+=InvalidateAreaHover;
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
@@ -120,6 +121,8 @@ namespace ProjectCounty.Foundation
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
             cameraView=viewer.GetComponent<Camera>();
+            cityPhases=viewer.AddComponent<CityPhaseOverlay>();
+            cityPhases.Initialize(map,cameraView);
             viewer.tag="MainCamera";
             cameraView.fieldOfView=49;
             cameraView.clearFlags=CameraClearFlags.SolidColor;
@@ -136,7 +139,6 @@ namespace ProjectCounty.Foundation
             ring.loop=true;ring.positionCount=80;ring.enabled=false;
             CreateOverview();
             UpdateCamera();
-            session.StartGeneratedRoads();
         }
 
         void CreateOverview()
@@ -213,6 +215,7 @@ namespace ProjectCounty.Foundation
             cameraView.transform.SetPositionAndRotation(position,rotation);
             cameraView.nearClipPlane=Mathf.Max(.25f,range*.00045f);
             cameraView.farClipPlane=MapFarClip(origin,position,rotation*Vector3.forward);
+            cityPhases.Origin=origin;
             roadView.MoveOrigin(origin);
         }
 
@@ -239,6 +242,9 @@ namespace ProjectCounty.Foundation
                 return;
             }
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
+            // Use spare frame time for larger maps; reduce the allowance promptly on a hitch.
+            double target=map.Towns.Towns.Count>=8&&Time.unscaledDeltaTime<=.018f?5:1.8;
+            map.Towns.FrameBudgetMilliseconds=Math.Min(target,map.Towns.FrameBudgetMilliseconds+.15);
             session.Pump();
             long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
@@ -257,7 +263,7 @@ namespace ProjectCounty.Foundation
             long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
-            townView.Update(origin,selectedTown,range);
+            townView.Update(origin,selectedTown,range,focus);
             long townsViewEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
@@ -288,11 +294,10 @@ namespace ProjectCounty.Foundation
             overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
             simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
             sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
-            overlayControls=new Rect(banner.x,sessionButton.yMax+4,440,27);
+            overlayControls=new Rect(banner.x,sessionButton.yMax+4,558,27);
             networkPanel=new Rect(banner.x,overlayControls.yMax+4,315,158);
             boundaryButton=new Rect(sessionButton.xMax+7,sessionButton.y,126,28);
             automaticFarmsButton=new Rect(boundaryButton.xMax+7,sessionButton.y,147,28);
-            generatedRoadsButton=new Rect(automaticFarmsButton.xMax+7,sessionButton.y,159,28);
             float areaTop=multiplayerOpen?networkPanel.yMax+8:overlayControls.yMax+8;
             areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
         }
@@ -303,7 +308,7 @@ namespace ProjectCounty.Foundation
             banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
             simulationControls.Contains(pointer)||
             sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
-            automaticFarmsButton.Contains(pointer)||generatedRoadsButton.Contains(pointer)||
+            automaticFarmsButton.Contains(pointer)||
             overlayControls.Contains(pointer)||
             (multiplayerOpen&&networkPanel.Contains(pointer))||
             ((boundaries.Selected!=null||selectedTown!=0)&&areaPanel.Contains(pointer));
@@ -687,7 +692,6 @@ namespace ProjectCounty.Foundation
                 if(!File.Exists(path)){Notify("Create a terrain save first");return;}
                 water.Replace(map.Load(path));
                 session.SyncWater();
-                session.StartGeneratedRoads();
                 session.RecordDebugAction("Map loaded");
                 Notify("Map loaded");
             }
@@ -742,7 +746,7 @@ namespace ProjectCounty.Foundation
             Layout();
             DrawRegionalOverlays();
             boundaries.Prepare(cameraView,focus,origin,range,Screen.width,Screen.height);
-            boundaries.Draw(Screen.width,Screen.height,range);
+            boundaries.Draw(Screen.width,Screen.height,range,cityPhases.enabled);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
             bool previousEnabled=GUI.enabled;
@@ -905,7 +909,6 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(sessionButton);
             boundaryReservations.Add(boundaryButton);
             boundaryReservations.Add(automaticFarmsButton);
-            boundaryReservations.Add(generatedRoadsButton);
             boundaryReservations.Add(overlayControls);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
@@ -1056,7 +1059,7 @@ namespace ProjectCounty.Foundation
         void DrawToolbar()
         {
             GUI.Box(toolbar,GUIContent.none,panel);
-            string help=cityTool?"Click dry ground to place a town • Esc cancels":
+            string help=cityTool?"Click beside an existing street to found a town • Esc cancels":
                 roadTool?RoadHelp():waterTool?"Hold left mouse to pour water • Release to stop adding it":
                 editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
                 "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
@@ -1131,10 +1134,12 @@ namespace ProjectCounty.Foundation
             float x=overlayControls.x,y=overlayControls.y;
             if(GUI.Button(new Rect(x,y,112,27),"Road overlay",roadOverlay?activeAction:action))roadOverlay=!roadOverlay;
             if(GUI.Button(new Rect(x+118,y,112,27),"Farm overlay",farmOverlay?activeAction:action))farmOverlay=!farmOverlay;
+            if(GUI.Button(new Rect(x+236,y,112,27),"City phases",cityPhases.enabled?activeAction:action))
+                cityPhases.enabled=!cityPhases.enabled;
             if(!farmOverlay)return;
             double acres=0;
             foreach(var farm in map.Farms.Farms.Values)acres+=farm.Acres;
-            var summary=new Rect(x+236,y,204,27);
+            var summary=new Rect(x+354,y,204,27);
             GUI.Box(summary,GUIContent.none,panel);
             GUI.Label(new Rect(summary.x+8,y+4,190,20),$"{map.Farms.Farms.Count:N0} farms  ·  {acres:N0} acres",body);
         }
@@ -1221,13 +1226,6 @@ namespace ProjectCounty.Foundation
             if(GUI.Button(automaticFarmsButton,session.AutomaticFarmsEnabled?"Automatic farms · On":"Automatic farms · Off",
                 session.AutomaticFarmsEnabled?activeAction:action))
                 session.SetAutomaticFarms(!session.AutomaticFarmsEnabled);
-            GUI.enabled=GUI.enabled&&!session.GeneratingRoads;
-            string label=session.GeneratingRoads?"Generating roads…":"Reset generated roads";
-            if(GUI.Button(generatedRoadsButton,new GUIContent(label,session.GeneratedRoadStatus),action))
-            {
-                FinishStroke();
-                if(!session.StartGeneratedRoads(reset:true))Notify(session.GeneratedRoadStatus);
-            }
             GUI.enabled=enabled;
         }
 

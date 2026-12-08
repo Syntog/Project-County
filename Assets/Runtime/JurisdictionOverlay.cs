@@ -226,14 +226,14 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        public void Draw(int width,int height,float range)
+        public void Draw(int width,int height,float range,bool phaseView=false)
         {
             if(!Visible||catalog==null||Event.current.type!=EventType.Repaint||!material.SetPass(0))return;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,width,height,0);
             GL.Begin(GL.QUADS);
-            DrawGroup(countyBorders,Appearance(false,false,range,catalog.ZoomScale),CountyColor);
-            DrawGroup(cityBorders,Appearance(true,false,range,catalog.ZoomScale),CityColor);
+            DrawGroup(countyBorders,Appearance(false,false,range,catalog.ZoomScale),phaseView?Color.gray:CountyColor);
+            DrawGroup(cityBorders,Appearance(true,false,range,catalog.ZoomScale),phaseView?Color.white:CityColor);
             var selected=Selected;
             if(selected!=null)
             {

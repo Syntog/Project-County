@@ -183,5 +183,6 @@ Shader "County/Land"
             }
             ENDCG
         }
+        UsePass "Legacy Shaders/VertexLit/SHADOWCASTER"
     }
 }

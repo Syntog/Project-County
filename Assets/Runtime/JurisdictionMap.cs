@@ -39,7 +39,9 @@ namespace ProjectCounty.Foundation
             public readonly IReadOnlyList<int> Ring;
             public readonly IReadOnlyList<MapPoint> Perimeter;
             public readonly double SquareMiles;
-            readonly double minX,minZ,maxX,maxZ;
+            internal const float PhaseLobe2=.27f,PhaseLobe3=.17f;
+            internal readonly float PhaseAngle;
+            internal readonly double minX,minZ,maxX,maxZ;
             internal TerrainMap.SampleArea SampleBounds=>new(
                 (int)Math.Floor(minX/TerrainMap.Spacing),(int)Math.Floor(minZ/TerrainMap.Spacing),
                 (int)Math.Ceiling(maxX/TerrainMap.Spacing),(int)Math.Ceiling(maxZ/TerrainMap.Spacing));
@@ -47,6 +49,12 @@ namespace ProjectCounty.Foundation
             internal Area(AreaDefinition definition,MapPoint[] perimeter)
             {
                 Id=definition.id;Name=definition.name;IsCity=definition.city;Label=definition.label.Point;
+                if(IsCity)
+                {
+                    uint key=2166136261u;
+                    foreach(char c in Id)key=unchecked((key^c)*16777619u);
+                    PhaseAngle=FarmPlotGeometry.Roll(key)*Mathf.PI*2;
+                }
                 Ring=Array.AsReadOnly(definition.ring);
                 Perimeter=Array.AsReadOnly(perimeter);
                 minX=maxX=perimeter[0].X;minZ=maxZ=perimeter[0].Z;
@@ -88,18 +96,33 @@ namespace ProjectCounty.Foundation
                 return true;
             }
 
+            static double EdgeDistanceSquared(MapPoint p,MapPoint a,MapPoint b)
+            {
+                double x=b.X-a.X,z=b.Z-a.Z,length=x*x+z*z;
+                double t=length>0?Math.Clamp(((p.X-a.X)*x+(p.Z-a.Z)*z)/length,0,1):0;
+                double dx=p.X-a.X-x*t,dz=p.Z-a.Z-z*t;
+                return dx*dx+dz*dz;
+            }
+
             internal bool NearEdge(MapPoint point,float radius)
             {
                 double limit=radius*radius;
                 for(int i=1;i<Perimeter.Count;i++)
-                {
-                    var a=Perimeter[i-1];var b=Perimeter[i];
-                    double x=b.X-a.X,z=b.Z-a.Z,length=x*x+z*z;
-                    double t=length>0?Math.Clamp(((point.X-a.X)*x+(point.Z-a.Z)*z)/length,0,1):0;
-                    double dx=point.X-a.X-x*t,dz=point.Z-a.Z-z*t;
-                    if(dx*dx+dz*dz<=limit)return true;
-                }
+                    if(EdgeDistanceSquared(point,Perimeter[i-1],Perimeter[i])<=limit)return true;
                 return false;
+            }
+
+            // Sample inside municipal limits at the frontage on the proposed side of the street.
+            // The overlay uses the same edge distance, angular coefficients and city seed.
+            internal float SettlementPhase(MapPoint point)
+            {
+                double nearest=double.PositiveInfinity;
+                for(int i=1;i<Perimeter.Count;i++)
+                    nearest=Math.Min(nearest,EdgeDistanceSquared(point,Perimeter[i-1],Perimeter[i]));
+                double x=point.X-Label.X,z=point.Z-Label.Z,angle=Math.Atan2(z,x);
+                double reach=1+PhaseLobe2*Math.Sin(2*angle+PhaseAngle)+PhaseLobe3*Math.Sin(3*angle-PhaseAngle);
+                double radius=Math.Sqrt(x*x+z*z);
+                return (float)(radius/Math.Max(.0001,radius+Math.Sqrt(nearest)*reach));
             }
 
             internal bool Overlaps(Area other)

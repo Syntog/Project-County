@@ -26,6 +26,26 @@ namespace ProjectCounty.Foundation
             public TerrainSession.DebugSnapshot session;
             public WorkshopRenderDiagnostics.State render;
             public TownGrowthDecision[] cityGrowth;
+            public double cityReviewSpeed;
+            public CityQueue[] cityQueues;
+        }
+
+        [Serializable]
+        sealed class CityQueue
+        {
+            public int townId,homes,preparedSites;
+            public double overdueSimulationSeconds;
+            public bool planning,waitingOnWorker;
+        }
+
+        CityQueue[] CityQueues()
+        {
+            var queues=new List<CityQueue>();
+            foreach(var town in map.Towns.Towns.Values)
+                queues.Add(new CityQueue{townId=town.Id,homes=town.Homes.Count,preparedSites=town.Frontage.Ready.Count,
+                    overdueSimulationSeconds=Math.Max(0,Clock.Seconds-town.Due),planning=town.Review!=null,
+                    waitingOnWorker=town.Review?.Waiting is {IsCompleted:false}});
+            return queues.ToArray();
         }
 
         [Serializable]
@@ -134,7 +154,7 @@ namespace ProjectCounty.Foundation
                 cameraX=origin.X+cameraPosition.x,cameraY=cameraPosition.y,cameraZ=origin.Z+cameraPosition.z,
                 heading=heading,pitch=pitch,range=range,verticalFov=cameraView.fieldOfView,nearClip=cameraView.nearClipPlane,
                 farClip=cameraView.farClipPlane,brushRadius=radius,brushStrength=strength,contours=contours,
-                unityVersion=Application.unityVersion,graphics=new GraphicsInfo(),session=session.GetDebugSnapshot(),cityGrowth=map.Towns.GrowthDecisions()};
+                unityVersion=Application.unityVersion,graphics=new GraphicsInfo(),session=session.GetDebugSnapshot(),cityGrowth=map.Towns.GrowthDecisions(),cityReviewSpeed=map.Towns.ReviewSpeed,cityQueues=CityQueues()};
             var entries=new Dictionary<string,byte[]>{
                 ["player-log.txt"]=Bytes(debugHistory.RecentLogs(privateValues)),
                 ["frames.csv"]=Bytes(debugHistory.RecentFrames())

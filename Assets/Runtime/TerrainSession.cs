@@ -799,7 +799,7 @@ namespace ProjectCounty.Foundation
 
         public bool StartGeneratedRoads(bool reset=false)
         {
-            if(IsGuest||generatedRoads.Busy||(!reset&&map.StarterRoadsInitialized))return false;
+            if(map.ManualRoadsOnly||IsGuest||generatedRoads.Busy||(!reset&&map.StarterRoadsInitialized))return false;
             CloseStroke();
             return generatedRoads.Start(WaterCover);
         }

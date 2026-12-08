@@ -34,9 +34,10 @@ namespace ProjectCounty.Foundation
             return town.homes.Count>=10&&frontage.Value.Score>=block*block;
         }
 
-        IEnumerable<byte> PlanStreet(Town town,List<RoadNetwork.Path> streets,LotSite? frontage,
+        IEnumerable<byte> PlanStreet(GrowthReview work,List<RoadNetwork.Path> streets,LotSite? frontage,
             Func<MapPoint,bool> wet,StreetPlan plan)
         {
+            var town=work.Town;
             double bestStreet=double.PositiveInfinity;
             int reviewed=0;
             const int candidateBudget=24;
@@ -117,7 +118,7 @@ namespace ProjectCounty.Foundation
                         proposal.Road.startRoadId==0||proposal.Road.endRoadId==proposal.Road.startRoadId||
                         !map.Roads.HasStreetRoom(proposal,Spacing[town.Layout]))continue;
                     var sites=new List<TownHome>(minimumSites+1);
-                    foreach(byte step in PreviewStreetLots(town,proposal,wet,minimumSites+1,sites))yield return step;
+                    foreach(byte step in PreviewStreetLots(work,proposal,wet,minimumSites+1,sites))yield return step;
                     if(sites.Count<minimumSites)continue;
                     bool link=proposal.Road.endRoadId!=0;
                     double score=proposal.Length/sites.Count+(sideStreet==preferJunction?0:7)+

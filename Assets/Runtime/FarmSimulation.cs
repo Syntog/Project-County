@@ -217,7 +217,7 @@ namespace ProjectCounty.Foundation
         {
             int turn=++surveyTurn;
             bool starterNetwork=surveyedRoads.Count<=3;
-            if(!starterNetwork||turn%3==0)
+            if(!map.ManualRoadsOnly&&(!starterNetwork||turn%3==0))
             {
                 if(remoteSurvey!=null||StartRemoteSurvey(wet))return false;
                 if(!starterNetwork&&turn%7!=0)return false;
@@ -233,6 +233,7 @@ namespace ProjectCounty.Foundation
                 RoadType.RuralGravel or RoadType.LocalStreet or RoadType.NarrowLane;
             if(localFrontage&&(starterNetwork&&path.Length<2500||FarmPlotGeometry.Roll(seed^0xa13fc49bu)<.13f))
                 return Found(path,station,side,wet);
+            if(map.ManualRoadsOnly)return false;
             float offset=FarmPlotGeometry.Roll(seed^0x9137fe21u);
             float reach=650+offset*offset*3000;
             var home=path.At(station).Offset(side*reach);
@@ -245,7 +246,7 @@ namespace ProjectCounty.Foundation
         {
             var entry=road.At(station);
             if(!OpenFarmEntrance(road,entry)||!CanReachNetwork(road))return false;
-            MapPoint home=entry.Offset(side*55);
+            MapPoint home=entry.Offset(side*(map.ManualRoadsOnly?35:55));
             if(!CanFoundAt(home,wet))return false;
             float variation=FarmPlotGeometry.Roll((uint)(road.Road.id*9841+(int)station));
             float firstLength=160+variation*128,secondLength=190+(1-variation)*90;
@@ -279,6 +280,16 @@ namespace ProjectCounty.Foundation
             if(second==null)second=Adjacent(first,depth*.72,entry.Direction,land);
             if(first==null||second==null||FarmPlotGeometry.Acres(first)+FarmPlotGeometry.Acres(second)<24)return false;
             if(FarmPlotGeometry.Overlaps(first,second)||!CanClaim(first)||!CanClaim(second))return false;
+            if(map.ManualRoadsOnly)
+            {
+                var id=nextId;
+                var facing=Direction(home,entry.Point);
+                Receive(new FarmRecord{id=id,accessRoad=road.Road.id,x=home.X,z=home.Z,
+                    heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg,wait=GrowthInterval,
+                    parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)}});
+                foundingCooldowns.Enqueue((home,now+5));
+                return true;
+            }
             var driveway=entry.Offset(side*(55-(float)YardHalf));
             var request=RoadRequest.Between(entry.Point,driveway,null,type:RoadType.RuralGravel);
             return CommitFarm(home,Direction(home,driveway),angle,first,second,road.Road.id,new[]{request},wet);
@@ -591,6 +602,8 @@ namespace ProjectCounty.Foundation
 
         bool HasAccess(Farm farm)
         {
+            if(map.ManualRoadsOnly&&map.Roads.Roads.TryGetValue(farm.AccessRoad,out var frontage)&&
+                PublicAccess(frontage)&&CanReachNetwork(frontage)&&Distance(frontage.Nearest(farm.Home).Point,farm.Home)<=42)return true;
             if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var access)&&map.Roads.HasNetworkAccess(access))
                 foreach(var junction in access.Junctions)
                     foreach(var road in junction.Roads.Keys)
@@ -605,7 +618,7 @@ namespace ProjectCounty.Foundation
         void AddGravelAccess(Farm farm,FarmParcel parcel,Func<MapPoint,bool> wet)
         {
             var plot=farm.byId[parcel.id];
-            if(Distance(farm.Home,plot.Center)<490)return;
+            if(map.ManualRoadsOnly||Distance(farm.Home,plot.Center)<490)return;
             MapPoint start=default,end=default;
             double best=205;
             foreach(var road in map.Roads.PathsNear(plot.Center,325))

@@ -23,7 +23,13 @@ namespace ProjectCounty.Foundation
         readonly List<int> triangles=new();
         MapPoint origin;
         int outlinedTown;
-        bool outlineDirty=true;
+        const int ParcelsPerMesh=12;
+        readonly List<MeshFilter> outlineChunks=new();
+        readonly Dictionary<int,Vector3[]> outlineGeometry=new();
+        readonly Queue<int> pendingOutlines=new();
+        readonly HashSet<int> queuedOutlines=new();
+        internal int LastOutlineParcelsBuilt {get;private set;}
+        internal int OutlineParcelCount=>outlineGeometry.Count;
 
         public TownView(Transform parent,TerrainMap map)
         {
@@ -39,6 +45,7 @@ namespace ProjectCounty.Foundation
             parcelLines=outlines.GetComponent<MeshFilter>();
             parcelLines.sharedMesh=new Mesh{name="City parcels"};
             parcelLines.sharedMesh.MarkDynamic();
+            outlineChunks.Add(parcelLines);
             outlines.SetActive(false);
             map.Towns.Changed+=Mark;
             map.Towns.Reset+=Reload;
@@ -46,28 +53,56 @@ namespace ProjectCounty.Foundation
             Reload();
         }
 
-        public void Update(MapPoint next,int selectedTown,float range)
+        public void Update(MapPoint next,int selectedTown,float range,MapPoint focus)
         {
             bool moved=origin.X!=next.X||origin.Z!=next.Z;
             origin=next;
             if(moved)
                 foreach(var (town,node) in townRoots.Values)node.localPosition=town.Center.RelativeTo(origin);
-            using(var work=dirty.GetEnumerator())
-                if(work.MoveNext())
-                {
-                    var key=work.Current;
-                    if(townRoots.TryGetValue(key.town,out var town))Build(town.town,town.root,key.chunk);
-                    dirty.Remove(key);
-                }
+            // Leave distant dirty chunks queued until their town comes into view.
+            (int town,int chunk)? visible=null;
+            foreach(var key in dirty)
+                if(townRoots.TryGetValue(key.town,out var town)&&town.town.Near(focus,range*2+1000))
+                {visible=key;break;}
+            if(visible.HasValue)
+            {
+                var key=visible.Value;
+                Build(townRoots[key.town].town,townRoots[key.town].root,key.chunk);
+                dirty.Remove(key);
+            }
             int active=range<=2600?selectedTown:0;
-            if(active!=outlinedTown){outlinedTown=active;outlineDirty=true;}
+            if(active!=outlinedTown)
+            {
+                ResetOutlines();
+                outlinedTown=active;
+                if(map.Towns.Towns.TryGetValue(active,out var newlySelected))
+                    for(int i=0;i<newlySelected.Homes.Count;i++)QueueOutline(i);
+            }
             parcelLines.gameObject.SetActive(active!=0);
+            LastOutlineParcelsBuilt=0;
             if(active!=0&&map.Towns.Towns.TryGetValue(active,out var selected))
             {
-                if(outlineDirty)BuildParcelLines(selected);
-                if(outlineDirty||moved)parcelLines.transform.localPosition=selected.Center.RelativeTo(origin);
-                outlineDirty=false;
+                parcelLines.transform.localPosition=selected.Center.RelativeTo(origin);
+                if(pendingOutlines.Count>0)
+                {
+                    int index=pendingOutlines.Dequeue();
+                    queuedOutlines.Remove(index);
+                    BuildParcelLines(selected,index);
+                    LastOutlineParcelsBuilt=1;
+                }
             }
+        }
+
+        void QueueOutline(int index)
+        {
+            if(queuedOutlines.Add(index))pendingOutlines.Enqueue(index);
+        }
+
+        void ResetOutlines()
+        {
+            pendingOutlines.Clear();queuedOutlines.Clear();outlineGeometry.Clear();
+            foreach(var filter in outlineChunks)filter.sharedMesh.Clear();
+            outlinedTown=0;
         }
 
         void Mark(TownSimulation.Town town)
@@ -104,16 +139,19 @@ namespace ProjectCounty.Foundation
             }
             else if(action=="Built home"||action=="Added density")
                 dirty.Add((town.Id,town.LastDecision.homeIndex/BuildingsPerMesh));
-            if(town.Id==outlinedTown&&(!same||action=="Built home"))outlineDirty=true;
+            if(town.Id==outlinedTown)
+            {
+                if(!same)ResetOutlines();
+                else if(action=="Built home")QueueOutline(town.LastDecision.homeIndex);
+            }
         }
 
-        void BuildParcelLines(TownSimulation.Town town)
+        void BuildParcelLines(TownSimulation.Town town,int index)
         {
-            vertices.Clear();colors.Clear();triangles.Clear();
-            Color tint=new(.55f,1f,.89f,.80f);
-            foreach(var home in town.Homes)
+            vertices.Clear();
+            var home=town.Homes[index];
+            if(home.parcel?.boundary is {Length:>0} rings)
             {
-                if(home.parcel?.boundary is not {Length:>0} rings)continue;
                 foreach(var ring in rings)
                 {
                     var points=ring.points;
@@ -122,23 +160,37 @@ namespace ProjectCounty.Foundation
                         var a=points[j];var b=points[i];
                         double dx=b.x-a.x,dz=b.z-a.z;
                         int segments=Math.Max(1,(int)Math.Ceiling(Math.Sqrt(dx*dx+dz*dz)/7));
-                        for(int step=0;step<segments;step++)
+                        var previous=new MapPoint(a.x,a.z).RelativeTo(town.Center,map.Height(a.Point)+.35f);
+                        for(int step=1;step<=segments;step++)
                         {
-                            Add(step/(double)segments);
-                            Add((step+1d)/segments);
-                        }
-
-                        void Add(double t)
-                        {
+                            double t=step/(double)segments;
                             var p=new MapPoint(a.x+dx*t,a.z+dz*t);
-                            triangles.Add(vertices.Count);
-                            vertices.Add(p.RelativeTo(town.Center,map.Height(p)+.35f));
-                            colors.Add(tint);
+                            var current=p.RelativeTo(town.Center,map.Height(p)+.35f);
+                            vertices.Add(previous);vertices.Add(current);
+                            previous=current;
                         }
                     }
                 }
             }
-            var mesh=parcelLines.sharedMesh;
+            outlineGeometry[index]=vertices.ToArray();
+            int chunk=index/ParcelsPerMesh;
+            while(outlineChunks.Count<=chunk)
+            {
+                var obj=new GameObject("Parcel outlines",typeof(MeshFilter),typeof(MeshRenderer));
+                obj.layer=WorkshopCapture.OverlayLayer;
+                obj.transform.SetParent(parcelLines.transform,false);
+                obj.GetComponent<MeshRenderer>().sharedMaterial=parcelMaterial;
+                var filter=obj.GetComponent<MeshFilter>();
+                filter.sharedMesh=new Mesh{name="Parcel outlines"};
+                filter.sharedMesh.MarkDynamic();
+                outlineChunks.Add(filter);
+            }
+            vertices.Clear();colors.Clear();triangles.Clear();
+            for(int i=chunk*ParcelsPerMesh;i<(chunk+1)*ParcelsPerMesh;i++)
+                if(outlineGeometry.TryGetValue(i,out var segment))vertices.AddRange(segment);
+            Color tint=new(.55f,1f,.89f,.80f);
+            for(int i=0;i<vertices.Count;i++){colors.Add(tint);triangles.Add(i);}
+            var mesh=outlineChunks[chunk].sharedMesh;
             mesh.Clear();
             mesh.indexFormat=vertices.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16;
             mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetIndices(triangles,MeshTopology.Lines,0);
@@ -146,7 +198,13 @@ namespace ProjectCounty.Foundation
 
         void TerrainChanged(TerrainMap.SampleArea area)
         {
-            if(outlinedTown!=0)outlineDirty=true;
+            if(map.Towns.Towns.TryGetValue(outlinedTown,out var selected))
+                for(int i=0;i<selected.Claims.Count;i++)
+                {
+                    var b=selected.Claims[i].Bounds.Samples;
+                    if(b.MinX<=area.MaxX+1&&b.MaxX>=area.MinX-1&&b.MinZ<=area.MaxZ+1&&b.MaxZ>=area.MinZ-1)
+                        QueueOutline(i);
+                }
             foreach(var town in map.Towns.Towns.Values)
             {
                 for(int i=0;i<town.Homes.Count;i++)
@@ -284,7 +342,7 @@ namespace ProjectCounty.Foundation
                 Object.Destroy(node.gameObject);
             }
             townRoots.Clear();meshes.Clear();dirty.Clear();
-            outlinedTown=0;outlineDirty=true;parcelLines.gameObject.SetActive(false);
+            ResetOutlines();parcelLines.gameObject.SetActive(false);
         }
 
         public void Dispose()
@@ -295,7 +353,7 @@ namespace ProjectCounty.Foundation
             Clear();
             Object.Destroy(root.gameObject);
             Object.Destroy(material);
-            Object.Destroy(parcelLines.sharedMesh);
+            foreach(var filter in outlineChunks)Object.Destroy(filter.sharedMesh);
             Object.Destroy(parcelMaterial);
         }
     }

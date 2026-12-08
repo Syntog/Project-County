@@ -117,7 +117,7 @@ namespace ProjectCounty.Foundation
 
         internal bool QueueRemoteSurvey(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(remoteSurvey!=null||!CanFoundAt(home,wet))return false;
+            if(map.ManualRoadsOnly||remoteSurvey!=null||!CanFoundAt(home,wet))return false;
             var targets=AccessTargets(home);
             if(targets.Count==0)return false;
             var edits=map.Export();
@@ -317,7 +317,7 @@ namespace ProjectCounty.Foundation
 
         internal bool TryFoundOffRoad(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(!CanFoundAt(home,wet))return false;
+            if(map.ManualRoadsOnly||!CanFoundAt(home,wet))return false;
             foreach(var target in AccessTargets(home))
                 if(TryFoundWithAccess(home,target.road,target.entry,wet))return true;
             return false;
@@ -461,6 +461,7 @@ namespace ProjectCounty.Foundation
         bool CommitFarm(MapPoint home,Vector2 facing,float angle,Paths64 first,Paths64 second,int road,
             IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet,bool terrainFollowing=false)
         {
+            if(map.ManualRoadsOnly)return false;
             int id=nextId;
             float heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
             var parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)};
