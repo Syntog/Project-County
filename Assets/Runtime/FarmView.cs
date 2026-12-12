@@ -232,6 +232,8 @@ namespace ProjectCounty.Foundation
             Quad(At(-.56f,0,3.53f),At(.56f,0,3.53f),At(.56f,2.16f,3.53f),At(-.56f,2.16f,3.53f),roof*.81f);
             foreach(float x in new[]{-2.55f,2.55f})
                 Quad(At(x-.60f,1.25f,3.54f),At(x+.60f,1.25f,3.54f),At(x+.60f,2.33f,3.54f),At(x-.60f,2.33f,3.54f),window);
+            new PropertyDetails(map,farm.Home,rotation,ground,width,depth,null,At,Quad,Face)
+                .Draw(peak,false,false,vertices,colors,triangles);
             for(int z=4;z<22;z+=3)
                 Quad(Track(-1.65f,z),Track(1.65f,z),Track(1.65f,z+3),Track(-1.65f,z+3),new Color(.48f,.40f,.30f,.72f));
             var mesh=view.sharedMesh;
@@ -254,7 +256,10 @@ namespace ProjectCounty.Foundation
 
             void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
             {
-                Face(a,b,c,color);Face(a,c,d,color);
+                int i=vertices.Count;
+                Face(a,b,c,color);
+                vertices.Add(d);colors.Add(color);
+                triangles.Add(i);triangles.Add(i+2);triangles.Add(i+3);
             }
         }
 

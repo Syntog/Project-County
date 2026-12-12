@@ -7,8 +7,10 @@ namespace ProjectCounty.Foundation
 {
     public sealed class TownView : IDisposable
     {
-        static readonly Color[] Walls={new(.74f,.67f,.51f),new(.68f,.74f,.73f),new(.70f,.52f,.41f)};
-        static readonly Color[] Roofs={new(.40f,.23f,.17f),new(.22f,.30f,.33f),new(.38f,.39f,.32f)};
+        static readonly Color[] Walls={new(.74f,.67f,.51f),new(.68f,.74f,.73f),new(.70f,.52f,.41f),
+            new(.83f,.80f,.71f),new(.52f,.61f,.55f),new(.55f,.64f,.71f),new(.63f,.38f,.29f)};
+        static readonly Color[] Roofs={new(.40f,.23f,.17f),new(.22f,.30f,.33f),new(.38f,.39f,.32f),
+            new(.28f,.26f,.24f),new(.44f,.37f,.29f)};
         static readonly Color Glass=new(.18f,.26f,.33f);
         readonly TerrainMap map;
         readonly Transform root;
@@ -212,7 +214,9 @@ namespace ProjectCounty.Foundation
                     if(dirty.Contains((town.Id,i/BuildingsPerMesh)))continue;
                     var home=town.Homes[i];
                     int x=(int)(home.x/TerrainMap.Spacing),z=(int)(home.z/TerrainMap.Spacing);
-                    if(area.Overlaps(x-1,z-1,2))dirty.Add((town.Id,i/BuildingsPerMesh));
+                    float radius=((home.parcel?.buildingDepth??0)+(home.parcel?.buildingWidth??0))*.5f+42;
+                    int pad=1+Mathf.CeilToInt(radius/(float)TerrainMap.Spacing);
+                    if(area.Overlaps(x-pad,z-pad,2*pad))dirty.Add((town.Id,i/BuildingsPerMesh));
                 }
             }
         }
@@ -232,17 +236,19 @@ namespace ProjectCounty.Foundation
             vertices.Clear();colors.Clear();triangles.Clear();
             int first=chunk*BuildingsPerMesh;
             int end=Math.Min(first+BuildingsPerMesh,town.Homes.Count);
-            for(int i=first;i<end;i++)House(town.Homes[i],town.Center,i+town.Id);
+            for(int i=first;i<end;i++)House(town.Homes[i],town.Center,i+town.Id,town.Claims[i]);
             var mesh=view.sharedMesh;
             mesh.Clear();
+            mesh.indexFormat=vertices.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16;
             mesh.SetVertices(vertices);
             mesh.SetColors(colors);
             mesh.SetTriangles(triangles,0);
         }
 
-        void House(TownHome home,MapPoint origin,int variant)
+        void House(TownHome home,MapPoint origin,int variant,TownSimulation.Claim claim)
         {
-            Color wall=Walls[variant%Walls.Length],roof=Roofs[variant%Roofs.Length];
+            uint seed=PropertyDetails.Seed(home.Point);
+            Color wall=Walls[seed%Walls.Length],roof=Roofs[(seed>>8)%Roofs.Length];
             bool duplex=home.type==HousingType.Duplex;
             float width=duplex?4.3f:3.2f+variant%3*.36f,depth=3.6f+variant%2*.52f;
             float top=(duplex?4.4f:3.6f)+variant%3*.35f,peak=top+1.6f;
@@ -257,6 +263,9 @@ namespace ProjectCounty.Foundation
             Vector3 location=home.Point.RelativeTo(origin,map.Height(home.Point)+.16f);
             Quaternion turn=Quaternion.Euler(0,home.heading,0);
             Vector3 At(float x,float y,float z)=>location+turn*new Vector3(x,y,z);
+            if(hasParcel)
+                new PropertyDetails(map,home.Point,turn,location.y,width,depth,claim,At,Quad,Triangle)
+                    .Draw(peak,duplex,home.type is HousingType.Apartment or HousingType.Skyscraper,vertices,colors,triangles);
             if(home.type is HousingType.Apartment or HousingType.Skyscraper)
             {
                 Building();
@@ -274,9 +283,19 @@ namespace ProjectCounty.Foundation
             else Door(0);
             for(int side=-1;side<=1;side+=2)
             {
-                float x=side*(duplex?2.8f:1.88f);
+                float x=side*(duplex?Mathf.Min(width-.6f,2.8f):width*.58f);
                 Quad(At(x-.52f,1.32f,depth+.026f),At(x+.52f,1.32f,depth+.026f),
                     At(x+.52f,2.36f,depth+.026f),At(x-.52f,2.36f,depth+.026f),Glass);
+                for(int floor=0;floor<(hasParcel?home.parcel.stories:1);floor++)
+                {
+                    float y=1.05f+floor*2.72f;
+                    float sx=side*(width+.03f),z=side*depth*.48f;
+                    Quad(At(sx,y,z-.63f),At(sx,y,z+.63f),At(sx,y+1.2f,z+.63f),At(sx,y+1.2f,z-.63f),Glass*.84f);
+                    Quad(At(x-.6f,y,-depth-.03f),At(x+.6f,y,-depth-.03f),
+                        At(x+.6f,y+1.2f,-depth-.03f),At(x-.6f,y+1.2f,-depth-.03f),Glass);
+                    if(floor>0)Quad(At(x-.6f,y,depth+.03f),At(x+.6f,y,depth+.03f),
+                        At(x+.6f,y+1.2f,depth+.03f),At(x-.6f,y+1.2f,depth+.03f),Glass);
+                }
             }
 
             void Door(float x)=>Quad(At(x-.46f,.06f,depth+.025f),At(x+.46f,.06f,depth+.025f),
@@ -312,7 +331,11 @@ namespace ProjectCounty.Foundation
 
         void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
         {
-            Triangle(a,b,c,color);Triangle(a,c,d,color);
+            int i=vertices.Count;
+            Triangle(a,b,c,color);
+            color.a=1;
+            vertices.Add(d);colors.Add(color);
+            triangles.Add(i);triangles.Add(i+2);triangles.Add(i+3);
         }
 
         void Triangle(Vector3 a,Vector3 b,Vector3 c,Color color)
