@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Block=ProjectCounty.Foundation.TownSimulation.Block;
+using Shape=ProjectCounty.Foundation.BlockDisplay.Shape;
+using Timer=System.Diagnostics.Stopwatch;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed partial class TerrainWorkshop
+    {
+        static readonly string[] PlanningTitles={"Block Identification","Planned Properties","Land Utilization",
+            "Property Access","Geometry Validation (Debug)","Phase Compliance","Replanning History"};
+        static readonly string[] PlanIcons={"layers","fields","map","roads","inspect","phases","growth"};
+        static readonly Color Good=new(.33f,1,.61f),Bad=new(1,.29f,.29f),Large=new(.35f,.74f,1),Gold=new(1,.83f,.31f);
+        static readonly Color[] PlanColors={new(.53f,.90f,.77f),Large,Gold,new(.74f,.9f,1),Bad,new(.86f,.72f,1),new(1,.69f,.42f)};
+        static readonly Color[] Pastels={new(1,.74f,.78f),new(.6f,.86f,1),new(.92f,.83f,1),new(1,.91f,.63f),
+            new(.69f,.98f,.81f),new(1,.78f,.61f),new(.7f,.75f,1),new(.84f,.97f,.66f)};
+        static readonly (Color tint,string label)[][] Keys={
+            new[]{(Pastels[2],"Pastel areas  \u00b7  enclosed blocks"),(Good,"Connected junction"),(Gold,"Road ends almost meet")},
+            new[]{(Large,"Dashed  \u00b7  available planned lot"),(new Color(.94f,.98f,.98f),"Solid  \u00b7  existing property")},
+            new[]{(Good,"Developed or farmed"),(Large,"Planned"),(Gold,"Unallocated"),(Bad,"No usable frontage")},
+            new[]{(Good,"Existing access"),(Large,"Planned access"),(Bad,"Missing or interrupted access")},
+            new[]{(Bad,"Overlap or invalid property"),(Gold,"Isolated or narrow remnant")},
+            new[]{(Good,"Within local acreage range"),(Large,"Oversized"),(Bad,"Undersized"),(new Color(.68f,.79f,.8f),"Outside city limits")},
+            new[]{(Large,"First plan"),(Gold,"Replanned in the last game minute"),(new Color(.53f,.90f,.77f),"Older revision")}
+        };
+        const int PropertyLayers=(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5);
+        int planningMask,legendIndex,displayCursor;
+        bool planningTab,legendExpanded=true;
+        MapPoint? selectedBlockPoint;
+        readonly Dictionary<Block,BlockDisplay> displays=new();
+        RoadBlocks shownNetwork;
+        // Include existing roadside properties even when the street has no closed block.
+        readonly Dictionary<TownSimulation.Claim,BlockDisplay.Lot> roadside=new();
+        readonly Dictionary<(double,double),float> planHeights=new();
+        MapPoint roadsideCenter;
+        bool roadsidesDirty=true;
+        int roadsideCursor;
+        readonly List<TownSimulation.Claim> roadsideQueue=new();
+
+        void WatchPlanning()
+        {
+            map.Changed+=_=>planHeights.Clear();
+            map.Towns.ParcelSurfaceChanged+=bounds=>{
+                if(bounds.Expanded(2700).Contains(roadsideCenter))roadsidesDirty=true;
+            };
+            map.Reloaded+=()=>{selectedBlockPoint=null;roadside.Clear();roadsidesDirty=true;};
+        }
+
+        void UpdateRoadsides(long until)
+        {
+            if(range>2200||(planningMask&PropertyLayers)==0)return;
+            if(roadsidesDirty||Math.Abs(focus.X-roadsideCenter.X)>300||Math.Abs(focus.Z-roadsideCenter.Z)>300)
+            {
+                roadsideCenter=focus;roadsidesDirty=false;
+                roadsideCursor=0;roadsideQueue.Clear();
+                var box=new FarmBounds(focus.X-2700,focus.Z-2700,focus.X+2700,focus.Z+2700);
+                var retained=new HashSet<TownSimulation.Claim>();
+                foreach(var claim in map.Towns.ClaimsIn(box))
+                {
+                    if(claim.Boundary==null||BlockAt(claim.Home.Point)!=null)continue;
+                    if(roadside.ContainsKey(claim))retained.Add(claim);
+                    else roadsideQueue.Add(claim);
+                }
+                if(retained.Count!=roadside.Count)
+                    foreach(var claim in new List<TownSimulation.Claim>(roadside.Keys))
+                        if(!retained.Contains(claim))roadside.Remove(claim);
+            }
+            while(roadsideCursor<roadsideQueue.Count&&Timer.GetTimestamp()<until)
+            {
+                var claim=roadsideQueue[roadsideCursor++];
+                var lot=new BlockDisplay.Lot(map,claim.Home,claim.Shape,false);
+                foreach(var neighbor in map.Towns.ClaimsIn(claim.Bounds))
+                    if(neighbor!=claim&&FarmPlotGeometry.Overlaps(neighbor.Shape,claim.Shape)){lot.Invalid=true;break;}
+                roadside.Add(claim,lot);
+            }
+        }
+        int PlanMenuHeight=>planningMask==0?386:legendExpanded?411+Keys[legendIndex].Length*20:385;
+        bool PlanningOn(int index)=>(planningMask&(1<<index))!=0;
+        void TogglePlanning(int index)
+        {
+            planningMask^=1<<index;
+            if(PlanningOn(index))legendIndex=index;
+            else if(planningMask==0){selectedBlockPoint=null;displays.Clear();roadside.Clear();roadsideQueue.Clear();roadsidesDirty=true;planHeights.Clear();}
+            else if(!PlanningOn(legendIndex))NextLegend();
+        }
+        void NextLegend()
+        {
+            if(planningMask==0)return;
+            do legendIndex=(legendIndex+1)%PlanningTitles.Length;while(!PlanningOn(legendIndex));
+        }
+
+        void DrawPlanLegend(float x,float y)
+        {
+            Fill(new Rect(x+15,y,282,1),Line);
+            if(planningMask==0)
+            {
+                Text(new Rect(x+18,y+3,280,31),"Enable a view, then click a block in Explore.",13,Muted);
+                return;
+            }
+            var expand=new Rect(x+11,y+4,226,30);
+            if(Hit(expand))legendExpanded=!legendExpanded;
+            Glyph(new Rect(x+18,y+12,14,14),legendExpanded?"arrowUp":"arrowDown",Mint);
+            Text(new Rect(x+39,y+4,199,30),PlanningTitles[legendIndex],13,Mint,bold:true);
+            if((planningMask&(planningMask-1))!=0)
+            {
+                var next=new Rect(x+242,y+4,57,30);
+                if(Hit(next))NextLegend();
+                Text(next,"Next",13,Paper,TextAnchor.MiddleCenter,true);
+            }
+            if(!legendExpanded)return;
+            y+=35;
+            foreach(var key in Keys[legendIndex])
+            {
+                Fill(new Rect(x+19,y+5,11,11),key.tint,3);
+                Text(new Rect(x+40,y,255,20),key.label,13,Paper);
+                y+=20;
+            }
+            var sim=map.Towns;
+            Text(new Rect(x+19,y+3,284,21),sim.CurrentBlocks?
+                $"{sim.Blocks.Count} blocks  \u00b7  {sim.Network.Gaps.Count} near misses  \u00b7  Click to inspect":"Checking road connections...",12,Muted);
+        }
+
+        Block BlockAt(MapPoint p)
+        {
+            if(!map.Towns.CurrentBlocks)return null;
+            foreach(var b in map.Towns.Blocks)if(b.Face.Contains(p))return b;
+            return null;
+        }
+        Block SelectedBlock=>selectedBlockPoint is MapPoint p?BlockAt(p):null;
+        bool ShowBlockDetails=>planningMask!=0&&SelectedBlock!=null;
+        void DrawBlockDetails()
+        {
+            var b=SelectedBlock;
+            Frame(areaPanel);
+            float x=areaPanel.x+15,y=areaPanel.y+9;
+            var close=new Rect(x+239,y,36,30);
+            if(IconButton(close,"close","Close block details"))selectedBlockPoint=null;
+            Text(new Rect(x,y,142,29),$"Block {b.Face.Key:X8}",15,Mint,bold:true);
+            Text(new Rect(x+142,y,94,29),$"{b.Face.Area:F2} ac",14,Paper,TextAnchor.MiddleRight);
+            y+=33;
+            if(b.Face.Area>TownSimulation.MaximumPlannedAcres)Row("Above the automatic planning limit");
+            if(b.Face.Box.Width>5000||b.Face.Box.Height>5000){Row("Regional block \u00b7 outline only");return;}
+            if(!displays.TryGetValue(b,out var view)||view.Revision!=b.Revision){Row("Surveying properties...");return;}
+            Row($"{view.Built} built  \u00b7  {b.Lots.Count} planned  \u00b7  {view.Issues} invalid");
+            Row($"{view.Used:F2} ac used  \u00b7  {view.Reserved:F2} ac planned");
+            Row($"{view.Available:F2} ac free  \u00b7  {view.Blocked:F2} ac isolated");
+            Row($"{view.Missing} access issues  \u00b7  {view.OutsideTarget} off target");
+            if(PlanningOn(6))
+                foreach(var item in b.History)
+                {
+                    if(y+21>areaPanel.yMax)break;
+                    Row($"{item.time:F0} s    {item.reason}");
+                }
+            else if(selectedBlockPoint is MapPoint point)
+            {
+                var city=map.Jurisdictions.CityAt(point);
+                if(city!=null)
+                {
+                    var target=TownSimulation.AcreRange(city.SettlementPhase(point));
+                    Row($"Local target    {target.x:F2} - {target.y:F2} ac");
+                }
+                foreach(var lot in view.Lots)if(FarmPlotGeometry.Contains(lot.Plot.Rings,point))
+                {Row($"{(lot.Proposed?"Planned":"Existing")} property    {lot.Area:F2} ac");break;}
+            }
+            void Row(string label){Text(new Rect(x,y,274,21),label,14,Paper);y+=22;}
+        }
+
+        bool VisibleBlock(Block b)
+        {
+            var box=b.Face.Box;
+            double reach=range*3.5;
+            return box.Left<focus.X+reach&&box.Right>focus.X-reach&&box.Bottom<focus.Z+reach&&box.Top>focus.Z-reach;
+        }
+
+        void UpdatePlanning()
+        {
+            var sim=map.Towns;
+            long until=Timer.GetTimestamp()+Timer.Frequency/1000;
+            while(!sim.StepNetwork())if(Timer.GetTimestamp()>=until)return;
+            if(shownNetwork!=sim.Network)
+            {
+                displays.Clear();shownNetwork=sim.Network;displayCursor=0;
+                roadside.Clear();roadsidesDirty=true;planHeights.Clear();
+            }
+            int count=sim.Blocks.Count;
+            for(int i=0;i<count&&Timer.GetTimestamp()<until;i++)
+            {
+                displayCursor=(displayCursor+1)%count;
+                var b=sim.Blocks[displayCursor];
+                if(!VisibleBlock(b))continue;
+                if(!sim.StepPlan(b,session.WaterCover))continue;
+                if(!displays.TryGetValue(b,out var d)||d.Revision!=b.Revision)
+                    displays[b]=new BlockDisplay(map,b);
+            }
+            UpdateRoadsides(until);
+        }
+
+        void DrawPlanning()
+        {
+            var sim=map.Towns;
+            if(!sim.CurrentBlocks)return;
+            bool detail=range<12000;
+            GL.Begin(GL.QUADS);
+            try
+            {
+                var selected=SelectedBlock;
+                foreach(var b in sim.Blocks)
+                {
+                    if(!VisibleBlock(b)||!displays.TryGetValue(b,out var d)||d.Revision!=b.Revision)continue;
+                    var pastel=Pastels[b.Face.Tint];
+                    if(PlanningOn(0))Paint(d.Land,pastel,.46f);
+                    if(PlanningOn(6))Paint(d.Land,b.History.Count<2?Large:sim.PlanTime-b.History[0].time<60?Gold:Mint,.44f);
+                    if(PlanningOn(2))
+                    {
+                        Paint(d.Free,Gold,.52f);Paint(d.Farmed,Good,.55f);
+                        foreach(var gap in d.Isolated)Paint(gap,Bad,.58f);
+                    }
+                    if(detail&&PlanningOn(4))foreach(var gap in d.Isolated)Outline(gap,Gold,false,2);
+                    if(detail&&(planningMask&PropertyLayers)!=0)foreach(var lot in d.Lots)DrawLot(lot);
+                    if(PlanningOn(0)||b==selected)Outline(d.Land,b==selected?Paper:pastel,false,b==selected?3:1.5f);
+                }
+                if(range<=2200&&(planningMask&PropertyLayers)!=0)
+                    foreach(var lot in roadside.Values)DrawLot(lot);
+                if(PlanningOn(0)&&detail)
+                {
+                    foreach(var p in sim.Network.Nodes)
+                        if(Math.Abs(p.X-focus.X)<range*3.5&&Math.Abs(p.Z-focus.Z)<range*3.5)Dot(Project(p),Good,3);
+                    foreach(var gap in sim.Network.Gaps)
+                    {
+                        var a=Project(gap.from);var b=Project(gap.to);
+                        Stroke(a,b,Gold,3);Dot(a,Gold,5);
+                    }
+                }
+            }
+            finally{GL.End();}
+
+            void DrawLot(BlockDisplay.Lot lot)
+            {
+                var center=Project(lot.Home.Point);
+                if(center.z<=0||center.x< -400||center.y< -400||center.x>Screen.width+400||center.y>Screen.height+400)return;
+                if(PlanningOn(2))Paint(lot.Plot,!lot.Access?Bad:lot.Proposed?Large:Good,.58f);
+                if(PlanningOn(5))Paint(lot.Plot,lot.Compliance switch{-1=>Bad,0=>Good,1=>Large,_=>Muted},.66f);
+                if(PlanningOn(1))Outline(lot.Plot,lot.Proposed?Large:Paper,lot.Proposed,1.7f);
+                if(PlanningOn(3))
+                {
+                    var p=center;
+                    var c=!lot.Access?Bad:lot.Proposed?Large:Good;
+                    if(lot.Home.parcel?.roadId>0)Stroke(p,Project(lot.Home.parcel.Access),c,2.5f);
+                    Dot(p,c,3.5f);
+                }
+                if(PlanningOn(4)&&lot.Invalid){Paint(lot.Plot,Bad,.63f);Outline(lot.Plot,Bad,false,3);}
+            }
+
+            Vector3 Project(MapPoint p)
+            {
+                var key=(p.X,p.Z);
+                if(!planHeights.TryGetValue(key,out float height))
+                {
+                    if(planHeights.Count>150000)planHeights.Clear();
+                    planHeights[key]=height=map.Height(p);
+                }
+                return cameraView.WorldToScreenPoint(p.RelativeTo(origin,height));
+            }
+            void Paint(Shape shape,Color c,float opacity)
+            {
+                if(shape==null)return;
+                c.a=opacity;GL.Color(c);
+                var v=shape.Fill;
+                for(int i=0;i<v.Count;i+=4)Quad(Project(v[i]),Project(v[i+1]),Project(v[i+2]),Project(v[i+3]));
+            }
+            void Outline(Shape shape,Color c,bool dash,float width)
+            {
+                foreach(var ring in shape.Rings)
+                {
+                    Vector3 previous=default;
+                    for(int i=-1;i<ring.Count;i++)
+                    {
+                        var point=ring[i<0?ring.Count-1:i];
+                        var next=Project(new MapPoint(point.X/FarmPlotGeometry.Units,point.Y/FarmPlotGeometry.Units));
+                        if(i>=0)Stroke(previous,next,c,width,dash);
+                        previous=next;
+                    }
+                }
+            }
+            static void Dot(Vector3 p,Color c,float radius)
+            {
+                GL.Color(c);
+                var x=Vector3.right*radius;var y=Vector3.up*radius;
+                Quad(p-x,p+y,p+x,p-y);
+            }
+            static void Stroke(Vector3 a,Vector3 b,Color c,float width,bool dash=false)
+            {
+                if(a.z<=0||b.z<=0)return;
+                var dir=b-a;dir.z=0;
+                float length=dir.magnitude;
+                if(length<.1f)return;
+                var offset=new Vector3(-dir.y,dir.x,0)*(width*.5f/length);
+                GL.Color(c);
+                if(!dash){Quad(a-offset,a+offset,b+offset,b-offset);return;}
+                for(int i=0;i<Math.Min(length,12000);i+=11)
+                {
+                    var p=a+dir*(i/length);var q=a+dir*Mathf.Min(1,(i+6)/length);
+                    Quad(p-offset,p+offset,q+offset,q-offset);
+                }
+            }
+            static void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d)
+            {
+                if(a.z<=0||b.z<=0||c.z<=0||d.z<=0)return;
+                GL.Vertex3(a.x,a.y,0);GL.Vertex3(b.x,b.y,0);GL.Vertex3(c.x,c.y,0);GL.Vertex3(d.x,d.y,0);
+            }
+        }
+    }
+}

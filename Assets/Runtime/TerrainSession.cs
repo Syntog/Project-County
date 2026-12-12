@@ -704,7 +704,7 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in ready)peer.Send(update);
         }
 
-        bool WaterCover(MapPoint point)
+        internal bool WaterCover(MapPoint point)
         {
             var key=WaterWorld.TileAt(point.X,point.Z);
             if(water!=null&&water.Surfaces.TryGetValue(key,out var surface))

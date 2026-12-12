@@ -30,6 +30,7 @@ public static class FoundationBuild
         VerifyTownLayouts();
         VerifyCityParcels();
         VerifyPhaseLotSizes();
+        VerifyDynamicBoundaries();
         VerifyFarms();
         VerifyFarmRoadCuts();
         VerifyJurisdictions();
@@ -617,6 +618,109 @@ public static class FoundationBuild
             foreach(var vertex in ring)path.Add(new Point64(Math.Round(vertex.x*100),Math.Round(vertex.z*100)));
             return path;
         }
+    }
+
+    static void VerifyDynamicBoundaries()
+    {
+        CheckStreet("straight");
+        CheckStreet("curve");
+        CheckStreet("block");
+        CheckStreet("angled corner");
+        CheckStreet("shoreline");
+
+        static void CheckStreet(string layout)
+        {
+            var map=new TerrainMap(manualRoadsOnly:true);
+            using var session=new TerrainSession(map);
+            var origin=map.Jurisdictions.Find("kingsford").Label;
+            MapPoint At(double x,double z)=>new(origin.X+x,origin.Z+z);
+            map.BeginStroke();map.Dab(origin,600,1,1.5f,BrushMode.Flatten,160);map.EndStroke();
+            void Street(MapPoint a,MapPoint b,MapPoint? bend=null)=>
+                Require(session.BuildRoad(RoadRequest.Between(a,b,bend,type:RoadType.LocalStreet)),
+                    $"Could not place the {layout} fixture.");
+            Street(At(-155,0),At(155,0),layout=="curve"?At(0,-54):null);
+            if(layout=="block")
+            {
+                Street(At(-155,74),At(155,74));
+                Street(At(-115,0),At(-115,74));
+                Street(At(115,0),At(115,74));
+            }
+            if(layout=="angled corner")Street(At(0,0),At(54,155));
+            Require(session.PlaceTown(origin),$"Could not found the {layout} fixture.");
+            var town=map.Towns.Towns[1];
+            double clock=session.Clock.Seconds;
+            bool Wet(MapPoint point)=>layout=="shoreline"&&point.Z>origin.Z+33.8;
+            for(int i=1;i<=54;i++)map.Towns.Advance(clock+i*5.1,Wet);
+
+            var roads=new Paths64();
+            foreach(var street in map.Roads.Roads.Values)
+            {
+                var line=new Path64();
+                foreach(var station in street.Stations)line.Add(Point(station.Point));
+                roads.AddRange(Clipper.InflatePaths(new Paths64{line},street.Profile.HalfWidth*100,JoinType.Round,EndType.Butt));
+            }
+            var plots=new Paths64();
+            int joined=0,curved=0,corners=0,backyards=0,trimmed=0;
+            var lowerRow=new Paths64();
+            var upperRow=new Paths64();
+            foreach(var home in town.Homes)
+            {
+                var parcel=home.parcel;
+                var shape=new Paths64();
+                foreach(var ring in parcel.boundary)
+                {
+                    var polygon=new Path64();
+                    foreach(var vertex in ring.points)polygon.Add(Point(vertex.Point));
+                    shape.Add(polygon);
+                }
+                Require(Clipper.PointInPolygon(Point(home.Point),shape[0])==PointInPolygonResult.IsInside&&
+                    Math.Abs(Clipper.Area(Clipper.Intersect(shape,plots,FillRule.NonZero)))<=.5&&
+                    Math.Abs(Clipper.Area(Clipper.Intersect(shape,roads,FillRule.NonZero)))<=.5,
+                    $"A {layout} lot crossed a road, a neighbor, or its house.");
+                // A 5 cm buffer over 4 m of common fence covers 0.2 square meters.
+                var edge=Clipper.InflatePaths(shape,5,JoinType.Miter,EndType.Polygon);
+                if(Math.Abs(Clipper.Area(Clipper.Intersect(edge,plots,FillRule.NonZero)))>2000)joined++;
+                if(layout=="curve")
+                {
+                    var path=map.Roads.Roads[parcel.roadId];
+                    int nearStreet=0;
+                    foreach(var vertex in parcel.boundary[0].points)
+                        if(Math.Abs(path.SideAt(vertex.Point))<path.Profile.HalfWidth+1.3)nearStreet++;
+                    if(nearStreet>=3)curved++;
+                }
+                if(layout=="block"&&home.z>origin.Z&&home.z<origin.Z+74&&parcel.roadId<=2)
+                {
+                    var opposite=parcel.roadId==1?upperRow:lowerRow;
+                    if(Math.Abs(Clipper.Area(Clipper.Intersect(edge,opposite,FillRule.NonZero)))>2000)backyards++;
+                    (parcel.roadId==1?lowerRow:upperRow).AddRange(shape);
+                }
+                if(layout=="shoreline"&&plots.Count>=3&&home.z>origin.Z)
+                {
+                    double furthest=0;
+                    foreach(var point in parcel.boundary[0].points)
+                    {
+                        Require(!Wet(point.Point),"A new property extends into the wet area.");
+                        furthest=Math.Max(furthest,point.z-origin.Z);
+                    }
+                    if(furthest>32.5)trimmed++;
+                }
+                foreach(var point in parcel.boundary[0].points)
+                {
+                    if(layout=="angled corner"&&parcel.roadId==1&&point.z>origin.Z+10&&
+                        Math.Abs(map.Roads.Roads[2].SideAt(point.Point))<map.Roads.Roads[2].Profile.HalfWidth+1.1)
+                    {corners++;break;}
+                }
+                plots.AddRange(shape);
+            }
+            Debug.Log($"Dynamic {layout}: {town.Homes.Count} homes, {joined} touched earlier lots, {curved} curved fronts, {corners} corners, {backyards} shared rear lines, {trimmed} shoreline lots.");
+            Require(town.Homes.Count>=20&&joined>=town.Homes.Count*.75,$"Too many detached property lines on {layout}.");
+            if(layout=="curve")Require(curved>5,"The parcels lost the bend in the street.");
+            if(layout=="block")Require(backyards>4,"Opposing lots failed to share a back line.");
+            if(layout=="shoreline")Require(trimmed>4,"New lots failed to follow the shoreline.");
+            if(layout=="angled corner")Require(corners>0,"No parcel followed the intersecting road.");
+        }
+
+        static Point64 Point(MapPoint p)=>new(Math.Round(p.X*100),Math.Round(p.Z*100));
     }
 
     static void VerifyPhaseLotSizes()

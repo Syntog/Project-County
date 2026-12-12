@@ -32,9 +32,10 @@ namespace ProjectCounty.Foundation
             internal readonly FarmBounds Bounds;
             internal readonly FarmRing[] Boundary;
             internal readonly byte SurfaceVariant;
+            internal readonly TownHome Home;
             internal Claim(TownHome home)
             {
-                Boundary=home.parcel?.boundary;
+                Home=home;Boundary=home.parcel?.boundary;
                 Shape=Boundary is {Length:>0}?
                     FarmPlotGeometry.Paths(Boundary):
                     FarmPlotGeometry.Box(new FarmBounds(home.x-5,home.z-5,home.x+5,home.z+5));
@@ -66,13 +67,15 @@ namespace ProjectCounty.Foundation
             internal readonly Dictionary<RoadNetwork.Path,StreetFrontage> Streets=new();
             internal readonly Dictionary<(int,float,int),PreparedLot> Ready=new();
 
-            internal void Invalidate(TerrainMap.SampleArea area)
+            internal void Invalidate(TerrainMap.SampleArea area,bool newClaim=false)
             {
                 if(Ready.Count==0)return;
                 var remove=new List<(int,float,int)>();
                 foreach(var pair in Ready)
                 {
-                    var bounds=pair.Value.SurveyArea;
+                    // A new neighbor can improve a valid proposal even when the
+                    // two plots do not intersect. Only nearby proposals need refitting.
+                    var bounds=newClaim?pair.Value.AdjustmentArea:pair.Value.SurveyArea;
                     if(bounds.MinX<=area.MaxX&&bounds.MaxX>=area.MinX&&bounds.MinZ<=area.MaxZ&&bounds.MaxZ>=area.MinZ)
                         remove.Add(pair.Key);
                 }
@@ -140,7 +143,7 @@ namespace ProjectCounty.Foundation
 
         internal sealed class PreparedLot
         {
-            internal TerrainMap.SampleArea SurveyArea;
+            internal TerrainMap.SampleArea SurveyArea,AdjustmentArea;
             internal TownHome Home;
             internal bool Preferred;
         }
@@ -203,11 +206,16 @@ namespace ProjectCounty.Foundation
         IEnumerable<byte> FindFrontage(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet,FrontageChoice choice)
         {
             var town=work.Town;
+            if(map.ManualRoadsOnly)
+            {
+                foreach(byte step in PlannedFrontage(town,wet,choice))yield return step;
+                if(choice.Site.HasValue)yield break;
+            }
             var inventory=town.Frontage;
             var missing=streets.FindAll(path=>!inventory.Streets.ContainsKey(path));
             if(missing.Count>0)
             {
-                float step=TownGrowthRules.Current.tuning.version_one.frontage_search_step_m;
+                float step=FrontageStep();
                 foreach(byte slice in Survey(work,token=>{
                     var result=new List<StreetFrontage>();
                     foreach(var path in missing)
@@ -288,7 +296,10 @@ namespace ProjectCounty.Foundation
                                     token.ThrowIfCancellationRequested();
                                     var item=missingLots[i];
                                     FitHome(item.site,town.Limits,null,null,out var home,out bool preferred,item.survey);
-                                    lots[i]=new PreparedLot{Home=home,Preferred=preferred,SurveyArea=item.survey.Area};
+                                    var adjustment=home.parcel==null?default:
+                                        FarmPlotGeometry.Bounds(FarmPlotGeometry.Paths(home.parcel.boundary)).Expanded(MaxAdjustment+2).Samples;
+                                    lots[i]=new PreparedLot{Home=home,Preferred=preferred,
+                                        SurveyArea=item.survey.Area,AdjustmentArea=adjustment};
                                 }
                                 return lots;
                             },lots=>{
@@ -358,7 +369,7 @@ namespace ProjectCounty.Foundation
             foreach(var template in new[]{lots.urban_infill,lots.compact_detached,lots.standard_detached,
                 lots.detached_deep_yard,lots.suburban_yard,lots.edge_of_town,lots.outskirts_house})
                 reach=Mathf.Max(reach,template.frontage_m*.5f+template.depth_m);
-            return reach+24;
+            return reach+24+MaxAdjustment*2;
         }
 
         IEnumerable<byte> PreviewStreetLots(GrowthReview work,RoadNetwork.Path street,Func<MapPoint,bool> wet,int limit,List<TownHome> lots)
@@ -404,8 +415,17 @@ namespace ProjectCounty.Foundation
             double radius=double.PositiveInfinity)
         {
             if(!HasFrontage(path))yield break;
-            foreach(var site in SurveyStreet(path,limits,center,seed,TownGrowthRules.Current.tuning.version_one.frontage_search_step_m,radius))
+            foreach(var site in SurveyStreet(path,limits,center,seed,FrontageStep(),radius))
                 if(!OccupiedFrontage(site.Edge))yield return site;
+        }
+
+        float FrontageStep()
+        {
+            var rules=TownGrowthRules.Current;
+            float step=rules.tuning.version_one.frontage_search_step_m;
+            // A sample interval wider than the side adjustment can strand strips
+            // of land between compact houses on opposite ends of the interval.
+            return map.ManualRoadsOnly?Math.Min(step,rules.parcel_templates.compact_detached.frontage_m*.25f):step;
         }
 
         static IEnumerable<LotSite> SurveyStreet(RoadNetwork.Path path,JurisdictionMap.Area limits,MapPoint center,
@@ -516,20 +536,138 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        const float MaxAdjustment=12;
+
+        // Find the first fence or road edge crossed by a short line measured
+        // from inside the proposed lot. Offsets are relative to the nominal edge.
+        static float? EdgeOffset(Paths64 blockers,MapPoint point,Vector2 direction,float tolerance)
+        {
+            double nearest=double.PositiveInfinity;
+            double x=point.X*FarmPlotGeometry.Units,z=point.Z*FarmPlotGeometry.Units;
+            double reach=tolerance*FarmPlotGeometry.Units;
+            foreach(var path in blockers)
+            {
+                for(int i=0,j=path.Count-1;i<path.Count;j=i++)
+                {
+                    var a=path[j];var b=path[i];
+                    if(Math.Min(a.X,b.X)>x+reach||Math.Max(a.X,b.X)<x-reach||
+                        Math.Min(a.Y,b.Y)>z+reach||Math.Max(a.Y,b.Y)<z-reach)continue;
+                    double dx=b.X-a.X,dz=b.Y-a.Y;
+                    double cross=direction.x*dz-direction.y*dx;
+                    if(Math.Abs(cross)<.0001)continue;
+                    double t=((a.X-x)*direction.y-(a.Y-z)*direction.x)/cross;
+                    if(t<0||t>1)continue;
+                    double distance=((a.X-x)*dz-(a.Y-z)*dx)/cross;
+                    if(distance>=-reach&&distance<=reach)nearest=Math.Min(nearest,distance);
+                }
+            }
+            return double.IsInfinity(nearest)?null:(float)(nearest/FarmPlotGeometry.Units);
+        }
+
+        static FarmVertex[] LotOutline(LotSite site,float start,float end,float frontage,float depth,
+            Paths64 blockers,bool adjust)
+        {
+            var road=site.Road;
+            float outward=site.Side*FrontOffset(road);
+            float sideReach=Math.Min(MaxAdjustment,frontage*.30f);
+            float rearReach=Math.Min(MaxAdjustment,depth*.20f);
+            var left=Side(start,-1);
+            var right=Side(end,1);
+            if(right.travel-left.travel<frontage*.80f)return null;
+            int sections=Math.Max(1,(int)Math.Ceiling((right.travel-left.travel)/7));
+            var ring=new FarmVertex[(sections+1)*2];
+            var axis=road.At(site.Travel).Direction;
+            MapPoint previous=default;
+            for(int i=0;i<=sections;i++)
+            {
+                float t=i/(float)sections;
+                var station=road.At(Mathf.Lerp(left.travel,right.travel,t));
+                ring[i]=new FarmVertex(station.Offset(outward));
+                var rear=station.Offset(outward+site.Side*depth);
+                if(adjust)
+                {
+                    // The side lines can lean independently. Keep the rear edge
+                    // ordered even on the inside of a tight bend.
+                    rear=Move(rear,station.Direction,Mathf.Lerp(left.lean,right.lean,t));
+                    var normal=new Vector2(-station.Direction.y,station.Direction.x)*site.Side;
+                    float? back=EdgeOffset(blockers,rear,normal,rearReach);
+                    if(back.HasValue)rear=Move(rear,normal,back.Value+.03f);
+                    if(i>0&&(rear.X-previous.X)*axis.x+(rear.Z-previous.Z)*axis.y<=0)return null;
+                    previous=rear;
+                }
+                ring[^(i+1)]=new FarmVertex(rear);
+            }
+            return ring;
+
+            (float travel,float lean) Side(float travel,int sign)
+            {
+                if(!adjust)return (travel,0);
+                var station=road.At(travel);
+                var along=station.Direction*sign;
+                var near=EdgeOffset(blockers,station.Offset(outward+site.Side*.35f),along,sideReach);
+                if(!near.HasValue)return (travel,0);
+                var middle=EdgeOffset(blockers,station.Offset(outward+site.Side*depth*.65f),along,sideReach);
+                float offset=near.Value+.03f;
+                float shifted=Mathf.Clamp(travel+sign*offset,0,road.Length);
+                float lean=0;
+                if(middle.HasValue)
+                {
+                    // Continue an adjoining side line through the back yard even
+                    // when the neighbor stops a few meters short of our rear edge.
+                    var atBack=road.At(shifted).Offset(outward+site.Side*depth);
+                    var original=station.Offset(outward+site.Side*depth);
+                    double moved=(atBack.X-original.X)*along.x+(atBack.Z-original.Z)*along.y;
+                    float target=Mathf.Clamp(offset+(middle.Value-near.Value)/.65f,-sideReach,sideReach);
+                    lean=sign*Mathf.Clamp(target-(float)moved,-sideReach,sideReach);
+                }
+                return (shifted,lean);
+            }
+        }
+
+        // Measure continuous usable frontage after clipping, in road travel meters.
+        static float FrontageLength(LotSite site,float target,Paths64 piece)
+        {
+            float limit=target*.5f+Math.Min(MaxAdjustment,target*.30f);
+            float offset=site.Side*(FrontOffset(site.Road)+.32f);
+            return Extent(-1)+Extent(1);
+
+            float Extent(int sign)
+            {
+                float low=0,high=Math.Min(limit,sign<0?site.Travel:site.Road.Length-site.Travel);
+                while(high-low>.01f)
+                {
+                    float mid=(low+high)*.5f;
+                    var point=site.Road.At(site.Travel+sign*mid).Offset(offset);
+                    if(FarmPlotGeometry.Contains(piece,point))low=mid;else high=mid;
+                }
+                return low;
+            }
+        }
+
+
         bool FitParcel(LotSite site,JurisdictionMap.Area limits,string template,float frontage,float depth,float footprint,
             int stories,float minFit,float minFront,Func<MapPoint,bool> wet,List<TownHome> pending,out TownHome home,ParcelSurvey survey)
         {
             home=default;
             var road=site.Road;
             float start=site.Travel-frontage*.5f,end=site.Travel+frontage*.5f;
-            if(start<5||end>road.Length-5)return false;
+            bool dynamic=map.ManualRoadsOnly;
+            if(dynamic)
+            {
+                if(site.Travel<frontage*.4f||road.Length-site.Travel<frontage*.4f)return false;
+                start=Math.Max(0,start);end=Math.Min(end,road.Length);
+            }
+            else if(start<5||end>road.Length-5)return false;
+            // Corner parcels may meet a cross street. Keep the driveway clear
+            // of the junction and let the road corridors cut the actual corner.
+            float junctionClearance=dynamic?Math.Max(6,frontage*.40f):frontage*.5f+6;
             if(survey!=null)
             {
-                foreach(float junction in survey.Junctions)if(junction>start-6&&junction<end+6)return false;
+                foreach(float junction in survey.Junctions)if(Mathf.Abs(junction-site.Travel)<junctionClearance)return false;
             }
             else foreach(var junction in road.Junctions)
                 if(junction.Roads.TryGetValue(road,out float junctionTravel)&&
-                    junctionTravel>start-6&&junctionTravel<end+6)return false;
+                    Mathf.Abs(junctionTravel-site.Travel)<junctionClearance)return false;
             var at=road.At(site.Travel);
             float outward=site.Side*FrontOffset(road);
             var look=new Vector2(at.Direction.y*site.Side,-at.Direction.x*site.Side);
@@ -543,17 +681,9 @@ namespace ProjectCounty.Foundation
             if(survey==null)foreach(var p in building)
                 if(!Dry(p.Point,wet)||Mathf.Abs(map.GroundHeight(p.Point)-ground)>3)return false;
 
-            int sections=Math.Max(1,(int)Math.Ceiling(frontage/7));
-            var ring=new FarmVertex[(sections+1)*2];
-            for(int i=0;i<=sections;i++)
-            {
-                var station=road.At(Mathf.Lerp(start,end,i/(float)sections));
-                ring[i]=new FarmVertex(station.Offset(outward));
-                ring[^(i+1)]=new FarmVertex(station.Offset(outward+site.Side*depth));
-            }
-            var shape=new Paths64{FarmPlotGeometry.Path(ring)};
             var plan=new Paths64{FarmPlotGeometry.Path(building)};
-            var bounds=FarmPlotGeometry.Bounds(shape);
+            var bounds=new FarmBounds(site.Edge.X,site.Edge.Z,site.Edge.X,site.Edge.Z)
+                .Expanded(frontage*.5+depth+(dynamic?2*MaxAdjustment:0)+3);
             var blockers=new Paths64();
             if(survey!=null)
             {
@@ -572,6 +702,16 @@ namespace ProjectCounty.Foundation
                 if(road.Road.id==0)blockers.AddRange(FarmPlotGeometry.Road(road));
             }
 
+            var ring=LotOutline(site,start,end,frontage,depth,blockers,dynamic);
+            if(ring==null)return false;
+            var shape=new Paths64{FarmPlotGeometry.Path(ring)};
+            // Use only actual intersections for clipping. The wider survey above
+            // exists to find edges just beyond the nominal parcel.
+            var actual=Clipper.GetBounds(shape);
+            blockers.RemoveAll(path=>{
+                var box=Clipper.GetBounds(path);
+                return box.right<actual.left||box.left>actual.right||box.bottom<actual.top||box.top>actual.bottom;
+            });
             bool within=true;
             for(int i=0,j=ring.Length-1;i<ring.Length;j=i++)
                 if(!limits.ContainsSegment(ring[j].Point,ring[i].Point)){within=false;break;}
@@ -607,15 +747,28 @@ namespace ProjectCounty.Foundation
                 return true;
             }
             double minArea=frontage*depth*minFit*FarmPlotGeometry.Units*FarmPlotGeometry.Units;
-            foreach(var piece in pieces)
+            foreach(var region in pieces)
             {
-                if(Math.Abs(Clipper.Area(piece))<minArea||OverlapsBlocker(piece)||!FarmPlotGeometry.Contains(piece,door)||
-                    !HasFrontageWidth(piece)||
-                    Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5||
-                    (survey==null&&!DryParcel(piece,ground,wet)))continue;
+                if(Math.Abs(Clipper.Area(region))<minArea||!FarmPlotGeometry.Contains(region,door))continue;
+                var piece=region;
+                if(survey==null&&!DryParcel(piece,ground,wet))
+                {
+                    if(!dynamic)continue;
+                    // Restrict expensive shoreline tracing to otherwise usable lots
+                    // that fail live terrain validation. Workers never sample water.
+                    var land=new FarmPlotGeometry.WorkableGround(p=>Dry(p,wet)&&Mathf.Abs(map.GroundHeight(p)-ground)<=20);
+                    piece=null;
+                    foreach(var part in land.Clip(region))
+                        if(FarmPlotGeometry.Contains(part,door)){piece=part;break;}
+                    if(piece==null||Math.Abs(Clipper.Area(piece))<minArea||!DryParcel(piece,ground,wet))continue;
+                }
+                if(piece.Count>12||piece.Exists(path=>path.Count>260)||OverlapsBlocker(piece)||!HasFrontageWidth(piece)||
+                    Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5)continue;
+                float width=dynamic?FrontageLength(site,frontage,piece):frontage;
+                if(width<frontage*minFront-.03f)continue;
                 home=new TownHome{x=place.X,z=place.Z,heading=Mathf.Atan2(look.x,look.y)*Mathf.Rad2Deg,
                     parcel=new TownParcel{roadId=road.Road.id,boundary=FarmPlotGeometry.Rings(piece),template=template,
-                        accessX=at.Point.X,accessZ=at.Point.Z,frontage=frontage,stories=stories,
+                        accessX=at.Point.X,accessZ=at.Point.Z,frontage=width,stories=stories,
                         buildingWidth=buildingWidth,buildingDepth=buildingDepth}};
                 return true;
             }
@@ -630,7 +783,10 @@ namespace ProjectCounty.Foundation
             var bounds=FarmPlotGeometry.Bounds(piece);
             foreach(var ring in piece)
                 foreach(var vertex in ring)
-                    if(!Dry(new MapPoint(vertex.X/FarmPlotGeometry.Units,vertex.Y/FarmPlotGeometry.Units),wet))return false;
+                {
+                    var point=new MapPoint(vertex.X/FarmPlotGeometry.Units,vertex.Y/FarmPlotGeometry.Units);
+                    if(!Dry(point,wet)||map.ManualRoadsOnly&&Mathf.Abs(map.GroundHeight(point)-ground)>20)return false;
+                }
             for(double z=bounds.Bottom+4;z<bounds.Top;z+=14)
             for(double x=bounds.Left+4;x<bounds.Right;x+=14)
             {
@@ -677,6 +833,7 @@ namespace ProjectCounty.Foundation
         {
             var claim=new Claim(home);
             town.Claims.Add(claim);
+            if(notify&&map.ManualRoadsOnly)town.Frontage.Invalidate(claim.Bounds.Samples,newClaim:true);
             foreach(long key in ClaimKeys(claim.Bounds))
             {
                 if(!parcelIndex.TryGetValue(key,out var entries))parcelIndex[key]=entries=new();

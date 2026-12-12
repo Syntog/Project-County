@@ -144,6 +144,22 @@ namespace ProjectCounty.Foundation
             Rect Pixels(Rect box)=>new(box.x*uiScale,box.y*uiScale,box.width*uiScale,box.height*uiScale);
         }
 
+        string BlockReport()
+        {
+            var text=new StringBuilder("block,acres,survey,planned,built,geometryIssues,missingAccess,phaseExceptions,simulationSeconds,reason\n");
+            if(!map.Towns.CurrentBlocks)return text.AppendLine(",,pending").ToString();
+            foreach(var b in map.Towns.Blocks)
+            {
+                displays.TryGetValue(b,out var d);
+                if(d!=null&&d.Revision!=b.Revision)d=null;
+                string row=FormattableString.Invariant($"{b.Face.Key:X8},{b.Face.Area:F3},{(b.Ready?"ready":"pending")},{b.Lots.Count},{d?.Built},{d?.Issues},{d?.Missing},{d?.OutsideTarget}");
+                if(b.History.Count==0)text.AppendLine(row);
+                foreach(var item in b.History)
+                    text.AppendLine(row+FormattableString.Invariant($",{item.time:F2},{item.reason}"));
+            }
+            return text.ToString();
+        }
+
         Dictionary<string,byte[]> CollectDebugReport(int width,int height,string tool,string roadWarning,
             string noteText,bool includeMap,string[] privateValues)
         {
@@ -157,7 +173,8 @@ namespace ProjectCounty.Foundation
                 unityVersion=Application.unityVersion,graphics=new GraphicsInfo(),session=session.GetDebugSnapshot(),cityGrowth=map.Towns.GrowthDecisions(),cityReviewSpeed=map.Towns.ReviewSpeed,cityQueues=CityQueues()};
             var entries=new Dictionary<string,byte[]>{
                 ["player-log.txt"]=Bytes(debugHistory.RecentLogs(privateValues)),
-                ["frames.csv"]=Bytes(debugHistory.RecentFrames())
+                ["frames.csv"]=Bytes(debugHistory.RecentFrames()),
+                ["block-planning.csv"]=Bytes(BlockReport())
             };
             if(!string.IsNullOrWhiteSpace(noteText))
                 entries["note.txt"]=Bytes(DebugReportPrivacy.Redact(noteText.Trim(),privateValues));

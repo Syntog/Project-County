@@ -94,6 +94,7 @@ namespace ProjectCounty.Foundation
         {
             map=new TerrainMap(manualRoadsOnly:true);
             hasLegacyDemoSave=File.Exists(LegacyDemoPath);
+            WatchPlanning();
             map.Changed+=InvalidateAreaHover;
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
             titleArtwork=null;
@@ -245,6 +246,7 @@ namespace ProjectCounty.Foundation
             double target=map.Towns.Towns.Count>=8&&Time.unscaledDeltaTime<=.018f?5:1.8;
             map.Towns.FrameBudgetMilliseconds=Math.Min(target,map.Towns.FrameBudgetMilliseconds+.15);
             session.Pump();
+            if(planningMask!=0)UpdatePlanning();
             long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
@@ -357,6 +359,11 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
+            if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!cityTool&&Input.GetMouseButtonDown(0))
+            {
+                selectedBlockPoint=PickGround(out var hit)&&BlockAt(hit)!=null?hit:null;
+                if(selectedBlockPoint.HasValue)SelectArea(null);
+            }
             if(!(editing||waterTool||roadTool||cityTool)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
             {HideRoadPreview();return;}
             if(range>EditDistance)
@@ -749,7 +756,7 @@ namespace ProjectCounty.Foundation
             DrawNavigation();
             DrawSimulationSpeed();
             DrawUtilities();
-            DrawAreaPanel();
+            if(ShowBlockDetails)DrawBlockDetails();else DrawAreaPanel();
             DrawRoadMeasurements();
             DrawHudStatus();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
@@ -883,6 +890,7 @@ namespace ProjectCounty.Foundation
 
         void SelectArea(string id)
         {
+            if(id!=null)selectedBlockPoint=null;
             var town=map.Towns.InArea(id);
             if(town!=null)
             {
@@ -1032,7 +1040,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!farmOverlay))return;
+            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!farmOverlay&&planningMask==0))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1045,6 +1053,7 @@ namespace ProjectCounty.Foundation
             if(!regionalOverlayMaterial.SetPass(0))return;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,Screen.width,0,Screen.height);
+            if(planningMask!=0)DrawPlanning();
             if(roadOverlay)
             {
                 GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);

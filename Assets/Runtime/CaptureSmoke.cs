@@ -256,6 +256,7 @@ namespace ProjectCounty.Foundation
             string logs=Text("player-log.txt");
             if(!json.Contains("\"schemaVersion\": 1")||!json.Contains("County/Land")||
                 !Text("frames.csv").Contains("city_growth_ms,farm_growth_ms,town_view_ms")||
+                !Text("block-planning.csv").Contains("geometryIssues,missingAccess")||
                 !Text("frames.csv").Contains("water_mesh_update_ms")||!Text("map-save.json").Contains("\"samples\"")||
                 !Text("note.txt").Contains("Water shoreline test")||!logs.Contains("Debug capture test warning")||
                 logs.Contains("127.0.0.2"))
@@ -433,6 +434,81 @@ namespace ProjectCounty.Foundation
             Click(Read<Rect>("overlayControls").position+new Vector2(213,24));
             for(int i=0;i<5;i++)Check(!(bool)Call("LayerOn",i),"Clear all left an overlay visible.");
             Check(session.AutomaticFarmsEnabled==farms,"Clearing overlays changed farm growth.");
+            Call("ChooseTab",0);
+            session.SetSimulationSpeed(0);
+            var map=Read<TerrainMap>("map");
+            var center=map.Jurisdictions.Find("kingsford").Label;
+            MapPoint At(float x,float z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();map.Dab(center,600,1,1.5f,BrushMode.Flatten,160);map.EndStroke();
+            // Independent topology fixture bypasses the road tool's auto-snap.
+            var test=new TerrainMap(manualRoadsOnly:true);
+            var planner=test.Towns;
+            int segment=0;
+            void Link(int x,int z,int endX,int endZ)
+            {
+                Check(test.Roads.Add(new RoadRecord{id=++segment,x0=center.X+x,z0=center.Z+z,
+                    x1=center.X+endX,z1=center.Z+endZ,y0=160,y1=160,type=RoadType.LocalStreet}),"Invalid test road");
+            }
+            Link(-400,-400,400,-400);Link(-400,400,400,400);
+            Link(-400,-400,-400,400);Link(400,-400,400,385);
+            while(!planner.StepNetwork())yield return null;
+            Check(planner.Blocks.Count==0&&planner.Network.Gaps.Count>0,"Near miss closed an open loop.");
+            test.Roads.Remove(4);Link(400,-400,400,400);
+            while(!planner.StepNetwork())yield return null;
+            Check(planner.Blocks.Count==1&&planner.Blocks[0].Face.Area>100&&
+                planner.StepPlan(planner.Blocks[0],null)&&planner.Blocks[0].Lots.Count==0,"Large block cap failed.");
+            Link(0,-400,0,400);
+            while(!planner.StepNetwork())yield return null;
+            Check(planner.Blocks.Count==2&&planner.Blocks.TrueForAll(b=>b.Face.Area<100),"Large block did not split.");
+            test.Roads.Remove(6);
+            while(!planner.StepNetwork())yield return null;
+            Check(planner.Blocks.Count==1&&planner.Blocks[0].Face.Area>100,"Removing a street did not merge blocks.");
+            void Street(MapPoint a,MapPoint b,MapPoint? curve=null)=>
+                Check(session.BuildRoad(RoadRequest.Between(a,b,curve,type:RoadType.LocalStreet)),"Block fixture road failed.");
+            Street(At(-225,-82),At(225,-82));Street(At(-225,82),At(225,82));
+            Street(At(-200,-82),At(-200,82),At(-229,0));Street(At(200,-82),At(200,82));
+            var sim=map.Towns;
+            while(!sim.StepNetwork())yield return null;
+            Check(sim.Blocks.Count==1,"Curved enclosure was missed.");
+            while(!sim.StepPlan(sim.Blocks[0],session.WaterCover))yield return null;
+            Street(At(0,-82),At(0,82));
+            while(!sim.StepNetwork())yield return null;
+            Check(sim.Blocks.Count==2&&sim.Blocks[0].Face.Tint!=sim.Blocks[1].Face.Tint,"Split faces were not distinct.");
+            Check(session.PlaceTown(At(75,-82)),"Could not start the block test town.");
+            Call("SetFocus",center.X,center.Z);
+            type.GetField("pitch",flags).SetValue(workshop,90f);
+            type.GetField("range",flags).SetValue(workshop,555f);
+            type.GetField("heading",flags).SetValue(workshop,0f);
+            if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+            var menu=Read<Rect>("overlayControls").position;
+            Click(menu+new Vector2(230,55));
+            Check(Read<bool>("planningTab"),"No planning tab.");
+            void Toggle(int index)=>Click(menu+new Vector2(268,94+index*38));
+            Toggle(0);
+            for(int i=0;i<150;i++)yield return null;
+            Check(sim.Blocks.TrueForAll(b=>b.Ready&&b.Lots.Count>0&&b.History.Count>=2),"Missing proposals or split history.");
+            Shot("08-blocks","overlayControls");
+            int count=0;
+            foreach(var block in sim.Blocks)count+=block.Lots.Count;
+            sim.Advance(session.Clock.Seconds+10,session.WaterCover);
+            int left=0;
+            foreach(var block in sim.Blocks)left+=block.Lots.Count;
+            Check(left<count,"Household growth did not consume a planned property.");
+            for(int i=1;i<7;i++)
+            {
+                Toggle(i);Check((bool)Call("LayerOn",5+i),"Planning switch failed "+i);
+            }
+            for(int i=0;i<10;i++)yield return null;
+            type.GetField("selectedBlockPoint",flags).SetValue(workshop,At(50,30));
+            Shot("09-combined","overlayControls");
+            Check(((string)Call("BlockReport")).Contains("Road split or merge"),"Replanning history missing from diagnostics.");
+            Click(menu+new Vector2(220,24));
+            for(int i=0;i<12;i++)Check(!(bool)Call("LayerOn",i),"Clear all missed a planning layer.");
+            Toggle(1);Toggle(2);Toggle(3);
+            for(int i=0;i<12;i++)yield return null;
+            Shot("10-plans","overlayControls");
+            Check(Read<System.Collections.Generic.Dictionary<TownSimulation.Claim,BlockDisplay.Lot>>("roadside").Count>0,"Missing roadside household diagnostics.");
+            Debug.Log($"Block survey passed: {count} proposals, {left} after growth, seven planning switches.");
             hudTarget.Release();
             Destroy(hudTarget);
 

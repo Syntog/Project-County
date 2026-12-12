@@ -39,7 +39,7 @@ namespace ProjectCounty.Foundation
             menuButton=new Rect(w-Edge-51,Edge,51,51);
             sessionButton=new Rect(menuButton.x-61,Edge,51,51);
             overlayButton=new Rect(sessionButton.x-197,Edge,187,51);
-            overlayControls=new Rect(w-Edge-269,Edge+61,269,287);
+            overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:285);
             optionsPanel=new Rect(w-Edge-260,Edge+61,260,hasLegacyDemoSave?341:300);
             networkPanel=new Rect(w-Edge-320,Edge+61,320,158);
             areaPanel=new Rect(Edge,banner.yMax+12,300,228);
@@ -64,6 +64,7 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(menuButton);
             if(height>0)boundaryReservations.Add(inspector);
             if(overlaysOpen)boundaryReservations.Add(overlayControls);
+            if(ShowBlockDetails)boundaryReservations.Add(areaPanel);
             if(menuOpen)boundaryReservations.Add(optionsPanel);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
@@ -207,7 +208,7 @@ namespace ProjectCounty.Foundation
         static readonly string[] LayerIcons={"boundaries","roads","farms","phases","contours"};
         static readonly Color[] LayerColors={Mint,new(.98f,.78f,.44f),new(1,.66f,.42f),new(.72f,.68f,1),new(.77f,.84f,.88f)};
         bool LayerOn(int i)=>i switch {
-            0=>boundaries.Visible,1=>roadOverlay,2=>farmOverlay,3=>cityPhases.enabled,4=>contours,_=>false};
+            0=>boundaries.Visible,1=>roadOverlay,2=>farmOverlay,3=>cityPhases.enabled,4=>contours,_=>PlanningOn(i-5)};
 
         void ToggleLayer(int i)
         {
@@ -221,6 +222,7 @@ namespace ProjectCounty.Foundation
                 case 2:farmOverlay=!farmOverlay;break;
                 case 3:cityPhases.enabled=!cityPhases.enabled;break;
                 case 4:contours=!contours;break;
+                default:TogglePlanning(i-5);break;
             }
         }
 
@@ -233,7 +235,7 @@ namespace ProjectCounty.Foundation
         void DrawUtilities()
         {
             int count=0;
-            for(int i=0;i<LayerTitles.Length;i++)if(LayerOn(i))count++;
+            for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
             float x=overlayButton.x,y=overlayButton.y;
             Frame(overlayButton);
             if(Hit(overlayButton,"Map overlays  ·  O"))ToggleOverlays();
@@ -262,19 +264,30 @@ namespace ProjectCounty.Foundation
                 Frame(overlayControls);
                 x=overlayControls.x;y=overlayControls.y;
                 Text(new Rect(x+20,y+9,160,30),"MAP OVERLAYS",12,Muted,bold:true);
-                var clear=new Rect(x+181,y+8,74,31);
+                var clear=new Rect(x+206,y+7,92,30);
                 if(count>0&&Hit(clear))
-                    for(int i=0;i<LayerTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
+                    for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
                 Text(clear,"Clear all",13,count>0?Mint:Muted,TextAnchor.MiddleCenter,true);
-                Fill(new Rect(x+15,y+43,239,1),Line);
-                for(int i=0;i<LayerTitles.Length;i++)
+                for(int group=0;group<2;group++)
                 {
-                    var row=new Rect(x+10,y+48+46*i,249,45);
-                    if(Hit(row))ToggleLayer(i);
-                    Glyph(new Rect(row.x+11,row.y+12,21,21),LayerIcons[i],LayerColors[i]);
-                    Text(new Rect(row.x+46,row.y,150,45),LayerTitles[i],16,Paper);
-                    Switch(new Rect(row.xMax-47,row.y+12,36,21),LayerOn(i));
+                    var tab=new Rect(x+12+group*145,y+40,143,30);
+                    bool active=planningTab==(group==1);
+                    Fill(tab,active?new Color(.18f,.33f,.34f):Well,6);
+                    if(Hit(tab))planningTab=group==1;
+                    Text(tab,group==0?"Map":"Block planning",14,active?Mint:Paper,TextAnchor.MiddleCenter,true);
                 }
+                var titles=planningTab?PlanningTitles:LayerTitles;
+                float step=planningTab?38:40;
+                for(int i=0;i<titles.Length;i++)
+                {
+                    var row=new Rect(x+10,y+76+step*i,292,step-1);
+                    int index=planningTab?5+i:i;
+                    if(Hit(row))ToggleLayer(index);
+                    Glyph(new Rect(row.x+10,row.center.y-10,20,20),planningTab?PlanIcons[i]:LayerIcons[i],planningTab?PlanColors[i]:LayerColors[i]);
+                    Text(new Rect(row.x+39,row.y,207,row.height),titles[i],planningTab?14:16,Paper);
+                    Switch(new Rect(row.xMax-45,row.center.y-10,36,21),LayerOn(index));
+                }
+                if(planningTab)DrawPlanLegend(x,y+345);
             }
             if(menuOpen)DrawOptions();
             if(multiplayerOpen)DrawMultiplayer();
