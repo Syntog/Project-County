@@ -28,6 +28,39 @@ Open this folder in Unity Hub using Unity 6000.2.6f2. Open
 at runtime. A Windows build is available under `Build/Windows` after running
 **Project County → Build Windows Player** in the editor.
 
+## Create a world
+
+Choose **New world** on the title screen. Each region measures 1,000 × 1,000 miles.
+Choose Coastal, Plains, Mountains, Rolling Hills, Great Lakes, River Valley,
+Archipelago or Mixed. Enter six digits or choose **New seed**. Rivers, Lakes,
+Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
+Pick 4–16 counties. Terrain edits keep the same county survey.
+
+Choose **Pin current map** to compare another seed or slider setting with the
+current one. Drag the divider to inspect differences. Turn on **Fertility**
+and **County lines** separately or together. Scroll to zoom and drag to pan.
+With comparison off, hold a view at 4× or closer for a more detailed survey.
+At 16× the preview samples the terrain at about 98 m intervals.
+**Locate starting point** shows the dry site where the camera will open.
+
+**Create world** keeps the approved terrain and county layout. The game
+loads finer terrain as you explore, down to about 12.3 m between elevation
+samples. Start with your own roads and settlements. Higher fertility gives
+established farms a better chance to expand where the ground is suitable.
+To see the soil score at the pointer, open **Overlays → Map → Fertility**.
+
+Use **Copy code** in the preview or **Copy world code** in the workshop menu.
+Enter the full code on another computer to reproduce the base world offline.
+For example, `PCW1-RV-004812-84-36-67-50-11` is a River Valley map with seed
+004812, the four slider values in display order, and 11 counties. PCW1
+identifies the game generator. The earlier standalone lab uses a different
+scale and seed format. Save the game to preserve sculpting and construction.
+
+**Cedar Coast** still opens the original region. **Load map** restores either
+kind of save. Starting another world inside the workshop requires an offline
+session and discards unsaved work after confirmation. Multiplayer guests
+receive the host's world code automatically. Update all players together.
+
 ## Controls
 
 ### Coastline interface
@@ -49,9 +82,9 @@ at runtime. A Windows build is available under `Build/Windows` after running
   The people button beside it opens multiplayer.
 - Right mouse drag orbits. Middle mouse drag or WASD pans. Scroll to zoom.
 - On the minimap, click to jump, use + and − to zoom, or expand the map
-  from its upper right. The target returns to Cedar Coast. Click N or press Home
+  from its upper right. The target returns to the starting point. Click N or press Home
   to fit the full region.
-- **Enter workshop** includes the expanded Cedar Coast map with 10 counties
+- **Cedar Coast** opens the expanded classic map with 10 counties
   and 35 named city areas. Click a name to open its area panel. **Boundaries**
   toggles the map overlay.
 - At local zoom, choose **Raise**, **Lower**, **Smooth**, or **Flatten** and
@@ -109,6 +142,12 @@ their water levels in terrain saves. Run **Project County → Verify Water**
 for the basin, volume conservation, idle, save, and multiplayer checks.
 
 ## Extending the map
+
+Run **Project County → Verify Generated Worlds** to check seed compatibility,
+map coverage, consistent terrain in different traversal orders, saved edits,
+and joining a seeded host. The Windows build runs this check automatically.
+The `-worldSmoke` option in the screenshot test player exercises the preview,
+regional detail, overlay controls, streamed tiles and switching maps.
 
 Farm parcel clipping uses [Clipper2 2.0.0](https://www.nuget.org/packages/Clipper2/2.0.0)
 under the [Boost Software License](Assets/Plugins/Clipper2/License.txt).

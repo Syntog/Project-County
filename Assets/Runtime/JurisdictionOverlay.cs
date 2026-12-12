@@ -175,7 +175,7 @@ namespace ProjectCounty.Foundation
         {
             // Draw inland lines on the terrain and marine portions on the sea surface.
             double separation=Math.Max(Math.Abs(point.X-focus.X),Math.Abs(point.Z-focus.Z));
-            float height=range<120000&&separation<120000?map.Height(point):TerrainMap.BaseHeight(point.X,point.Z);
+            float height=range<120000&&separation<120000?map.Height(point):map.NaturalHeight(point.X,point.Z);
             return Mathf.Max(height,0)+.5f;
         }
 
@@ -232,7 +232,14 @@ namespace ProjectCounty.Foundation
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,width,height,0);
             GL.Begin(GL.QUADS);
-            DrawGroup(countyBorders,Appearance(false,false,range,catalog.ZoomScale),phaseView?Color.gray:CountyColor);
+            var countyStyle=Appearance(false,false,range,catalog.ZoomScale);
+            if(map.IsProcedural)
+            {
+                // A full-world survey still needs visible lines behind its labels.
+                float distance=Fade(75000,1600000,range);
+                countyStyle=new LineStyle(Mathf.Lerp(2.2f,1.15f,distance),Mathf.Lerp(.85f,.74f,distance));
+            }
+            DrawGroup(countyBorders,countyStyle,phaseView?Color.gray:CountyColor);
             DrawGroup(cityBorders,Appearance(true,false,range,catalog.ZoomScale),phaseView?Color.white:CityColor);
             var selected=Selected;
             if(selected!=null)

@@ -19,6 +19,35 @@ namespace ProjectCounty.Foundation
         {
             yield return null;
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-worldSmoke")>=0)
+            {
+                Application.runInBackground=true;
+                string problem=null;
+                void Log(string message,string trace,LogType kind)
+                {
+                    if(kind==LogType.Error||kind==LogType.Exception||kind==LogType.Assert)
+                        problem??=message+"\n"+trace;
+                }
+                Application.logMessageReceived+=Log;
+                float deadline=Time.realtimeSinceStartup+180;
+                var run=WorldSmoke(workshop);
+                while(problem==null)
+                {
+                    try
+                    {
+                        if(Time.realtimeSinceStartup>deadline)throw new TimeoutException("World smoke timed out.");
+                        if(!run.MoveNext())break;
+                    }
+                    catch(Exception error){problem=error.ToString();break;}
+                    yield return run.Current;
+                }
+                (run as IDisposable)?.Dispose();
+                Application.logMessageReceived-=Log;
+                if(problem!=null)Debug.LogError("World smoke failed: "+problem);
+                else Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
+                Application.Quit(problem==null?0:1);
+                yield break;
+            }
             const BindingFlags privateInstance=BindingFlags.Instance|BindingFlags.NonPublic;
             var workshopType=typeof(TerrainWorkshop);
             workshopType.GetField("openWorkshop",privateInstance).SetValue(workshop,true);
@@ -302,6 +331,133 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop)
+        {
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            T Read<T>(string name)=>(T)type.GetField(name,flags).GetValue(workshop);
+            void Write(string name,object value)=>type.GetField(name,flags).SetValue(workshop,value);
+            object Call(string method,params object[] args)=>type.GetMethod(method,flags).Invoke(workshop,args);
+            static void Check(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+
+            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..",".."));
+            var target=RenderTexture.GetTemporary(Screen.width,Screen.height,24);
+            var frame=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            void Shot(string name)
+            {
+                var previous=RenderTexture.active;
+                try
+                {
+                    PaintHud(workshop,target);
+                    RenderTexture.active=target;
+                    frame.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
+                    frame.Apply();
+                    var path=Path.Combine(folder,"world-"+name+".png");
+                    File.WriteAllBytes(path,frame.EncodeToPNG());
+                    Debug.Log("World smoke captured "+path);
+                    Check(frame.GetPixel(frame.width/2,frame.height/2).maxColorComponent>.05f,
+                        "No rendered scene in "+name);
+                }
+                finally {RenderTexture.active=previous;}
+            }
+            bool Ready()
+            {
+                // A hidden player may skip the normal IMGUI Layout event.
+                Call("UpdatePreview");
+                Check(Read<string>("previewError")==null,"Preview generation failed.");
+                return (bool)type.GetProperty("PreviewCurrent",flags).GetValue(workshop);
+            }
+            GeneratedWorld Accept()
+            {
+                var preview=Read<object>("preview");
+                var world=(GeneratedWorld)preview.GetType().GetField("World").GetValue(preview);
+                Check(world.Recipe.Code==Read<WorldRecipe>("draft").Code,"Preview is stale.");
+                Call("DisposeWorldSetup");
+                Call("StartGeneratedWorld",world);
+                return world;
+            }
+            bool Visible(int level)
+            {
+                var tiles=Read<TerrainTiles>("tiles");
+                if(tiles==null||tiles.VisibleCount==0)return false;
+                var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(Read<Camera>("cameraView")));
+                return Array.Exists(audit.tiles,tile=>tile.level>=level&&!tile.pendingHeightRebuild);
+            }
+            try
+            {
+                Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                Call("OpenWorldSetup");
+                while(!Ready())yield return null;
+                Shot("preview");
+                Write("showSoil",true);
+                Shot("soil");
+                Write("showSoil",false);
+                Call("ZoomPreview",16f,new Vector2(.5f,.5f));
+                while(!(bool)type.GetProperty("HasRegion",flags).GetValue(workshop))
+                {
+                    Call("UpdateRegion");
+                    yield return null;
+                }
+                Shot("detail");
+                var first=Accept();
+                yield return null;
+                while(!Visible(TerrainMap.Depth-2))yield return null;
+                var map=Read<TerrainMap>("map");
+                Check(map.World==first&&map.IsProcedural&&map.Fertility(first.Start)>=0&&
+                    map.Jurisdictions.CountyAt(first.Start)!=null,"The accepted world or its start is invalid.");
+                for(int i=0;i<16;i++)yield return null;
+                Shot("local");
+
+                if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+                PaintHud(workshop,target);
+                void Layer(float y)=>PaintHud(workshop,target,
+                    (Read<Rect>("overlayControls").position+new Vector2(258,y))*Read<float>("uiScale"));
+                if((bool)Call("LayerOn",0))Layer(95);
+                Layer(295);
+                Check(Read<bool>("showFertility")&&!(bool)Call("LayerOn",0),"Fertility was not independent.");
+                Layer(95);
+                Check(Read<bool>("showFertility")&&(bool)Call("LayerOn",0),"County lines were not enabled.");
+                yield return null;
+                Shot("overlays");
+                Layer(295);
+                Check(!Read<bool>("showFertility")&&(bool)Call("LayerOn",0),"County lines changed with fertility.");
+                Call("CloseMenus");
+                Call("FitWorld");
+                for(int i=0;i<36;i++)yield return null;
+                Check(Read<bool>("framingRegion")&&Visible(0),"Full map did not render.");
+                Shot("full");
+
+                // Jump to a distant bank and force high-resolution tiles into view.
+                const int n=WorldAtlas.Size;
+                int site=-1;
+                for(int i=n*n/4;i<n*n/3;i++)
+                    if(first.Atlas.Water[i]==0&&first.Atlas.Water[i+1]==3&&i%n>n/2&&i%n<n-2){site=i;break;}
+                Check(site>=0,"No river bank in reference seed.");
+                Call("SetFocus",(site%n+.5)*GeneratedWorld.Cell,(site/n+.5)*GeneratedWorld.Cell);
+                Write("range",1260f);
+                Write("pitch",48f);
+                yield return null;
+                while(!Visible(TerrainMap.Depth-1))yield return null;
+                for(int i=0;i<16;i++)yield return null;
+                Shot("remote");
+                Call("OpenWorldSetup");
+                Write("draft",new WorldRecipe{type="MT",seed=4812,counties=11,hills=68});
+                Call("RequestPreview",true);
+                while(!Ready())yield return null;
+                var next=Accept();
+                yield return null;
+                while(map.World!=next||!Visible(TerrainMap.Depth-2))yield return null;
+                Check(map.World!=first&&map.Jurisdictions.Areas.Count==11&&map.Fertility(next.Start)>=0&&
+                    !Read<bool>("showFertility"),"World replacement did not reset the map.");
+                Shot("switched");
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(target);
+                Destroy(frame);
+            }
+        }
+
         // Hidden Windows players can skip back-buffer and IMGUI repaints.
         // Give the real workshop GUI its own offscreen paint event in this test player.
         static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null)
@@ -313,7 +469,7 @@ namespace ProjectCounty.Foundation
             GL.PushMatrix();
             try
             {
-                if(!click.HasValue)
+                if(!click.HasValue&&Camera.main)
                 {
                     var camera=Camera.main;
                     var old=camera.targetTexture;
@@ -322,6 +478,7 @@ namespace ProjectCounty.Foundation
                     finally { camera.targetTexture=old; }
                 }
                 RenderTexture.active=target;
+                if(!Camera.main)GL.Clear(true,true,Color.black);
                 GL.LoadPixelMatrix(0,target.width,target.height,0);
                 if(click.HasValue)
                 {

@@ -359,6 +359,9 @@ namespace ProjectCounty.Foundation
             if(farm.fields.Count==0)return;
             uint seed=unchecked((uint)farm.Id*65537u+(uint)farm.Review);
             double chance=ExpansionChance(farm.Acres);
+            // Soil affects how often an established farm expands. Dryness, grade,
+            // ownership and road access are still checked independently.
+            if(map.IsProcedural)chance*=.72+.0056*Math.Max(0,map.Fertility(farm.Home));
             if(FarmPlotGeometry.Roll((uint)farm.Id)<.6&&farm.Acres>=58+20*FarmPlotGeometry.Roll((uint)farm.Id+921))chance*=.13;
             if(FarmPlotGeometry.Roll(seed)>=chance||!HasAccess(farm))return;
             var land=WorkableLand(wet);

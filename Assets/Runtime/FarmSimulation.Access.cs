@@ -123,7 +123,8 @@ namespace ProjectCounty.Foundation
             var edits=map.Export();
             remoteSurveyCancellation=new CancellationTokenSource();
             var token=remoteSurveyCancellation.Token;
-            remoteSurvey=Task.Run(()=>PlanRemoteAccess(home,targets,edits,token),token);
+            var world=map.World;
+            remoteSurvey=Task.Run(()=>PlanRemoteAccess(home,targets,edits,world,token),token);
             return true;
         }
 
@@ -151,9 +152,9 @@ namespace ProjectCounty.Foundation
 
         static RemoteAccess PlanRemoteAccess(MapPoint home,
             List<(RoadNetwork.Path road,MapPoint entry,double distance)> targets,TerrainMap.SavedSample[] edits,
-            CancellationToken token)
+            GeneratedWorld world,CancellationToken token)
         {
-            var terrain=new TerrainMap();
+            var terrain=new TerrainMap(world:world);
             terrain.ApplyRemote(edits);
             const double grid=3600,legLength=10500;
             var heights=new Dictionary<(double x,double z),float>();
@@ -201,7 +202,7 @@ namespace ProjectCounty.Foundation
                     var point=Mix(a,b,i/(double)steps);
                     if(point.X<10||point.Z<10||point.X>TerrainMap.Extent-10||point.Z>TerrainMap.Extent-10)return false;
                     float height=Height(point);
-                    if(height<2||terrain.InitialWater(point.X,point.Z)==1&&height<TerrainMap.LakeHeight||
+                    if(height<2||terrain.InitialWater(point.X,point.Z)==1&&height<terrain.WaterLevel(point.X,point.Z)||
                         i>0&&Math.Abs(height-previous)>Math.Max(3,distance/steps*.19))return false;
                     previous=height;
                 }

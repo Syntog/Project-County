@@ -1,0 +1,750 @@
+using System;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed partial class TerrainWorkshop
+    {
+        // The preview and the accepted world share the exact same generated data.
+        // Build raster colors in the worker and only touch Unity textures on the main thread.
+        sealed class WorldPreview
+        {
+            public readonly GeneratedWorld World;
+            public readonly string Code;
+            public readonly int Land,Ocean,Lakes,Rivers,MeanSoil,Peak;
+            public Texture2D Terrain,Soil,Borders;
+            Color32[] landColors,soilColors,borderColors;
+            readonly int resolution;
+            public const int RegionSize=1024;
+            static readonly Color32[] Stops={
+                new(158,67,38,255),new(222,146,72,255),new(248,220,129,255),
+                new(166,194,91,255),new(66,150,86,255),new(13,86,71,255)};
+
+            public static Color32 SoilColor(int value)
+            {
+                int i=Math.Min(4,value/20);
+                return Color32.Lerp(Stops[i],Stops[i+1],(value-20*i)/20f);
+            }
+            static byte Channel(float c)=>(byte)(c<0?0:c>255?255:c);
+            static Color32 Rgb(float r,float g,float b)=>new(Channel(r),Channel(g),Channel(b),255);
+            static float Clamp(float v)=>v<0?0:v>1?1:v;
+
+            // At 16× a texel represents 98.23 m. Evaluate the same continuous fields
+            // that the simulation and streamed meshes sample after confirmation.
+            public WorldPreview(GeneratedWorld world,Rect area=default,CancellationToken token=default)
+            {
+                World=world;
+                Code=world.Recipe.Code;
+                bool regional=area.width>0;
+                int N=resolution=regional?RegionSize:WorldAtlas.Size;
+                var a=world.Atlas;
+                var e=regional?new float[N*N]:a.Ground;
+                var wet=regional?new byte[N*N]:a.Water;
+                var level=regional?new float[N*N]:a.Surface;
+                var scores=regional?new byte[N*N]:a.Fertility;
+                var forest=regional?new byte[N*N]:a.Forest;
+                if(regional)
+                {
+                    double step=TerrainMap.Extent*area.width/N;
+                    double x0=TerrainMap.Extent*area.x,z0=TerrainMap.Extent*area.y;
+                    var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Max(1,Math.Min(6,Environment.ProcessorCount-1))};
+                    Parallel.For(0,N,options,row=>
+                    {
+                        if(token.IsCancellationRequested)return;
+                        double z=z0+(row+.5)*step;
+                        for(int x=0,i=N*row;x<N;x++,i++)
+                        {
+                            double east=x0+(x+.5)*step;
+                            wet[i]=world.WaterAt(east,z,out level[i]);
+                            e[i]=world.Height(east,z);
+                            if(wet[i]!=0)continue;
+                            scores[i]=(byte)(world.Fertility(east,z)+.5f);
+                            forest[i]=(byte)(world.Woodland(east,z)*100+.5f);
+                        }
+                    });
+                    if(token.IsCancellationRequested)return;
+                }
+                else area=new Rect(0,0,1,1);
+                float relief=.013f*Math.Min(5,1/area.width*N/WorldAtlas.Size);
+                var ramp=new Color32[101];
+                for(int i=0;i<=100;i++)ramp[i]=SoilColor(i);
+                landColors=new Color32[N*N];
+                soilColors=new Color32[N*N];
+                int soil=0;
+                float highest=0;
+                for(int z=0,i=0;z<N;z++)
+                for(int x=0;x<N;x++,i++)
+                {
+                    int w=x==0?i:i-1,r=x==N-1?i:i+1,s=z==0?i:i-N,n=z==N-1?i:i+N;
+                    float h=e[i];
+                    if(wet[i]!=0)
+                    {
+                        if(wet[i]==1)Ocean++;
+                        else if(wet[i]==2)Lakes++;
+                        else Rivers++;
+                        float shelf=1/(1+Math.Max(0,level[i]-h)*.023f);
+                        int coast=wet[w]*wet[r]*wet[s]*wet[n]==0?22:0;
+                        landColors[i]=soilColors[i]=wet[i]==3?new Color32(37,108,152,255):
+                            Rgb(27+shelf*72+coast,73+shelf*106+coast,106+shelf*84+coast);
+                        continue;
+                    }
+                    Land++;
+                    if(h>highest)highest=h;
+                    int fertility=scores[i];
+                    soil+=fertility;
+                    float gradient=(e[r]-e[w]+(e[s]-e[n])*.8f)*relief;
+                    float sunlight=1+.38f*gradient/(1+Math.Abs(gradient));
+                    float trees=forest[i]/100f;
+                    float stone=Clamp((h-740)/770);
+                    float snow=Clamp((h-1660)/600);
+                    float grass=fertility*.36f;
+                    float red=((224-grass-trees*98)*(1-stone)+164*stone)*(1-snow)+248*snow;
+                    float green=((208+grass*.18f-trees*88)*(1-stone)+153*stone)*(1-snow)+247*snow;
+                    float blue=((151-grass*.4f-trees*53)*(1-stone)+134*stone)*(1-snow)+241*snow;
+                    Color32 c=Rgb(red*sunlight,green*sunlight,blue*sunlight);
+                    if(wet[w]==1||wet[r]==1||wet[s]==1||wet[n]==1)c=new Color32(245,231,181,255);
+                    else if(wet[w]==3||wet[r]==3||wet[s]==3||wet[n]==3)
+                        c=Rgb(red*sunlight*.73f+8,green*sunlight*.73f+30,blue*sunlight*.73f+42);
+                    landColors[i]=c;
+                    var hue=ramp[fertility];
+                    soilColors[i]=Rgb(c.r*.23f+hue.r*.77f,c.g*.23f+hue.g*.77f,c.b*.23f+hue.b*.77f);
+                }
+                MeanSoil=(soil+Land/2)/Math.Max(1,Land);
+                Peak=(int)(highest+.5f);
+
+                // Use the actual jurisdiction geometry at every scale. Sampling
+                // the atlas ID texture here would turn curves into stairs at 16×.
+                const int m=RegionSize;
+                borderColors=new Color32[m*m];
+                Color32 dark=new(31,41,49,245),light=new(254,248,212,221);
+                double scale=m/(area.width*TerrainMap.Extent);
+                double west=area.x*TerrainMap.Extent,south=area.y*TerrainMap.Extent;
+                foreach(var county in world.Counties.Areas)
+                {
+                    if(county.IsCity)continue;
+                    var path=county.Perimeter;
+                    for(int k=1;k<path.Count;k++)
+                    {
+                        double x0=(path[k-1].X-west)*scale,y0=(path[k-1].Z-south)*scale;
+                        double x1=(path[k].X-west)*scale,y1=(path[k].Z-south)*scale;
+                        if(Math.Max(x0,x1)<0||Math.Min(x0,x1)>=m||Math.Max(y0,y1)<0||Math.Min(y0,y1)>=m)continue;
+                        int steps=Math.Max(1,(int)Math.Ceiling(Math.Max(Math.Abs(x1-x0),Math.Abs(y1-y0))));
+                        for(int t=0;t<=steps;t++)
+                        {
+                            int x=(int)Math.Floor(x0+(x1-x0)*t/steps),y=(int)Math.Floor(y0+(y1-y0)*t/steps);
+                            if(x<1||x>=m-1||y<1||y>=m-1||wet[(y*N/m)*N+x*N/m]==1)continue;
+                            int p=y*m+x;
+                            borderColors[p]=dark;
+                            Outline(p-1);Outline(p+1);Outline(p-m);Outline(p+m);
+                        }
+                    }
+                }
+                void Outline(int p){if(borderColors[p].a==0)borderColors[p]=light;}
+            }
+
+            public void Upload()
+            {
+                Terrain=Texture(resolution,ref landColors);
+                Soil=Texture(resolution,ref soilColors);
+                Borders=Texture(RegionSize,ref borderColors);
+                static Texture2D Texture(int size,ref Color32[] pixels)
+                {
+                    var texture=new Texture2D(size,size,TextureFormat.RGBA32,true)
+                        {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
+                    texture.SetPixels32(pixels);
+                    texture.Apply(true,true);
+                    pixels=null;
+                    return texture;
+                }
+            }
+
+            public void Release()
+            {
+                if(Terrain)UnityEngine.Object.Destroy(Terrain);
+                if(Soil)UnityEngine.Object.Destroy(Soil);
+                if(Borders)UnityEngine.Object.Destroy(Borders);
+            }
+        }
+
+        static readonly string[] WorldTypes={"CO","PL","MT","RH","GL","RV","AR","MX"};
+        static readonly string[] WorldIcons={"water","fields","raise","contours","lake","channel","map","terrain"};
+        WorldRecipe draft;
+        WorldPreview preview,reference;
+        Task<WorldPreview> previewTask,regionTask;
+        CancellationTokenSource regionCancel;
+        WorldPreview region;
+        Rect regionArea;
+        string regionCode;
+        float regionAfter;
+        bool regionFailed;
+        string buildCode,seedEntry,previewError,seedError;
+        float buildAfter,copyUntil,previewZoom,previewSplit;
+        Vector2 previewCenter;
+        bool showSoil,showBorders,confirmWorld,dragDivider;
+        bool WorldSetupOpen=>draft!=null;
+        string SeedDigits=>draft.seed.ToString("D6",CultureInfo.InvariantCulture);
+        bool SeedPending=>seedEntry!=SeedDigits;
+        bool PreviewCurrent=>preview!=null&&preview.Code==draft.Code;
+
+        void OpenWorldSetup()
+        {
+            CloseMenus();
+            showSoil=false;
+            showBorders=true;
+            previewSplit=.5f;
+            previewZoom=1;
+            previewCenter=new Vector2(.5f,.5f);
+            draft=map?.World?.Recipe.Copy()??new WorldRecipe();
+            RequestPreview(true);
+        }
+
+        void DisposeWorldSetup()
+        {
+            if(reference!=preview)reference?.Release();
+            preview?.Release();
+            reference=preview=null;
+            // Workers never allocate Unity objects or publish changes directly to the scene.
+            previewTask=null;
+            DropRegion();
+            regionTask=null;
+            draft=null;
+            confirmWorld=false;
+        }
+
+        void RequestPreview(bool immediate=false)
+        {
+            copyUntil=0;
+            previewError=seedError=null;
+            seedEntry=SeedDigits;
+            buildAfter=Time.unscaledTime+(immediate?0:.22f);
+            if(reference!=null&&reference.Code==draft.Code&&reference!=preview)
+            {
+                preview?.Release();
+                preview=reference;
+            }
+        }
+
+        void UpdatePreview()
+        {
+            if(previewTask!=null)
+            {
+                if(!previewTask.IsCompleted)return;
+                var finished=previewTask;
+                previewTask=null;
+                if(finished.IsFaulted)
+                {
+                    var error=finished.Exception.GetBaseException();
+                    Debug.LogException(error);
+                    if(buildCode==draft.Code)previewError="Could not build this world. Try again.";
+                }
+                else if(buildCode==draft.Code&&!PreviewCurrent)
+                {
+                    if(preview!=reference)preview?.Release();
+                    preview=finished.Result;
+                    preview.Upload();
+                }
+            }
+            if(PreviewCurrent||previewError!=null||Time.unscaledTime<buildAfter)return;
+            var requested=draft.Copy();
+            buildCode=requested.Code;
+            previewTask=Task.Run(()=>new WorldPreview(GeneratedWorld.Generate(requested)));
+        }
+
+        Rect ViewArea=>new(previewCenter.x-.5f/previewZoom,previewCenter.y-.5f/previewZoom,
+            1/previewZoom,1/previewZoom);
+        bool HasRegion=>region!=null&&regionArea==ViewArea&&regionCode==preview?.Code&&reference==null;
+        void DropRegion()
+        {
+            regionCancel?.Cancel();
+            regionCancel?.Dispose();
+            regionCancel=null;
+            region?.Release();
+            region=null;
+            regionCode=null;
+            regionFailed=false;
+        }
+
+        void UpdateRegion()
+        {
+            bool eligible=previewZoom>=4&&reference==null&&PreviewCurrent;
+            if((!eligible||regionCode!=preview.Code||regionArea!=ViewArea)&&regionCode!=null)
+                DropRegion();
+            if(regionTask!=null)
+            {
+                if(!regionTask.IsCompleted)return;
+                var finished=regionTask;
+                regionTask=null;
+                if(finished.IsFaulted)
+                {
+                    Debug.LogException(finished.Exception.GetBaseException());
+                    regionFailed=regionCode!=null;
+                }
+                else if(regionCancel!=null)
+                {
+                    region=finished.Result;
+                    region.Upload();
+                }
+            }
+            if(!eligible||regionFailed||region!=null)return;
+            if(regionCode==null)
+            {
+                regionCode=preview.Code;
+                regionArea=ViewArea;
+                regionAfter=Time.unscaledTime+.28f;
+            }
+            if(Time.unscaledTime<regionAfter)return;
+            regionCancel=new CancellationTokenSource();
+            var token=regionCancel.Token;
+            var world=preview.World;
+            var area=regionArea;
+            regionTask=Task.Run(()=>new WorldPreview(world,area,token));
+        }
+
+        void LoadSeedEntry()
+        {
+            string text=seedEntry.Trim();
+            if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
+                draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties};
+            else if(WorldRecipe.TryParse(text,out var full))draft=full;
+            else {seedError="Enter six digits or a complete PCW1 code.";return;}
+            GUI.FocusControl(null);
+            RequestPreview(true);
+        }
+
+        bool SetupButton(Rect r,string label,bool active=false,bool available=true)
+        {
+            Fill(r,active?Mint:Well,8);
+            bool on=GUI.enabled;
+            GUI.enabled=on&&available;
+            bool click=Hit(r);
+            Text(r,label,15,!available?Muted:active?Ink:Paper,TextAnchor.MiddleCenter,true);
+            GUI.enabled=on;
+            return click;
+        }
+
+        void DrawWorldSetup()
+        {
+            var e=Event.current;
+            if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape)
+            {
+                e.Use();
+                if(confirmWorld)confirmWorld=false;
+                else {GUI.FocusControl(null);DisposeWorldSetup();return;}
+            }
+            if(e.type==EventType.Layout){UpdatePreview();UpdateRegion();}
+            float w=Screen.width/uiScale,h=Screen.height/uiScale;
+            float side=Mathf.Min(884,w-704,h-64);
+            Rect sheet=new((w-side-658)*.5f,(h-side-32)*.5f,side+658,side+32);
+            Rect chart=new(sheet.x+386,sheet.y+16,side,side);
+            bool enabled=GUI.enabled;
+            GUI.enabled=enabled&&!confirmWorld;
+            Fill(new Rect(0,0,w,h),new Color(.015f,.045f,.065f,.86f));
+            Frame(sheet,18);
+            DrawWorldControls(sheet.x+26,chart.y,side);
+            DrawWorldMap(chart);
+            DrawWorldSummary(chart.xMax+24,chart.y,side);
+            var cancel=new Rect(sheet.x+26,chart.yMax-48,109,46);
+            var create=new Rect(sheet.x+145,cancel.y,217,46);
+            bool close=SetupButton(cancel,"Cancel");
+            bool available=PreviewCurrent&&!SeedPending;
+            bool createNow=SetupButton(create,"Create world",available,available);
+            GUI.enabled=enabled;
+            if(createNow&&map!=null){createNow=false;confirmWorld=true;}
+            if(confirmWorld)
+            {
+                Fill(new Rect(0,0,w,h),new Color(.01f,.04f,.05f,.68f));
+                float x=w*.5f-239,y=h*.5f-100;
+                Frame(new Rect(x,y,478,200));
+                Text(new Rect(x+25,y+16,432,36),"Replace the current world?",23,Paper,bold:true);
+                Text(new Rect(x+25,y+57,432,26),"Unsaved changes to the current world will be lost.",16,Warm);
+                Text(new Rect(x+25,y+83,432,26),"Go back to save your progress before switching.",15,Muted);
+                if(SetupButton(new Rect(x+25,y+132,192,42),"Go back"))confirmWorld=false;
+                createNow=SetupButton(new Rect(x+228,y+132,225,42),"Replace world",true);
+            }
+            if(createNow||close)
+            {
+                GUI.FocusControl(null);
+                var world=preview?.World;
+                DisposeWorldSetup();
+                if(createNow)StartGeneratedWorld(world);
+            }
+        }
+
+        void DrawWorldControls(float x,float top,float side)
+        {
+            float gap=(side-726)/5;
+            Glyph(new Rect(x,top+7,46,46),"mark",Color.white);
+            Text(new Rect(x+59,top+1,270,32),"New world",26,Paper,bold:true);
+            Text(new Rect(x+60,top+33,264,24),"1,000 × 1,000 miles",15,Mint);
+            float y=top+71+gap;
+            Text(new Rect(x,y,235,21),"LANDSCAPE",13,Muted,bold:true);
+            y+=28;
+            for(int i=0;i<WorldTypes.Length;i++)
+            {
+                string type=WorldTypes[i];
+                var tile=new Rect(x+(i%2)*172,y+(i/2)*42,164,36);
+                bool chosen=draft.type==type;
+                Fill(tile,chosen?Mint:Well,8);
+                if(Hit(tile)&&!chosen)
+                {
+                    draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties};
+                    RequestPreview(true);
+                }
+                Glyph(new Rect(tile.x+10,tile.y+8,20,20),WorldIcons[i],chosen?Ink:Mint);
+                Text(new Rect(tile.x+39,tile.y,123,36),new WorldRecipe{type=type}.TypeName,
+                    15,chosen?Ink:Paper,bold:chosen);
+            }
+            y+=178+gap;
+            Text(new Rect(x,y,217,26),"SEED OR WORLD CODE",13,Muted,bold:true);
+            if(SetupButton(new Rect(x+224,y-3,112,31),"New seed"))
+            {
+                int old=draft.seed;
+                var random=new System.Random(Guid.NewGuid().GetHashCode());
+                int next=random.Next(999999);
+                draft=new WorldRecipe{type=draft.type,counties=draft.counties,seed=next>=old?next+1:next};
+                GUI.FocusControl(null);
+                RequestPreview(true);
+            }
+            y+=36;
+            var evt=Event.current;
+            bool enter=evt.type==EventType.KeyDown&&GUI.GetNameOfFocusedControl()=="world-seed"&&
+                (evt.keyCode==KeyCode.Return||evt.keyCode==KeyCode.KeypadEnter);
+            if(enter)evt.Use();
+            GUI.SetNextControlName("world-seed");
+            string value=GUI.TextField(new Rect(x,y,227,34),seedEntry,64,field);
+            if(seedEntry!=value){seedEntry=value;seedError=null;}
+            if(SeedPending)
+            {
+                if(SetupButton(new Rect(x+235,y,101,34),"Apply",true)||enter)LoadSeedEntry();
+            }
+            else if(SetupButton(new Rect(x+235,y,101,34),Time.unscaledTime<copyUntil?"Copied":"Copy code"))
+            {
+                GUIUtility.systemCopyBuffer=draft.Code;
+                copyUntil=Time.unscaledTime+1.25f;
+            }
+            Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a complete PCW1 code.":draft.Code),
+                14,seedError==null?Muted:Warm);
+            y+=77+gap;
+            Fill(new Rect(x,y-11,336,1),Line);
+            Text(new Rect(x,y,180,28),"TERRAIN",13,Muted,bold:true);
+            if(SetupButton(new Rect(x+264,y-3,72,31),"Reset"))
+            {
+                draft.rivers=draft.lakes=draft.hills=draft.ocean=50;
+                RequestPreview();
+            }
+            y+=37;
+            Tune("Rivers","channel",ref draft.rivers);
+            Tune("Lakes","lake",ref draft.lakes);
+            Tune("Hills","contours",ref draft.hills);
+            Tune("Ocean","water",ref draft.ocean,draft.HasOcean);
+            y+=12+gap;
+            Fill(new Rect(x,y-6,336,1),Line);
+            Glyph(new Rect(x,y+14,20,20),"boundaries",Mint);
+            Text(new Rect(x+29,y,150,48),"Counties",16,Paper);
+            int change=0;
+            if(SetupButton(new Rect(x+199,y+6,40,36),"−",false,draft.counties>4))change=-1;
+            Text(new Rect(x+239,y,57,48),draft.counties.ToString(),18,Paper,TextAnchor.MiddleCenter,true);
+            if(SetupButton(new Rect(x+296,y+6,40,36),"+",false,draft.counties<16))change=1;
+            if(change!=0)
+            {
+                draft.counties+=change;
+                showBorders=true;
+                RequestPreview();
+            }
+            Text(new Rect(x,top+side-86,336,24),"Local detail fills in as you explore.",15,Muted);
+
+            void Tune(string label,string icon,ref int amount,bool available=true)
+            {
+                Glyph(new Rect(x,y+10,19,19),icon,available?Mint:Muted);
+                Text(new Rect(x+29,y,72,39),label,16,available?Paper:Muted);
+                float left=x+100;
+                if(available)
+                {
+                    // Keep the standard IMGUI slider's focus and drag capture.
+                    Color prior=GUI.color;
+                    GUI.color=Color.clear;
+                    float result=GUI.HorizontalSlider(new Rect(left-6,y+11,207,19),amount,0,100);
+                    GUI.color=prior;
+                    int rounded=Mathf.RoundToInt(result);
+                    if(amount!=rounded){amount=rounded;RequestPreview();}
+                    float fill=195*amount/100f;
+                    Fill(new Rect(left,y+17,195,5),Well,3);
+                    Fill(new Rect(left,y+17,fill,5),Mint,3);
+                    Fill(new Rect(left+97,y+14,1,11),Line);
+                    Fill(new Rect(left+fill-7,y+12,15,15),Paper,8);
+                    Text(new Rect(x+299,y,37,39),amount.ToString(),15,Mint,TextAnchor.MiddleRight,true);
+                }
+                else Text(new Rect(left,y,236,39),"Inland landscape",14,Muted,TextAnchor.MiddleRight);
+                y+=39;
+            }
+        }
+
+        void DrawWorldSummary(float x,float top,float side)
+        {
+            const int width=224;
+            float gap=(side-726)/4;
+            Text(new Rect(x,top,188,34),"Preview",21,Paper,bold:true);
+            Glyph(new Rect(x+201,top+5,23,23),"layers",Mint);
+            float y=top+43;
+            Layer("Fertility","farms",ref showSoil);
+            Layer("County lines","boundaries",ref showBorders);
+            if(showSoil)
+            {
+                for(int i=0;i<56;i++)
+                    Fill(new Rect(x+i*4,y+6,4,9),WorldPreview.SoilColor(i*100/55));
+                Text(new Rect(x,y+18,110,21),"0  Low",13,Muted);
+                Text(new Rect(x+110,y+18,114,21),"Rich  100",13,Muted,TextAnchor.MiddleRight);
+            }
+            else Text(new Rect(x,y+4,width,32),"Toggle either layer or both.",14,Muted);
+            y+=60+gap;
+            Fill(new Rect(x,y-9,width,1),Line);
+            Text(new Rect(x,y,width,26),"WORLD OVERVIEW",13,Muted,bold:true);
+            y+=33;
+            if(preview!=null)
+            {
+                const float total=WorldAtlas.Size*WorldAtlas.Size;
+                int end=0;
+                Bar(preview.Land,new Color(.54f,.73f,.41f));
+                Bar(preview.Ocean,new Color(.20f,.45f,.66f));
+                Bar(preview.Lakes+preview.Rivers,new Color(.43f,.79f,.90f));
+                y+=13;
+                Fact("Land",Percent(preview.Land));
+                Fact("Ocean",Percent(preview.Ocean));
+                Fact("Lakes and rivers",Percent(preview.Lakes+preview.Rivers));
+                Fact("Highest peak",preview.Peak.ToString("N0")+" m");
+                Fact("Mean fertility",preview.MeanSoil+" / 100");
+                string Percent(int count)=>(count/total).ToString("P1");
+                void Bar(int count,Color color)
+                {
+                    int length=Mathf.RoundToInt(count/total*width);
+                    if(length!=0)Fill(new Rect(x+end,y,length,7),color);
+                    end+=length;
+                }
+            }
+            y=top+387+gap*2;
+            Fill(new Rect(x,y-9,width,1),Line);
+            Text(new Rect(x,y,width,24),"COMPARE",13,Muted,bold:true);
+            y+=33;
+            if(reference==null)
+            {
+                if(SetupButton(new Rect(x,y,width,38),"Pin current map",false,PreviewCurrent))
+                    {reference=preview;previewSplit=.5f;}
+                Text(new Rect(x,y+44,width,21),"Pin a map, then tune it or",14,Muted);
+                Text(new Rect(x,y+65,width,21),"load a different seed.",14,Muted);
+            }
+            else
+            {
+                if(SetupButton(new Rect(x,y,111,38),"Restore"))
+                {
+                    draft=reference.World.Recipe.Copy();
+                    RequestPreview(true);
+                }
+                if(SetupButton(new Rect(x+119,y,105,38),"Unpin"))
+                {
+                    if(reference!=preview)reference.Release();
+                    reference=null;
+                }
+                Text(new Rect(x,y+44,width,21),"Drag the divider to compare.",14,Muted);
+                Text(new Rect(x,y+65,width,21),"Create uses the right side.",14,Muted);
+            }
+            y=top+519+gap*3;
+            Fill(new Rect(x,y-9,width,1),Line);
+            Text(new Rect(x,y,width,24),"NAVIGATION",13,Muted,bold:true);
+            y+=32;
+            if(SetupButton(new Rect(x,y,40,36),"−",false,previewZoom>1))ZoomPreview(.5f,new Vector2(.5f,.5f));
+            Text(new Rect(x+39,y,65,36),$"{previewZoom:0.#}×",16,Paper,TextAnchor.MiddleCenter,true);
+            if(SetupButton(new Rect(x+103,y,40,36),"+",false,previewZoom<16))ZoomPreview(2,new Vector2(.5f,.5f));
+            if(SetupButton(new Rect(x+151,y,73,36),"Fit")){previewZoom=1;previewCenter=new Vector2(.5f,.5f);}
+            y+=45;
+            Text(new Rect(x,y,width,23),"Scroll to zoom  ·  Drag to pan",14,Muted);
+            Text(new Rect(x,y+23,width,23),"Hover for local details.",14,Muted);
+            if(preview!=null)
+            {
+                Rect start=new(x,top+side-48,width,46);
+                if(SetupButton(start,"Locate starting point"))
+                {
+                    previewCenter=StartLocation(preview);
+                    previewZoom=8;
+                    if(reference!=null)previewSplit=.15f;
+                    ClampPreview();
+                }
+            }
+            void Layer(string name,string glyph,ref bool active)
+            {
+                var row=new Rect(x,y,width,39);
+                if(Hit(row))active=!active;
+                Glyph(new Rect(x+4,y+9,21,21),glyph,active?Mint:Muted);
+                Text(new Rect(x+36,y,width-83,39),name,16,active?Mint:Paper);
+                Switch(new Rect(x+width-39,y+9,36,21),active);
+                y+=40;
+            }
+            void Fact(string key,string value)
+            {
+                Text(new Rect(x,y,145,28),key,15,Muted);
+                Text(new Rect(x+134,y,90,28),value,15,Paper,TextAnchor.MiddleRight,true);
+                y+=28;
+            }
+        }
+
+        static Vector2 StartLocation(WorldPreview view)=>new(
+            (float)(view.World.Start.X/TerrainMap.Extent),(float)(view.World.Start.Z/TerrainMap.Extent));
+        void ClampPreview()
+        {
+            float half=.5f/previewZoom;
+            previewCenter.x=Mathf.Clamp(previewCenter.x,half,1-half);
+            previewCenter.y=Mathf.Clamp(previewCenter.y,half,1-half);
+        }
+        void ZoomPreview(float factor,Vector2 anchor)
+        {
+            float next=Mathf.Clamp(previewZoom*factor,1,16);
+            previewCenter+=(anchor-new Vector2(.5f,.5f))*(1/previewZoom-1/next);
+            previewZoom=next;
+            ClampPreview();
+        }
+
+        void DrawWorldMap(Rect chart)
+        {
+            Fill(chart,Well);
+            var e=Event.current;
+            Vector2 cursor=e.mousePosition;
+            bool inside=chart.Contains(cursor);
+            Vector2 uv=new((cursor.x-chart.x)/chart.width,(chart.yMax-cursor.y)/chart.height);
+            int id=GUIUtility.GetControlID(FocusType.Passive);
+            if(GUI.enabled)
+            {
+                if(inside&&e.type==EventType.ScrollWheel)
+                {
+                    ZoomPreview(e.delta.y<0?1.25f:.8f,uv);
+                    e.Use();
+                }
+                if(inside&&e.type==EventType.MouseDown&&e.button==0)
+                {
+                    GUI.FocusControl(null);
+                    GUIUtility.hotControl=id;
+                    dragDivider=reference!=null&&Mathf.Abs(uv.x-previewSplit)*chart.width<17;
+                    e.Use();
+                }
+                if(GUIUtility.hotControl==id&&e.type==EventType.MouseDrag)
+                {
+                    if(dragDivider)previewSplit=Mathf.Clamp(uv.x,.08f,.92f);
+                    else
+                    {
+                        previewCenter+=new Vector2(-e.delta.x,e.delta.y)/(chart.width*previewZoom);
+                        ClampPreview();
+                    }
+                    e.Use();
+                }
+                if(GUIUtility.hotControl==id&&e.type==EventType.MouseUp)
+                {
+                    GUIUtility.hotControl=0;
+                    e.Use();
+                }
+            }
+            if(preview!=null&&e.type==EventType.Repaint)
+            {
+                float split=reference==null?0:previewSplit;
+                if(reference!=null)DrawSlice(reference,0,split);
+                DrawSlice(preview,split,1);
+                if(reference!=null)
+                {
+                    float bx=chart.x+split*chart.width;
+                    Fill(new Rect(bx-1.5f,chart.y,3,chart.height),Paper);
+                    var grip=new Rect(bx-16,chart.center.y-18,32,36);
+                    Fill(grip,Ink,12);
+                    Text(grip,"‹ ›",19,Paper,TextAnchor.MiddleCenter,true);
+                }
+                float miles=1000/previewZoom;
+                int scale=miles>=750?100:miles>=300?50:miles>=140?20:10;
+                float extent=chart.width*scale/miles;
+                Fill(new Rect(chart.x+12,chart.yMax-50,extent+20,38),Surface,7);
+                Fill(new Rect(chart.x+22,chart.yMax-23,extent,2),Mint);
+                Text(new Rect(chart.x+22,chart.yMax-49,extent,23),scale+" mi",13,Paper,TextAnchor.MiddleCenter,true);
+                if(previewZoom>=4&&reference==null&&PreviewCurrent)
+                {
+                    var badge=new Rect(chart.xMax-151,chart.yMax-49,139,37);
+                    Fill(badge,Surface,8);
+                    string status=HasRegion?$"{TerrainMap.Extent/previewZoom/WorldPreview.RegionSize:0} m detail":
+                        regionFailed?"Overview":"Refining…";
+                    Text(badge,status,14,HasRegion?Mint:Paper,TextAnchor.MiddleCenter,true);
+                }
+                if(inside)
+                {
+                    var world=(uv.x<split?reference:preview).World;
+                    var p=previewCenter+(uv-new Vector2(.5f,.5f))/previewZoom;
+                    const int n=WorldAtlas.Size;
+                    int i=Mathf.Clamp((int)(p.x*n),0,n-1)+n*Mathf.Clamp((int)(p.y*n),0,n-1);
+                    double east=p.x*TerrainMap.Extent,north=p.y*TerrainMap.Extent;
+                    string county=world.Counties.CountyAt(new MapPoint(east,north))?.Name;
+                    byte wet=HasRegion?world.WaterAt(east,north,out _):world.Atlas.Water[i];
+                    double height=HasRegion?world.Height(east,north):world.Atlas.Ground[i];
+                    double fertility=HasRegion?world.Fertility(east,north):world.Atlas.Fertility[i];
+                    string info=wet switch
+                    {
+                        1=>"Ocean",2=>"Lake",3=>"River",
+                        _=>(county??"Land")+"   ·   "+Math.Round(height)+
+                            " m   ·   Fertility "+Math.Round(fertility)+"/100"
+                    };
+                    Rect inspectorBox=new(chart.center.x-193,chart.yMax-49,386,37);
+                    Fill(inspectorBox,Surface,8);
+                    Text(inspectorBox,info,15,Paper,TextAnchor.MiddleCenter,true);
+                }
+            }
+            if(!PreviewCurrent)
+            {
+                var badge=new Rect(chart.center.x-182,chart.center.y-29,364,58);
+                Fill(badge,Surface,12);
+                if(previewError!=null)
+                {
+                    if(SetupButton(badge,previewError))RequestPreview(true);
+                }
+                else
+                {
+                    Text(badge,preview==null?"Generating world…":"Updating preview…",17,Paper,TextAnchor.MiddleCenter,true);
+                    Fill(new Rect(badge.x+12+240*Mathf.PingPong(Time.unscaledTime*.85f,1),badge.yMax-6,100,3),Mint,2);
+                }
+            }
+
+            void DrawSlice(WorldPreview item,float left,float right)
+            {
+                var bounds=new Rect(chart.x+left*chart.width,chart.y,(right-left)*chart.width,chart.height);
+                var area=new Rect(previewCenter.x+(left-.5f)/previewZoom,previewCenter.y-.5f/previewZoom,
+                    (right-left)/previewZoom,1/previewZoom);
+                if(HasRegion){item=region;area=new Rect(0,0,1,1);}
+                GUI.DrawTextureWithTexCoords(bounds,showSoil?item.Soil:item.Terrain,area,false);
+                if(showBorders)GUI.DrawTextureWithTexCoords(bounds,item.Borders,area,true);
+                Vector2 At(Vector2 p)=>new(chart.center.x+(p.x-previewCenter.x)*chart.width*previewZoom,
+                    chart.center.y-(p.y-previewCenter.y)*chart.height*previewZoom);
+                if(showBorders)
+                {
+                    foreach(var county in item.World.Counties.Areas)
+                    {
+                        if(county.IsCity)continue;
+                        var point=At(new Vector2((float)(county.Label.X/TerrainMap.Extent),(float)(county.Label.Z/TerrainMap.Extent)));
+                        if(point.x<bounds.x+69||point.x>bounds.xMax-69||point.y<chart.y+64||point.y>chart.yMax-70)continue;
+                        var tag=new Rect(point.x-68,point.y-12,136,24);
+                        Fill(tag,new Color(.03f,.09f,.11f,.75f),6);
+                        Text(tag,county.Name,13,Paper,TextAnchor.MiddleCenter,true);
+                    }
+                }
+                var start=At(StartLocation(item));
+                if(start.x>bounds.x+11&&start.x<bounds.xMax-11&&start.y>bounds.y+11&&start.y<bounds.yMax-11)
+                {
+                    Fill(new Rect(start.x-10,start.y-10,20,20),Ink,10);
+                    Fill(new Rect(start.x-7,start.y-7,14,14),Warm,7);
+                    Fill(new Rect(start.x-3,start.y-3,6,6),Ink,3);
+                }
+                var r=item.World.Recipe;
+                if(bounds.width>=225)
+                {
+                    Rect titleBar=new(bounds.x+12,bounds.y+12,201,34);
+                    Fill(titleBar,Surface,8);
+                    Text(titleBar,$"{r.TypeName}   ·   {r.seed:D6}",15,
+                        right<1?Warm:Paper,TextAnchor.MiddleCenter,true);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,194 @@
+using System;
+
+namespace ProjectCounty.Foundation
+{
+    // All evaluations are pure functions of the locked atlas, coordinates and seed.
+    // No per-chunk PRNG, mutable terrain cache, or dependence on camera LOD.
+    public sealed class GeneratedWorld
+    {
+        public readonly WorldRecipe Recipe;
+        public readonly WorldAtlas Atlas;
+        public readonly JurisdictionMap Counties;
+        public readonly MapPoint Start;
+        readonly byte[] locations;
+        readonly uint key;
+        const int N=WorldAtlas.Size;
+        internal const double Cell=TerrainMap.Extent/N;
+        public int CountyAt(int x,int z)=>locations[z*N+x];
+
+        public static GeneratedWorld Generate(WorldRecipe recipe)
+        {
+            if(recipe==null||!recipe.Valid)throw new ArgumentException("Unsupported world settings.");
+            return new GeneratedWorld(recipe.Copy());
+        }
+
+        GeneratedWorld(WorldRecipe r)
+        {
+            Recipe=r;
+            key=Mix((uint)r.seed+0x4317bu);
+            var original=new WorldRecipe {type=r.type,seed=r.seed,counties=r.counties};
+            var reference=WorldAtlas.Generate(original);
+            Counties=WorldCounties.Survey(reference,r,out locations);
+            Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
+            Start=ChooseStart();
+        }
+
+        // Prefer a gently sloping, fertile overlook near water, with space to build.
+        MapPoint ChooseStart()
+        {
+            int best=-1;
+            double bestScore=double.NegativeInfinity;
+            for(int z=6;z<N-6;z+=3)
+            for(int x=6;x<N-6;x+=3)
+            {
+                int i=z*N+x;
+                if(Atlas.Water[i]!=0||Atlas.Ground[i]<4)continue;
+                float h=Atlas.Ground[i];
+                double dx=x-N*.5,dz=z-N*.5;
+                double score=Atlas.Fertility[i]*.15-(dx*dx+dz*dz)*.00012-Math.Max(0,h-160)*.05;
+                if(score+22<=bestScore)continue;
+                float variation=0;
+                bool wet=false,near=false;
+                for(int a=-1;a<=1;a++)
+                for(int b=-1;b<=1;b++)
+                {
+                    int d=a*N+b;
+                    wet|=Atlas.Water[i+d]!=0;
+                    near|=Atlas.Water[i+3*d]!=0||Atlas.Water[i+5*d]!=0;
+                    variation=Math.Max(variation,Math.Abs(h-Atlas.Ground[i+d]));
+                }
+                score+=(near?22:0)-(wet?100:0)-variation*.8;
+                if(score>bestScore){bestScore=score;best=i;}
+            }
+            if(best<0)throw new InvalidOperationException("No dry starting point found.");
+            return new MapPoint((best%N+.5)*Cell,(best/N+.5)*Cell);
+        }
+
+        static uint Mix(uint value)
+        {
+            unchecked
+            {
+                value=(value^(value>>16))*0x7feb352du;
+                value=(value^(value>>15))*0x846ca68bu;
+                return value^(value>>16);
+            }
+        }
+        static float Lerp(float a,float b,float t)=>a+(b-a)*t;
+        static float Clamp(float f)=>Math.Max(0,Math.Min(1,f));
+        static float Smooth(float t)=>t*t*(3-2*t);
+        static float Corner(uint h)=>(Mix(h)>>8)*(1f/8388608)-1;
+        float Noise(double x,double z,double period,uint salt)
+        {
+            x/=period;z/=period;
+            int i=(int)x,j=(int)z;
+            float u=Smooth((float)(x-i)),v=Smooth((float)(z-j));
+            unchecked
+            {
+                const uint a=0x9e3779b9u,b=0x85ebca6bu;
+                uint k=(key^salt)+(uint)i*a+(uint)j*b;
+                return Lerp(Lerp(Corner(k),Corner(k+a),u),Lerp(Corner(k+b),Corner(k+b+a),u),v);
+            }
+        }
+
+        // Deform the coordinate field, never the drainage graph. At most 100 m
+        // per axis on a 786 m atlas cell. The same lookup drives water and land.
+        void Grid(double x,double z,out int i,out float u,out float v)
+        {
+            x=Math.Clamp(x,0,TerrainMap.Extent);z=Math.Clamp(z,0,TerrainMap.Extent);
+            double a=(x+78*Noise(x,z,2048,51)+17*Noise(x,z,294,76)+5*Noise(x,z,71,81))/Cell-.5;
+            double b=(z+78*Noise(x,z,1710,82)+17*Noise(x,z,318,97)+5*Noise(x,z,86,18))/Cell-.5;
+            a=Math.Clamp(a,0,N-1);b=Math.Clamp(b,0,N-1);
+            int k=Math.Min((int)a,N-2),l=Math.Min((int)b,N-2);
+            i=l*N+k;u=(float)(a-k);v=(float)(b-l);
+        }
+
+        // Weights are interpolated first, keeping shores sub-cell and lake surfaces
+        // flat. A slight overlap at diagonal crossings joins eight-way river paths.
+        byte Water(int i,float u,float v,out float level,out float depth,out float cover)
+        {
+            var water=Atlas.Water;
+            int j=i+1,k=i+N,l=k+1;
+            level=depth=cover=0;
+            if((water[i]|water[j]|water[k]|water[l])==0)return 0;
+            float total=0,wetHeight=0,bed=0,strongest=0;
+            byte kind=0;
+            void Add(int q,float w)
+            {
+                if(water[q]==0)return;
+                total+=w;
+                wetHeight+=Atlas.Surface[q]*w;
+                bed+=Atlas.Ground[q]*w;
+                if(w>strongest){strongest=w;kind=water[q];}
+            }
+            Add(i,(1-u)*(1-v));Add(j,u*(1-v));Add(k,(1-u)*v);Add(l,u*v);
+            if(total<=0)return 0;
+            level=kind==1?WaterFlow.SeaLevel:wetHeight/total;
+            depth=Math.Max(.6f,level-bed/total);
+            cover=total+(kind==3?.07f:0);
+            return cover>=.5f?kind:(byte)0;
+        }
+
+        internal byte WaterAt(double x,double z,out float level)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            return Water(i,u,v,out level,out _,out _);
+        }
+
+        internal float ShoreSample(double x,double z,out float level)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            Water(i,u,v,out level,out _,out float cover);
+            return cover-.5f;
+        }
+
+        public float Height(double x,double z)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            var g=Atlas.Ground;
+            float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
+            byte kind=Water(i,u,v,out float level,out float depth,out float cover);
+            if(kind!=0)
+            {
+                float taper=Clamp((cover-.5f)*(kind==3?7:3.1f));
+                return Math.Max(TerrainMap.MinHeight,level-Math.Max(.04f,depth*taper));
+            }
+            // Octaves around 98 m and 12 m sample spacing. Detail tapers to
+            // zero toward water and low plains, increasing on steeper uplands.
+            float rough=Clamp((h-80)/1050);
+            float scale=(.8f+Recipe.hills*.004f)*(1+rough*4.2f);
+            float detail=scale*(6*Noise(x,z,1140,831)+2.8f*Noise(x,z,462,119)+
+                1.05f*Noise(x,z,187,654)+.34f*Noise(x,z,68,845)+.09f*Noise(x,z,29,932));
+            float land=Math.Max(.55f,h+detail*Clamp(h/10));
+            if(cover>0)
+            {
+                float bank=Smooth(Clamp(cover*2));
+                float toe=level+.03f+(.5f-cover)*4;
+                land=Math.Max(toe,Lerp(land,toe,bank));
+            }
+            return Math.Min(TerrainMap.MaxHeight,land);
+        }
+
+        float Field(byte[] data,int i,float u,float v)
+        {
+            float a=0,w=0;
+            void Add(int n,float weight)
+            {
+                if(Atlas.Water[n]!=0)return;
+                a+=data[n]*weight;w+=weight;
+            }
+            Add(i,(1-u)*(1-v));Add(i+1,u*(1-v));Add(i+N,(1-u)*v);Add(i+N+1,u*v);
+            return w>0?a/w:0;
+        }
+        public float Fertility(double x,double z)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            if(Water(i,u,v,out _,out _,out _)!=0)return -1;
+            return Math.Clamp(Field(Atlas.Fertility,i,u,v)+5*Noise(x,z,514,997)+2*Noise(x,z,103,998),0,100);
+        }
+        public float Woodland(double x,double z)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            return Clamp(.01f*Field(Atlas.Forest,i,u,v)+.24f*Noise(x,z,465,776)+.12f*Noise(x,z,139,774));
+        }
+    }
+}

@@ -18,6 +18,7 @@ public static class FoundationBuild
     public static void BuildWindows()
     {
         Verify();
+        WorldGenerationCheck.Verify();
         VerifyMultiplayer();
         VerifyWater();
         VerifyRoads();

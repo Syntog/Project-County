@@ -54,6 +54,8 @@ namespace ProjectCounty.Foundation
         readonly TerrainMap map;
         readonly Material ground, woodland, water;
         readonly Texture2D surfaceDetail;
+        Texture2D worldCover;
+        const int AtlasStride=TerrainMap.Samples/WorldAtlas.Size;
         readonly MaterialPropertyBlock tileProperties=new();
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
@@ -63,12 +65,15 @@ namespace ProjectCounty.Foundation
         readonly List<TileBuild> prepared=new();
         readonly Dictionary<long,int> joinSteps=new();
         readonly Dictionary<long,float> heightStencil=new();
+        const int SheetPitch=TerrainMap.TileResolution+3;
+        readonly Vector2[] sheetLevels=new Vector2[SheetPitch*SheetPitch];
         MapPoint origin;
         int frame;
         bool staging;
         public int VisibleCount => displayed.Count;
         public int LastMeshBuildCount {get;private set;}
         public bool Contours { set => ground.SetFloat("_Contours",value?1:0); }
+        public bool Fertility { set => ground.SetFloat("_Fertility",value?1:0); }
 
         public TerrainTiles(Transform root,TerrainMap map)
         {
@@ -80,6 +85,8 @@ namespace ProjectCounty.Foundation
             woodland=new Material(ground);
             woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
+            map.WorldChanged+=ResetWorld;
+            if(map.IsProcedural)ResetWorld();
             map.Changed+=Invalidate;
             map.Roads.Changed+=RoadChanged;
             map.Roads.Reset+=RoadsReset;
@@ -87,6 +94,47 @@ namespace ProjectCounty.Foundation
             map.Towns.Reset+=ResetCityParcels;
             map.Farms.LandChanged+=RefreshFarm;
             map.Farms.Reset+=ResetFarms;
+        }
+
+        void ResetWorld()
+        {
+            // Loading a save and joining a host may reuse the TerrainMap.
+            // Never publish a previously prepared tile into the new world.
+            foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}
+            foreach(var surface in tiles.Values)DestroySurface(surface);
+            tiles.Clear();pending.Clear();prepared.Clear();displayed.Clear();next.Clear();
+            staging=false;
+            DestroyGeometry(worldCover);
+            worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
+            ground.SetTexture("_WorldCover",worldCover);
+            ground.SetFloat("_Procedural",map.IsProcedural?1:0);
+        }
+
+        // Render the whole watershed from the atlas when the terrain mesh
+        // is too sparse to contain a river or a small island. Near the camera
+        // geometry and the simulation take over from this texture.
+        static Texture2D MakeWorldCover(WorldAtlas atlas)
+        {
+            const int n=WorldAtlas.Size;
+            var texture=new Texture2D(n,n,TextureFormat.RGBA32,true,true){
+                name="Regional hydrology and soils",filterMode=FilterMode.Trilinear,wrapMode=TextureWrapMode.Clamp};
+            var pixels=texture.GetRawTextureData<Color32>();
+            var h=atlas.Surface;
+            for(int z=0,i=0;z<n;z++)
+            for(int x=0;x<n;x++,i++)
+            {
+                if(atlas.Water[i]!=0)
+                {
+                    pixels[i]=new Color32(255,0,0,(byte)Math.Clamp((int)((h[i]-atlas.Ground[i])*7),0,255));
+                    continue;
+                }
+                float light=h[x==0?i:i-1]-h[x==n-1?i:i+1]+h[z==n-1?i:i+n]-h[z==0?i:i-n];
+                pixels[i]=new Color32(0,(byte)(atlas.Fertility[i]*255/100),
+                    (byte)Math.Clamp((int)(h[i]*(255f/3200)),0,255),
+                    (byte)Math.Clamp((int)(146+light*.35f-atlas.Forest[i]*.65f),0,255));
+            }
+            texture.Apply(true,true);
+            return texture;
         }
 
         static double AxisDistance(double coordinate,double minimum,double span) =>
@@ -198,7 +246,8 @@ namespace ProjectCounty.Foundation
             build.Corners=CornerHeights(build.Tile);
             heightStencil.Clear();
             build.Land=Land(build.Tile,build.Seams,out var vertices);
-            if(surface.Water)build.Water=Water(build.Tile,surface,vertices);
+            if(surface.Water)build.Water=map.IsProcedural?
+                GeneratedWater(build.Tile,build.Seams,vertices):Water(build.Tile,surface,vertices);
             LastMeshBuildCount++;
         }
 
@@ -245,6 +294,8 @@ namespace ProjectCounty.Foundation
             double away=Math.Sqrt(dx*dx+dz*dz);
             double threshold=Math.Max(distance*.44,away*.68);
             var surface=tiles[tile];
+            if(map.IsProcedural&&distance<32000&&away<40000)
+                threshold=Math.Min(threshold,Math.Max(distance*.25,away*.48));
             if(surface.Coast)threshold=Math.Min(threshold,Math.Max(distance*.032,away*.15));
             if(surface.Lake)threshold=Math.Min(threshold,Math.Max(1600,away*.018));
             if(distance<18000&&away<Math.Max(3800,distance*1.6))
@@ -491,27 +542,43 @@ namespace ProjectCounty.Foundation
             node.transform.localPosition=Anchor(tile);
             surface.Root=node;
             surface.Dirty=false;
-            double x=tile.X*TerrainMap.Spacing,z=tile.Z*TerrainMap.Spacing,span=tile.Size*TerrainMap.Spacing;
-            double minShore=double.PositiveInfinity,maxShore=double.NegativeInfinity;
-            for(int i=0;i<=8;i++)
+            if(!map.IsProcedural)
             {
-                double shore=TerrainMap.ShoreX(z+i*span/8);
-                minShore=Math.Min(minShore,shore);
-                maxShore=Math.Max(maxShore,shore);
+                double x=tile.X*TerrainMap.Spacing,z=tile.Z*TerrainMap.Spacing,span=tile.Size*TerrainMap.Spacing;
+                double minShore=double.PositiveInfinity,maxShore=double.NegativeInfinity;
+                for(int i=0;i<=8;i++)
+                {
+                    double shore=TerrainMap.ShoreX(z+i*span/8);
+                    minShore=Math.Min(minShore,shore);
+                    maxShore=Math.Max(maxShore,shore);
+                }
+                // Bound the coastline between samples using its largest possible slope.
+                double margin=320+span*3.3/16;
+                surface.Ocean=x<=maxShore+margin;
+                surface.Coast=surface.Ocean&&x+span>=minShore-margin;
+                MapPoint lake=TerrainMap.LakeCenter;
+                surface.Lake=AxisDistance(lake.X,x,span)<=2000&&AxisDistance(lake.Z,z,span)<=1400;
             }
-            // Bound the coastline between samples using its largest possible slope.
-            double margin=320+span*3.3/16;
-            surface.Ocean=x<=maxShore+margin;
-            surface.Coast=surface.Ocean&&x+span>=minShore-margin;
-            MapPoint lake=TerrainMap.LakeCenter;
-            surface.Lake=AxisDistance(lake.X,x,span)<=2000&&AxisDistance(lake.Z,z,span)<=1400;
             surface.Land=AddMesh(node,null,ground,"Land");
-            if(surface.Ocean||surface.Lake)surface.Water=AddMesh(node,null,water,"Water");
+            if(surface.Ocean||surface.Lake||map.IsProcedural&&tile.Step<AtlasStride&&NearWater(tile))
+                surface.Water=AddMesh(node,null,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
                 surface.Grove=AddMesh(node,null,woodland,"Woodland");
                 surface.TreesDirty=true;
             }
+        }
+
+        bool NearWater(Tile tile)
+        {
+            const int n=WorldAtlas.Size;
+            int x0=Math.Max(0,tile.X/AtlasStride-2),x1=Math.Min(n-1,(tile.X+tile.Size)/AtlasStride+2);
+            int z0=Math.Max(0,tile.Z/AtlasStride-2),z1=Math.Min(n-1,(tile.Z+tile.Size)/AtlasStride+2);
+            var kinds=map.Atlas.Water;
+            for(int z=z0;z<=z1;z++)
+            for(int x=x0;x<=x1;x++)
+                if(kinds[z*n+x]!=0)return true;
+            return false;
         }
 
         static MeshFilter AddMesh(GameObject parent,Mesh mesh,Material material,string name)
@@ -578,6 +645,7 @@ namespace ProjectCounty.Foundation
             int rimCount=4*n;
             vertices=new Vector3[topCount+rimCount];
             var normals=new Vector3[vertices.Length];
+            var cover=map.IsProcedural?new Color32[vertices.Length]:null;
             var triangles=new int[(n*n+rimCount)*6];
             int at=0;
             for(int z=0;z<k;z++)
@@ -606,6 +674,18 @@ namespace ProjectCounty.Foundation
                 }
                 if((x==0||x==n)&&(z==0||z==n))height=JoinHeight(sx,sz,step);
                 vertices[index]=new Vector3(x*meters,height,z*meters);
+                if(cover!=null)
+                {
+                    if(step>=AtlasStride)cover[index]=new Color32(0,0,255,0);
+                    else
+                    {
+                        double px=sx*TerrainMap.Spacing,pz=sz*TerrainMap.Spacing;
+                        float score=map.Fertility(new MapPoint(px,pz));
+                        cover[index]=new Color32((byte)(Mathf.Clamp(score,0,100)*2.55f+.5f),
+                            (byte)(Mathf.Clamp01(map.Woodland(px,pz))*255),(byte)(step*255/AtlasStride),
+                            score<0?(byte)0:(byte)255);
+                    }
+                }
                 if(x<n && z<n)Quad(triangles,ref at,index,index+k,index+1,index+k+1);
             }
             // A shallow overlap closes sub-pixel raster gaps where one long edge meets several short edges.
@@ -618,10 +698,13 @@ namespace ProjectCounty.Foundation
                 int x=inner%k,z=inner/k;
                 vertices[outer]=vertices[inner]+new Vector3(x==0?-overlap:x==n?overlap:0,-drop,z==0?-overlap:z==n?overlap:0);
                 normals[outer]=normals[inner];
+                if(cover!=null)cover[outer]=cover[inner];
                 int nextIndex=(i+1)%rimCount;
                 Quad(triangles,ref at,inner,PerimeterVertex(nextIndex),outer,topCount+nextIndex);
             }
-            return new Mesh {name="Elevation tile",vertices=vertices,normals=normals,triangles=triangles};
+            var mesh=new Mesh {name="Elevation tile",vertices=vertices,normals=normals,triangles=triangles};
+            if(cover!=null)mesh.colors32=cover;
+            return mesh;
 
             int PerimeterVertex(int i)
             {
@@ -652,6 +735,90 @@ namespace ProjectCounty.Foundation
         {
             indices[at++]=a;indices[at++]=b;indices[at++]=c;
             indices[at++]=c;indices[at++]=b;indices[at++]=d;
+        }
+
+        // A one-sample halo gives both banks the same elevation even at tile
+        // boundaries. Dry vertices extend the nearest local sheet only as far
+        // as the bank. The water shader clips against bed depth and coverage.
+        Mesh GeneratedWater(Tile tile,(int south,int east,int north,int west) seams,Vector3[] land)
+        {
+            const int n=TerrainMap.TileResolution,k=n+1;
+            int step=tile.Step;
+            bool wet=false;
+            for(int z=-1,i=0;z<=k;z++)
+            for(int x=-1;x<=k;x++,i++)
+            {
+                var sample=ReadLevel(tile.X+x*step,tile.Z+z*step);
+                sheetLevels[i]=sample;
+                wet|=float.IsFinite(sample.x);
+            }
+            if(!wet)return null;
+            var vertices=new Vector3[k*k];
+            var colors=new Color[k*k];
+            var triangles=new List<int>(6*n*n);
+            for(int z=0,i=0;z<=n;z++)
+            for(int x=0;x<=n;x++,i++)
+            {
+                int sx=tile.X+x*step,sz=tile.Z+z*step;
+                int edge=Math.Max(z==0?seams.south:z==n?seams.north:0,x==0?seams.west:x==n?seams.east:0);
+                Vector2 sample=edge==0?Sheet(sx,sz,step):Join(sx,sz,edge);
+                vertices[i]=new Vector3(land[i].x,sample.x,land[i].z);
+                colors[i]=new Color(0,sample.x-land[i].y,sample.y,1);
+                if(x==0||z==0)continue;
+                Triangle(i-k-1,i-1,i-k);
+                Triangle(i-k,i-1,i);
+            }
+            if(triangles.Count==0)return null;
+            var mesh=new Mesh{name="Generated water",vertices=vertices,colors=colors};
+            mesh.SetTriangles(triangles,0);
+            return mesh;
+
+            Vector2 ReadLevel(int x,int z)
+            {
+                if(x<0||z<0||x>TerrainMap.Samples||z>TerrainMap.Samples)
+                    return new Vector2(float.PositiveInfinity,-.5f);
+                // Interpolate distance to the same shore that carved the terrain.
+                // A binary mask here gives stair steps along diagonals.
+                float distance=map.World.ShoreSample(x*TerrainMap.Spacing,z*TerrainMap.Spacing,out float level);
+                return new Vector2(distance>=0?level:float.PositiveInfinity,distance);
+            }
+
+            Vector2 Level(int x,int z)
+            {
+                int col=(x-tile.X)/step+1,row=(z-tile.Z)/step+1;
+                return col>=0&&row>=0&&col<SheetPitch&&row<SheetPitch?
+                    sheetLevels[row*SheetPitch+col]:ReadLevel(x,z);
+            }
+
+            Vector2 Sheet(int x,int z,int stride)
+            {
+                var sample=Level(x,z);
+                if(float.IsFinite(sample.x))return sample;
+                float level=sample.x;
+                for(int j=-1;j<=1;j++)
+                for(int i=-1;i<=1;i++)
+                    if(i!=0||j!=0)level=Math.Min(level,Level(x+i*stride,z+j*stride).x);
+                return new Vector2(Math.Min(level,MeshSample(x,z)-.002f),sample.y);
+            }
+
+            Vector2 Join(int x,int z,int stride)
+            {
+                // Match the coarsest edge's interpolated waterline just as the
+                // land mesh matches its neighbors' elevation samples.
+                int largest=Math.Max(Math.Max(StepAt(x-1,z-1),StepAt(x,z-1)),Math.Max(StepAt(x-1,z),StepAt(x,z)));
+                stride=Math.Max(stride,largest);
+                int dx=x%stride,dz=z%stride;
+                if(dx!=0)return Vector2.Lerp(Join(x-dx,z,stride),Join(x-dx+stride,z,stride),dx/(float)stride);
+                if(dz!=0)return Vector2.Lerp(Join(x,z-dz,stride),Join(x,z-dz+stride,stride),dz/(float)stride);
+                return Sheet(x,z,stride);
+            }
+
+            void Triangle(int a,int b,int c)
+            {
+                Color p=colors[a],q=colors[b],r=colors[c];
+                if(Math.Max(p.g,Math.Max(q.g,r.g))<=0||Math.Max(p.b,Math.Max(q.b,r.b))<=0)return;
+                triangles.Add(a);triangles.Add(b);triangles.Add(c);
+            }
         }
 
         Mesh Water(Tile tile,Surface surface,Vector3[] land)
@@ -756,8 +923,8 @@ namespace ProjectCounty.Foundation
                 var address=new MapPoint(x,z);
                 var field=map.Farms.PlotAt(address);
                 bool plantedForest=field!=null&&field.Wooded;
-                if(plantedForest?roll>.86f:roll<.30f||roll>TerrainMap.TreeDensity(x,z)*.86f)continue;
-                if(x<TerrainMap.ShoreX(z)+85||TerrainMap.LakeDistance(x,z)<1.15)continue;
+                if(plantedForest?roll>.86f:roll<.30f||roll>map.Woodland(x,z)*.86f)continue;
+                if(map.IsProcedural?map.WaterKind(x,z)!=0:x<TerrainMap.ShoreX(z)+85||TerrainMap.LakeDistance(x,z)<1.15)continue;
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 float h=map.Height(address);
                 if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||
@@ -792,6 +959,7 @@ namespace ProjectCounty.Foundation
 
         public void Dispose()
         {
+            map.WorldChanged-=ResetWorld;
             map.Changed-=Invalidate;
             map.Roads.Changed-=RoadChanged;
             map.Roads.Reset-=RoadsReset;
@@ -803,6 +971,7 @@ namespace ProjectCounty.Foundation
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);
+            DestroyGeometry(worldCover);
         }
     }
 }

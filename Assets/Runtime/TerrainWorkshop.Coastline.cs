@@ -26,10 +26,12 @@ namespace ProjectCounty.Foundation
                 hudArt.Add(texture.name,texture);
         }
 
+        static float InterfaceScale()=>Mathf.Min(Screen.width/1430f,Screen.height/790f,
+            Mathf.Max(.86f,Mathf.Min(Screen.width/1660f,Screen.height/940f)));
+
         void Layout()
         {
-            uiScale=Mathf.Min(Screen.width/1430f,Screen.height/790f,
-                Mathf.Max(.86f,Mathf.Min(Screen.width/1660f,Screen.height/940f)));
+            uiScale=InterfaceScale();
             float w=Screen.width/uiScale,h=Screen.height/uiScale;
             banner=new Rect(Edge,Edge,724,81);
             simulationControls=new Rect(Edge,h-Edge-105,278,105);
@@ -39,8 +41,8 @@ namespace ProjectCounty.Foundation
             menuButton=new Rect(w-Edge-51,Edge,51,51);
             sessionButton=new Rect(menuButton.x-61,Edge,51,51);
             overlayButton=new Rect(sessionButton.x-197,Edge,187,51);
-            overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:285);
-            optionsPanel=new Rect(w-Edge-260,Edge+61,260,hasLegacyDemoSave?341:300);
+            overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:map.IsProcedural?365:285);
+            optionsPanel=new Rect(w-Edge-260,Edge+61,260,341+(hasLegacyDemoSave?41:0)+(map.IsProcedural?41:0));
             networkPanel=new Rect(w-Edge-320,Edge+61,320,158);
             areaPanel=new Rect(Edge,banner.yMax+12,300,228);
 
@@ -149,7 +151,7 @@ namespace ProjectCounty.Foundation
             Frame(banner);
             float x=banner.x,y=banner.y;
             Glyph(new Rect(x+17,y+16,48,48),"mark",Color.white);
-            Text(new Rect(x+77,y+10,192,33),"Cedar Coast",24,Paper,bold:true);
+            Text(new Rect(x+77,y+10,173,33),map.World?.Recipe.TypeName??"Cedar Coast",24,Paper,bold:true);
             var county=hoverOnMap?currentCounty:map.Jurisdictions.CountyAt(focus);
             var town=map.Towns.At(hoverOnMap?hoveredPoint:focus);
             var city=hoverOnMap?currentCity:map.Jurisdictions.CityAt(focus);
@@ -205,6 +207,7 @@ namespace ProjectCounty.Foundation
         }
 
         static readonly string[] LayerTitles={"Boundaries","Road network","Farm parcels","City phases","Contour lines"};
+        bool SoilVisible=>map.IsProcedural&&showFertility;
         static readonly string[] LayerIcons={"boundaries","roads","farms","phases","contours"};
         static readonly Color[] LayerColors={Mint,new(.98f,.78f,.44f),new(1,.66f,.42f),new(.72f,.68f,1),new(.77f,.84f,.88f)};
         bool LayerOn(int i)=>i switch {
@@ -234,7 +237,7 @@ namespace ProjectCounty.Foundation
 
         void DrawUtilities()
         {
-            int count=0;
+            int count=SoilVisible?1:0;
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
             float x=overlayButton.x,y=overlayButton.y;
             Frame(overlayButton);
@@ -266,7 +269,10 @@ namespace ProjectCounty.Foundation
                 Text(new Rect(x+20,y+9,160,30),"MAP OVERLAYS",12,Muted,bold:true);
                 var clear=new Rect(x+206,y+7,92,30);
                 if(count>0&&Hit(clear))
+                {
+                    if(SoilVisible)tiles.Fertility=showFertility=false;
                     for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
+                }
                 Text(clear,"Clear all",13,count>0?Mint:Muted,TextAnchor.MiddleCenter,true);
                 for(int group=0;group<2;group++)
                 {
@@ -288,9 +294,26 @@ namespace ProjectCounty.Foundation
                     Switch(new Rect(row.xMax-45,row.center.y-10,36,21),LayerOn(index));
                 }
                 if(planningTab)DrawPlanLegend(x,y+345);
+                else if(map.IsProcedural)DrawFertility(x,y+276);
             }
             if(menuOpen)DrawOptions();
             if(multiplayerOpen)DrawMultiplayer();
+        }
+
+        static readonly Color[] SoilColors={new Color32(158,67,38,255),new Color32(222,146,72,255),
+            new Color32(248,220,129,255),new Color32(166,194,91,255),new Color32(66,150,86,255),new Color32(13,86,71,255)};
+        void DrawFertility(float x,float y)
+        {
+            var row=new Rect(x+10,y,292,39);
+            if(Hit(row))tiles.Fertility=showFertility=!showFertility;
+            Glyph(new Rect(x+20,y+10,20,20),"fields",Mint);
+            Text(new Rect(x+49,y,207,39),"Fertility",16,Paper);
+            Switch(new Rect(row.xMax-45,y+9,36,21),showFertility);
+            float score=hoverOnMap?map.Fertility(hoveredPoint):-1;
+            Text(new Rect(x+21,y+42,88,27),score<0?"Soil quality":$"{score:0} / 100",13,Muted);
+            Text(new Rect(x+101,y+42,30,27),"Low",12,Muted);
+            for(int i=0;i<SoilColors.Length;i++)Fill(new Rect(x+133+i*20,y+50,20,11),SoilColors[i]);
+            Text(new Rect(x+262,y+42,40,27),"High",12,Muted);
         }
 
         void DrawOptions()
@@ -299,10 +322,20 @@ namespace ProjectCounty.Foundation
             float x=optionsPanel.x+10,y=optionsPanel.y+10;
             Text(new Rect(x+11,y,200,24),"WORKSHOP",12,Muted,bold:true);
             y+=28;
+            if(Row("map","New world",!session.IsGuest&&!session.IsHost))
+            {
+                FinishStroke();
+                OpenWorldSetup();
+            }
+            if(map.IsProcedural&&Row("pin","Copy world code"))
+            {
+                GUIUtility.systemCopyBuffer=map.World.Recipe.Code;
+                Notify("Copied  ·  "+map.World.Recipe.Code);
+            }
             if(Row("save","Save map",!session.IsGuest))Save();
             if(Row("load","Load map",!session.IsGuest))Load();
             if(hasLegacyDemoSave&&Row("load","Load old boundary demo",!session.IsGuest))Load(true);
-            if(Row("target","Return to coast"))ReturnToCoast();
+            if(Row("target",map.IsProcedural?"Return to start":"Return to coast"))ReturnToCoast();
             if(Row("map","View full region  ·  Home"))FitWorld();
             if(Row("undo","Undo terrain  ·  Ctrl+Z",map.CanUndo&&!session.IsGuest))History(false);
             if(Row("redo","Redo terrain  ·  Ctrl+Y",map.CanRedo&&!session.IsGuest))History(true);

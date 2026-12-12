@@ -64,7 +64,7 @@ namespace ProjectCounty.Foundation
             key.y+=step;
             Fill(new Rect(key.x+5,key.y,key.width-10,1),new Color(1,1,1,.14f));
             GUI.enabled=enabled;
-            if(IconButton(key,"target","Return to Cedar Coast"))ReturnToCoast();
+            if(IconButton(key,"target",map.IsProcedural?"Return to starting location":"Return to Cedar Coast"))ReturnToCoast();
         }
 
         void ZoomMinimap(float factor)

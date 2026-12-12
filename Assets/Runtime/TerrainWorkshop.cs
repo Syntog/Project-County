@@ -62,7 +62,9 @@ namespace ProjectCounty.Foundation
         Material ringMaterial;
         Texture2D overview,overviewRoads,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade,brandLogo;
-        bool openWorkshop,framingRegion,hasLegacyDemoSave;
+        bool openWorkshop,framingRegion,hasLegacyDemoSave,loadOnOpen,showFertility,hasTerrainSave;
+        int resumeAfterSetup=-1;
+        GeneratedWorld pendingWorld;
         GUIStyle panel,title,caption,body,action,activeAction,field;
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
@@ -79,6 +81,8 @@ namespace ProjectCounty.Foundation
         void Awake()
         {
             debugHistory=new WorkshopDebugHistory();
+            LoadHudArt();
+            hasTerrainSave=File.Exists(SavePath);
             Application.targetFrameRate=60;
             titleArtwork=Resources.Load<Texture2D>("CedarCoastSkyline");
             brandLogo=Resources.Load<Texture2D>("ProjectCountyLogo");
@@ -90,9 +94,14 @@ namespace ProjectCounty.Foundation
             titleShade.Apply(false,true);
         }
 
+        // Enter from Update, after the setup screen has released its IMGUI controls.
+        void StartGeneratedWorld(GeneratedWorld world)=>pendingWorld=world;
+
         void EnterWorkshop()
         {
-            map=new TerrainMap(manualRoadsOnly:true);
+            map=new TerrainMap(manualRoadsOnly:true,world:pendingWorld);
+            pendingWorld=null;
+            map.WorldChanged+=RefreshRegion;
             hasLegacyDemoSave=File.Exists(LegacyDemoPath);
             WatchPlanning();
             map.Changed+=InvalidateAreaHover;
@@ -111,13 +120,12 @@ namespace ProjectCounty.Foundation
             map.Roads.Changed+=InvalidateOverviewRoad;
             map.Towns.Reset+=ResetTownSelection;
             map.Towns.Changed+=RefreshTownPopulation;
-            LoadHudArt();
             waterView=new WaterView(transform,water,map);
             capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
             townView=new TownView(transform,map);
             farmView=new FarmView(transform,map);
-            focus=TerrainMap.Start;
+            focus=map.StartingPoint;
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
             cameraView=viewer.GetComponent<Camera>();
@@ -138,18 +146,46 @@ namespace ProjectCounty.Foundation
             ring.sharedMaterial=ringMaterial;
             ring.loop=true;ring.positionCount=80;ring.enabled=false;
             CreateOverview();
+            if(loadOnOpen)Load();
             UpdateCamera();
+        }
+
+        void RefreshRegion()
+        {
+            boundaries.Select(null);
+            showFertility=false;
+            tiles.Fertility=false;
+            selectedBlockPoint=null;
+            hudJurisdictions=null;
+            previousFocus=new MapPoint(double.NaN,double.NaN);
+            var start=map.StartingPoint;
+            SetFocus(start.X,start.Z);
+            range=5400;heading=-8;pitch=54;
+            CreateOverview();
+            overviewRoadsDirty=true;
         }
 
         void CreateOverview()
         {
-            const int size=160;
+            if(overview)Destroy(overview);
+            int size=map.IsProcedural?512:160;
             overview=new Texture2D(size,size,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
             var pixels=new Color32[size*size];
             for(int z=0;z<size;z++)
             for(int x=0;x<size;x++)
             {
-                float h=TerrainMap.BaseHeight(x*TerrainMap.Extent/size,z*TerrainMap.Extent/size);
+                float h;
+                if(map.IsProcedural)
+                {
+                    int stride=WorldAtlas.Size/size;
+                    int offset=(z*stride+stride/2)*WorldAtlas.Size+x*stride+stride/2;
+                    var atlas=map.Atlas;
+                    h=atlas.Ground[offset];
+                    if(atlas.Water[offset]!=0)h=-1;
+                    else if(atlas.Water[offset+1]==3||atlas.Water[offset-1]==3||
+                        atlas.Water[offset+WorldAtlas.Size]==3||atlas.Water[offset-WorldAtlas.Size]==3)h=-1;
+                }
+                else h=TerrainMap.BaseHeight(x*TerrainMap.Extent/size,z*TerrainMap.Extent/size);
                 pixels[z*size+x]=h<=0?new Color(.12f,.31f,.37f):
                     Color.Lerp(new Color(.29f,.47f,.33f),new Color(.68f,.65f,.43f),Mathf.Clamp01(h/450));
             }
@@ -236,10 +272,37 @@ namespace ProjectCounty.Foundation
 
         void Update()
         {
+            if(WorldSetupOpen)
+            {
+                if(session!=null&&resumeAfterSetup<0)
+                {
+                    resumeAfterSetup=Clock.Speed;
+                    session.SetSimulationSpeed(0);
+                }
+                return;
+            }
             if(tiles==null)
             {
-                if(openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
+                if(pendingWorld!=null||loadOnOpen||openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
                 return;
+            }
+            if(resumeAfterSetup>=0)
+            {
+                session.SetSimulationSpeed(resumeAfterSetup);
+                resumeAfterSetup=-1;
+            }
+            if(pendingWorld!=null)
+            {
+                var next=pendingWorld;
+                pendingWorld=null;
+                session.CloseStroke();
+                map.ReplaceRemote(next.Counties,world:next);
+                water.Replace(null);
+                Clock.Reset();
+                session.SetSimulationSpeed(1);
+                editing=waterTool=roadTool=cityTool=picking=false;
+                activeTab=0;
+                Notify(next.Recipe.TypeName+"  ·  "+next.Recipe.Code);
             }
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             // Use spare frame time for larger maps; reduce the allowance promptly on a hitch.
@@ -661,8 +724,9 @@ namespace ProjectCounty.Foundation
 
         void ReturnToCoast()
         {
-            FinishStroke();ResetRoadPlacement();SetFocus(TerrainMap.Start.X,TerrainMap.Start.Z);range=5400;heading=-8;pitch=54;
-            Notify("Cedar Coast");
+            var start=map.StartingPoint;
+            FinishStroke();ResetRoadPlacement();SetFocus(start.X,start.Z);range=5400;heading=-8;pitch=54;
+            Notify(map.World?.Recipe.TypeName??"Cedar Coast");
         }
 
         void Save()
@@ -731,6 +795,15 @@ namespace ProjectCounty.Foundation
         void OnGUI()
         {
             Styles();
+            if(WorldSetupOpen)
+            {
+                uiScale=InterfaceScale();
+                var before=GUI.matrix;
+                GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*before;
+                DrawWorldSetup();
+                GUI.matrix=before;
+                return;
+            }
             if(tiles==null)
             {
                 DrawTitleScreen();
@@ -834,7 +907,13 @@ namespace ProjectCounty.Foundation
             MapPoint Point(double t)=>new(Math.Clamp(x+direction.x*t,0,TerrainMap.Extent),
                 Math.Clamp(z+direction.z*t,0,TerrainMap.Extent));
 
-            bool InSurface(double t)=>start.y+direction.y*t<=Math.Max(WaterFlow.SeaLevel,map.Height(Point(t)))+.005;
+            bool InSurface(double t)
+            {
+                var p=Point(t);
+                float h=map.Height(p);
+                if(map.IsProcedural&&map.WaterAt(p.X,p.Z,out float level)!=0)h=Math.Max(h,level);
+                return start.y+direction.y*t<=Math.Max(WaterFlow.SeaLevel,h)+.005;
+            }
 
             bool Clip(double start,double delta,double min,double max)
             {
@@ -863,8 +942,12 @@ namespace ProjectCounty.Foundation
             if(brandLogo)GUI.DrawTexture(new Rect(left-4,top+7*scale,69*scale,69*scale),brandLogo,ScaleMode.ScaleToFit);
             GUI.Label(new Rect(left+logoWidth-4,top,width-left-logoWidth,87*scale),label,title);
             title.fontSize=previousSize;
-            if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"Enter workshop",activeAction))
+            if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"New world",activeAction))
+                OpenWorldSetup();
+            if(GUI.Button(new Rect(left+190*scale,top+91*scale,180*scale,43*scale),"Cedar Coast",action))
                 openWorkshop=true;
+            if(hasTerrainSave&&GUI.Button(new Rect(left+380*scale,top+91*scale,180*scale,43*scale),"Load map",action))
+                loadOnOpen=true;
         }
 
         void DrawBoundaryLabels()
@@ -1096,7 +1179,7 @@ namespace ProjectCounty.Foundation
                 GL.Color(new Color(.52f,1f,.79f,1f));
                 foreach(var farm in map.Farms.Farms.Values)
                 {
-                    var at=Project(farm.Home,TerrainMap.BaseHeight(farm.Home.X,farm.Home.Z));
+                    var at=Project(farm.Home,map.NaturalHeight(farm.Home.X,farm.Home.Z));
                     if(at.z<=cameraView.nearClipPlane||at.x<-6||at.y<-6||at.x>Screen.width+6||at.y>Screen.height+6)continue;
                     for(int i=0;i<10;i++)
                     {
@@ -1145,6 +1228,7 @@ namespace ProjectCounty.Foundation
         void ShowWake()
         {
             FinishStroke();
+            if(map.IsProcedural){Notify("The boat wake demo is available on Cedar Coast.");return;}
             double z=TerrainMap.Start.Z-300;
             var point=new MapPoint(TerrainMap.ShoreX(z)-690,z);
             SetFocus(point.X,point.Z);range=720;pitch=42;heading=0;
@@ -1154,6 +1238,7 @@ namespace ProjectCounty.Foundation
 
         void OnDestroy()
         {
+            DisposeWorldSetup();
             debugHistory?.Dispose();
             tiles?.Dispose();
             boundaries?.Dispose();
@@ -1163,6 +1248,7 @@ namespace ProjectCounty.Foundation
                 map.Roads.Reset-=InvalidateOverviewRoads;
                 map.Roads.Changed-=InvalidateOverviewRoad;
                 map.Changed-=InvalidateAreaHover;
+                map.WorldChanged-=RefreshRegion;
                 map.Towns.Reset-=ResetTownSelection;
                 map.Towns.Changed-=RefreshTownPopulation;
             }

@@ -314,7 +314,8 @@ namespace ProjectCounty.Foundation
             double x=boatOrigin.X+Math.Sin(angle)*180,z=boatOrigin.Z+(Math.Cos(angle)-1)*180;
             float dx=(float)Math.Cos(angle),dz=-(float)Math.Sin(angle);
             var point=new MapPoint(x,z);
-            Vector3 worldPosition=point.RelativeTo(origin,WaterFlow.SeaLevel+.26f*Mathf.Sin((float)time*1.7f));
+            float level=terrain.IsProcedural?terrain.WaterLevel(x,z):WaterFlow.SeaLevel;
+            Vector3 worldPosition=point.RelativeTo(origin,level+.26f*Mathf.Sin((float)time*1.7f));
             boat.transform.SetPositionAndRotation(worldPosition,Quaternion.Euler(
                 .65f*Mathf.Sin((float)time*1.7f),Mathf.Atan2(dx,dz)*Mathf.Rad2Deg,0));
             Shader.SetGlobalVector("_CountyVessel",new Vector4(worldPosition.x,worldPosition.z,dx,dz));
@@ -330,11 +331,43 @@ namespace ProjectCounty.Foundation
                 main.simulationSpeed=speed;
                 spraySpeed=speed;
             }
-            if(speed==0||range>1800||simulationTime<nextSpray||
-                Math.Abs(TerrainMap.CoastDistance(focus.X,focus.Z))>range*1.4+220)return;
+            if(speed==0||range>1800||simulationTime<nextSpray)return;
+            if(!terrain.IsProcedural&&Math.Abs(TerrainMap.CoastDistance(focus.X,focus.Z))>range*1.4+220)return;
             nextSpray=simulationTime+.18;
             float time=(float)simulationTime;
             if(lastOrigin.X!=origin.X||lastOrigin.Z!=origin.Z)spray.Clear();
+            if(terrain.IsProcedural)
+            {
+                // Probe radial lines around the camera, independent of the
+                // orientation of the shore or the number of nearby islands.
+                bool ocean=Ocean(focus);
+                for(int i=0;i<12;i++)
+                {
+                    double angle=(i+.5)*Math.PI/6;
+                    double dx=Math.Cos(angle),dz=Math.Sin(angle);
+                    double reach=range*.9+120;
+                    var end=new MapPoint(focus.X+reach*dx,focus.Z+reach*dz);
+                    if(end.X<0||end.Z<0||end.X>TerrainMap.Extent||end.Z>TerrainMap.Extent||Ocean(end)==ocean)continue;
+                    var a=ocean?focus:end;
+                    var b=ocean?end:focus;
+                    for(int step=0;step<10;step++)
+                    {
+                        var mid=new MapPoint((a.X+b.X)*.5,(a.Z+b.Z)*.5);
+                        if(Ocean(mid))a=mid;else b=mid;
+                    }
+                    if(terrain.Height(b)<WaterFlow.SeaLevel||
+                       Mathf.Sin((float)a.Z*.064f+(float)a.X*.021f-time*1.55f)<.63f)continue;
+                    float slope=terrain.Gradient(b).magnitude;
+                    float sign=ocean?1:-1;
+                    spray.Emit(new ParticleSystem.EmitParams{
+                        position=a.RelativeTo(origin,WaterFlow.SeaLevel+.5f),
+                        velocity=new Vector3((float)dx*sign,2.9f+Mathf.Min(slope,2)*2.5f,(float)dz*sign),
+                        startColor=new Color32(208,233,231,148),startSize=1.6f+Mathf.Min(slope,2)*.9f,startLifetime=.72f
+                    },1);
+                }
+                return;
+            }
+            bool Ocean(MapPoint point)=>terrain.WaterKind(point.X,point.Z)==1&&terrain.Height(point)<WaterFlow.SeaLevel;
             for(int i=0;i<5;i++)
             {
                 double z=Math.Max(0,Math.Min(TerrainMap.Extent,focus.Z+(i-2)*range*.32f));
@@ -370,9 +403,25 @@ namespace ProjectCounty.Foundation
                 bool wet=false,belowSea=false;
                 for(int i=0;i<WaterFlow.Count;i++){wet|=data.Depth[i]>.012f;belowSea|=data.Bed[i]<WaterFlow.SeaLevel;}
                 double x=(key.X+.5)*WaterWorld.TileMeters,z=(key.Z+.5)*WaterWorld.TileMeters;
-                bool masksSea=belowSea&&TerrainMap.CoastDistance(x,z)<WaterWorld.TileMeters*1.5;
-                bool masksLake=TerrainMap.LakeDistance(x,z)<1.6;
-                if(!wet&&!masksSea&&!masksLake)return;
+                if(!wet)
+                {
+                    if(terrain.IsProcedural)
+                    {
+                        // Dry cuts through a former river or lake must also
+                        // hide the unmodified sheet beneath the live tile.
+                        bool mask=false;
+                        for(int i=0;i<WaterFlow.Count;i++)
+                        {
+                            double px=(key.X*Side+i%Side+.5)*TerrainMap.Spacing;
+                            double pz=(key.Z*Side+i/Side+.5)*TerrainMap.Spacing;
+                            if(terrain.WaterKind(px,pz)==0)continue;
+                            mask=true;break;
+                        }
+                        if(!mask)return;
+                    }
+                    else if(!(belowSea&&TerrainMap.CoastDistance(x,z)<WaterWorld.TileMeters*1.5)&&
+                        TerrainMap.LakeDistance(x,z)>=1.6)return;
+                }
                 if(freeSlots.Count==0)return;
                 var item=new GameObject("Water tile",typeof(MeshFilter),typeof(MeshRenderer));
                 item.transform.SetParent(root,false);
@@ -438,7 +487,7 @@ namespace ProjectCounty.Foundation
                 byte original=terrain.InitialWater(px,pz);
                 if(original!=0)
                 {
-                    float level=original==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel;
+                    float level=original==1?terrain.WaterLevel(px,pz):WaterFlow.SeaLevel;
                     baseBed=(terrain.UneditedSample(Mathf.Clamp(sx+1,0,TerrainMap.Samples),Mathf.Clamp(sz,0,TerrainMap.Samples))+
                         terrain.UneditedSample(Mathf.Clamp(sx,0,TerrainMap.Samples),Mathf.Clamp(sz+1,0,TerrainMap.Samples)))*.5f;
                     baseDepth=Mathf.Max(0,level-baseBed);
@@ -478,6 +527,10 @@ namespace ProjectCounty.Foundation
 
         void Clear()
         {
+            boatActive=false;
+            boat.SetActive(false);
+            spray.Clear();
+            Shader.SetGlobalFloat("_CountyWakeEnabled",0);
             removal.Clear();removal.AddRange(views.Keys);
             foreach(var key in removal)Remove(key);
             dirty.Clear();maskDirty=true;

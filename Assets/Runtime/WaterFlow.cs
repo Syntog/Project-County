@@ -37,6 +37,7 @@ namespace ProjectCounty.Foundation
         {
             public float[] Bed;
             public float[] East, North;
+            public float[] NaturalHead;
             public byte[] Source;
             public readonly float[] Depth=new float[Count], Change=new float[Count];
             public readonly bool[] PendingChange=new bool[Count];
@@ -68,9 +69,9 @@ namespace ProjectCounty.Foundation
         }
 
         public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null,
-            bool originalWater=false)
+            bool originalWater=false,float[] naturalHead=null)
         {
-            if(!key.Valid||bed.Length!=Count||source.Length!=Count)return;
+            if(!key.Valid||bed.Length!=Count||source.Length!=Count||naturalHead!=null&&naturalHead.Length!=Count)return;
             requested.Remove(key);
             bool newTile=!tiles.TryGetValue(key,out Tile tile);
             if(newTile)
@@ -80,6 +81,7 @@ namespace ProjectCounty.Foundation
             }
             float[] previousBed=tile.Bed;
             tile.Bed=bed;tile.Source=source;tile.East=east;tile.North=north;
+            tile.NaturalHead=naturalHead;
             for(int i=0;i<Count;i++)
             {
                 if(source[i]==2)
@@ -296,7 +298,7 @@ namespace ProjectCounty.Foundation
                     Exchange(key,tile,a,neighbor,next,b,edge);
                 }
                 else if(tile.Depth[a]>.08f && tile.Source[a]!=2 &&
-                    (tile.Source[a]!=1 || Math.Abs(tile.Bed[a]+tile.Depth[a]-TerrainMap.LakeHeight)>.04f) &&
+                    (tile.Source[a]!=1 || Math.Abs(tile.Bed[a]+tile.Depth[a]-(tile.NaturalHead?[a]??TerrainMap.LakeHeight))>.04f) &&
                     (tile.Source[a]!=3 || Math.Abs(tile.Bed[a]+tile.Depth[a]-SeaLevel)>.04f) &&
                     requested.Add(neighbor))
                     TerrainNeeded?.Invoke(neighbor);
@@ -323,6 +325,13 @@ namespace ProjectCounty.Foundation
             if(from.Depth[i]<=(seaFlow?SeaMinimumDepth:Dry))return;
             bool oceanFrom=from.Source[i]==2,oceanTo=to.Source[j]==2;
             if(oceanFrom&&oceanTo)return;
+            // The undisturbed slope of a generated river represents a steady
+            // through-flow. Only exchange the additional head from a pour, cut
+            // or obstruction, so activating a tile cannot drain the river.
+            // The same correction avoids tiny shoreline transfers when a
+            // dry cell center is a few cm above its interpolated bed.
+            if(from.Source[i]!=0&&from.NaturalHead!=null&&to.NaturalHead!=null)
+                lower=Math.Max(lower,to.Bed[j]+to.Depth[j]+Math.Max(0,from.NaturalHead[i]-to.NaturalHead[j]));
             float difference=head-Math.Max(lower,to.Bed[j]);
             if(difference<=(seaFlow?SeaMinimumHead:Dry))return;
             float capacity=from.Depth[i]*.24f,flux=difference*FluxScale;

@@ -63,6 +63,7 @@ namespace ProjectCounty.Foundation
             public int requestId;
             public string roadStatus;
             public JurisdictionMap.Definition jurisdictions;
+            public string worldCode;
             public TownRecord town;
             public TownRecord[] towns;
             public int townHomeCount,townHomeOffset;
@@ -139,7 +140,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=17; // Older guests ignore the host's paused speed.
+        const int ProtocolVersion=18; // Guests must generate the host's base world before applying edits.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -401,10 +402,11 @@ namespace ProjectCounty.Foundation
                 }
                 if(message.kind=="reset")
                 {
-                    var jurisdictions=new JurisdictionMap(message.jurisdictions);
+                    var world=map.ResolveWorld(message.worldCode);
+                    var jurisdictions=world?.Counties??new JurisdictionMap(message.jurisdictions);
                     Ready=false;FailRoadRequests();water?.SetAuthority(false);
                     generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
-                    map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized);
+                    map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized,world);
                     water?.Replace(null);
                     RecordAction("map.snapshot","received");
                 }
@@ -718,7 +720,7 @@ namespace ProjectCounty.Foundation
                 }
             }
             int source=map.InitialWater(point.X,point.Z);
-            return source!=0&&map.GroundHeight(point)<(source==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel)-.05f;
+            return source!=0&&map.GroundHeight(point)<map.WaterLevel(point.X,point.Z)-.05f;
         }
 
         public bool BuildRoad(RoadRequest request,Action<RoadNetwork.Path> completed=null)
@@ -907,7 +909,8 @@ namespace ProjectCounty.Foundation
 
         void Snapshot(Peer peer)
         {
-            peer.Send(Encode(new Message{kind="reset",jurisdictions=map.BaseJurisdictions.Export(),
+            peer.Send(Encode(new Message{kind="reset",worldCode=map.World?.Recipe.Code,
+                jurisdictions=map.IsProcedural?null:map.BaseJurisdictions.Export(),
                 automaticFarmsOff=!map.AutomaticFarmsEnabled,starterRoadsInitialized=map.StarterRoadsInitialized}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
             RoadRecord[] roads=map.Roads.Export();

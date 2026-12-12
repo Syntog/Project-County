@@ -1,0 +1,40 @@
+using System;
+using System.Globalization;
+
+namespace ProjectCounty.Foundation
+{
+    // The prefix fixes the physical scale and the algorithms for this generation.
+    // Keep earlier versions available when adding a new one.
+    [Serializable]
+    public sealed class WorldRecipe
+    {
+        public int version=1,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8;
+        public string type="CO";
+        public WorldRecipe Copy()=>(WorldRecipe)MemberwiseClone();
+        public bool HasOcean=>type=="CO"||type=="AR"||type=="MX";
+        public string TypeName=>type switch
+        {
+            "CO"=>"Coastal","PL"=>"Plains","MT"=>"Mountains","RH"=>"Rolling Hills",
+            "GL"=>"Great Lakes","RV"=>"River Valley","AR"=>"Archipelago","MX"=>"Mixed",_=>null
+        };
+        public string Code=>FormattableString.Invariant(
+            $"PCW{version}-{type}-{seed:D6}-{rivers:D2}-{lakes:D2}-{hills:D2}-{(HasOcean?ocean:50):D2}-{counties:D2}");
+        public bool Valid=>version==1&&TypeName!=null&&seed>=0&&seed<=999999&&
+            InRange(rivers)&&InRange(lakes)&&InRange(hills)&&InRange(ocean)&&
+            (HasOcean||ocean==50)&&counties>=4&&counties<=16;
+        static bool InRange(int n)=>n>=0&&n<=100;
+        public static bool TryParse(string text,out WorldRecipe recipe)
+        {
+            recipe=null;
+            if(text==null||text.Length>64)return false;
+            string[] parts=text.Trim().ToUpperInvariant().Split('-');
+            if(parts.Length!=8||parts[0]!="PCW1"||parts[2].Length!=6)return false;
+            var r=new WorldRecipe {type=parts[1]};
+            bool Read(int i,out int n)=>int.TryParse(parts[i],NumberStyles.None,CultureInfo.InvariantCulture,out n);
+            if(!Read(2,out r.seed)||!Read(3,out r.rivers)||!Read(4,out r.lakes)||!Read(5,out r.hills)||
+                !Read(6,out r.ocean)||!Read(7,out r.counties)||!r.Valid)return false;
+            recipe=r;
+            return true;
+        }
+    }
+}

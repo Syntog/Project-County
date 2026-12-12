@@ -1,0 +1,137 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using ProjectCounty.Foundation;
+using UnityEditor;
+using Debug=UnityEngine.Debug;
+
+public static class WorldGenerationCheck
+{
+    static void Require(bool ok,string message)
+    {
+        if(!ok)throw new InvalidOperationException("World generation: "+message);
+    }
+
+    // Changing this fixture changes the meaning of a shared seed. Add a new
+    // version and keep the old generator for existing saves instead.
+    static uint Fingerprint(WorldAtlas atlas)
+    {
+        uint h=2166136261u;
+        unchecked
+        {
+            for(int i=0;i<atlas.Water.Length;i++)
+            {
+                h=(h^(uint)BitConverter.SingleToInt32Bits(atlas.Ground[i]))*16777619u;
+                h=(h^(uint)BitConverter.SingleToInt32Bits(atlas.Surface[i]))*16777619u;
+                h=(h^(uint)(atlas.Water[i]|atlas.Fertility[i]<<8|atlas.Forest[i]<<16))*16777619u;
+            }
+        }
+        return h;
+    }
+
+    [MenuItem("Project County/Verify Generated Worlds")]
+    public static void Verify()
+    {
+        Require(!WorldRecipe.TryParse("PCW2-PL-000000-50-50-50-50-08",out _)&&
+            !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
+            !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
+        string code="PCW1-RV-004812-84-36-67-50-11";
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
+        var world=GeneratedWorld.Generate(recipe);
+        var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
+        Check(world);
+        for(int z=0;z<WorldAtlas.Size;z+=19)
+        for(int x=0;x<WorldAtlas.Size;x+=21)
+            Require(standard.CountyAt(x,z)==world.CountyAt(x,z),"terrain sliders moved the survey");
+        var dry=new TerrainMap(world:world,manualRoadsOnly:true);
+        var path=Path.Combine(Path.GetTempPath(),"County-world-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            var start=world.Start;
+            float initial=dry.Height(start);
+            dry.BeginStroke();
+            dry.Dab(start,150,.75f,.14f,BrushMode.Raise,0);
+            dry.EndStroke();
+            Require(dry.Height(start)>initial,"local sculpt failed");
+            dry.Save(path);
+            var restored=new TerrainMap();
+            float classic=restored.Height(start);
+            restored.Load(path);
+            Compare(dry,restored);
+            var legacy=new TerrainMap();
+            legacy.Save(path);
+            restored.Load(path);
+            Require(!restored.IsProcedural&&restored.Height(start)==classic,"legacy load retained generated tiles");
+
+            using var host=new TerrainSession(dry);
+            using var guest=new TerrainSession(restored);
+            host.Host(0);
+            guest.Join("127.0.0.1",host.Port);
+            var timer=Stopwatch.StartNew();
+            while(!guest.Ready&&timer.ElapsedMilliseconds<20000)
+            {host.Pump();guest.Pump();Thread.Sleep(10);}
+            Require(guest.Ready,"world join failed: "+guest.Status);
+            Compare(dry,restored);
+            Debug.Log("Seeded save, legacy load and network terrain replication passed.");
+        }
+        finally {if(File.Exists(path))File.Delete(path);}
+
+        foreach(string type in new[]{"CO","PL","MT","RH","GL","AR","MX"})
+        {
+            var r=new WorldRecipe{type=type,counties=type=="AR"?16:type=="PL"?4:8};
+            var sample=GeneratedWorld.Generate(r);
+            Check(sample);
+            if(type=="CO")
+            {
+                uint signature=Fingerprint(sample.Atlas);
+                Require(signature==0xfe530950u,"PCW1 atlas fingerprint changed to "+signature.ToString("X"));
+            }
+        }
+        Debug.Log("Procedural worlds verified for all eight landscapes, shorelines, spawn, soil and county coverage.");
+    }
+
+    static void Compare(TerrainMap a,TerrainMap b)
+    {
+        Require(a.World.Recipe.Code==b.World?.Recipe.Code&&a.Height(a.StartingPoint)==b.Height(a.StartingPoint),
+            "map recipe or player edits did not survive");
+        Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
+        // Visit a different set of tiles in reverse order. None of the finer
+        // features may depend on the order in which the camera reached them.
+        var heights=new float[1024];
+        MapPoint At(int i)=>new(i*1543.63,(i*39059.7)%TerrainMap.Extent);
+        for(int i=0;i<heights.Length;i++)heights[i]=a.Height(At(i));
+        for(int i=heights.Length-1;i>=0;i--)
+        {
+            var p=At(i);
+            Require(b.Height(p)==heights[i]&&a.Fertility(p)==b.Fertility(p)&&
+                a.Woodland(p.X,p.Z)==b.Woodland(p.X,p.Z)&&a.WaterLevel(p.X,p.Z)==b.WaterLevel(p.X,p.Z),
+                "exploration order changed a sample");
+        }
+    }
+
+    static void Check(GeneratedWorld world)
+    {
+        var map=new TerrainMap(world:world);
+        var a=world.Atlas;
+        var origin=world.Start;
+        Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
+        Require(world.Counties.Areas.Count==world.Recipe.counties,"county count mismatch");
+        double area=0;
+        foreach(var county in world.Counties.Areas)area+=county.SquareMiles;
+        Require(Math.Abs(area-1000000)<.001,"counties do not cover the full map");
+        const double spacing=TerrainMap.Extent/WorldAtlas.Size;
+        for(int z=5;z<WorldAtlas.Size;z+=43)
+        for(int x=5;x<WorldAtlas.Size;x+=31)
+        {
+            int i=z*WorldAtlas.Size+x;
+            var p=new MapPoint((x+.5)*spacing,(z+.5)*spacing);
+            Require(map.WaterKind(p.X,p.Z)==a.Water[i],"refinement changed a water or land anchor");
+            Require((map.Fertility(p)<0)==(a.Water[i]!=0),"water assigned soil");
+            float h=map.Height(p);
+            Require(float.IsFinite(h)&&h>=TerrainMap.MinHeight&&h<=TerrainMap.MaxHeight,"height outside limits");
+            Require(world.Counties.CountyAt(p)?.Id=="county-"+world.CountyAt(x,z),"preview and playable counties differ");
+        }
+        Debug.Log("Verified "+world.Recipe.Code);
+    }
+}

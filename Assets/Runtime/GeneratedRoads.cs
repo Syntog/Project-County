@@ -48,7 +48,8 @@ namespace ProjectCounty.Foundation
             Status="Planning roads between cities…";
             cancellation=new CancellationTokenSource();
             var token=cancellation.Token;
-            planning=Task.Run(()=>Plan(jurisdictions,edits,towns,farms,retained,requiredAccess,lastId,token),token);
+            var world=map.World;
+            planning=Task.Run(()=>Plan(jurisdictions,world,edits,towns,farms,retained,requiredAccess,lastId,token),token);
             return true;
         }
 
@@ -180,10 +181,10 @@ namespace ProjectCounty.Foundation
             return retained.ToArray();
         }
 
-        static Result Plan(JurisdictionMap jurisdictions,TerrainMap.SavedSample[] edits,TownRecord[] towns,FarmRecord[] farms,
+        static Result Plan(JurisdictionMap jurisdictions,GeneratedWorld world,TerrainMap.SavedSample[] edits,TownRecord[] towns,FarmRecord[] farms,
             RoadRecord[] retained,int[] requiredAccess,int lastId,CancellationToken token)
         {
-            var draft=new TerrainMap(jurisdictions);
+            var draft=new TerrainMap(jurisdictions,world:world);
             draft.ApplyRemote(edits);
             var network=draft.Roads;
             foreach(var road in retained)network.Add(road,false);
@@ -263,7 +264,7 @@ namespace ProjectCounty.Foundation
                 if(p.X<8||p.Z<8||p.X>TerrainMap.Extent-8||p.Z>TerrainMap.Extent-8)return true;
                 byte source=draft.InitialWater(p.X,p.Z);
                 if(source==0)return false;
-                return Ground(p)<(source==1?TerrainMap.LakeHeight:WaterFlow.SeaLevel)+.18f;
+                return Ground(p)<draft.WaterLevel(p.X,p.Z)+.18f;
             }
 
             bool CitySite(JurisdictionMap.Area city,out MapPoint result)

@@ -24,7 +24,8 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
-        const int SaveVersion = 6;
+        const int SaveVersion = 7;
+        const int SeededGenerator = 2;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
         public static MapPoint LakeCenter {get;} = new(ShoreX(Mid) + 4500, Mid + 3700);
@@ -42,6 +43,7 @@ namespace ProjectCounty.Foundation
         [Serializable] sealed class SaveFile
         {
             public int version, generator;
+            public string worldCode;
             public List<SavedSample> samples = new();
             public WaterFrame[] water;
             public RoadRecord[] roads;
@@ -73,14 +75,55 @@ namespace ProjectCounty.Foundation
         public event Action<SampleArea> Changed;
         public event Action<SavedSample[]> Committed;
         public event Action Reloaded;
+        public event Action WorldChanged;
+        public GeneratedWorld World {get;private set;}
+        public WorldAtlas Atlas=>World?.Atlas;
+        public bool IsProcedural=>World!=null;
+        public MapPoint StartingPoint=>World?.Start??Start;
+        public float NaturalHeight(double x,double z)=>World?.Height(x,z)??BaseHeight(x,z);
+        public float Woodland(double x,double z)=>World?.Woodland(x,z)??TreeDensity(x,z);
+        public float Fertility(MapPoint point)=>World?.Fertility(point.X,point.Z)??-1;
+        public byte WaterKind(double x,double z)=>WaterAt(x,z,out _);
+        public float WaterLevel(double x,double z)
+        {
+            WaterAt(x,z,out float level);
+            return level;
+        }
+        internal byte WaterAt(double x,double z,out float level)
+        {
+            if(World!=null)return World.WaterAt(x,z,out level);
+            byte source=InitialWater(x,z);
+            level=source==1?LakeHeight:WaterFlow.SeaLevel;
+            return source==0?(byte)0:source==1?(byte)2:(byte)1;
+        }
+
+        // The code selects the generator before edits, roads or water are applied.
+        // Reuse the preview verbatim when starting, and rebuild it on load or join.
+        internal GeneratedWorld ResolveWorld(string code)
+        {
+            if(string.IsNullOrEmpty(code))return null;
+            if(World!=null&&World.Recipe.Code==code)return World;
+            if(!WorldRecipe.TryParse(code,out var recipe)||recipe.Code!=code)
+                throw new ArgumentException("Unsupported world seed.");
+            return GeneratedWorld.Generate(recipe);
+        }
+
+        void SetWorld(GeneratedWorld world)
+        {
+            if(World==world)return;
+            World=world;
+            baseSamples.Clear();
+            WorldChanged?.Invoke();
+        }
         public int EditCount => edits.Count;
         public bool CanUndo => undo.Count > 0;
         public bool CanRedo => redo.Count > 0;
 
-        public TerrainMap(JurisdictionMap jurisdictions=null,bool manualRoadsOnly=false)
+        public TerrainMap(JurisdictionMap jurisdictions=null,bool manualRoadsOnly=false,GeneratedWorld world=null)
         {
             ManualRoadsOnly=manualRoadsOnly;
-            Jurisdictions=BaseJurisdictions=jurisdictions??JurisdictionMap.CedarCoast();
+            World=world;
+            Jurisdictions=BaseJurisdictions=jurisdictions??world?.Counties??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);
             if(manualRoadsOnly)Towns.WatchBlocks();
@@ -134,6 +177,13 @@ namespace ProjectCounty.Foundation
 
         public byte InitialWater(double x,double z)
         {
+            if(World!=null)
+            {
+                byte kind=WaterKind(x,z);
+                if(kind==0)return 0;
+                if(kind!=1)return 1;
+                return NaturalHeight(x,z)<-10?(byte)2:(byte)3;
+            }
             double distance=x-ShoreX(z);
             if(Math.Abs(distance)<250)
                 distance+=(Noise(x,z,800,32)-.5)*196+(Noise(x,z,170,5)-.5)*34;
@@ -176,7 +226,7 @@ namespace ProjectCounty.Foundation
         {
             if(baseSamples.TryGetValue(key,out float height))return height;
             if(baseSamples.Count>=262144)baseSamples.Clear();
-            return baseSamples[key]=BaseHeight(x*Spacing,z*Spacing);
+            return baseSamples[key]=NaturalHeight(x*Spacing,z*Spacing);
         }
 
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
@@ -324,8 +374,10 @@ namespace ProjectCounty.Foundation
             return samples;
         }
 
-        internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=false,bool starterRoadsInitialized=false)
+        internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=false,
+            bool starterRoadsInitialized=false,GeneratedWorld world=null)
         {
+            SetWorld(world);
             Jurisdictions=BaseJurisdictions=jurisdictions;
             AutomaticFarmsEnabled=!automaticFarmsOff;
             StarterRoadsInitialized=starterRoadsInitialized;
@@ -364,7 +416,8 @@ namespace ProjectCounty.Foundation
 
         internal string CreateSave(WaterFrame[] water)
         {
-            var file=new SaveFile { version=SaveVersion,generator=GeneratorVersion,water=water,roads=Roads.Export(),
+            var file=new SaveFile { version=IsProcedural?SaveVersion:6,generator=IsProcedural?SeededGenerator:GeneratorVersion,
+                worldCode=World?.Recipe.Code,water=water,roads=Roads.Export(),
                 jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export(),
                 automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
             foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
@@ -374,7 +427,9 @@ namespace ProjectCounty.Foundation
         public WaterFrame[] Load(string path)
         {
             SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
-            if(file==null || file.version<1||file.version>SaveVersion || file.generator!=GeneratorVersion || file.samples==null)
+            if(file==null || file.version<1||file.version>SaveVersion || file.samples==null ||
+                (file.version<7 ? file.generator!=GeneratorVersion||!string.IsNullOrEmpty(file.worldCode) :
+                    file.generator!=SeededGenerator||string.IsNullOrEmpty(file.worldCode)))
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
             var replacement=new Dictionary<long,float>(file.samples.Count);
             foreach(SavedSample sample in file.samples)
@@ -390,7 +445,9 @@ namespace ProjectCounty.Foundation
                     throw new InvalidDataException("The map save contains an invalid road segment.");
             if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
             if(!FarmSimulation.ValidSnapshot(file.farms))throw new InvalidDataException("The map save contains invalid farm properties.");
-            JurisdictionMap jurisdictions=file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions);
+            var world=ResolveWorld(file.worldCode);
+            JurisdictionMap jurisdictions=world?.Counties??(file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
+            SetWorld(world);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var row in replacement)edits.Add(row.Key,row.Value);

@@ -6,6 +6,9 @@ Shader "County/Land"
         _Detail("Surface detail", 2D) = "gray" {}
         _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
+        _Procedural("Generated world", Float) = 0
+        _Fertility("Soil fertility", Float) = 0
+        _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
         _CountyFarmEdges("Farm field boundaries", 2D) = "black" {}
         _CountyFarmGrid("Farm grid", Vector) = (0,0,0,0)
@@ -23,10 +26,10 @@ Shader "County/Land"
             #pragma fragment frag
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
-            float _Contours, _Woodland, _SeaLevel;
+            float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility;
             float _CountyDiagnosticMode, _CountyFarmSegmentRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
-            sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask;
+            sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -37,6 +40,15 @@ Shader "County/Land"
                 output.normal=UnityObjectToWorldNormal(input.normal);
                 output.color=input.color;
                 return output;
+            }
+            float3 SoilTint(float score)
+            {
+                float s=saturate(score)*5;
+                float3 c=lerp(float3(158,67,38),float3(222,146,72),saturate(s));
+                c=lerp(c,float3(248,220,129),saturate(s-1));
+                c=lerp(c,float3(166,194,91),saturate(s-2));
+                c=lerp(c,float3(66,150,86),saturate(s-3));
+                return lerp(c,float3(13,86,71),saturate(s-4))/255;
             }
             fixed4 frag(Varying input):SV_Target
             {
@@ -173,6 +185,28 @@ Shader "County/Land"
                         float pattern=textureVariation+striped*(1-smoothstep(.2,1.6,footprint));
                         rgb=lerp(rgb,rgb*tint*(1+pattern),smoothstep(-spread,spread,edge));
                     }
+                }
+                if(_Procedural>.5)
+                {
+                    // Coarse tiles use the same full-resolution watershed as
+                    // the preview. The fine mesh carries local soil and trees.
+                    float4 cover=tex2D(_WorldCover,p/1609344.0);
+                    float distant=max(smoothstep(13000,34000,distanceToView),smoothstep(.50,1,input.color.b));
+                    float landFraction=max(1-cover.r,.001);
+                    float altitude=cover.b/landFraction;
+                    float3 upland=lerp(float3(.34,.48,.25),float3(.56,.49,.37),smoothstep(.035,.53,altitude));
+                    upland=lerp(upland,float3(.81,.81,.74),smoothstep(.60,.93,altitude));
+                    float3 relief=upland*(.69+.62*cover.a);
+                    rgb=lerp(rgb,relief,distant*.78);
+                    rgb=lerp(rgb,rgb*float3(.54,.79,.57),input.color.g*(1-distant));
+                    if(_Fertility>.5)
+                    {
+                        float dry=lerp(input.color.a,1-cover.r,distant);
+                        float soil=lerp(input.color.r,cover.g,distant)/max(dry,.001);
+                        rgb=lerp(rgb,SoilTint(soil),.81*saturate(dry*3));
+                    }
+                    float3 water=lerp(float3(.14,.42,.48),float3(.08,.27,.35),cover.a);
+                    rgb=lerp(rgb,water,distant*smoothstep(.12,.74,cover.r));
                 }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;
                 float steps=input.world.y/interval;
