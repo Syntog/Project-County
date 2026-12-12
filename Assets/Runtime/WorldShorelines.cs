@@ -11,29 +11,35 @@ namespace ProjectCounty.Foundation
         const int N=WorldAtlas.Size;
         public const int Resolution=N*4;
         public readonly byte[] Distance=new byte[Resolution*Resolution];
+        public readonly HeadwaterNetwork Streams;
 
         internal WorldShorelines(WorldAtlas atlas,int[] links,int[] flow,uint key,ParallelOptions workers)
         {
             var field=new byte[Distance.Length];
             Basins(atlas,field,workers);
-            RiverCurves.Draw(atlas,links,flow,field);
+            var noise=new WorldAtlas.Noise(key^0x735f97u);
+            Streams=RiverCurves.Draw(atlas,links,flow,field,noise);
 
             // Displace the union once in world space. Both sides of each
             // river and all tributaries move together, even at tile seams.
-            var noise=new WorldAtlas.Noise(key^0x735f97u);
             Parallel.For(0,Resolution,workers,z=>
             {
                 for(int x=0,i=z*Resolution;x<Resolution;x++,i++)
                 {
                     int value=field[i];
                     if(value==0||value==255){Distance[i]=(byte)value;continue;}
-                    double a=(x*.8+z*.6),b=(z*.8-x*.6);
-                    double dx=1.29*noise.At(a/21,b/21,1)+.32*noise.At(x/7.1,z/7.1,2)+.055*noise.At(a/3,b/3,3);
-                    double dz=1.29*noise.At(a/21,b/21,4)+.32*noise.At(x/7.1,z/7.1,5)+.055*noise.At(a/3,b/3,6);
+                    Displacement(noise,x,z,out double dx,out double dz);
                     double fade=Math.Min(1,Math.Min(value,255-value)/55.0);
                     Distance[i]=(byte)(Sample(field,x+fade*dx,z+fade*dz)+.5f);
                 }
             });
+        }
+
+        internal static void Displacement(WorldAtlas.Noise noise,double x,double z,out double dx,out double dz)
+        {
+            double a=x*.8+z*.6,b=z*.8-x*.6;
+            dx=1.29*noise.At(a/21,b/21,1)+.32*noise.At(x/7.1,z/7.1,2)+.055*noise.At(a/3,b/3,3);
+            dz=1.29*noise.At(a/21,b/21,4)+.32*noise.At(x/7.1,z/7.1,5)+.055*noise.At(a/3,b/3,6);
         }
 
         // Interpolate broad water bodies with a separable cubic kernel.
@@ -143,6 +149,14 @@ namespace ProjectCounty.Foundation
         }
 
         public float Signed(double x,double z)
+        {
+            float margin=MainBank(x,z);
+            if(Streams!=null&&Streams.Sample(x,z,out var creek))
+                margin=Math.Max(margin,creek.Margin/(float)GeneratedWorld.Cell);
+            return margin;
+        }
+
+        internal float MainBank(double x,double z)
         {
             var row=new Spline(z,Resolution);
             return (row.Read(Distance,new Spline(x,1))-128)/128f;

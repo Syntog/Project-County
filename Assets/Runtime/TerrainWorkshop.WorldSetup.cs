@@ -48,6 +48,7 @@ namespace ProjectCounty.Foundation
                 var forest=regional?new byte[N*N]:a.Forest;
                 var shores=world.Shores;
                 var margins=regional&&shores!=null?new byte[N*N]:null;
+                var creeks=regional&&shores?.Streams!=null?new byte[N*N]:null;
                 if(regional)
                 {
                     double step=TerrainMap.Extent*area.width/N;
@@ -62,8 +63,18 @@ namespace ProjectCounty.Foundation
                             double east=x0+(x+.5)*step;
                             if(margins!=null)
                             {
-                                float distance=shores.Signed(east,z);
+                                float distance=shores.MainBank(east,z);
                                 margins[i]=(byte)(128+distance*128);
+                                if(creeks!=null&&shores.Streams.Sample(east,z,out var creek))
+                                {
+                                    // A narrow stream can cross between pixel centres.
+                                    // Integrate both banks, preserving the tapered tip.
+                                    float width=Math.Min(300,(float)step);
+                                    float left=Clamp(.5f+creek.Margin/width);
+                                    float right=Clamp(.5f+(creek.Margin-2*creek.Radius)/width);
+                                    creeks[i]=(byte)(255*MathF.Sqrt(left-right)+.5f);
+                                    if(creek.Margin>=0){wet[i]=3;level[i]=creek.Head;}
+                                }
                             }
                             if(margins==null||margins[i]>=128)wet[i]=world.WaterAt(east,z,out level[i]);
                             e[i]=world.Height(east,z);
@@ -76,6 +87,8 @@ namespace ProjectCounty.Foundation
                 }
                 else area=new Rect(0,0,1,1);
                 float relief=.013f*Math.Min(5,1/area.width*N/WorldAtlas.Size);
+                float inverseSpacing=(float)(N/(TerrainMap.Extent*area.width));
+                static float Fade(float t){t=Clamp(t);return t*t*(3-2*t);}
                 var ramp=new Color32[101];
                 for(int i=0;i<=100;i++)ramp[i]=SoilColor(i);
                 landColors=new Color32[N*N];
@@ -95,6 +108,7 @@ namespace ProjectCounty.Foundation
                         // Integrate the bank over the pixel footprint. Reuse
                         // adjacent signed samples to estimate the local slope.
                         int d=margins[i]-128;
+                        coverage=d>=0?255:0;
                         if(Math.Abs(d)<96)
                         {
                             float width=.5f*(Math.Abs(margins[r]-margins[w])+Math.Abs(margins[n]-margins[s]));
@@ -102,6 +116,7 @@ namespace ProjectCounty.Foundation
                         }
                     }
                     else if(shores!=null)coverage=shores.Coverage(i);
+                    if(creeks!=null)coverage=Math.Max(coverage,creeks[i]);
                     byte kind=wet[i];
                     Color32 water=default;
                     if(coverage>0)
@@ -126,15 +141,38 @@ namespace ProjectCounty.Foundation
                     int fertility=scores[dry]<=100?scores[dry]:50;
                     soil+=fertility*(255-coverage);
                     float gradient=(a.MapTone(heights[r])-a.MapTone(heights[w])+(a.MapTone(heights[s])-a.MapTone(heights[n]))*.8f)*relief;
-                    float tone=a.MapTone(h);
                     float sunlight=1+.38f*gradient/(1+Math.Abs(gradient));
                     float trees=forest[dry]/100f;
-                    float stone=Clamp((tone-740)/770);
-                    float snow=Clamp((tone-1660)/600);
                     float grass=fertility*.36f;
-                    float red=((224-grass-trees*98)*(1-stone)+164*stone)*(1-snow)+248*snow;
-                    float green=((208+grass*.18f-trees*88)*(1-stone)+153*stone)*(1-snow)+247*snow;
-                    float blue=((151-grass*.4f-trees*53)*(1-stone)+134*stone)*(1-snow)+241*snow;
+                    float red,green,blue;
+                    if(a.Alpine)
+                    {
+                        // Match CountyLand's slope and snow bands in metres at
+                        // both zoom levels. Only the map shading uses MapTone.
+                        float gx=(heights[r]-heights[w])*inverseSpacing*(w==i||r==i?1:.5f);
+                        float gz=(heights[n]-heights[s])*inverseSpacing*(s==i||n==i?1:.5f);
+                        float up=1/MathF.Sqrt(1+gx*gx+gz*gz);
+                        float aspect=(.55f*gx-.32f*gz)*up;
+                        float cliffs=Fade((1-up-.036f)/.324f);
+                        float scree=Fade((h-4000)/6400);
+                        float snow=Fade((h-6200-aspect*1950)/7700)*Fade((up-.61f)/.34f);
+                        float turf=(1-cliffs)*(1-scree)*(1-snow);
+                        float stone=1-snow-turf;
+                        float alpine=Fade((h-1200)/4900);
+                        red=(169-grass-trees*82+14*alpine)*turf+138*stone+235*snow;
+                        green=(196+grass*.28f-trees*68+4*alpine)*turf+149*stone+243*snow;
+                        blue=(114-grass*.23f-trees*42+16*alpine)*turf+151*stone+248*snow;
+                        sunlight=1+(sunlight-1)*(.9f-.42f*snow);
+                    }
+                    else
+                    {
+                        float tone=a.MapTone(h);
+                        float stone=Clamp((tone-740)/770);
+                        float snow=Clamp((tone-1660)/600);
+                        red=((224-grass-trees*98)*(1-stone)+164*stone)*(1-snow)+248*snow;
+                        green=((208+grass*.18f-trees*88)*(1-stone)+153*stone)*(1-snow)+247*snow;
+                        blue=((151-grass*.4f-trees*53)*(1-stone)+134*stone)*(1-snow)+241*snow;
+                    }
                     Color32 c=Rgb(red*sunlight,green*sunlight,blue*sunlight);
                     if(shores!=null)
                     {
@@ -357,7 +395,7 @@ namespace ProjectCounty.Foundation
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
                 draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
-            else {seedError="Enter six digits or a PCW1, PCW2 or PCW3 code.";return;}
+            else {seedError="Enter six digits or a PCW1–PCW4 code.";return;}
             GUI.FocusControl(null);
             RequestPreview(true);
         }
@@ -504,7 +542,7 @@ namespace ProjectCounty.Foundation
             }
             if(draft.version<WorldRecipe.CurrentVersion)
             {
-                string upgrade=draft.version==1?"Smooth shores + tall peaks (PCW3)":"Use smooth shores (PCW3)";
+                const string upgrade="Use v3 streams and mountains (PCW4)";
                 if(SetupButton(new Rect(x,top+side-90,336,30),upgrade,false,!SeedPending))
                 {
                     draft.version=WorldRecipe.CurrentVersion;

@@ -5,6 +5,9 @@ Shader "County/Water"
         _DynamicWater("Streamed surface", Float) = 0
         _SmoothShores("Use signed shorelines", Float) = 0
         _ShoreDistance("Shore distance", 2D) = "black" {}
+        [HideInInspector] _CountyStreamGrid("Stream offsets", 2D) = "black" {}
+        [HideInInspector] _CountyStreamSegments("Stream endpoints", 2D) = "black" {}
+        [HideInInspector] _CountyStreamLayout("Stream data layout", Vector) = (0,0,0,0)
         [Enum(UnityEngine.Rendering.CompareFunction)] _DepthTest("Depth test", Float) = 4
     }
     SubShader
@@ -169,6 +172,8 @@ Shader "County/Water"
                         // bank as CountyLand even between coarse mesh vertices.
                         clip(12000-distanceToView);
                         shoreDistance=CountyShore(_ShoreDistance,p);
+                        if(_CountyStreamLayout.x>0&&shoreDistance<8)
+                            shoreDistance=max(shoreDistance,CountyStream(p).x/_CountyStreamLayout.w);
                         clip(shoreDistance);
                     }
                     else clip(min(input.sample.g,input.sample.b));

@@ -455,29 +455,50 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<45;i++)yield return null;
                 Shot("horizon");
 
+                // Pick a lowland catchment with visible tributaries. Show the
+                // source at regional and local scale, with the same north-up view.
+                var network=first.Shores.Streams;
+                int root=-1,most=0;
+                foreach(int i in network.Sources)
+                {
+                    int x=i%n,z=i/n;
+                    if(x<100||x>n-100||z<100||z>n-100||first.Atlas.Surface[i]>300)continue;
+                    int amount=0;
+                    for(int row=-12;row<=12;row++)
+                        amount+=network.Offsets[i+row*n+13]-network.Offsets[i+row*n-12];
+                    if(amount>most){root=i;most=amount;}
+                }
+                Check(root>=0,"Missing headwater catchment.");
+                Debug.Log($"Headwater view at {root%n}, {root/n} with {network.Indices.Length} stream references.");
                 // Fixed atlas cells on Coastal 360183. Shoot the same switchbacks at
                 // two scales, then a pocket bay and a double river mouth, north up.
                 foreach(var view in new[]{
+                    (name:"headwaters",x:root%n,z:root/n,range:24000f),
+                    (name:"tributaries",x:root%n,z:root/n,range:11000f),
+                    (name:"fork",x:root%n,z:root/n,range:4200f),
                     (name:"bends",x:1812,z:886,range:21000f),
                     (name:"banks",x:1812,z:886,range:6000f),
                     (name:"coast",x:1329,z:1158,range:24000f),
                     (name:"mouth",x:1255,z:1538,range:21000f),
+                    (name:"headwaters-old",x:root%n,z:root/n,range:24000f),
+                    (name:"tributaries-old",x:root%n,z:root/n,range:11000f),
                     (name:"bends-old",x:1812,z:886,range:21000f),
                     (name:"coast-old",x:1329,z:1158,range:24000f)})
                 {
-                    if(view.name=="bends-old")
+                    if(view.name=="headwaters-old"||view.name=="bends-old")
                     {
-                        // Same seed and positions in PCW2. Changing back must
-                        // also release the PCW3 shader inputs and water sheets.
+                        // Compare the very same locations, first without the
+                        // stream textures, then without the PCW3 shore field.
                         Call("OpenWorldSetup");
                         var old=first.Recipe.Copy();
-                        old.version=2;
+                        old.version=view.name=="headwaters-old"?3:2;
                         Write("draft",old);
                         Call("RequestPreview",true);
                         while(!Ready())yield return null;
-                        Shot("upgrade");
+                        if(old.version==3)Shot("upgrade");
                         var legacy=Accept();
-                        Check(legacy.Shores==null,"PCW2 still has PCW3 shorelines.");
+                        Check(legacy.Shores?.Streams==null,"Legacy world still has headwaters.");
+                        if(old.version==2)Check(legacy.Shores==null,"PCW2 still has PCW3 shorelines.");
                         while(map.World!=legacy)yield return null;
                         if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
                     }
@@ -499,9 +520,10 @@ namespace ProjectCounty.Foundation
                     Shot(view.name,true);
                 }
                 Call("OpenWorldSetup");
-                Write("draft",new WorldRecipe{type="MT",seed=4812,counties=11,hills=68});
+                Write("draft",new WorldRecipe{type="MT",seed=360183,counties=11,hills=100});
                 Call("RequestPreview",true);
                 while(!Ready())yield return null;
+                Shot("mountains");
                 var next=Accept();
                 yield return null;
                 while(map.World!=next||!Visible(TerrainMap.Depth-2))yield return null;
@@ -513,15 +535,35 @@ namespace ProjectCounty.Foundation
                 for(int i=1;i<next.Atlas.Ground.Length;i++)
                     if(next.Atlas.Ground[i]>next.Atlas.Ground[peak])peak=i;
                 double summitX=(peak%n+.5)*GeneratedWorld.Cell,summitZ=(peak/n+.5)*GeneratedWorld.Cell;
-                float heading=summitZ>TerrainMap.Extent*.5?0:180;
-                double direction=heading==0?1:-1;
-                Call("SetFocus",summitX,summitZ-direction*44000);
-                Write("heading",heading);
-                Write("range",74000f);
-                Write("pitch",18f);
-                for(int i=0;i<85;i++)yield return null;
+                if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
+                foreach(var view in new[]{
+                    (name:"peaks",x:1164,z:790,range:74000f,pitch:21f),
+                    (name:"foothills",x:1154,z:812,range:37000f,pitch:26f),
+                    (name:"cliffs",x:1160,z:762,range:19000f,pitch:32f)})
+                {
+                    Call("SetFocus",(view.x+.5)*GeneratedWorld.Cell,(view.z+.5)*GeneratedWorld.Cell);
+                    Write("heading",180f);
+                    Write("range",view.range);
+                    Write("pitch",view.pitch);
+                    for(int i=0;i<95;i++)yield return null;
+                    Shot(view.name,true);
+                }
                 Check(map.Height(new MapPoint(summitX,summitZ))>19000,"Summit missing from streamed terrain.");
-                Shot("peaks");
+                Call("OpenWorldSetup");
+                var previousMountain=next.Recipe.Copy();
+                previousMountain.version=3;
+                Write("draft",previousMountain);
+                Call("RequestPreview",true);
+                while(!Ready())yield return null;
+                var oldRange=Accept();
+                while(map.World!=oldRange)yield return null;
+                if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
+                Call("SetFocus",1164.5*GeneratedWorld.Cell,790.5*GeneratedWorld.Cell);
+                Write("heading",180f);
+                Write("range",74000f);
+                Write("pitch",21f);
+                for(int i=0;i<95;i++)yield return null;
+                Shot("peaks-old",true);
             }
             finally
             {

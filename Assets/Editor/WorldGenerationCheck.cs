@@ -71,10 +71,10 @@ public static class WorldGenerationCheck
     {
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
-        Require(!WorldRecipe.TryParse("PCW4-PL-000000-50-50-50-50-08",out _)&&
+        Require(!WorldRecipe.TryParse("PCW5-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
-        string code="PCW3-RV-004812-84-36-67-50-11";
+        string code="PCW4-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
         var world=GeneratedWorld.Generate(recipe);
         var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
@@ -117,16 +117,80 @@ public static class WorldGenerationCheck
 
         foreach(string type in new[]{"CO","PL","MT","RH","GL","AR","MX"})
         {
-            var r=new WorldRecipe{type=type,counties=type=="AR"?16:type=="PL"?4:8};
+            var r=new WorldRecipe{type=type,counties=type=="AR"?16:type=="PL"?4:8,hills=type=="MT"?100:50};
             var sample=GeneratedWorld.Generate(r);
             Check(sample);
             if(type=="CO")
             {
-                VerifyBends(sample);
-                VerifyHighlands(sample);
+                VerifyCoast(sample);
+                HeadwaterCheck.Verify(sample);
+            }
+            if(type=="MT")
+            {
+                VerifySlopes(sample);
+                HeadwaterCheck.VerifyDenseMountains();
             }
         }
         Debug.Log("Procedural worlds verified for all eight landscapes, shorelines, spawn, soil and county coverage.");
+    }
+
+    static void VerifyCoast(GeneratedWorld world)
+    {
+        Require(WorldRecipe.TryParse("PCW3-CO-360183-50-50-50-50-08",out var code),"lost PCW3 code");
+        var legacy=GeneratedWorld.Generate(code);
+        Check(legacy);
+        VerifyBends(legacy);
+        VerifyHighlands(legacy);
+        Require(world.Atlas.Alpine&&!legacy.Atlas.Alpine,"incorrect mountain generation version");
+        for(int i=0;i<world.Atlas.Water.Length;i++)
+            Require(world.Atlas.Water[i]==legacy.Atlas.Water[i],"changed the original drainage survey");
+        for(int z=0;z<WorldAtlas.Size;z+=13)
+        for(int x=0;x<WorldAtlas.Size;x+=13)
+            Require(world.CountyAt(x,z)==legacy.CountyAt(x,z),"PCW4 moved a county boundary");
+        Require(Fingerprint(world.Atlas)==0xea0c96e0u,"PCW4 coastal atlas fingerprint changed");
+
+        var high=world.Recipe.Copy();
+        high.hills=100;
+        var highest=GeneratedWorld.Generate(high);
+        var ground=highest.Atlas.Ground;
+        int peak=0;
+        for(int i=1;i<ground.Length;i++)if(ground[i]>ground[peak])peak=i;
+        Require(ground[peak]==WorldAtlas.PeakLimit,"alpine terrain cannot reach the maximum height");
+        const int n=WorldAtlas.Size;
+        const double cell=TerrainMap.Extent/n;
+        var summit=new MapPoint((peak%n+.5)*cell,(peak/n+.5)*cell);
+        float height=new TerrainMap(world:highest).Height(summit);
+        Require(height>32000&&height<=WorldAtlas.PeakLimit,"streamed alpine summit is outside limits");
+    }
+
+    static void VerifySlopes(GeneratedWorld world)
+    {
+        // Use physical neighbour spacing, independent of shading, camera or LOD.
+        // Compare the steep fraction within the highlands so merely lowering
+        // all peaks or hiding cliffs with grass cannot satisfy the test.
+        static double SteepFraction(WorldAtlas atlas)
+        {
+            const int n=WorldAtlas.Size;
+            double rise=2*TerrainMap.Extent/n*Math.Tan(35*Math.PI/180);
+            int mountains=0,steep=0;
+            var h=atlas.Surface;
+            for(int z=1;z<n-1;z++)
+            for(int x=1,i=z*n+1;x<n-1;x++,i++)
+            {
+                if(h[i]<10000||atlas.Water[i]!=0)continue;
+                mountains++;
+                float dx=h[i+1]-h[i-1],dz=h[i+n]-h[i-n];
+                if(dx*dx+dz*dz>rise*rise)steep++;
+            }
+            Require(mountains>100000&&steep>0,"lost mountain relief at maximum Hills");
+            return (double)steep/mountains;
+        }
+        var old=world.Recipe.Copy();
+        old.version=3;
+        double before=SteepFraction(WorldAtlas.Generate(old));
+        double after=SteepFraction(world.Atlas);
+        Require(after<before*.7,"max Hills still produces abrupt mountain slopes");
+        Debug.Log($"Mountains at maximum Hills, highland slopes over 35 degrees: PCW3 {before:P1}, PCW4 {after:P1}.");
     }
 
     static void VerifyHighlands(GeneratedWorld world)
@@ -175,6 +239,8 @@ public static class WorldGenerationCheck
             "map recipe or player edits did not survive");
         Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
         Require(ShoreHash(a.World)==ShoreHash(b.World),"shoreline differs after reconstruction");
+        Require(HeadwaterCheck.Fingerprint(a.World.Shores.Streams)==HeadwaterCheck.Fingerprint(b.World.Shores.Streams),
+            "stream geometry or water levels changed after reconstruction");
         // Visit a different set of tiles in reverse order. None of the finer
         // features may depend on the order in which the camera reached them.
         var heights=new float[1024];

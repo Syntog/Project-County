@@ -26,7 +26,7 @@ namespace ProjectCounty.Foundation
         GeneratedWorld(WorldRecipe r)
         {
             Recipe=r;
-            key=Mix((uint)r.seed+0x4317bu);
+            key=DetailSeed(r.seed);
             // All versions survey the same unamplified relief. Mountain height
             // and slider choices must never move the county lines.
             var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties};
@@ -81,7 +81,9 @@ namespace ProjectCounty.Foundation
         static float Clamp(float f)=>Math.Max(0,Math.Min(1,f));
         static float Smooth(float t)=>t*t*(3-2*t);
         static float Corner(uint h)=>(Mix(h)>>8)*(1f/8388608)-1;
-        float Noise(double x,double z,double period,uint salt)
+        internal static uint DetailSeed(int seed)=>Mix((uint)seed+0x4317bu);
+        float Noise(double x,double z,double period,uint salt)=>Noise(key,x,z,period,salt);
+        static float Noise(uint key,double x,double z,double period,uint salt)
         {
             x/=period;z/=period;
             int i=(int)x,j=(int)z;
@@ -97,11 +99,13 @@ namespace ProjectCounty.Foundation
         // Deform the coordinate field, never the drainage graph. At most 100 m
         // per axis on a 786 m atlas cell. PCW3 uses this lookup for terrain
         // and water levels, and an independent world-space bank contour.
-        void Grid(double x,double z,out int i,out float u,out float v)
+        void Grid(double x,double z,out int i,out float u,out float v)=>Grid(key,x,z,out i,out u,out v);
+
+        static void Grid(uint key,double x,double z,out int i,out float u,out float v)
         {
             x=Math.Clamp(x,0,TerrainMap.Extent);z=Math.Clamp(z,0,TerrainMap.Extent);
-            double a=(x+78*Noise(x,z,2048,51)+17*Noise(x,z,294,76)+5*Noise(x,z,71,81))/Cell-.5;
-            double b=(z+78*Noise(x,z,1710,82)+17*Noise(x,z,318,97)+5*Noise(x,z,86,18))/Cell-.5;
+            double a=(x+78*Noise(key,x,z,2048,51)+17*Noise(key,x,z,294,76)+5*Noise(key,x,z,71,81))/Cell-.5;
+            double b=(z+78*Noise(key,x,z,1710,82)+17*Noise(key,x,z,318,97)+5*Noise(key,x,z,86,18))/Cell-.5;
             a=Math.Clamp(a,0,N-1);b=Math.Clamp(b,0,N-1);
             int k=Math.Min((int)a,N-2),l=Math.Min((int)b,N-2);
             i=l*N+k;u=(float)(a-k);v=(float)(b-l);
@@ -170,30 +174,65 @@ namespace ProjectCounty.Foundation
             return cover>=.5f?kind:(byte)0;
         }
 
+        // Main rivers use the atlas. For a narrow creek, shape the bank and
+        // bed to its local width, and use the head interpolated along its path.
+        byte Hydrology(double x,double z,int i,float u,float v,out float level,out float depth,out float cover,out float margin)
+        {
+            if(Shores==null)
+            {
+                byte legacy=Water(i,u,v,out level,out depth,out cover);
+                margin=cover-.5f;
+                return legacy;
+            }
+            margin=Shores.MainBank(x,z);
+            if(Shores.Streams!=null&&Shores.Streams.Sample(x,z,out var creek)&&creek.Margin>margin*Cell)
+            {
+                margin=creek.Margin/(float)Cell;
+                level=creek.Head;
+                depth=Math.Clamp(.26f+.024f*creek.Radius,.26f,4f);
+                float valley=Clamp((level-300)/1700);
+                float width=creek.Margin<0?Math.Min(330,110+creek.Radius*3+200*valley):Math.Max(8,creek.Radius*3);
+                cover=Clamp(.5f+creek.Margin/width);
+                return margin>=0?(byte)3:(byte)0;
+            }
+            cover=Clamp(.5f+margin);
+            return Channel(i,u,v,cover,out level,out depth);
+        }
+
         internal byte WaterAt(double x,double z,out float level)
         {
-            float cover=Shores==null?1:Clamp(.5f+Shores.Signed(x,z));
-            if(cover==0){level=0;return 0;}
             Grid(x,z,out int i,out float u,out float v);
-            return Shores!=null?Channel(i,u,v,cover,out level,out _):Water(i,u,v,out level,out _,out _);
+            return Hydrology(x,z,i,u,v,out level,out _,out _,out _);
         }
 
         internal float ShoreSample(double x,double z,out float level)
         {
-            if(Shores!=null)
-            {
-                float margin=Math.Clamp(Shores.Signed(x,z),-.5f,.5f);
-                level=0;
-                if(margin>-.5f)
-                {
-                    Grid(x,z,out int j,out float a,out float b);
-                    Channel(j,a,b,margin+.5f,out level,out _);
-                }
-                return margin;
-            }
             Grid(x,z,out int i,out float u,out float v);
-            Water(i,u,v,out level,out _,out float cover);
-            return cover-.5f;
+            Hydrology(x,z,i,u,v,out level,out _,out _,out float margin);
+            return Shores==null?margin:Math.Clamp(margin,-.5f,.5f);
+        }
+
+        // Use a cubic profile over the foothills so the 786 m atlas lattice
+        // leaves no sharp changes of slope between the streamed vertices.
+        static float Cubic(float a,float b,float c,float d,float t)
+        {
+            float s=t*t*(3-2*t);
+            return b+(c-b)*s+.5f*t*(1-t)*((1-t)*(c-a)-t*(d-b));
+        }
+        internal static float StreamGrade(WorldAtlas atlas,float x,float z)
+        {
+            Grid(atlas.DetailKey,x,z,out int i,out float u,out float v);
+            var g=atlas.Surface;
+            float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
+            return Math.Clamp(Foothill(g,i,u,v,h)-2,.3f,WorldAtlas.PeakLimit-1);
+        }
+
+        static float Foothill(float[] g,int i,float u,float v,float linear)
+        {
+            if(linear<=320||i%N==0||i%N>=N-2||i<N||i>=N*(N-2))return linear;
+            float Row(int j)=>Cubic(g[j-1],g[j],g[j+1],g[j+2],u);
+            float h=Cubic(Row(i-N),Row(i),Row(i+N),Row(i+2*N),v);
+            return Lerp(linear,h,.92f*Smooth(Clamp((linear-320)/640)));
         }
 
         public float Height(double x,double z)
@@ -203,14 +242,8 @@ namespace ProjectCounty.Foundation
             // would otherwise remain visible as a trench on the dry side.
             var g=Shores==null?Atlas.Ground:Atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
-            float level,depth,cover;
-            byte kind;
-            if(Shores==null)kind=Water(i,u,v,out level,out depth,out cover);
-            else
-            {
-                cover=Clamp(.5f+Shores.Signed(x,z));
-                kind=Channel(i,u,v,cover,out level,out depth);
-            }
+            if(Atlas.Alpine)h=Foothill(g,i,u,v,h);
+            byte kind=Hydrology(x,z,i,u,v,out float level,out float depth,out float cover,out _);
             if(kind!=0)
             {
                 float taper=Clamp((cover-.5f)*(kind==3?7:3.1f));
@@ -227,7 +260,8 @@ namespace ProjectCounty.Foundation
             {
                 float bank=Smooth(Clamp(cover*2));
                 float toe=level+.03f+(.5f-cover)*4;
-                land=Math.Max(toe,Lerp(land,toe,bank));
+                if(Atlas.Alpine)land=Lerp(land,toe,bank);
+                else land=Math.Max(toe,Lerp(land,toe,bank));
             }
             return Math.Min(Atlas.HighPeaks?WorldAtlas.PeakLimit:3800f,land);
         }

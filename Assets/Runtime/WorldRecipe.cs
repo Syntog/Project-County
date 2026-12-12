@@ -8,7 +8,7 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class WorldRecipe
     {
-        public const int CurrentVersion=3;
+        public const int CurrentVersion=4;
         public int version=CurrentVersion,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8;
         public string type="CO";
         public WorldRecipe Copy()=>(WorldRecipe)MemberwiseClone();
@@ -30,7 +30,7 @@ namespace ProjectCounty.Foundation
             if(text==null||text.Length>64)return false;
             string[] parts=text.Trim().ToUpperInvariant().Split('-');
             if(parts.Length!=8||parts[2].Length!=6)return false;
-            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,_=>0};
+            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,_=>0};
             var r=new WorldRecipe {version=generation,type=parts[1]};
             bool Read(int i,out int n)=>int.TryParse(parts[i],NumberStyles.None,CultureInfo.InvariantCulture,out n);
             if(!Read(2,out r.seed)||!Read(3,out r.rivers)||!Read(4,out r.lakes)||!Read(5,out r.hills)||

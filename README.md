@@ -51,21 +51,25 @@ To see the soil score at the pointer, open **Overlays → Map → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW3-RV-004812-84-36-67-50-11` is a River Valley map with seed
+For example, `PCW4-RV-004812-84-36-67-50-11` is a River Valley map with seed
 004812, the four slider values in display order, and 11 counties. Save the
 game to preserve sculpting and construction.
 
-New worlds use **PCW3**. Rivers follow curves through the original drainage
-network. The map preview, terrain, water and soil all use the same rounded
-shorelines. PCW3 keeps the PCW2 mountain heights of up to 36,000 m.
+The **v3** update uses **PCW4** codes for new worlds. Follow a river inland
+and zoom in to see its tributaries divide into creeks and small springs.
+The seed fixes every branch. The regional map shows the larger channels
+so you can still read the landscape at a distance.
 
-**PCW1 and PCW2 saves and full codes keep their original banks.** To try
-smoother shores on the same seed, open **New world**, paste your full code,
-and choose **Apply**. Select **Use smooth shores (PCW3)** for PCW2 or
-**Smooth shores + tall peaks (PCW3)** for PCW1. The county survey stays
-fixed, but individual banks can move. Creating this new world leaves your
-construction and terrain edits in the original save. The standalone lab
-uses a different scale and seed format.
+Mountain ranges rise through rolling foothills. Grass gives way to exposed
+rock on steep slopes, while snow settles on high shelves and summits.
+The highest peaks can still reach 36,000 m.
+
+**PCW1, PCW2 and PCW3 saves and full codes keep their original terrain.**
+To try v3 on the same seed, paste the full code into **New world**, choose
+**Apply**, then **Use v3 streams and mountains (PCW4)**. The county survey
+stays fixed. The new world has its own terrain and streams. Buildings and
+terrain edits remain in your original save. The standalone lab uses a
+different scale and seed format.
 
 **Cedar Coast** still opens the original region. **Load map** restores either
 kind of save. Starting another world inside the workshop requires an offline

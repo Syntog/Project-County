@@ -11,7 +11,8 @@ namespace ProjectCounty.Foundation
     {
         public const int Size=2048;
         public const float PeakLimit=36000;
-        public readonly bool HighPeaks;
+        public readonly bool HighPeaks,Alpine;
+        internal readonly uint DetailKey;
         public readonly WorldShorelines Shores;
         internal readonly bool[] ValleyTrunk;
 
@@ -23,6 +24,56 @@ namespace ProjectCounty.Foundation
             if(h<=600)return h;
             float t=Math.Min(1,(h-600)/1900);
             return Math.Min(PeakLimit,h*(1+9*t*t*(3-2*t)));
+        }
+
+        // PCW4 spreads the climb over a wider elevation band. Use one
+        // monotone curve for every lake, river and ridge. Extending its upper
+        // bound for very high surveys avoids slicing summits into plateaus.
+        static float AlpineHeight(float h,float summit)
+        {
+            if(h<=520)return h;
+            float t=(h-520)/(summit-520);
+            return Math.Min(PeakLimit,h+(PeakLimit-summit)*t*t*(1.25f+.25f*t-.5f*t*t));
+        }
+
+        // Blend several scales of the same uplift into the foothills. A
+        // summed-area table keeps the cost independent of the radius and
+        // lets every worker read the same original heights. Keep the fine
+        // ridgeline detail and fade out smoothly at drainage and summits.
+        void ShapeFoothills()
+        {
+            var bank=Distances(false,true);
+            const int stride=Size+1;
+            var sums=new double[stride*stride];
+            for(int z=0,i=0;z<Size;z++)
+            {
+                double row=0;
+                for(int x=0,p=(z+1)*stride+1;x<Size;x++,i++,p++)
+                {
+                    row+=Surface[i];
+                    sums[p]=sums[p-stride]+row;
+                }
+            }
+
+            double Mean(int x,int z,int radius)
+            {
+                int left=Math.Max(0,x-radius),right=Math.Min(Size,x+radius+1);
+                int south=Math.Max(0,z-radius)*stride,north=Math.Min(Size,z+radius+1)*stride;
+                return (sums[north+right]-sums[north+left]-sums[south+right]+sums[south+left])
+                    /((right-left)*((north-south)/stride));
+            }
+
+            Parallel.For(0,Size,workers,z=>
+            {
+                for(int x=0,i=z*Size,p=(z+1)*(Size+2)+1;x<Size;x++,i++,p++)
+                {
+                    float h=Surface[i];
+                    if(Water[i]!=0||h<=320)continue;
+                    double weight=Smooth((h-320)/640.0)*Smooth(bank[p]/24.0)*(1-Smooth((h-24000)/12000.0));
+                    double shape=.32*(Mean(x,z,2)-h)+.23*(Mean(x,z,7)-h)+.14*(Mean(x,z,18)-h);
+                    Ground[i]=Surface[i]=(float)(h+shape*weight);
+                }
+            });
         }
 
         // Compress just the color scale so different ridges remain legible on
@@ -71,7 +122,7 @@ namespace ProjectCounty.Foundation
             {
                 if(cached==null||cached.Shape!=shape||cached.Key!=key)
                     cached=new Watershed(shape,key);
-                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r.version);
+                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r.version,r.seed);
             }
         }
 
@@ -436,13 +487,22 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,int version)
+        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,int version,int seed)
         {
+            DetailKey=GeneratedWorld.DetailSeed(seed);
             HighPeaks=version>=2;
+            Alpine=version>=4;
             ValleyTrunk=baseMap.ValleyTrunk;
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
             int threshold=1150+(100-rivers)*(100-rivers);
             double relief=(1+(hills-50)*.0045)/16.0;
+            float summit=3600;
+            if(Alpine)
+            {
+                int highest=0;
+                foreach(ushort s in baseMap.Spill)if(s>highest)highest=s;
+                summit=Math.Max(summit,(float)((highest-sea)*relief)+3);
+            }
             Parallel.For(0,Size,workers,row=>{
                 int end=(row+1)*Size;
                 for(int i=row*Size;i<end;i++)
@@ -454,8 +514,9 @@ namespace ProjectCounty.Foundation
                         Ground[i]=(float)Math.Max(-870,(bed-sea)/16.0-2);
                         continue;
                     }
-                    float original=(float)Math.Min(3600,(spill-sea)*relief);
-                    float level=HighPeaks?Math.Min(PeakLimit-3,RaiseHighlands(original)):original;
+                    float original=(float)Math.Min(summit,(spill-sea)*relief);
+                    float level=Alpine?AlpineHeight(original,summit):
+                        HighPeaks?Math.Min(PeakLimit-3,RaiseHighlands(original)):original;
                     int depth=spill-bed;
                     if(depth>=lakeDepth)
                     {
@@ -469,9 +530,11 @@ namespace ProjectCounty.Foundation
                         Surface[i]=level;
                         Ground[i]=level-(float)Math.Min(12,2.5+baseMap.Flow[i]*.00006);
                     }
-                    else Ground[i]=Surface[i]=HighPeaks?RaiseHighlands(original+3):level+3;
+                    else Ground[i]=Surface[i]=Alpine?AlpineHeight(original+3,summit):
+                        HighPeaks?RaiseHighlands(original+3):level+3;
                 }
             });
+            if(Alpine)ShapeFoothills();
             var fresh=Distances(false);
             var salt=baseMap.Tidal?Distances(true):null;
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));
@@ -480,7 +543,7 @@ namespace ProjectCounty.Foundation
 
         // Two-pass chamfer distance, in thirds of a cell. A padded border
         // prevents a water cell on the east coast influencing the west coast.
-        byte[] Distances(bool marine)
+        byte[] Distances(bool marine,bool anyWater=false)
         {
             const int stride=Size+2;
             var d=new byte[stride*stride];
@@ -490,7 +553,8 @@ namespace ProjectCounty.Foundation
                 int p=(z+1)*stride+1;
                 for(int x=0;x<Size;x++,i++,p++)
                 {
-                    int start=marine?(Water[i]==Ocean?0:255):(Water[i]==River?0:Water[i]==Lake?11:255);
+                    int start=anyWater?(Water[i]!=0?0:255):
+                        marine?(Water[i]==Ocean?0:255):(Water[i]==River?0:Water[i]==Lake?11:255);
                     int direct=Math.Min(d[p-1],d[p-stride])+3;
                     int diagonal=Math.Min(d[p-stride-1],d[p-stride+1])+4;
                     d[p]=(byte)Math.Min(start,Math.Min(direct,diagonal));

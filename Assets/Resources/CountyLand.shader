@@ -9,10 +9,14 @@ Shader "County/Land"
         _Procedural("Generated world", Float) = 0
         _MapView("Overhead map tint", Float) = 0
         _HighPeaks("Extended mountain relief", Float) = 0
+        _Alpine("Slope-based mountain materials", Float) = 0
         _Fertility("Soil fertility", Float) = 0
         _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
         _SmoothShores("Use signed shorelines", Float) = 0
         _ShoreDistance("Shore distance", 2D) = "black" {}
+        [HideInInspector] _CountyStreamGrid("Stream offsets", 2D) = "black" {}
+        [HideInInspector] _CountyStreamSegments("Stream endpoints", 2D) = "black" {}
+        [HideInInspector] _CountyStreamLayout("Stream data layout", Vector) = (0,0,0,0)
         _WaterCoverage("Regional water coverage", 2D) = "black" {}
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
         _CountyFarmEdges("Farm field boundaries", 2D) = "black" {}
@@ -32,7 +36,7 @@ Shader "County/Land"
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
             float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
-            float _CountyDiagnosticMode, _CountyFarmSegmentRange;
+            float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
             float _SmoothShores, _CountyWaterMaskEnabled;
@@ -58,6 +62,74 @@ Shader "County/Land"
                 c=lerp(c,float3(66,150,86),saturate(s-3));
                 return lerp(c,float3(13,86,71),saturate(s-4))/255;
             }
+            // Project onto the three world planes. Vertical faces retain their
+            // grain, and each projection filters along its own screen footprint.
+            float3 RockSample(float3 p,float3 dx,float3 dy,float3 weights)
+            {
+                return tex2Dgrad(_Detail,p.zy,dx.zy,dy.zy).rgb*weights.x+
+                       tex2Dgrad(_Detail,p.xz,dx.xz,dy.xz).rgb*weights.y+
+                       tex2Dgrad(_Detail,p.xy,dx.xy,dy.xy).rgb*weights.z;
+            }
+
+            float3 AlpineSurface(float3 p,float2 local,float3 n,float3 grass,float3 sun,
+                                 out float light,out float meadow)
+            {
+                // Use the terrain normal at every zoom. 1-cos(angle) runs
+                // from .039 at 16 degrees to .357 at 50 degrees.
+                float slope=1-saturate(n.y);
+                float high=smoothstep(1200,6100,p.y);
+                float sunlit=saturate(dot(n,sun));
+                float ridge=max(high,smoothstep(.015,.32,slope));
+                light=lerp(.70+.31*sunlit,.44+.59*sunlit,ridge);
+                meadow=1;
+                // Differentiate before the large atlas offset loses sub-metre detail.
+                float3 finePos=float3(local.x,p.y,local.y);
+                float3 dx=ddx(finePos),dy=ddy(finePos);
+                float3 surface=grass;
+                UNITY_BRANCH
+                if(slope>=.015||p.y>=1200)
+                {
+                    float3 weights=n*n;
+                    weights*=weights;
+                    weights/=weights.x+weights.y+weights.z;
+                    // Tilt the bedding planes and cross them with finer joints.
+                    // The smallest projection repeats within the 256 m local origin.
+                    float3 dip=float3(.28,1.85,-.16);
+                    float3 beds=RockSample(float3(p.x,dot(p,dip),p.z)/23700,
+                        float3(dx.x,dot(dx,dip),dx.z)/23700,float3(dy.x,dot(dy,dip),dy.z)/23700,weights);
+                    float3 block=RockSample(p/2100,dx/2100,dy/2100,weights);
+                    float3 grit=RockSample(finePos/64,dx/64,dy/64,weights);
+                    float mineral=(beds.r-.5)*.86+(block.g-.5)*.58+(grit.b-.5)*.35;
+                    float joint=beds.g-.46+(block.r-.5)*.45+(grit.g-.5)*.20;
+                    float fracture=1-smoothstep(.006,.045,abs(joint));
+                    float lip=1-smoothstep(.0,.041,abs(joint-.055));
+                    float3 stone=lerp(float3(.27,.31,.34),float3(.66,.66,.62),saturate(.54+mineral*1.35));
+                    stone*=1-.21*fracture+.12*lip+.29*(grit.r-.5)+.17*(block.b-.5);
+
+                    // Pale alpine turf survives on benches. Broken stone and moss
+                    // interrupt the edge of the outcrops before bare cliffs begin.
+                    float uneven=smoothstep(.015,.14,slope)*mineral;
+                    float cliffs=smoothstep(.036,.36,slope+uneven*.19);
+                    float scree=smoothstep(4000,10400,p.y+mineral*3100);
+                    float exposed=lerp(cliffs,1,scree);
+                    float3 turf=lerp(grass,grass*float3(.95,.94,1.04)+float3(.07,.04,.065),high);
+                    float moss=(1-high)*(1-cliffs)*smoothstep(.35,.73,block.r);
+                    stone=lerp(stone,turf,.45*moss);
+
+                    // Snow settles in cool pockets and sheds from steep faces.
+                    float shelter=.5-dot(n.xz,sun.xz);
+                    float drift=(beds.b-.5)*3300+(block.g-.5)*1900+(grit.g-.5)*540;
+                    float pack=smoothstep(6200,13900,p.y+drift+(shelter-.5)*1950);
+                    float retention=smoothstep(.61,.95,n.y+mineral*.20);
+                    float snow=pack*retention;
+                    float3 ice=lerp(float3(.74,.83,.91),float3(.96,.98,.99),.26+.74*sunlit);
+                    ice*=1+.09*(beds.r-.5)+.065*(grit.b-.5);
+                    meadow=(1-exposed)*(1-snow);
+                    surface=lerp(lerp(turf,stone,exposed),ice,snow);
+                }
+                return surface;
+            }
+
             fixed4 frag(Varying input):SV_Target
             {
                 if(_CountyDiagnosticMode>.5)
@@ -110,17 +182,28 @@ Shader "County/Land"
                 float3 grass=lerp(float3(.23,.36,.21),float3(.55,.59,.35),vegetation);
                 float grain=(near.r-.5)*.24+(fine.b-.5)*.19;
                 grass*=1+grain+(landscape.g-.5)*.16+(district.g-.5)*.17+(region.r-.5)*.24;
-                float stone=saturate(.48+(broad.g-.5)*.34+(near.g-.5)*.30+(fine.b-.5)*.22);
-                float3 rock=lerp(float3(.29,.27,.24),float3(.58,.52,.43),stone);
-                float exposed=saturate((.93-normal.y)*3.7+(landscape.g-.58)*.27);
                 float wetSand=(1-smoothstep(1.5,9,input.world.y-_SeaLevel))*geometry;
                 float3 sand=float3(.70,.64,.48)*(1+grain+(broad.b-.5)*.22);
-                float strata=(district.g-.5)*.53+(landscape.r-.5)*.36+(region.b-.5)*.24;
-                rock*=1+mountain*strata;
-                float3 highland=lerp(grass,rock,max(exposed,mountain));
-                float snow=mountain*smoothstep(8300,20700,input.world.y+strata*4900)
-                    *smoothstep(.43,.91,normal.y+strata*.35+(broad.r-.5)*.15);
-                highland=lerp(highland,float3(.85,.90,.94)*(1+.35*grain+strata*.32),snow);
+                float meadow=1;
+                float3 highland;
+                if(_Alpine>.5)
+                {
+                    highland=AlpineSurface(float3(p.x,input.world.y,p.y),local,normalize(input.normal),
+                        grass,sun,light,meadow);
+                    wetSand*=meadow;
+                }
+                else
+                {
+                    float stone=saturate(.48+(broad.g-.5)*.34+(near.g-.5)*.30+(fine.b-.5)*.22);
+                    float3 rock=lerp(float3(.29,.27,.24),float3(.58,.52,.43),stone);
+                    float exposed=saturate((.93-normal.y)*3.7+(landscape.g-.58)*.27);
+                    float strata=(district.g-.5)*.53+(landscape.r-.5)*.36+(region.b-.5)*.24;
+                    rock*=1+mountain*strata;
+                    highland=lerp(grass,rock,max(exposed,mountain));
+                    float snow=mountain*smoothstep(8300,20700,input.world.y+strata*4900)
+                        *smoothstep(.43,.91,normal.y+strata*.35+(broad.r-.5)*.15);
+                    highland=lerp(highland,float3(.85,.90,.94)*(1+.35*grain+strata*.32),snow);
+                }
                 float3 rgb=lerp(highland,sand,wetSand)*light;
                 if(_CountyFarmGrid.z>0)
                 {
@@ -210,10 +293,17 @@ Shader "County/Land"
                     float altitude=cover.b/landFraction;
                     float3 upland=lerp(float3(.34,.48,.25),float3(.56,.49,.37),smoothstep(.035,.53,altitude));
                     upland=lerp(upland,float3(.81,.81,.74),smoothstep(.60,.93,altitude));
+                    if(_Alpine>.5)
+                    {
+                        // The overhead atlas stores compressed elevation.
+                        upland=lerp(float3(.34,.48,.25),float3(.47,.55,.35),smoothstep(.20,.43,altitude));
+                        upland=lerp(upland,float3(.52,.54,.55),smoothstep(.42,.64,altitude));
+                        upland=lerp(upland,float3(.85,.89,.94),smoothstep(.52,.74,altitude));
+                    }
                     float3 relief=upland*(.69+.62*cover.a);
                     // The ground camera sees the same material all the way to
                     // the horizon. Coarse tiles still need water and survey data.
-                    rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),input.color.g);
+                    rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),input.color.g*meadow);
                     rgb=lerp(rgb,relief,_MapView*.78);
                     if(_Fertility>.5)
                     {
@@ -237,10 +327,26 @@ Shader "County/Land"
                         // let the physical sheet take over as the camera nears.
                         float regionWeight=max(step(.2,input.color.b),smoothstep(4000,9500,distanceToView));
                         float2 page=(input.world.xz-_CountyWaterMaskArea.xy)*_CountyWaterMaskArea.z;
-                        if(_CountyWaterMaskEnabled>.5&&all(page>=0)&&all(page<1)&&
-                            tex2Dlod(_CountyWaterMask,float4(page,0,0)).r>0)regionWeight=0;
+                        bool simulated=_CountyWaterMaskEnabled>.5&&all(page>=0)&&all(page<1)&&
+                            tex2Dlod(_CountyWaterMask,float4(page,0,0)).r>0;
+                        coverage*=simulated?0:regionWeight;
+                        if(_CountyStreamLayout.x>0&&footprint<260)
+                        {
+                            float3 creek=CountyStream(p);
+                            float mask=CountyStreamCoverage(creek.xy,footprint);
+                            // Keep the channel continuous when it falls between
+                            // mesh vertices. The water sheet draws over this tint.
+                            float spacing=input.color.b*(128*_CountyStreamLayout.w);
+                            float weight=max(regionWeight,1-smoothstep(.8,1.6,creek.y/max(1,spacing)));
+                            // A simulated page owns edits. Only keep sub-cell
+                            // streams on ground still at their original head.
+                            if(simulated)weight=(1-smoothstep(5,10,creek.y))*
+                                (1-smoothstep(.25,1.5,abs(input.world.y-creek.z)));
+                            coverage=max(coverage,mask*weight);
+                            shore=max(shore,creek.x/_CountyStreamLayout.w);
+                        }
                         float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),max(remote,smoothstep(0,8,shore)));
-                        rgb=lerp(rgb,water,coverage*regionWeight);
+                        rgb=lerp(rgb,water,coverage);
                     }
                     else
                     {

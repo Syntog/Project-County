@@ -55,6 +55,7 @@ namespace ProjectCounty.Foundation
         readonly Material ground, woodland, water;
         readonly Texture2D surfaceDetail;
         Texture2D worldCover,shoreDistance,waterCoverage;
+        StreamTextures streamTextures;
         const int AtlasStride=TerrainMap.Samples/WorldAtlas.Size;
         const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
@@ -110,6 +111,10 @@ namespace ProjectCounty.Foundation
             DestroyGeometry(waterCoverage);
             worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
             var shores=map.World?.Shores;
+            streamTextures?.Dispose();
+            streamTextures=StreamTextures.Bind(shores?.Streams,ground,water);
+            ground.SetFloat("_Alpine",map.Atlas?.Alpine==true?1:0);
+            woodland.SetFloat("_Alpine",map.Atlas?.Alpine==true?1:0);
             shoreDistance=shores!=null?MakeShoreDistance(shores):null;
             waterCoverage=shores!=null?MakeWaterCoverage(shores):null;
             ground.SetTexture("_ShoreDistance",shoreDistance);
@@ -338,6 +343,8 @@ namespace ProjectCounty.Foundation
             var surface=tiles[tile];
             if(map.IsProcedural&&distance<32000&&away<40000)
                 threshold=Math.Min(threshold,Math.Max(distance*.25,away*.48));
+            else if(map.Atlas?.Alpine==true&&distance<120000&&away<90000)
+                threshold=Math.Min(threshold,Math.Max(distance*.24,away*.34));
             if(surface.Coast)threshold=Math.Min(threshold,Math.Max(distance*.032,away*.15));
             if(surface.Lake)threshold=Math.Min(threshold,Math.Max(1600,away*.018));
             if(distance<18000&&away<Math.Max(3800,distance*1.6))
@@ -617,10 +624,14 @@ namespace ProjectCounty.Foundation
             const int n=WorldAtlas.Size;
             int x0=Math.Max(0,tile.X/AtlasStride-2),x1=Math.Min(n-1,(tile.X+tile.Size)/AtlasStride+2);
             int z0=Math.Max(0,tile.Z/AtlasStride-2),z1=Math.Min(n-1,(tile.Z+tile.Size)/AtlasStride+2);
+            var network=map.World.Shores?.Streams;
             var kinds=map.Atlas.Water;
             for(int z=z0;z<=z1;z++)
             for(int x=x0;x<=x1;x++)
-                if(kinds[z*n+x]!=0)return true;
+            {
+                int i=z*n+x;
+                if(kinds[i]!=0||network!=null&&network.Offsets[i]!=network.Offsets[i+1])return true;
+            }
             return false;
         }
 
@@ -1029,6 +1040,7 @@ namespace ProjectCounty.Foundation
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);
+            streamTextures?.Dispose();
             DestroyGeometry(worldCover);
             DestroyGeometry(shoreDistance);
             DestroyGeometry(waterCoverage);

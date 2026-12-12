@@ -46,4 +46,48 @@ float CountyShore(sampler2D field,float2 positionXZ)
     return lerp(low,high,right.y)*255-128;
 }
 
+// Fine streams are narrower than a sample of the world shoreline texture.
+// Offsets delimit a compact list of tapered segments for each atlas cell,
+// with a halo for filtering. Layout = side, pairs per row, 1/rows, m/code.
+sampler2D _CountyStreamGrid,_CountyStreamSegments;
+float4 _CountyStreamLayout;
+
+// Return bank distance (positive inside), radius and water level in metres.
+float3 CountyStream(float2 positionXZ)
+{
+    float n=_CountyStreamLayout.x;
+    float2 cell=clamp(floor(positionXZ*(n/1609344.0)),0,n-1);
+    float2 next=cell+float2(1,0);
+    if(next.x>=n)next=float2(0,cell.y+1);
+    float2 scale=1/float2(n,n+1);
+    float first=tex2Dlod(_CountyStreamGrid,float4((cell+.5)*scale,0,0)).r;
+    float end=tex2Dlod(_CountyStreamGrid,float4((next+.5)*scale,0,0)).r;
+    float3 best=float3(-170,0,0);
+    float pairs=_CountyStreamLayout.y;
+    [loop] for(int i=(int)first;i<(int)end;i++)
+    {
+        float row=floor(i/pairs);
+        float2 uv=float2((i-row*pairs+.25)/pairs,(row+.5)*_CountyStreamLayout.z);
+        float4 a=tex2Dlod(_CountyStreamSegments,float4(uv,0,0));
+        float4 b=tex2Dlod(_CountyStreamSegments,float4(uv+float2(.5/pairs,0),0,0));
+        float2 span=b.xy-a.xy,offset=positionXZ-a.xy;
+        float t=saturate(dot(offset,span)/max(.0001,dot(span,span)));
+        float2 section=lerp(a.zw,b.zw,t);
+        float margin=section.x-length(offset-t*span);
+        if(margin>best.x)best=float3(margin,section);
+    }
+    return best;
+}
+
+// Integrate both sides of a narrow channel. At map distances give creeks
+// a fractional pixel of contrast and let their tapered ends fade to zero.
+float CountyStreamCoverage(float2 bank,float pixel)
+{
+    float aa=clamp(pixel*.62,.15,92);
+    float extra=max(0,aa*.75-bank.y)*smoothstep(0,14,bank.y)*smoothstep(2,55,pixel);
+    float nearBank=smoothstep(-aa,aa,bank.x+extra);
+    float farBank=smoothstep(-aa,aa,bank.x-2*bank.y-extra);
+    return (nearBank-farBank)*(1-smoothstep(150,260,pixel));
+}
+
 #endif

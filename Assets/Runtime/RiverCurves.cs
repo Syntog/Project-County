@@ -10,13 +10,13 @@ namespace ProjectCounty.Foundation
         const int Size=WorldAtlas.Size, Scale=4, Width=Size*Scale;
         const byte River=3, Lake=2;
 
-        readonly struct Knot
+        internal readonly struct Knot
         {
             public readonly float X,Z,R;
             public Knot(float x,float z,float r) { X=x; Z=z; R=r; }
         }
 
-        internal static void Draw(WorldAtlas atlas,int[] links,int[] flow,byte[] distance)
+        internal static HeadwaterNetwork Draw(WorldAtlas atlas,int[] links,int[] flow,byte[] distance,WorldAtlas.Noise noise)
         {
             var water=atlas.Water;
             var trunk=atlas.ValleyTrunk;
@@ -44,7 +44,24 @@ namespace ProjectCounty.Foundation
                     primary[j]=(byte)(1+(i/Size-j/Size+1)*3+i%Size-j%Size+1);
             }
 
-            float Radius(int i)=>.38f+.14f*flow[i]/(flow[i]+18000f);
+            // Widen gradually after the last headwater forks. Lake outlets,
+            // the valley trunk and established main channels keep their widths.
+            float Radius(int i)
+            {
+                float radius=.38f+.14f*flow[i]/(flow[i]+18000f);
+                if(!atlas.Alpine)return radius;
+                for(int n=0;n<12;n++)
+                {
+                    i=Prev(i);
+                    if(i<0)
+                    {
+                        float t=n/12f;
+                        return .11f+(radius-.11f)*t*t*(3-2*t);
+                    }
+                    if(!Stream(i))break;
+                }
+                return radius;
+            }
             Knot Centre(int i,float r)=>new Knot(i%Size+.5f,i/Size+.5f,r);
 
             // Smooth along the channel, never across the map. A symmetric
@@ -91,6 +108,10 @@ namespace ProjectCounty.Foundation
                 Knot d=next<0?Reflect(c,b):Stream(next)?Smooth(next):Centre(next,c.R);
                 Curve(distance,a,b,c,d);
             }
+            if(!atlas.Alpine)return null;
+            var sources=new List<int>();
+            foreach(int i in streams)if(Prev(i)<0)sources.Add(i);
+            return new HeadwaterNetwork(atlas,links,flow,noise,sources,Smooth,Prev);
         }
 
         static Knot Reflect(Knot a,Knot b)=>new Knot(2*a.X-b.X,2*a.Z-b.Z,a.R);
