@@ -19,6 +19,31 @@ namespace ProjectCounty.Foundation
             public Segment(Vector2 a,Vector2 b){A=a;B=b;}
         }
 
+        // PCW5 follows individual river bends. Cull runs of edges before
+        // sampling the surface, including the full editable height range.
+        sealed class SurveyPath
+        {
+            public const int Run=16;
+            public readonly Bounds[] Runs;
+            public readonly float[] Natural;
+
+            public SurveyPath(IReadOnlyList<JurisdictionMap.Vertex> points)
+            {
+                Natural=new float[points.Count];
+                Runs=new Bounds[(points.Count-2)/Run+1];
+                for(int k=0;k<Runs.Length;k++)
+                {
+                    int start=k*Run,end=Math.Min(start+Run,points.Count-1);
+                    var bounds=new Bounds(points[start].Point.RelativeTo(default),Vector3.zero);
+                    for(int i=start+1;i<=end;i++)
+                        bounds.Encapsulate(points[i].Point.RelativeTo(default,TerrainMap.MaxHeight));
+                    // Include the half-metre lift and rounding after rebasing.
+                    bounds.Expand(4);
+                    Runs[k]=bounds;
+                }
+            }
+        }
+
         public readonly struct Label
         {
             public readonly JurisdictionMap.Area Area;
@@ -32,6 +57,8 @@ namespace ProjectCounty.Foundation
             new(0,-12),new(0,12),new(0,-34),new(0,34),new(-86,0),new(86,0),new(0,-57),new(0,57)
         };
         readonly Dictionary<int,List<Segment>> paths=new();
+        readonly Dictionary<int,SurveyPath> survey=new();
+        readonly Plane[] frustum=new Plane[6];
         readonly List<int> cityBorders=new(),countyBorders=new();
         readonly HashSet<int> pinned=new(),seen=new();
         readonly List<Label> labels=new();
@@ -93,7 +120,7 @@ namespace ProjectCounty.Foundation
             {
                 catalog=map.Jurisdictions;
                 Select(Selected?.Id);
-                paths.Clear();countyBorders.Clear();cityBorders.Clear();
+                paths.Clear();survey.Clear();countyBorders.Clear();cityBorders.Clear();
                 AddBorders(false,countyBorders);
                 AddBorders(true,cityBorders);
                 dirty=true;
@@ -105,41 +132,64 @@ namespace ProjectCounty.Foundation
             dirty=false;
             previousWidth=width;previousHeight=height;previousRange=range;
             previousPosition=camera.transform.position;previousRotation=camera.transform.rotation;previousOrigin=origin;
+            if(survey.Count>0)
+            {
+                // Match the five-pixel line margin used by AddProjected.
+                var projection=camera.projectionMatrix;
+                projection.m00*=width/(width+10f);
+                projection.m11*=height/(height+10f);
+                GeometryUtility.CalculateFrustumPlanes(projection*camera.worldToCameraMatrix,frustum);
+            }
+            float near=camera.nearClipPlane+.03f,far=camera.farClipPlane;
             foreach(var pair in paths)ProjectBorder(pair.Key,pair.Value);
 
             void ProjectBorder(int index,List<Segment> output)
             {
                 output.Clear();
                 var points=catalog.BorderPoints(index);
+                survey.TryGetValue(index,out var path);
+                Vector3 world=default,screen=default;
+                int last=-1;
                 for(int i=1;i<points.Count;i++)
                 {
+                    if(path!=null&&(i-1)%SurveyPath.Run==0)
+                    {
+                        var bounds=path.Runs[(i-1)/SurveyPath.Run];
+                        bounds.center-=origin.RelativeTo(default);
+                        if(!GeometryUtility.TestPlanesAABB(frustum,bounds))
+                        {
+                            i+=SurveyPath.Run-1;
+                            continue;
+                        }
+                    }
                     var a=points[i-1].Point;var b=points[i].Point;
                     double dx=b.X-a.X,dz=b.Z-a.Z;
                     double length=Math.Sqrt(dx*dx+dz*dz);
                     if(length<.01)continue;
-                    var world=WorldAt(0,out var p);
+                    var p=a;
+                    if(path==null||last!=i-1)
+                    {
+                        world=p.RelativeTo(origin,Elevation(p,focus,range,path,i-1));
+                        screen=camera.WorldToScreenPoint(world);
+                    }
                     double distance=0;
                     while(distance<length)
                     {
                         double step=Math.Clamp(Math.Max(range*.019,Math.Max(Math.Abs(p.X-focus.X),Math.Abs(p.Z-focus.Z))*.024),12,19000);
                         distance=Math.Min(distance+step,length);
-                        var next=WorldAt(distance/length,out p);
-                        AddProjected(world,next,output);
-                        world=next;
+                        double t=distance/length;
+                        p=distance==length?b:new MapPoint(a.X+dx*t,a.Z+dz*t);
+                        var next=p.RelativeTo(origin,Elevation(p,focus,range,distance==length?path:null,i));
+                        var nextScreen=camera.WorldToScreenPoint(next);
+                        AddProjected(world,next,screen,nextScreen,output);
+                        world=next;screen=nextScreen;
                     }
-
-                    Vector3 WorldAt(double t,out MapPoint location)
-                    {
-                        location=new MapPoint(a.X+dx*t,a.Z+dz*t);
-                        return location.RelativeTo(origin,Elevation(location,focus,range));
-                    }
+                    last=i;
                 }
             }
 
-            void AddProjected(Vector3 a,Vector3 b,List<Segment> output)
+            void AddProjected(Vector3 a,Vector3 b,Vector3 left,Vector3 right,List<Segment> output)
             {
-                Vector3 left=camera.WorldToScreenPoint(a),right=camera.WorldToScreenPoint(b);
-                float near=camera.nearClipPlane+.03f,far=camera.farClipPlane;
                 if(left.z<near&&right.z<near||left.z>far&&right.z>far)return;
                 float leftClip=Mathf.Clamp(left.z,near,far),rightClip=Mathf.Clamp(right.z,near,far);
                 if(leftClip!=left.z)left=camera.WorldToScreenPoint(Vector3.LerpUnclamped(a,b,(leftClip-left.z)/(right.z-left.z)));
@@ -166,17 +216,23 @@ namespace ProjectCounty.Foundation
                 {
                     int id=Math.Abs(edge)-1;
                     if(seen.Add(id))output.Add(id);
-                    if(!paths.ContainsKey(id))paths[id]=new List<Segment>();
+                    if(paths.ContainsKey(id))continue;
+                    paths[id]=new List<Segment>();
+                    if(map.World?.Recipe.version>=5)survey[id]=new SurveyPath(catalog.BorderPoints(id));
                 }
             }
         }
 
-        float Elevation(MapPoint point,MapPoint focus,float range)
+        float Elevation(MapPoint point,MapPoint focus,float range,SurveyPath path=null,int vertex=0)
         {
-            // Draw inland lines on the terrain and marine portions on the sea surface.
+            // Only distant, immutable survey heights may be cached. Nearby
+            // samples always reflect terrain edits and road grades.
             double separation=Math.Max(Math.Abs(point.X-focus.X),Math.Abs(point.Z-focus.Z));
-            float height=range<120000&&separation<120000?map.Height(point):map.NaturalHeight(point.X,point.Z);
-            return Mathf.Max(height,0)+.5f;
+            if(range<120000&&separation<120000)return Mathf.Max(map.Height(point),0)+.5f;
+            if(path!=null&&path.Natural[vertex]>0)return path.Natural[vertex];
+            float height=Mathf.Max(map.NaturalHeight(point.X,point.Z),0)+.5f;
+            if(path!=null)path.Natural[vertex]=height;
+            return height;
         }
 
         public void PlaceLabels(Camera camera,MapPoint focus,MapPoint origin,float range,float scale,

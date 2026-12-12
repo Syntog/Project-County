@@ -14,6 +14,8 @@ namespace ProjectCounty.Foundation
         static readonly string[] Names={"Alder","Brookfield","Cedar","Douglas","Elm","Fairview","Grant","Hawthorne",
             "Ironwood","Jackson","Kingsley","Lakewood","Mason","Northfield","Oak","Pine","Quincy","Redwood","Summit",
             "Thorn","Union","Valley","Willow","York"};
+        internal static string CountyName(int seed,int id)=>Names[(seed+id*7)%Names.Length]+" County";
+
         public static JurisdictionMap Survey(WorldAtlas atlas,WorldRecipe recipe,out byte[] ownership)
         {
             int count=recipe.counties;
@@ -154,7 +156,7 @@ namespace ProjectCounty.Foundation
                         }
                     }
                 }
-                areas.Add(new Area{id="county-"+id,name=Names[(seed+id*7)%Names.Length]+" County",
+                areas.Add(new Area{id="county-"+id,name=CountyName(seed,id),
                     label=label,ring=ring.ToArray()});
             }
             Divide(0,0,D,D,count);

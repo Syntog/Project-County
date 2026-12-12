@@ -71,17 +71,22 @@ public static class WorldGenerationCheck
     {
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
-        Require(!WorldRecipe.TryParse("PCW5-PL-000000-50-50-50-50-08",out _)&&
+        Require(!WorldRecipe.TryParse("PCW6-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
-        string code="PCW4-RV-004812-84-36-67-50-11";
+        string code="PCW5-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
         var world=GeneratedWorld.Generate(recipe);
         var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
         Check(world);
+        int same=0,total=0;
         for(int z=0;z<WorldAtlas.Size;z+=19)
         for(int x=0;x<WorldAtlas.Size;x+=21)
-            Require(standard.CountyAt(x,z)==world.CountyAt(x,z),"terrain sliders moved the survey");
+        {
+            if(standard.CountyAt(x,z)==world.CountyAt(x,z))same++;
+            total++;
+        }
+        Require(same>total*.985,"terrain sliders rearranged counties");
         var dry=new TerrainMap(world:world,manualRoadsOnly:true);
         var path=Path.Combine(Path.GetTempPath(),"County-world-"+Guid.NewGuid().ToString("N")+".json");
         try
@@ -122,6 +127,7 @@ public static class WorldGenerationCheck
             Check(sample);
             if(type=="CO")
             {
+                SurveyCheck.FoundCity(sample);
                 VerifyCoast(sample);
                 HeadwaterCheck.Verify(sample);
             }
@@ -144,9 +150,13 @@ public static class WorldGenerationCheck
         Require(world.Atlas.Alpine&&!legacy.Atlas.Alpine,"incorrect mountain generation version");
         for(int i=0;i<world.Atlas.Water.Length;i++)
             Require(world.Atlas.Water[i]==legacy.Atlas.Water[i],"changed the original drainage survey");
+        Require(WorldRecipe.TryParse("PCW4-CO-360183-50-50-50-50-08",out var original),"lost PCW4 code");
+        var pcw4=GeneratedWorld.Generate(original);
+        Check(pcw4);
         for(int z=0;z<WorldAtlas.Size;z+=13)
         for(int x=0;x<WorldAtlas.Size;x+=13)
-            Require(world.CountyAt(x,z)==legacy.CountyAt(x,z),"PCW4 moved a county boundary");
+            Require(pcw4.CountyAt(x,z)==legacy.CountyAt(x,z),"PCW4 moved a county boundary");
+        Require(Fingerprint(pcw4.Atlas)==Fingerprint(world.Atlas),"new borders changed terrain");
         Require(Fingerprint(world.Atlas)==0xea0c96e0u,"PCW4 coastal atlas fingerprint changed");
 
         var high=world.Recipe.Copy();
@@ -238,6 +248,7 @@ public static class WorldGenerationCheck
         Require(a.World.Recipe.Code==b.World?.Recipe.Code&&a.Height(a.StartingPoint)==b.Height(a.StartingPoint),
             "map recipe or player edits did not survive");
         Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
+        Require(a.Jurisdictions.ToJson()==b.Jurisdictions.ToJson(),"city or county geometry changed on reload");
         Require(ShoreHash(a.World)==ShoreHash(b.World),"shoreline differs after reconstruction");
         Require(HeadwaterCheck.Fingerprint(a.World.Shores.Streams)==HeadwaterCheck.Fingerprint(b.World.Shores.Streams),
             "stream geometry or water levels changed after reconstruction");
@@ -261,9 +272,10 @@ public static class WorldGenerationCheck
         var a=world.Atlas;
         var origin=world.Start;
         Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
-        Require(world.Counties.Areas.Count==world.Recipe.counties,"county count mismatch");
+        if(world.Recipe.version>=5)SurveyCheck.Verify(world);
+        else Require(world.Counties.Areas.Count==world.Recipe.counties,"legacy county count mismatch");
         double area=0;
-        foreach(var county in world.Counties.Areas)area+=county.SquareMiles;
+        foreach(var county in world.Counties.Areas)if(!county.IsCity)area+=county.SquareMiles;
         Require(Math.Abs(area-1000000)<.001,"counties do not cover the full map");
         const double spacing=TerrainMap.Extent/WorldAtlas.Size;
         for(int z=5;z<WorldAtlas.Size;z+=43)

@@ -407,6 +407,21 @@ namespace ProjectCounty.Foundation
                     yield return null;
                 }
                 Shot("detail");
+                var preview=Read<object>("preview");
+                var displayed=(GeneratedWorld)preview.GetType().GetField("World").GetValue(preview);
+                var city=displayed.Counties.Find("city-0");
+                Check(city!=null&&city.IsCity&&Read<bool>("showCities"),"Missing initial city.");
+                Write("previewCenter",new Vector2((float)(city.Label.X/TerrainMap.Extent),(float)(city.Label.Z/TerrainMap.Extent)));
+                Call("ClampPreview");
+                while(!(bool)type.GetProperty("HasRegion",flags).GetValue(workshop))
+                {
+                    Call("UpdateRegion");
+                    yield return null;
+                }
+                Shot("city");
+                Write("showCities",false);
+                Check(Read<bool>("showBorders"),"City overlay hid counties.");
+                Shot("city-off");
                 var first=Accept();
                 yield return null;
                 while(!Visible(TerrainMap.Depth-2))yield return null;
@@ -434,6 +449,13 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<36;i++)yield return null;
                 Check(Read<bool>("framingRegion")&&Visible(0),"Full map did not render.");
                 Shot("full");
+                Check(map.Jurisdictions.CityAt(city.Label)==city,"The preview and game use different city limits.");
+                Call("SetFocus",city.Label.X,city.Label.Z);
+                Write("range",19800f);
+                Write("pitch",90f);
+                Write("heading",180f);
+                for(int i=0;i<50;i++)yield return null;
+                Shot("limits");
 
                 // Jump to a distant bank and force high-resolution tiles into view.
                 const int n=WorldAtlas.Size;
@@ -527,7 +549,7 @@ namespace ProjectCounty.Foundation
                 var next=Accept();
                 yield return null;
                 while(map.World!=next||!Visible(TerrainMap.Depth-2))yield return null;
-                Check(map.World!=first&&map.Jurisdictions.Areas.Count==11&&map.Fertility(next.Start)>=0&&
+                Check(map.World!=first&&map.Jurisdictions.Areas.Count==22&&map.Jurisdictions.Find("city-10")?.IsCity==true&&map.Fertility(next.Start)>=0&&
                     !Read<bool>("showFertility"),"World replacement did not reset the map.");
                 Shot("switched");
 
@@ -564,6 +586,31 @@ namespace ProjectCounty.Foundation
                 Write("pitch",21f);
                 for(int i=0;i<95;i++)yield return null;
                 Shot("peaks-old",true);
+
+                Call("OpenWorldSetup");
+                Write("draft",new WorldRecipe{type="RV",seed=4812,counties=11,rivers=84,lakes=36,hills=67});
+                Call("RequestPreview",true);
+                while(!Ready())yield return null;
+                Shot("valley");
+                var valley=Read<object>("preview");
+                var valleyWorld=(GeneratedWorld)valley.GetType().GetField("World").GetValue(valley);
+                int onRiver=0;
+                for(int i=0;i<n*n;i++)
+                    if(valleyWorld.Atlas.Water[i]==3&&valleyWorld.Atlas.ValleyTrunk[i]&&
+                        (i%n==n/2||i/n==n/2)){onRiver=i;break;}
+                Check(onRiver>0,"Missing river valley trunk.");
+                Call("ZoomPreview",16f,new Vector2(.5f,.5f));
+                Write("previewCenter",new Vector2((onRiver%n+.5f)/n,(onRiver/n+.5f)/n));
+                Call("ClampPreview");
+                while(!(bool)type.GetProperty("HasRegion",flags).GetValue(workshop))
+                {
+                    Call("UpdateRegion");
+                    yield return null;
+                }
+                Shot("river-border");
+                Write("showBorders",false);
+                Check(Read<bool>("showCities"),"County overlay hid cities.");
+                Shot("river-border-off");
             }
             finally
             {

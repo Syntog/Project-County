@@ -34,11 +34,17 @@ Choose **New world** on the title screen. Each region measures 1,000 × 1,000 mi
 Choose Coastal, Plains, Mountains, Rolling Hills, Great Lakes, River Valley,
 Archipelago or Mixed. Enter six digits or choose **New seed**. Rivers, Lakes,
 Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
-Pick 4–16 counties. Terrain edits keep the same county survey.
+Pick 4–16 counties. New worlds use **PCW5**. County lines follow river bends
+and mountain crests where possible. Each county has one named city with
+limits shaped by the local banks, slopes and ridges. The city starts empty.
+Build a street inside the limits and use **Place City** to start development.
+The terrain sliders can adjust borders and city sites before you create the
+world. Sculpting in the game leaves the survey in place.
 
 Choose **Pin current map** to compare another seed or slider setting with the
-current one. Drag the divider to inspect differences. Turn on **Fertility**
-and **County lines** separately or together. Scroll to zoom and drag to pan.
+current one. Drag the divider to inspect differences. Toggle **Fertility**,
+**County lines** and **City limits** independently. Click a mint city marker
+to inspect its limits at 16×. Scroll to zoom and drag to pan.
 With comparison off, hold a view at 4× or closer for a more detailed survey.
 At 16× the preview samples the terrain at about 98 m intervals.
 **Locate starting point** shows the dry site where the camera will open.
@@ -51,12 +57,11 @@ To see the soil score at the pointer, open **Overlays → Map → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW4-RV-004812-84-36-67-50-11` is a River Valley map with seed
+For example, `PCW5-RV-004812-84-36-67-50-11` is a River Valley map with seed
 004812, the four slider values in display order, and 11 counties. Save the
 game to preserve sculpting and construction.
 
-The **v3** update uses **PCW4** codes for new worlds. Follow a river inland
-and zoom in to see its tributaries divide into creeks and small springs.
+Follow a river inland and zoom in to see its tributaries divide into creeks and small springs.
 The seed fixes every branch. The regional map shows the larger channels
 so you can still read the landscape at a distance.
 
@@ -64,12 +69,13 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1, PCW2 and PCW3 saves and full codes keep their original terrain.**
-To try v3 on the same seed, paste the full code into **New world**, choose
-**Apply**, then **Use v3 streams and mountains (PCW4)**. The county survey
-stays fixed. The new world has its own terrain and streams. Buildings and
-terrain edits remain in your original save. The standalone lab uses a
-different scale and seed format.
+**PCW1 through PCW4 saves and full codes keep their original surveys.**
+To try new borders with the same settings, paste the full code into **New world**,
+choose **Apply**, then **Use terrain borders and cities (PCW5)**. PCW4 terrain
+and water stay the same. Earlier versions also gain the newer streams and
+mountains. Buildings and terrain edits remain in your original save.
+Multiplayer hosts and guests need the same update. The standalone lab uses
+a different scale and seed format.
 
 **Cedar Coast** still opens the original region. **Load map** restores either
 kind of save. Starting another world inside the workshop requires an offline
@@ -135,8 +141,8 @@ receive the host's world code automatically. Update all players together.
   The cursor box shows the grade and total turn with recommendations for the selected road.
   Amber marks an advisory and red marks a blocked placement.
   **Remove** deletes a segment and releases its terrain grading.
-- Choose **Place City** and click dry, mostly flat ground to start a town
-  with a local street and three houses. Towns use existing city limits or
+- Draw a local street on dry, mostly flat ground with room for three houses.
+  Choose **Place City** and click beside the street. Towns use existing city limits or
   receive a fixed starter boundary on unincorporated land. They fill
   available frontage on eligible streets, including player-built roads,
   before extending their street network. When a town reaches its limits

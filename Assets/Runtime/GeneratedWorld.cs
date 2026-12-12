@@ -27,12 +27,13 @@ namespace ProjectCounty.Foundation
         {
             Recipe=r;
             key=DetailSeed(r.seed);
-            // All versions survey the same unamplified relief. Mountain height
-            // and slider choices must never move the county lines.
+            // Anchor the survey to the unamplified watershed so small changes
+            // to terrain settings do not reshuffle entire counties.
             var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties};
             var reference=WorldAtlas.Generate(original);
-            Counties=WorldCounties.Survey(reference,r,out locations);
             Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
+            Counties=r.version>=5?TerrainSurvey.Build(reference,Atlas,r,out locations):
+                WorldCounties.Survey(reference,r,out locations);
             Start=ChooseStart();
         }
 
