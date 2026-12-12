@@ -232,9 +232,10 @@ namespace ProjectCounty.Foundation
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
 
         public float Height(MapPoint point)=>Height(point,true);
+        internal float Height(MapPoint point,Dictionary<long,float> samples)=>Height(point,true,samples);
         internal float GroundHeight(MapPoint point)=>Height(point,false);
 
-        float Height(MapPoint point,bool graded)
+        float Height(MapPoint point,bool graded,Dictionary<long,float> samples=null)
         {
             double sx=Math.Max(0,Math.Min(Samples,point.X/Spacing)), sz=Math.Max(0,Math.Min(Samples,point.Z/Spacing));
             int x=(int)sx,z=(int)sz;
@@ -242,7 +243,16 @@ namespace ProjectCounty.Foundation
             if(!graded)
                 return Mathf.Lerp(Mathf.Lerp(GroundSample(x,z),GroundSample(x+1,z),tx),
                     Mathf.Lerp(GroundSample(x,z+1),GroundSample(x+1,z+1),tx),tz);
+            if(samples!=null)
+                return Mathf.Lerp(Mathf.Lerp(Cached(x,z),Cached(x+1,z),tx),Mathf.Lerp(Cached(x,z+1),Cached(x+1,z+1),tx),tz);
             return Mathf.Lerp(Mathf.Lerp(Sample(x,z),Sample(x+1,z),tx),Mathf.Lerp(Sample(x,z+1),Sample(x+1,z+1),tx),tz);
+
+            float Cached(int sx,int sz)
+            {
+                long key=Key(sx,sz);
+                if(!samples.TryGetValue(key,out float height))samples.Add(key,height=Sample(sx,sz));
+                return height;
+            }
         }
 
         public Vector2 Gradient(MapPoint point)=>Gradient(point,Spacing,true);

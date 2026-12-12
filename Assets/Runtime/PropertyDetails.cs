@@ -24,6 +24,8 @@ namespace ProjectCounty.Foundation
         readonly Action<Vector3,Vector3,Vector3,Vector3,Color> quad;
         readonly List<Rect> occupied=new(20);
         readonly List<Vector2[]> rings=new();
+        // Each yard samples the same terrain grid repeatedly. The cache lives for one mesh build.
+        readonly Dictionary<long,float> groundSamples=new();
         readonly TownSimulation.Claim claim;
         Rect sidewalk;
         float driveX;
@@ -68,7 +70,7 @@ namespace ProjectCounty.Foundation
         float Ground(float x,float z)
         {
             var v=rotation*new Vector3(x,0,z);
-            return map.Height(new MapPoint(home.X+v.x,home.Z+v.z))-baseY;
+            return map.Height(new MapPoint(home.X+v.x,home.Z+v.z),groundSamples)-baseY;
         }
 
         static Rect Area(float x,float z,float w,float d)=>new(x-w*.5f,z-d*.5f,w,d);
