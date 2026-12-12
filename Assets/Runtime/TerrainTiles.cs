@@ -108,6 +108,7 @@ namespace ProjectCounty.Foundation
             worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
             ground.SetTexture("_WorldCover",worldCover);
             ground.SetFloat("_Procedural",map.IsProcedural?1:0);
+            ground.SetFloat("_HighPeaks",map.Atlas?.HighPeaks==true?1:0);
         }
 
         // Render the whole watershed from the atlas when the terrain mesh
@@ -128,9 +129,10 @@ namespace ProjectCounty.Foundation
                     pixels[i]=new Color32(255,0,0,(byte)Math.Clamp((int)((h[i]-atlas.Ground[i])*7),0,255));
                     continue;
                 }
-                float light=h[x==0?i:i-1]-h[x==n-1?i:i+1]+h[z==n-1?i:i+n]-h[z==0?i:i-n];
+                float light=atlas.MapTone(h[x==0?i:i-1])-atlas.MapTone(h[x==n-1?i:i+1])
+                    +atlas.MapTone(h[z==n-1?i:i+n])-atlas.MapTone(h[z==0?i:i-n]);
                 pixels[i]=new Color32(0,(byte)(atlas.Fertility[i]*255/100),
-                    (byte)Math.Clamp((int)(h[i]*(255f/3200)),0,255),
+                    (byte)Math.Clamp((int)(atlas.MapTone(h[i])*(255f/3200)),0,255),
                     (byte)Math.Clamp((int)(146+light*.35f-atlas.Forest[i]*.65f),0,255));
             }
             texture.Apply(true,true);
@@ -140,9 +142,14 @@ namespace ProjectCounty.Foundation
         static double AxisDistance(double coordinate,double minimum,double span) =>
             Math.Max(0,Math.Max(minimum-coordinate,coordinate-(minimum+span)));
 
-        public void Update(MapPoint focus,MapPoint renderOrigin,float distance)
+        public static float MapViewBlend(float range,float pitch)=>
+            Mathf.SmoothStep(0,1,Mathf.InverseLerp(65000,180000,range))*
+            Mathf.SmoothStep(0,1,Mathf.InverseLerp(38,72,pitch));
+
+        public void Update(MapPoint focus,MapPoint renderOrigin,float distance,float pitch=90)
         {
             frame++;
+            if(map.IsProcedural)ground.SetFloat("_MapView",MapViewBlend(distance,pitch));
             LastMeshBuildCount=0;
             long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/240;
             bool moved=origin.X!=renderOrigin.X||origin.Z!=renderOrigin.Z;
@@ -676,7 +683,13 @@ namespace ProjectCounty.Foundation
                 vertices[index]=new Vector3(x*meters,height,z*meters);
                 if(cover!=null)
                 {
-                    if(step>=AtlasStride)cover[index]=new Color32(0,0,255,0);
+                    if(step>=AtlasStride)
+                    {
+                        int xCell=Math.Min(sx/AtlasStride,WorldAtlas.Size-1);
+                        int zCell=Math.Min(sz/AtlasStride,WorldAtlas.Size-1);
+                        byte forest=map.Atlas.Forest[zCell*WorldAtlas.Size+xCell];
+                        cover[index]=new Color32(0,(byte)(forest*255/100),255,0);
+                    }
                     else
                     {
                         double px=sx*TerrainMap.Spacing,pz=sz*TerrainMap.Spacing;

@@ -23,7 +23,7 @@ namespace ProjectCounty.Foundation
         public const int TileResolution = 32;
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
-        public const float MinHeight = -900, MaxHeight = 3800, LakeHeight = 56;
+        public const float MinHeight = -900, MaxHeight = 38000, LakeHeight = 56;
         const int SaveVersion = 7;
         const int SeededGenerator = 2;
         static readonly double Mid = Extent / 2;

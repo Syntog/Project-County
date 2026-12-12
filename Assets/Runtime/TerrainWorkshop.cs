@@ -247,7 +247,13 @@ namespace ProjectCounty.Foundation
             Vector3 center=focus.RelativeTo(origin,focusHeight);
             Vector3 position=center-rotation*Vector3.forward*range;
             var under=new MapPoint(origin.X+position.x,origin.Z+position.z);
-            position.y=Mathf.Max(position.y,map.Height(under)+9);
+            float floor=map.Height(under)+9;
+            if(position.y<floor)
+            {
+                position.y=floor;
+                // When a steep ridge lifts the camera, keep the focus point in view.
+                rotation=Quaternion.LookRotation(center-position,Vector3.up);
+            }
             cameraView.transform.SetPositionAndRotation(position,rotation);
             cameraView.nearClipPlane=Mathf.Max(.25f,range*.00045f);
             cameraView.farClipPlane=MapFarClip(origin,position,rotation*Vector3.forward);
@@ -321,7 +327,7 @@ namespace ProjectCounty.Foundation
             UpdateCurrentAreas();
             long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
             tiles.Contours=contours;
-            tiles.Update(focus,origin,range);
+            tiles.Update(focus,origin,range,pitch);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             water.Update();
             long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();

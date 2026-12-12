@@ -95,11 +95,12 @@ namespace ProjectCounty.Foundation
                     if(h>highest)highest=h;
                     int fertility=scores[i];
                     soil+=fertility;
-                    float gradient=(e[r]-e[w]+(e[s]-e[n])*.8f)*relief;
+                    float gradient=(a.MapTone(e[r])-a.MapTone(e[w])+(a.MapTone(e[s])-a.MapTone(e[n]))*.8f)*relief;
+                    float tone=a.MapTone(h);
                     float sunlight=1+.38f*gradient/(1+Math.Abs(gradient));
                     float trees=forest[i]/100f;
-                    float stone=Clamp((h-740)/770);
-                    float snow=Clamp((h-1660)/600);
+                    float stone=Clamp((tone-740)/770);
+                    float snow=Clamp((tone-1660)/600);
                     float grass=fertility*.36f;
                     float red=((224-grass-trees*98)*(1-stone)+164*stone)*(1-snow)+248*snow;
                     float green=((208+grass*.18f-trees*88)*(1-stone)+153*stone)*(1-snow)+247*snow;
@@ -309,7 +310,7 @@ namespace ProjectCounty.Foundation
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
                 draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
-            else {seedError="Enter six digits or a complete PCW1 code.";return;}
+            else {seedError="Enter six digits or a PCW1 or PCW2 code.";return;}
             GUI.FocusControl(null);
             RequestPreview(true);
         }
@@ -425,7 +426,7 @@ namespace ProjectCounty.Foundation
                 GUIUtility.systemCopyBuffer=draft.Code;
                 copyUntil=Time.unscaledTime+1.25f;
             }
-            Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a complete PCW1 code.":draft.Code),
+            Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a complete world code.":draft.Code),
                 14,seedError==null?Muted:Warm);
             y+=77+gap;
             Fill(new Rect(x,y-11,336,1),Line);
@@ -454,7 +455,15 @@ namespace ProjectCounty.Foundation
                 showBorders=true;
                 RequestPreview();
             }
-            Text(new Rect(x,top+side-86,336,24),"Local detail fills in as you explore.",15,Muted);
+            if(draft.version==1)
+            {
+                if(SetupButton(new Rect(x,top+side-90,336,30),"Use taller mountains (PCW2)",false,!SeedPending))
+                {
+                    draft.version=WorldRecipe.CurrentVersion;
+                    RequestPreview(true);
+                }
+            }
+            else Text(new Rect(x,top+side-86,336,24),"Local detail fills in as you explore.",15,Muted);
 
             void Tune(string label,string icon,ref int amount,bool available=true)
             {

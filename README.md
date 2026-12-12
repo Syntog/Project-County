@@ -51,10 +51,17 @@ To see the soil score at the pointer, open **Overlays → Map → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW1-RV-004812-84-36-67-50-11` is a River Valley map with seed
-004812, the four slider values in display order, and 11 counties. PCW1
-identifies the game generator. The earlier standalone lab uses a different
-scale and seed format. Save the game to preserve sculpting and construction.
+For example, `PCW2-RV-004812-84-36-67-50-11` is a River Valley map with seed
+004812, the four slider values in display order, and 11 counties. Save the
+game to preserve sculpting and construction.
+
+New worlds use **PCW2**. Its highest peaks can reach 36,000 m. The increase
+starts above 600 m and preserves the rivers, lakes and county survey.
+Existing **PCW1** saves and full codes still reproduce the original terrain.
+To try the same layout with taller mountains, open **New world**, apply your
+PCW1 code and select **Use taller mountains (PCW2)**. This creates a new
+base world without carrying over construction or terrain edits. The earlier
+standalone lab uses a different scale and seed format.
 
 **Cedar Coast** still opens the original region. **Load map** restores either
 kind of save. Starting another world inside the workshop requires an offline

@@ -10,6 +10,26 @@ namespace ProjectCounty.Foundation
     public sealed class WorldAtlas
     {
         public const int Size=2048;
+        public const float PeakLimit=36000;
+        public readonly bool HighPeaks;
+
+        // PCW2 raises highlands after routing drainage. The curve is monotone,
+        // keeping outlets and lake planes intact. Low plains stay at their old
+        // elevations, while summits above 2,500 m reach ten times their height.
+        static float RaiseHighlands(float h)
+        {
+            if(h<=600)return h;
+            float t=Math.Min(1,(h-600)/1900);
+            return Math.Min(PeakLimit,h*(1+9*t*t*(3-2*t)));
+        }
+
+        // Compress just the color scale so different ridges remain legible on
+        // the map. Geometry, soil and river levels use the full height.
+        internal float MapTone(float h)
+        {
+            if(!HighPeaks||h<=600)return h;
+            return 600+MathF.Sqrt((h-600)*256+16384)-128;
+        }
         const int Count=Size*Size, Mask=Size-1, Datum=16000;
         const byte Ocean=1, Lake=2, River=3;
         public readonly float[] Ground=new float[Count], Surface=new float[Count];
@@ -49,7 +69,7 @@ namespace ProjectCounty.Foundation
             {
                 if(cached==null||cached.Shape!=shape||cached.Key!=key)
                     cached=new Watershed(shape,key);
-                return new WorldAtlas(cached,rivers,lakes,hills,ocean);
+                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r.version);
             }
         }
 
@@ -408,8 +428,9 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean)
+        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,int version)
         {
+            HighPeaks=version==2;
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
             int threshold=1150+(100-rivers)*(100-rivers);
             double relief=(1+(hills-50)*.0045)/16.0;
@@ -424,7 +445,8 @@ namespace ProjectCounty.Foundation
                         Ground[i]=(float)Math.Max(-870,(bed-sea)/16.0-2);
                         continue;
                     }
-                    float level=(float)Math.Min(3600,(spill-sea)*relief);
+                    float original=(float)Math.Min(3600,(spill-sea)*relief);
+                    float level=HighPeaks?Math.Min(PeakLimit-3,RaiseHighlands(original)):original;
                     int depth=spill-bed;
                     if(depth>=lakeDepth)
                     {
@@ -438,7 +460,7 @@ namespace ProjectCounty.Foundation
                         Surface[i]=level;
                         Ground[i]=level-(float)Math.Min(12,2.5+baseMap.Flow[i]*.00006);
                     }
-                    else Ground[i]=Surface[i]=level+3;
+                    else Ground[i]=Surface[i]=HighPeaks?RaiseHighlands(original+3):level+3;
                 }
             });
             var fresh=Distances(false);

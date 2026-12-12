@@ -7,6 +7,8 @@ Shader "County/Land"
         _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
         _Procedural("Generated world", Float) = 0
+        _MapView("Overhead map tint", Float) = 0
+        _HighPeaks("Extended mountain relief", Float) = 0
         _Fertility("Soil fertility", Float) = 0
         _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
@@ -26,7 +28,7 @@ Shader "County/Land"
             #pragma fragment frag
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
-            float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility;
+            float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
             float _CountyDiagnosticMode, _CountyFarmSegmentRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
@@ -69,12 +71,11 @@ Shader "County/Land"
                     return float4(float3(.30,.34,.38)*light*(_Woodland>.5?.64:1),1);
                 }
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float haze=saturate((distanceToView-1200)/37000)*(.30-.26*saturate((_WorldSpaceCameraPos.y-12000)/70000));
                 float3 sun=normalize(float3(-.55,.79,.32));
                 if(_Woodland>.5)
                 {
                     float treeLight=.70+.31*saturate(dot(normalize(input.normal),sun));
-                    return float4(lerp(input.color.rgb*treeLight,float3(.66,.74,.76),haze),1);
+                    return float4(input.color.rgb*treeLight,1);
                 }
 
                 float2 p=input.world.xz+_CountyLandOrigin.xy;
@@ -92,11 +93,12 @@ Shader "County/Land"
                 float3 near=CountySurfaceTexture(_Detail,local,dx,dz,16).rgb;
                 float3 fine=CountySurfaceTexture(_Detail,local,dx,dz,2).rgb;
 
-                // World-anchored cover is shared by every mesh resolution. Only nearby
-                // surfaces pick up lighting and rock exposure from the editable geometry.
+                // Keep distant ridgelines lit by their real slope. The camera's
+                // overhead view controls the atlas tint independently of distance.
                 float geometry=(1-smoothstep(1.4,9,footprint))*(1-smoothstep(1800,8500,distanceToView));
-                float3 normal=normalize(lerp(float3(0,1,0),input.normal,geometry));
-                float light=.70+.31*saturate(dot(normal,sun));
+                float mountain=_HighPeaks*smoothstep(600,2400,input.world.y);
+                float3 normal=normalize(lerp(float3(0,1,0),input.normal,max(geometry,mountain)));
+                float light=lerp(.70,.41,mountain)+lerp(.31,.62,mountain)*saturate(dot(normal,sun));
                 float vegetation=saturate(.50+(region.g-.5)*.27+(district.r-.5)*.70+
                     (landscape.r-.5)*.74+(broad.r-.5)*.48);
                 float3 grass=lerp(float3(.23,.36,.21),float3(.55,.59,.35),vegetation);
@@ -107,7 +109,13 @@ Shader "County/Land"
                 float exposed=saturate((.93-normal.y)*3.7+(landscape.g-.58)*.27);
                 float wetSand=(1-smoothstep(1.5,9,input.world.y-_SeaLevel))*geometry;
                 float3 sand=float3(.70,.64,.48)*(1+grain+(broad.b-.5)*.22);
-                float3 rgb=lerp(lerp(grass,rock,exposed),sand,wetSand)*light;
+                float strata=(district.g-.5)*.53+(landscape.r-.5)*.36+(region.b-.5)*.24;
+                rock*=1+mountain*strata;
+                float3 highland=lerp(grass,rock,max(exposed,mountain));
+                float snow=mountain*smoothstep(8300,20700,input.world.y+strata*4900)
+                    *smoothstep(.43,.91,normal.y+strata*.35+(broad.r-.5)*.15);
+                highland=lerp(highland,float3(.85,.90,.94)*(1+.35*grain+strata*.32),snow);
+                float3 rgb=lerp(highland,sand,wetSand)*light;
                 if(_CountyFarmGrid.z>0)
                 {
                     float2 tilePosition=mul(unity_WorldToObject,float4(input.world,1)).xz;
@@ -197,8 +205,10 @@ Shader "County/Land"
                     float3 upland=lerp(float3(.34,.48,.25),float3(.56,.49,.37),smoothstep(.035,.53,altitude));
                     upland=lerp(upland,float3(.81,.81,.74),smoothstep(.60,.93,altitude));
                     float3 relief=upland*(.69+.62*cover.a);
-                    rgb=lerp(rgb,relief,distant*.78);
-                    rgb=lerp(rgb,rgb*float3(.54,.79,.57),input.color.g*(1-distant));
+                    // The ground camera sees the same material all the way to
+                    // the horizon. Coarse tiles still need water and survey data.
+                    rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),input.color.g);
+                    rgb=lerp(rgb,relief,_MapView*.78);
                     if(_Fertility>.5)
                     {
                         float dry=lerp(input.color.a,1-cover.r,distant);
@@ -213,7 +223,7 @@ Shader "County/Land"
                 float lineDistance=min(frac(steps),1-frac(steps));
                 float contour=1-smoothstep(0,clamp(fwidth(steps)*1.10,.009,.35),lineDistance);
                 rgb=lerp(rgb,rgb*.52,contour*_Contours);
-                return float4(lerp(rgb,float3(.66,.74,.76),haze),1);
+                return float4(rgb,1);
             }
             ENDCG
         }

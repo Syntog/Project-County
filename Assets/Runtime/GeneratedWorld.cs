@@ -26,7 +26,9 @@ namespace ProjectCounty.Foundation
         {
             Recipe=r;
             key=Mix((uint)r.seed+0x4317bu);
-            var original=new WorldRecipe {type=r.type,seed=r.seed,counties=r.counties};
+            // Both versions survey the same unamplified relief. Mountain height
+            // and slider choices must never move the county lines.
+            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties};
             var reference=WorldAtlas.Generate(original);
             Counties=WorldCounties.Survey(reference,r,out locations);
             Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
@@ -165,7 +167,7 @@ namespace ProjectCounty.Foundation
                 float toe=level+.03f+(.5f-cover)*4;
                 land=Math.Max(toe,Lerp(land,toe,bank));
             }
-            return Math.Min(TerrainMap.MaxHeight,land);
+            return Math.Min(Atlas.HighPeaks?WorldAtlas.PeakLimit:3800f,land);
         }
 
         float Field(byte[] data,int i,float u,float v)

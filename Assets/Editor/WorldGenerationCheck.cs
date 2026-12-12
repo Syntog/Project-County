@@ -33,10 +33,12 @@ public static class WorldGenerationCheck
     [MenuItem("Project County/Verify Generated Worlds")]
     public static void Verify()
     {
-        Require(!WorldRecipe.TryParse("PCW2-PL-000000-50-50-50-50-08",out _)&&
+        Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
+            TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
+        Require(!WorldRecipe.TryParse("PCW3-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
-        string code="PCW1-RV-004812-84-36-67-50-11";
+        string code="PCW2-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
         var world=GeneratedWorld.Generate(recipe);
         var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
@@ -84,11 +86,44 @@ public static class WorldGenerationCheck
             Check(sample);
             if(type=="CO")
             {
-                uint signature=Fingerprint(sample.Atlas);
-                Require(signature==0xfe530950u,"PCW1 atlas fingerprint changed to "+signature.ToString("X"));
+                VerifyHighlands(sample);
             }
         }
         Debug.Log("Procedural worlds verified for all eight landscapes, shorelines, spawn, soil and county coverage.");
+    }
+
+    static void VerifyHighlands(GeneratedWorld world)
+    {
+        Require(WorldRecipe.TryParse("PCW1-CO-360183-50-50-50-50-08",out var recipe),"legacy code no longer loads");
+        var previous=GeneratedWorld.Generate(recipe);
+        var old=previous.Atlas;
+        var current=world.Atlas;
+        uint signature=Fingerprint(old);
+        Require(signature==0xfe530950u,"PCW1 atlas fingerprint changed to "+signature.ToString("X"));
+        Require(Fingerprint(current)==0xcddb73bau,"PCW2 atlas fingerprint changed");
+        int peak=0;
+        for(int i=0;i<old.Ground.Length;i++)
+        {
+            if(old.Ground[i]>old.Ground[peak])peak=i;
+            Require(old.Water[i]==current.Water[i],"relief moved a water feature");
+            if(old.Surface[i]<=600)Require(current.Ground[i]==old.Ground[i],"relief changed a lowland");
+            if(current.Water[i]!=0)Require(current.Ground[i]<current.Surface[i],"raised bed above water");
+        }
+        Require(current.Ground[peak]==old.Ground[peak]*10&&current.Ground[peak]>30000,"summit was not lifted tenfold");
+        for(int z=0;z<WorldAtlas.Size;z+=13)
+        for(int x=0;x<WorldAtlas.Size;x+=13)
+            Require(world.CountyAt(x,z)==previous.CountyAt(x,z),"relief moved a county line");
+        var high=world.Recipe.Copy();
+        high.hills=100;
+        var highWorld=GeneratedWorld.Generate(high);
+        Require(highWorld.Atlas.Ground[peak]==36000,"highest terrain setting cannot reach the new limit");
+        const int n=WorldAtlas.Size;
+        const double cell=TerrainMap.Extent/n;
+        var point=new MapPoint((peak%n+.5)*cell,(peak/n+.5)*cell);
+        var map=new TerrainMap(world:highWorld);
+        float height=map.Height(point);
+        Require(height>32000&&height<=WorldAtlas.PeakLimit,"streamed geometry lost the summit");
+        Debug.Log($"Peak check passed. PCW1 {old.Ground[peak]} m, PCW2 {current.Ground[peak]} m, maximum {height} m on mesh.");
     }
 
     static void Compare(TerrainMap a,TerrainMap b)

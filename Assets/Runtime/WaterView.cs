@@ -295,8 +295,9 @@ namespace ProjectCounty.Foundation
                 indices[at++]=i+1;indices[at++]=i+k;indices[at++]=i+k+1;
             }
             return new Mesh{name="Reusable water grid",vertices=points,triangles=indices,
-                bounds=new Bounds(new Vector3(WaterWorld.TileMeters*.5f,1200,WaterWorld.TileMeters*.5f),
-                    new Vector3(WaterWorld.TileMeters+cell,6000,WaterWorld.TileMeters+cell))};
+                bounds=new Bounds(new Vector3(WaterWorld.TileMeters*.5f,(TerrainMap.MaxHeight+TerrainMap.MinHeight)*.5f,
+                    WaterWorld.TileMeters*.5f),new Vector3(WaterWorld.TileMeters+cell,
+                    TerrainMap.MaxHeight-TerrainMap.MinHeight+2000,WaterWorld.TileMeters+cell))};
 
             float Coordinate(int index)=>index switch
             {

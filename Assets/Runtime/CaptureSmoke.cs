@@ -440,6 +440,12 @@ namespace ProjectCounty.Foundation
                 while(!Visible(TerrainMap.Depth-1))yield return null;
                 for(int i=0;i<16;i++)yield return null;
                 Shot("remote");
+                if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
+                Write("range",650f);
+                Write("pitch",18f);
+                Write("heading",-75f);
+                for(int i=0;i<45;i++)yield return null;
+                Shot("horizon");
                 Call("OpenWorldSetup");
                 Write("draft",new WorldRecipe{type="MT",seed=4812,counties=11,hills=68});
                 Call("RequestPreview",true);
@@ -450,6 +456,20 @@ namespace ProjectCounty.Foundation
                 Check(map.World!=first&&map.Jurisdictions.Areas.Count==11&&map.Fertility(next.Start)>=0&&
                     !Read<bool>("showFertility"),"World replacement did not reset the map.");
                 Shot("switched");
+
+                int peak=0;
+                for(int i=1;i<next.Atlas.Ground.Length;i++)
+                    if(next.Atlas.Ground[i]>next.Atlas.Ground[peak])peak=i;
+                double summitX=(peak%n+.5)*GeneratedWorld.Cell,summitZ=(peak/n+.5)*GeneratedWorld.Cell;
+                float heading=summitZ>TerrainMap.Extent*.5?0:180;
+                double direction=heading==0?1:-1;
+                Call("SetFocus",summitX,summitZ-direction*44000);
+                Write("heading",heading);
+                Write("range",74000f);
+                Write("pitch",18f);
+                for(int i=0;i<85;i++)yield return null;
+                Check(map.Height(new MapPoint(summitX,summitZ))>19000,"Summit missing from streamed terrain.");
+                Shot("peaks");
             }
             finally
             {

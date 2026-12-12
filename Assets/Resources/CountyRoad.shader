@@ -23,13 +23,11 @@ Shader "County/Road"
             }
             fixed4 frag(Output input):SV_Target
             {
-                float distanceToView=length(_WorldSpaceCameraPos-input.world);
-                float haze=saturate((distanceToView-1200)/37000)*.27;
                 float2 grains=input.world.xz*16;
                 float detail=1-smoothstep(.3,2,max(length(ddx(grains)),length(ddy(grains))));
                 float variation=frac(sin(dot(floor(grains),float2(12.9898,78.233)))*43758.5453)-.5;
                 float3 surface=input.color.rgb*(1+variation*detail*(1-input.color.a)*.43);
-                return fixed4(lerp(surface,float3(.66,.74,.76),haze),1);
+                return fixed4(surface,1);
             }
             ENDCG
         }
