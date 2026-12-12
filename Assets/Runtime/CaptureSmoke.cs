@@ -23,6 +23,24 @@ namespace ProjectCounty.Foundation
             var workshopType=typeof(TerrainWorkshop);
             workshopType.GetField("openWorkshop",privateInstance).SetValue(workshop,true);
             for(int i=0;i<28;i++)yield return null;
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-coastlineSmoke")>=0)
+            {
+                var hud=CoastlineSmoke(workshop);
+                // Catch reflection and render errors so an unattended test player never hangs.
+                while(true)
+                {
+                    try { if(!hud.MoveNext())break; }
+                    catch(Exception error)
+                    {
+                        Debug.LogError("Coastline smoke failed: "+error);
+                        Application.Quit(1);
+                        yield break;
+                    }
+                    yield return hud.Current;
+                }
+                Application.Quit();
+                yield break;
+            }
             var camera=Camera.main;
             var root=Path.Combine(Path.GetTempPath(),"CountyScreenshotSmoke-"+Guid.NewGuid().ToString("N"));
             var map=(TerrainMap)workshopType.GetField("map",privateInstance).GetValue(workshop);
@@ -209,13 +227,24 @@ namespace ProjectCounty.Foundation
             if(notice==null||!notice.StartsWith("ScreenCap saved")){ Fail(notice);yield break; }
             var withAndWithout=Read(File.ReadAllBytes(Find("Project County ScreenCaps","*.png")));
             int width=Screen.width,height=Screen.height;
-            Color left=withAndWithout.GetPixel(36,height-85),right=withAndWithout.GetPixel(36+width,height-85);
+            // Compare a patch inside the scaled dashboard to the same patch in the clean pass.
+            var banner=(Rect)workshopType.GetField("banner",privateInstance).GetValue(workshop);
+            float uiScale=(float)workshopType.GetField("uiScale",privateInstance).GetValue(workshop);
+            int dashboardPixels=0;
+            for(int row=0;row<5;row++)
+            for(int column=0;column<12;column++)
+            {
+                int x=(int)((banner.x+banner.width*(.05f+column*.02f))*uiScale);
+                int y=height-1-(int)((banner.y+banner.height*(.3f+row*.1f))*uiScale);
+                Color delta=withAndWithout.GetPixel(x,y)-withAndWithout.GetPixel(x+width,y);
+                if(Mathf.Abs(delta.r)+Mathf.Abs(delta.g)+Mathf.Abs(delta.b)>.22f)dashboardPixels++;
+            }
             Color sceneLeft=withAndWithout.GetPixel(width/2,height/2);
             Color sceneRight=withAndWithout.GetPixel(width+width/2,height/2);
             if(withAndWithout.width!=width*2||withAndWithout.height!=height||sceneRight.maxColorComponent<.14f||
-                (!headless&&(right.g-left.g<.15f||sceneLeft.maxColorComponent<.14f||Mathf.Abs(sceneLeft.g-sceneRight.g)>.075f))||
+                (!headless&&(dashboardPixels<20||sceneLeft.maxColorComponent<.14f||Mathf.Abs(sceneLeft.g-sceneRight.g)>.075f))||
                 camera.cullingMask!=mask||camera.targetTexture!=null)
-            { Fail("F10 rendered an unexpected HUD or scene: "+left+" "+right+" "+sceneLeft+" "+sceneRight);yield break; }
+            { Fail("F10 rendered an unexpected HUD or scene. Dashboard samples: "+dashboardPixels+"/60, center: "+sceneLeft+" "+sceneRight);yield break; }
             Debug.LogWarning("Debug capture test warning at 127.0.0.2");
             workshopType.GetMethod("StartDebugCapture",privateInstance).Invoke(workshop,new object[]{"Water shoreline test",true});
             while(capture.Busy)yield return null;
@@ -270,6 +299,183 @@ namespace ProjectCounty.Foundation
                 return image;
             }
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
+        }
+
+        // Hidden Windows players can skip back-buffer and IMGUI repaints.
+        // Give the real workshop GUI its own offscreen paint event in this test player.
+        static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null)
+        {
+            const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
+            var utility=typeof(GUIUtility);
+            var state=Activator.CreateInstance(utility.Assembly.GetType("UnityEngine.ObjectGUIState"),true);
+            var previous=RenderTexture.active;
+            GL.PushMatrix();
+            try
+            {
+                if(!click.HasValue)
+                {
+                    var camera=Camera.main;
+                    var old=camera.targetTexture;
+                    camera.targetTexture=target;
+                    try { camera.Render(); }
+                    finally { camera.targetTexture=old; }
+                }
+                RenderTexture.active=target;
+                GL.LoadPixelMatrix(0,target.width,target.height,0);
+                if(click.HasValue)
+                {
+                    Send(EventType.MouseDown);
+                    Send(EventType.MouseUp);
+                }
+                else Send(EventType.Repaint);
+                void Send(EventType kind)
+                {
+                    utility.GetMethod("BeginContainer",flags).Invoke(null,new[]{state});
+                    try
+                    {
+                        Event.current=new Event{type=kind,button=0,mousePosition=click??new Vector2(-1,-1)};
+                        utility.GetMethod("BeginGUI",flags).Invoke(null,new object[]{0,workshop.GetInstanceID(),0});
+                        const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
+                        if(click.HasValue)
+                        {
+                            // Applying GUI.matrix restores the native pointer. Inject at the
+                            // same logical coordinates used by the already scaled HUD.
+                            typeof(TerrainWorkshop).GetMethod("Layout",instance).Invoke(workshop,null);
+                            float scale=(float)typeof(TerrainWorkshop).GetField("uiScale",instance).GetValue(workshop);
+                            var previousMatrix=GUI.matrix;
+                            GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
+                            Event.current.mousePosition=click.Value/scale;
+                            try { typeof(TerrainWorkshop).GetMethod("DrawHud",instance).Invoke(workshop,null); }
+                            finally { GUI.matrix=previousMatrix; }
+                        }
+                        else typeof(TerrainWorkshop).GetMethod("OnGUI",instance).Invoke(workshop,null);
+                    }
+                    finally { utility.GetMethod("EndContainer",flags).Invoke(null,null); }
+                }
+            }
+            finally
+            {
+                GL.PopMatrix();
+                RenderTexture.active=previous;
+                (state as IDisposable)?.Dispose();
+            }
+        }
+
+        static IEnumerator CoastlineSmoke(TerrainWorkshop workshop)
+        {
+            var hudTarget=new RenderTexture(Screen.width,Screen.height,24);
+            hudTarget.Create();
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            T Read<T>(string field)=>(T)type.GetField(field,flags).GetValue(workshop);
+            object Call(string method,params object[] args)=>type.GetMethod(method,flags).Invoke(workshop,args);
+            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..","CoastlineShots"));
+            Directory.CreateDirectory(folder);
+            var session=Read<TerrainSession>("session");
+            var end=new WaitForEndOfFrame();
+            // Let terrain tiles settle so the screenshots also exercise the real scene.
+            for(int i=0;i<120;i++)yield return null;
+            Call("ChooseTab",0);
+            if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+            bool original=Read<bool>("contours");
+            // Warm up the styles before sending pointer events in an invisible player.
+            PaintHud(workshop,hudTarget);
+            Vector2 contourSwitch=Read<Rect>("overlayControls").position+new Vector2(230,255);
+            Click(contourSwitch);
+            Check(Read<bool>("contours")!=original,"Contour switch did not change the map.");
+            Click(contourSwitch);
+            yield return null;
+            yield return end;
+            Check(Read<bool>("overlaysOpen")&&Read<bool>("contours")==original,"Overlay menu failed to open or restore the layer.");
+            Shot("01-terrain","overlayControls");
+
+            Click(Read<Rect>("overlayButton").center);
+            Click(((Rect)Call("Cell",4,6)).center);
+            var speedBar=Read<Rect>("simulationControls");
+            Click(speedBar.position+new Vector2(136,72));
+            Click(speedBar.position+new Vector2(36,72));
+            double paused=workshop.Clock.Seconds;
+            yield return null;
+            yield return end;
+            Check(!Read<bool>("overlaysOpen")&&Read<bool>("editing")&&Read<BrushMode>("brushMode")==BrushMode.Flatten,
+                $"Flatten did not activate. overlays: {Read<bool>("overlaysOpen")}, editing: {Read<bool>("editing")}, brush: {Read<BrushMode>("brushMode")}, rate: {session.SimulationSpeed}.");
+            Check(session.SimulationSpeed==0&&workshop.Clock.Seconds==paused,"Pause did not freeze the shared clock.");
+            Shot("02-flatten","inspector");
+
+            Click(speedBar.position+new Vector2(36,72));
+            Click(Read<Rect>("toolbar").position+new Vector2(206,28));
+            yield return null;
+            yield return end;
+            Check(session.SimulationSpeed==3,"Resume did not restore the previous rate.");
+            Check(!Read<bool>("editing")&&Read<bool>("roadTool"),"Roads did not replace the terrain brush.");
+            Shot("03-roads");
+
+            float compact=Read<Rect>("navigation").width;
+            Click(Read<Rect>("overviewRect").position+new Vector2(Read<Rect>("overviewRect").width-20,20));
+            yield return null;
+            yield return end;
+            Check(Read<Rect>("navigation").width>compact,"Minimap did not expand.");
+            Shot("04-minimap");
+            Call("CloseMenus");
+            for(int tab=2;tab<=4;tab++)
+            {
+                Click(Read<Rect>("toolbar").position+new Vector2(77+131*tab,28));
+                yield return null;
+                yield return end;
+                Check(Read<int>("activeTab")==tab,"Category click failed.");
+                Shot(new[]{"05-water","06-cities","07-farms"}[tab-2]);
+            }
+            bool farms=session.AutomaticFarmsEnabled;
+            Click(((Rect)Call("Cell",2,4)).center);
+            Check(session.AutomaticFarmsEnabled!=farms,"Farm growth toggle was ignored.");
+            Click(((Rect)Call("Cell",2,4)).center);
+            Click(Read<Rect>("overlayButton").center);
+            Click(Read<Rect>("overlayControls").position+new Vector2(213,24));
+            for(int i=0;i<5;i++)Check(!(bool)Call("LayerOn",i),"Clear all left an overlay visible.");
+            Check(session.AutomaticFarmsEnabled==farms,"Clearing overlays changed farm growth.");
+            hudTarget.Release();
+            Destroy(hudTarget);
+
+            Debug.Log("Coastline smoke passed: overlays, flatten, pause/resume, roads, minimap and pointer hit targets. "+folder);
+
+            void Click(Vector2 point)=>PaintHud(workshop,hudTarget,point*Read<float>("uiScale"));
+            void Shot(string name,string extra=null)
+            {
+                float scale=Read<float>("uiScale");
+                foreach(string field in new[]{"banner","toolbar","navigation","simulationControls","zoomBar",extra})
+                {
+                    if(field==null)continue;
+                    Rect box=Read<Rect>(field);
+                    Check(box.width>0&&box.height>0&&box.xMin>=0&&box.yMin>=0&&
+                        box.xMax*scale<=Screen.width+1&&box.yMax*scale<=Screen.height+1&&
+                        (bool)Call("OnFixedInterface",box.center),name+" invalid or unprotected "+field+" "+box);
+                }
+                var previous=RenderTexture.active;
+                var frame=new Texture2D(Screen.width,Screen.height,TextureFormat.RGB24,false);
+                try
+                {
+                    PaintHud(workshop,hudTarget);
+                    RenderTexture.active=hudTarget;
+                    frame.ReadPixels(new Rect(0,0,frame.width,frame.height),0,0);
+                    frame.Apply();
+                    File.WriteAllBytes(Path.Combine(folder,name+".png"),frame.EncodeToPNG());
+
+                    Check(frame.GetPixel(frame.width/2,frame.height/2).maxColorComponent>.08f,name+" scene unavailable.");
+                    Check(Read<GUIStyle>("hudText")!=null,"No HUD repaint.");
+                    foreach(string part in new[]{"banner","toolbar","simulationControls","navigation"})
+                    {
+                        var panel=Read<Rect>(part);
+                        int x=(int)((panel.x+4)*scale),y=Screen.height-1-(int)(panel.center.y*scale);
+                        var pixel=frame.GetPixel(x,y);
+                        Check(pixel.r<.24f&&pixel.g<.32f&&pixel.b>pixel.r,name+" missing panel "+part+" at "+x+", "+y+" "+pixel);
+                    }
+                }
+                finally{RenderTexture.active=previous;Destroy(frame);}
+            }
+            static void Check(bool valid,string message)
+            {
+                if(!valid)throw new InvalidOperationException(message);
+            }
         }
 
         static int CountCities(TerrainMap map)

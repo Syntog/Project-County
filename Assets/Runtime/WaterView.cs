@@ -330,7 +330,7 @@ namespace ProjectCounty.Foundation
                 main.simulationSpeed=speed;
                 spraySpeed=speed;
             }
-            if(range>1800||simulationTime<nextSpray||
+            if(speed==0||range>1800||simulationTime<nextSpray||
                 Math.Abs(TerrainMap.CoastDistance(focus.X,focus.Z))>range*1.4+220)return;
             nextSpray=simulationTime+.18;
             float time=(float)simulationTime;

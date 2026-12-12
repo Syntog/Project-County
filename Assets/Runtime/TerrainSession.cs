@@ -139,7 +139,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=16;
+        const int ProtocolVersion=17; // Older guests ignore the host's paused speed.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -351,7 +351,7 @@ namespace ProjectCounty.Foundation
                         Snapshot(peer);
                         nextDebugProbe=0;
                     }
-                    else if(message.kind=="pour"&&ready.Contains(peer))
+                    else if(message.kind=="pour"&&SimulationSpeed>0&&ready.Contains(peer))
                     {
                         water?.Pour(message.x,message.z,message.volume);
                         RecordAction("water.pour","host-queued",new MapPoint(message.x,message.z));
@@ -631,6 +631,7 @@ namespace ProjectCounty.Foundation
 
         public void Pour(MapPoint point,float cubicMeters)
         {
+            if(SimulationSpeed==0)return;
             if(IsGuest)
             {
                 if(Ready&&host!=null)
@@ -825,7 +826,7 @@ namespace ProjectCounty.Foundation
             yield return Encode(new Message{kind="road-network-end"});
         }
 
-        static bool ValidSpeed(int speed)=>speed is 1 or 3 or 5 or 10;
+        static bool ValidSpeed(int speed)=>speed is 0 or 1 or 3 or 5 or 10;
 
         void ApplySimulationSpeed(int speed)=>Clock.SetSpeed(speed);
 
@@ -1003,7 +1004,7 @@ namespace ProjectCounty.Foundation
             bool generating=generatedRoads.Busy;
             if(!localStroke&&remoteStroke==null)generatedRoads.Pump();
             if(generating&&!generatedRoads.Busy)RoadStatus?.Invoke(generatedRoads.Status);
-            bool advance=!IsGuest&&!localStroke&&remoteStroke==null;
+            bool advance=SimulationSpeed>0&&!IsGuest&&!localStroke&&remoteStroke==null;
             double time=Clock.Seconds;
             long simulationStart=Stopwatch.GetTimestamp();
             map.Towns.AdvanceFrame(time,WaterCover,advance&&!generating&&!generatedRoads.Busy);

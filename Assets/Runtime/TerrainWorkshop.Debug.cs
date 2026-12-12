@@ -137,7 +137,7 @@ namespace ProjectCounty.Foundation
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)};
             var connection=multiplayerOpen?Pixels(networkPanel):default;
             var notification=Time.unscaledTime<noticeUntil&&DebugReportPrivacy.Redact(notice,privateValues)!=notice?
-                Pixels(new Rect(toolbar.x+10,toolbar.y+3,toolbar.width-18,24)):default;
+                Pixels(statusRect):default;
             StartCoroutine(capture.TakeDebug(tool,focus,range,Clock.Speed,connection,notification,
                 (width,height)=>CollectDebugReport(width,height,tool,warning,noteText,includeMap,privateValues),Notify));
 

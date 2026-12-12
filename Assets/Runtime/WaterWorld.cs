@@ -147,14 +147,14 @@ namespace ProjectCounty.Foundation
                     double now=Clock.Seconds;
                     int speed=Clock.Speed;
                     const double interval=WaterFlow.TickSeconds;
-                    if(solver.ActiveCount>0&&now>=next)
+                    if(speed>0&&solver.ActiveCount>0&&now>=next)
                     {
                         int catchUp=speed==1?1:4;
                         if(!wasActive)next=now;
                         // A Windows timer wake may span several high-speed ticks.
                         next=Math.Max(next,now-interval*(catchUp-1));
                         long started=Stopwatch.GetTimestamp();
-                        for(int i=0;i<catchUp&&now>=next&&solver.ActiveCount>0;i++)
+                        for(int i=0;i<catchUp&&now>=next&&solver.ActiveCount>0&&Clock.Speed>0;i++)
                         {
                             solver.Tick(24,Stopwatch.GetTimestamp()+Stopwatch.Frequency/250);
                             next+=interval;
@@ -174,7 +174,8 @@ namespace ProjectCounty.Foundation
                     }
                     if(commands.IsEmpty)
                     {
-                        int wait=active==0?int.MaxValue:Math.Max(1,(int)Math.Ceiling((next-Clock.Seconds)*1000d/Clock.Speed));
+                        // Speed changes signal this worker. While paused, only wake for commands and pending surface delivery.
+                        int wait=active==0||speed==0?int.MaxValue:Math.Max(1,(int)Math.Ceiling((next-Clock.Seconds)*1000d/speed));
                         if(workerSurfaces.Count>0)
                             wait=Math.Min(wait,Math.Max(1,(int)(nextCapture-deliveryClock.ElapsedMilliseconds)));
                         signal.WaitOne(wait==int.MaxValue?Timeout.Infinite:wait);

@@ -1130,12 +1130,18 @@ public static class FoundationBuild
         }
         a.SetSimulationSpeed(10);
         Require(a.SimulationSpeed==1&&server.SimulationSpeed==1,"A guest changed the host's simulation speed.");
-        server.SetSimulationSpeed(5);
+        server.SetSimulationSpeed(0);
+        double pausedAt=server.Clock.Seconds;
+        Wait(()=>a.SimulationSpeed==0&&b.SimulationSpeed==0,"Pause did not reach both guests.");
         b.Stop();
+        Require(b.SimulationSpeed==1,"Disconnect kept the host's pause instead of restoring local speed.");
         Wait(()=>server.Players==2,"Host did not remove the disconnected player.");
         b.Join("127.0.0.1",server.Port);
-        Wait(()=>b.Ready&&b.SimulationSpeed==5,"A rejoining guest did not receive the host's simulation speed.");
+        Wait(()=>b.Ready&&b.SimulationSpeed==0,"A rejoining guest did not receive the host's pause.");
+        a.SetSimulationSpeed(3);
+        Require(a.SimulationSpeed==0&&server.Clock.Seconds==pausedAt,"The host's pause did not hold.");
         server.SetSimulationSpeed(1);
+        Wait(()=>a.SimulationSpeed==1&&b.SimulationSpeed==1&&server.Clock.Seconds>pausedAt,"Resume did not reach both guests.");
         var dab=new TerrainSession.Dab{x=point.X,z=point.Z,radius=280,strength=.75f,seconds=.12f,mode=BrushMode.Lower};
         a.Sculpt(dab);
         Wait(()=>authoritative.Height(point)<raised&&Matches(first,authoritative.Height(point))&&Matches(second,authoritative.Height(point)),
@@ -1295,7 +1301,11 @@ public static class FoundationBuild
         Debug.Log("Water multiplayer and save passed: guest pour, host snapshots, and persisted water levels.");
 
         Require(ReferenceEquals(host.Clock,hostWater.Clock),"The water solver did not use the session's game clock.");
-        long normalSteps=MeasureWaterSteps(1),fastSteps=MeasureWaterSteps(10);
+        long normalSteps=MeasureWaterSteps(1);
+        host.SetSimulationSpeed(0);
+        Wait(()=>guest.SimulationSpeed==0,"The water client did not pause.");
+        Require(MeasureWaterSteps(0)==0,"The solver continued stepping while paused.");
+        long fastSteps=MeasureWaterSteps(10);
         Require(normalSteps is >=3 and <=7&&fastSteps is >=38 and <=62,
             $"The simulation clock produced {normalSteps} steps at 1× and {fastSteps} at 10× in 400 ms.");
         Debug.Log($"Water simulation speed passed: {normalSteps} steps at 1× and {fastSteps} steps at 10× in equal real time.");

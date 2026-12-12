@@ -30,9 +30,27 @@ at runtime. A Windows build is available under `Build/Windows` after running
 
 ## Controls
 
+### Coastline interface
+
+- The bottom toolbar has **Terrain**, **Roads**, **Water**, **Cities** and **Farms**
+  tabs. Click the selected tab or its chevron to collapse or expand the tray.
+  Press Esc to dismiss an open panel or cancel a tool.
+- **Overlays** (O) toggles the map layer panel. Its badge counts visible layers.
+  Choose boundaries, roads, farms, city phases and contours independently.
+  **Clear all** affects only visibility. **Farms → Automatic farms** controls growth.
+- **Space** or the pause button stops water flow and automatic growth.
+  Resume at the previous speed, or choose 1×, 3×, 5× or 10×. The clock shows
+  elapsed simulated session time. Everyone in multiplayer needs the same game version.
+  Only the host controls speed, pause, farm automation and saves.
+- Workshop construction is free, so the treasury reads **Unlimited**.
+  The population estimate uses 3 residents per house or farmhouse, 6 per duplex,
+  24 per apartment building and 120 per tower. It updates with the map.
+- The upper-right menu holds save, load, view and terrain history controls.
+  The people button beside it opens multiplayer.
 - Right mouse drag orbits. Middle mouse drag or WASD pans. Scroll to zoom.
-- **Coast** returns to the starter landscape. **Region** or Home fits the
-  full map. Click the overview to jump to another location.
+- On the minimap, click to jump, use + and − to zoom, or expand the map
+  from its upper right. The target returns to Cedar Coast. Click N or press Home
+  to fit the full region.
 - **Enter workshop** includes the expanded Cedar Coast map with 10 counties
   and 35 named city areas. Click a name to open its area panel. **Boundaries**
   toggles the map overlay.

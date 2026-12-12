@@ -16,6 +16,13 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,MeshFilter> houses=new();
         readonly HashSet<int> dirtyHouses=new();
         readonly List<int> distant=new();
+        const int ParcelTileSize=1024;
+        readonly Dictionary<Vector2Int,MeshFilter> parcelTiles=new();
+        readonly List<Vector2Int> pendingTiles=new();
+        readonly HashSet<Vector2Int> dirtyTiles=new();
+        readonly List<FarmVertex[]> tileRings=new();
+        Vector2Int parcelCenter;
+        int parcelRadius=-1;
         MapPoint origin;
         FarmSimulation.Farm hovered;
         GameObject outlineObject;
@@ -46,14 +53,19 @@ namespace ProjectCounty.Foundation
             roadCuts.sharedMesh=new Mesh{name="Road field cuts"};
             cutObject.SetActive(false);
             map.Farms.Changed+=FarmChanged;
+            map.Farms.LandChanged+=InvalidateParcels;
             map.Farms.Reset+=Reset;
             map.Changed+=TerrainChanged;
         }
 
-        public void Update(MapPoint next,MapPoint focus,float range,FarmSimulation.Farm hover)
+        public void Update(MapPoint next,MapPoint focus,float range,FarmSimulation.Farm hover,bool showParcels=false)
         {
             bool moved=next.X!=origin.X||next.Z!=origin.Z;
+            if(moved)
+                foreach(var tile in parcelTiles.Values)
+                    if(tile)tile.transform.localPosition+=origin.RelativeTo(next);
             origin=next;
+            SyncParcels(focus,range,showParcels);
             if(moved&&previewCuts.Length>0)BuildRoadCuts();
             if(hovered!=hover){hovered=hover;outlineDirty=true;}
             if(refresh||moved||Time.unscaledTime>=nextRefresh)
@@ -68,6 +80,98 @@ namespace ProjectCounty.Foundation
             outlineDirty=false;
             outlineObject.SetActive(hovered!=null);
             if(hovered!=null)BuildOutline(hovered);
+        }
+
+        static Vector2Int TileAt(MapPoint p)=>new((int)(p.X/ParcelTileSize),(int)(p.Z/ParcelTileSize));
+
+        void SyncParcels(MapPoint focus,float range,bool visible)
+        {
+            if(!visible||range>10500||!map.Farms.HasPlots)
+            {
+                if(parcelRadius>=0)ClearParcels();
+                return;
+            }
+            var center=TileAt(focus);
+            int radius=Mathf.CeilToInt(range*1.4f/ParcelTileSize)+1;
+            if(center!=parcelCenter||radius!=parcelRadius)
+            {
+                parcelCenter=center;parcelRadius=radius;
+                pendingTiles.Clear();
+                foreach(var key in parcelTiles.Keys)
+                    if(Math.Abs(key.x-center.x)>radius||Math.Abs(key.y-center.y)>radius)pendingTiles.Add(key);
+                foreach(var key in pendingTiles)
+                {
+                    if(parcelTiles[key])DestroyHouse(parcelTiles[key]);
+                    parcelTiles.Remove(key);
+                    dirtyTiles.Remove(key);
+                }
+                pendingTiles.Clear();
+                for(int z=-radius;z<=radius;z++)
+                for(int x=-radius;x<=radius;x++)
+                {
+                    var key=center+new Vector2Int(x,z);
+                    if(!parcelTiles.ContainsKey(key)||dirtyTiles.Contains(key))pendingTiles.Add(key);
+                }
+                pendingTiles.Sort((a,b)=>(b-center).sqrMagnitude.CompareTo((a-center).sqrMagnitude));
+            }
+
+            // Nearest first. Bound empty spatial queries and upload at most one mesh per frame.
+            for(int i=0;i<24&&pendingTiles.Count>0;i++)
+            {
+                var key=pendingTiles[^1];
+                pendingTiles.RemoveAt(pendingTiles.Count-1);
+                dirtyTiles.Remove(key);
+                double x=key.x*ParcelTileSize,z=key.y*ParcelTileSize;
+                tileRings.Clear();
+                foreach(var plot in map.Farms.PlotsIn(x,z,x+ParcelTileSize,z+ParcelTileSize))
+                    if(TileAt(plot.Center)==key)
+                        foreach(var ring in plot.Rings)tileRings.Add(ring.points);
+                parcelTiles.TryGetValue(key,out var tile);
+                if(tileRings.Count==0)
+                {
+                    if(tile)DestroyHouse(tile);
+                    parcelTiles[key]=null;
+                    continue;
+                }
+                if(!tile)
+                {
+                    var obj=new GameObject("Farm parcel boundaries",typeof(MeshFilter),typeof(MeshRenderer));
+                    obj.layer=WorkshopCapture.OverlayLayer;
+                    obj.transform.SetParent(root,false);
+                    var renderer=obj.GetComponent<MeshRenderer>();
+                    renderer.sharedMaterial=outlineMaterial;
+                    renderer.sortingOrder=-1; // Keep hover and road-cut highlights above the parcel layer.
+                    tile=parcelTiles[key]=obj.GetComponent<MeshFilter>();
+                    tile.sharedMesh=new Mesh{name="Farm parcels"};
+                }
+                tile.transform.localPosition=Vector3.zero;
+                BuildLines(tile.sharedMesh,tileRings,new Color32(255,185,68,190),null);
+                break;
+            }
+        }
+
+        void InvalidateParcels(TerrainMap.SampleArea area)
+        {
+            if(parcelRadius<0)return;
+            // A plot is owned by its center tile, even when its edges cross tile boundaries.
+            const double scale=TerrainMap.Spacing/ParcelTileSize;
+            int left=Math.Max(parcelCenter.x-parcelRadius,(int)(area.MinX*scale)-1);
+            int right=Math.Min(parcelCenter.x+parcelRadius,(int)(area.MaxX*scale)+1);
+            int bottom=Math.Max(parcelCenter.y-parcelRadius,(int)(area.MinZ*scale)-1);
+            int top=Math.Min(parcelCenter.y+parcelRadius,(int)(area.MaxZ*scale)+1);
+            for(int z=bottom;z<=top;z++)
+            for(int x=left;x<=right;x++)
+            {
+                var key=new Vector2Int(x,z);
+                if(parcelTiles.ContainsKey(key)&&dirtyTiles.Add(key))pendingTiles.Add(key);
+            }
+        }
+
+        void ClearParcels()
+        {
+            foreach(var tile in parcelTiles.Values)if(tile)DestroyHouse(tile);
+            parcelTiles.Clear();pendingTiles.Clear();dirtyTiles.Clear();tileRings.Clear();
+            parcelRadius=-1;
         }
 
         void SyncHouses(MapPoint focus,float range)
@@ -230,6 +334,7 @@ namespace ProjectCounty.Foundation
 
         void TerrainChanged(TerrainMap.SampleArea area)
         {
+            InvalidateParcels(area);
             foreach(int id in houses.Keys)
             {
                 var home=map.Farms.Farms[id].Home;
@@ -246,6 +351,7 @@ namespace ProjectCounty.Foundation
 
         void Reset()
         {
+            ClearParcels();
             foreach(var house in houses.Values)DestroyHouse(house);
             houses.Clear();dirtyHouses.Clear();
             hovered=null;outlineObject.SetActive(false);
@@ -256,6 +362,7 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Farms.Changed-=FarmChanged;
+            map.Farms.LandChanged-=InvalidateParcels;
             map.Farms.Reset-=Reset;
             map.Changed-=TerrainChanged;
             Reset();

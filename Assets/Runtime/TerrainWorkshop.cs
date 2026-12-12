@@ -12,8 +12,6 @@ namespace ProjectCounty.Foundation
         static readonly Color Accent=new(.51f,.86f,.75f);
         static readonly Color Warm=new(.98f,.78f,.44f);
         static readonly Color Muted=new(.66f,.75f,.74f);
-        static readonly int[] SimulationSpeeds={1,3,5,10};
-        static readonly GUIContent[] SimulationLabels={new("1×"),new("3×"),new("5×"),new("10×")};
         TerrainMap map;
         enum RoadMode {Straight,Curved,Parallel,Remove}
         public SimulationClock Clock {get;private set;}
@@ -32,7 +30,7 @@ namespace ProjectCounty.Foundation
         int selectedTown;
         MapPoint hoveredPoint;
         RoadMode roadMode;
-        RoadType roadType;
+        RoadType roadType=RoadType.LocalStreet;
         bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible,waitingForRoad,cancelingRoad;
         int parallelRoad,parallelSide=1,roadPlacementVersion,continuationRoad;
         float roadSpacing=68,nextRoadPreview;
@@ -44,7 +42,7 @@ namespace ProjectCounty.Foundation
         bool guestSculpting;
         string address="127.0.0.1",portText="7777",networkNotice="";
         float uiScale=1;
-        Rect sessionButton,networkPanel,boundaryButton,areaPanel;
+        Rect sessionButton,networkPanel,areaPanel;
         TerrainTiles tiles;
         Camera cameraView;
         MapPoint focus,origin;
@@ -69,7 +67,6 @@ namespace ProjectCounty.Foundation
         GUIStyle countyTag,cityTag,activeCountyTag,activeCityTag;
         Rect banner,toolbar,inspector,navigation,simulationControls;
         Rect overviewRect;
-        Rect automaticFarmsButton;
         Rect overlayControls;
         bool roadOverlay,farmOverlay;
         CityPhaseOverlay cityPhases;
@@ -112,6 +109,8 @@ namespace ProjectCounty.Foundation
             map.Roads.Reset+=InvalidateOverviewRoads;
             map.Roads.Changed+=InvalidateOverviewRoad;
             map.Towns.Reset+=ResetTownSelection;
+            map.Towns.Changed+=RefreshTownPopulation;
+            LoadHudArt();
             waterView=new WaterView(transform,water,map);
             capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
@@ -160,7 +159,7 @@ namespace ProjectCounty.Foundation
         void InvalidateOverviewRoads()=>overviewRoadsDirty=true;
         void InvalidateOverviewRoad(RoadNetwork.Path path,bool added)
         {
-            if(path.Road.generated)overviewRoadsDirty=true;
+            overviewRoadsDirty=true;
         }
 
         void RefreshOverviewRoads()
@@ -174,8 +173,8 @@ namespace ProjectCounty.Foundation
             var color=new Color32(224,195,139,220);
             foreach(var path in map.Roads.Roads.Values)
             {
-                if(!path.Road.generated)continue;
                 var last=Project(path.Stations[0].Point);
+                pixels[last.y*size+last.x]=color;
                 int stride=Math.Max(1,(int)(path.Stations.Length*550/path.Length));
                 for(int segment=Math.Min(stride,path.Stations.Length-1);;segment=Math.Min(segment+stride,path.Stations.Length-1))
                 {
@@ -268,7 +267,7 @@ namespace ProjectCounty.Foundation
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
-            farmView.Update(origin,focus,range,hoveredFarm);
+            farmView.Update(origin,focus,range,hoveredFarm,farmOverlay);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
                 townsViewEnd,System.Diagnostics.Stopwatch.GetTimestamp(),water,
                 session.LastCityGrowthMilliseconds,session.LastFarmGrowthMilliseconds);
@@ -283,46 +282,19 @@ namespace ProjectCounty.Foundation
             return editing?brushMode.ToString():"Explore";
         }
 
-        void Layout()
-        {
-            uiScale=Mathf.Min(1,Screen.width/960f,Screen.height/570f);
-            float w=Screen.width/uiScale,h=Screen.height/uiScale;
-            banner=new Rect(17,16,Mathf.Min(440,w*.55f),115);
-            toolbar=new Rect(17,h-85,Mathf.Min(w-34,685),68);
-            inspector=new Rect(w-300,16,283,roadTool?348:cityTool?237:waterTool?218:editing?258:hasLegacyDemoSave?133:101);
-            navigation=new Rect(w-235,h-240,218,223);
-            overviewRect=new Rect(navigation.x+13,navigation.y+28,192,144);
-            simulationControls=new Rect(navigation.x,navigation.y-55,navigation.width,50);
-            sessionButton=new Rect(banner.x,banner.yMax+8,149,28);
-            overlayControls=new Rect(banner.x,sessionButton.yMax+4,558,27);
-            networkPanel=new Rect(banner.x,overlayControls.yMax+4,315,158);
-            boundaryButton=new Rect(sessionButton.xMax+7,sessionButton.y,126,28);
-            automaticFarmsButton=new Rect(boundaryButton.xMax+7,sessionButton.y,147,28);
-            float areaTop=multiplayerOpen?networkPanel.yMax+8:overlayControls.yMax+8;
-            areaPanel=new Rect(banner.x,areaTop,300,Mathf.Min(230,toolbar.y-areaTop-8));
-        }
-
-        bool OnInterface(Vector2 pointer)=>OnFixedInterface(pointer)||boundaries.IsLabel(pointer);
-
-        bool OnFixedInterface(Vector2 pointer) =>
-            banner.Contains(pointer)||toolbar.Contains(pointer)||inspector.Contains(pointer)||navigation.Contains(pointer)||
-            simulationControls.Contains(pointer)||
-            sessionButton.Contains(pointer)||boundaryButton.Contains(pointer)||
-            automaticFarmsButton.Contains(pointer)||
-            overlayControls.Contains(pointer)||
-            (multiplayerOpen&&networkPanel.Contains(pointer))||
-            ((boundaries.Selected!=null||selectedTown!=0)&&areaPanel.Contains(pointer));
-
         void ReadInputs()
         {
             bool text=editingHeightText||uiTextFocused;
             if(!text)
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
-                if(Input.GetKeyDown(KeyCode.Escape)&&!roadTool)
+                if(Input.GetKeyDown(KeyCode.O))ToggleOverlays();
+                if(Input.GetKeyDown(KeyCode.Space))TogglePause();
+                if(Input.GetKeyDown(KeyCode.Escape))
                 {
-                    FinishStroke();
-                    editing=false;waterTool=false;cityTool=false;picking=false;ResetRoadPlacement();
+                    if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
+                    else if(roadTool&&(hasRoadStart||parallelRoad!=0||waitingForRoad))ResetRoadPlacement();
+                    else ChooseTab(0);
                 }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
@@ -331,6 +303,11 @@ namespace ProjectCounty.Foundation
             Vector2 pointer=new(Input.mousePosition.x,Screen.height-Input.mousePosition.y);
             pointer/=uiScale;
             bool onInterface=OnInterface(pointer);
+            if(Input.GetMouseButtonDown(0)&&!onInterface&&(menuOpen||multiplayerOpen||miniExpanded))
+            {
+                CloseMenus();
+                return;
+            }
             float dt=Time.unscaledDeltaTime;
             bool orbit=Input.GetMouseButton(1), pan=Input.GetMouseButton(2);
             if(!orbit)cancelingRoad=false;
@@ -396,6 +373,12 @@ namespace ProjectCounty.Foundation
                 return;
             }
             if(roadTool){ReadRoad(point);return;}
+            if(waterTool&&Clock.Speed==0)
+            {
+                FinishStroke();
+                if(Input.GetMouseButtonDown(0))Notify("Resume the simulation to pour water.");
+                return;
+            }
             if(waterTool)waterView.Marker(point,origin,map.Height(point),Mathf.Clamp(range*.009f,8,46),true);
             else DrawFootprint(point);
             if(Input.GetMouseButtonDown(0))
@@ -619,6 +602,7 @@ namespace ProjectCounty.Foundation
         {
             selectedTown=0;
             townPending=false;
+            RecountPopulation();
         }
 
         void DrawFootprint(MapPoint center)=>DrawFootprint(center,radius,picking?Warm:Accent);
@@ -656,6 +640,8 @@ namespace ProjectCounty.Foundation
         void FitWorld()
         {
             FinishStroke();editing=false;waterTool=false;roadTool=false;cityTool=false;ResetRoadPlacement();
+            picking=false;
+            activeTab=0;
             FrameRegion();
             Notify("Full region");
         }
@@ -749,30 +735,28 @@ namespace ProjectCounty.Foundation
             boundaries.Draw(Screen.width,Screen.height,range,cityPhases.enabled);
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
+            DrawHud();
+            GUI.matrix=previous;
+        }
+
+        void DrawHud()
+        {
             bool previousEnabled=GUI.enabled;
             if(debugOptions)GUI.enabled=false;
             DrawBoundaryLabels();
-            GUI.Box(banner,GUIContent.none,panel);
-            if(brandLogo)GUI.DrawTexture(new Rect(banner.x+12,banner.y+16,48,48),brandLogo,ScaleMode.ScaleToFit);
-            GUI.Label(new Rect(banner.x+67,banner.y+8,banner.width-81,20),"PROJECT COUNTY  /  TERRAIN WORKSHOP",caption);
-            GUI.Label(new Rect(banner.x+65,banner.y+24,banner.width-79,43),"Cedar Coast",title);
-            GUI.Label(new Rect(banner.x+68,banner.y+61,banner.width-82,16),"1,000 × 1,000 MILE REGION",caption);
-            DrawCurrentAreas();
-            DrawToolbar();
-            DrawInspector();
+            DrawDashboard();
+            DrawTools();
             DrawNavigation();
             DrawSimulationSpeed();
-            DrawMultiplayer();
-            DrawAutomationControls();
-            DrawOverlayControls();
+            DrawUtilities();
             DrawAreaPanel();
             DrawRoadMeasurements();
+            DrawHudStatus();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
             GUI.enabled=previousEnabled;
             if(debugOptions)DrawDebugOptions();
-            GUI.matrix=previous;
         }
 
         void UpdateCurrentAreas()
@@ -856,28 +840,6 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void DrawCurrentAreas()
-        {
-            float width=(banner.width-35)*.5f,y=banner.y+83;
-            DrawArea(new Rect(banner.x+14,y,width,23),currentCounty,false,"Outside county limits");
-            var cityBox=new Rect(banner.x+21+width,y,width,23);
-            var town=hoverOnMap?map.Towns.At(hoveredPoint):null;
-            if(town==null)DrawArea(cityBox,currentCity,true,currentCounty==null?"—":"Unincorporated");
-            else if(GUI.Button(cityBox,"City · "+town.Name,selectedTown==town.Id?activeCityTag:cityTag))SelectTown(town.Id);
-
-            void DrawArea(Rect rect,JurisdictionMap.Area area,bool city,string empty)
-            {
-                string kind=city?"City":"County";
-                if(area==null)
-                {
-                    GUI.Label(rect,kind+" · "+empty,caption);
-                    return;
-                }
-                if(GUI.Button(rect,kind+" · "+area.Name,AreaStyle(area)))
-                    SelectArea(area.Id);
-            }
-        }
-
         void DrawTitleScreen()
         {
             float width=Screen.width,height=Screen.height;
@@ -900,18 +862,6 @@ namespace ProjectCounty.Foundation
 
         void DrawBoundaryLabels()
         {
-            boundaryReservations.Clear();
-            boundaryReservations.Add(banner);
-            boundaryReservations.Add(toolbar);
-            boundaryReservations.Add(inspector);
-            boundaryReservations.Add(navigation);
-            boundaryReservations.Add(simulationControls);
-            boundaryReservations.Add(sessionButton);
-            boundaryReservations.Add(boundaryButton);
-            boundaryReservations.Add(automaticFarmsButton);
-            boundaryReservations.Add(overlayControls);
-            if(multiplayerOpen)boundaryReservations.Add(networkPanel);
-            if(boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
                 area=>AreaStyle(area).CalcSize(new GUIContent(AreaTagText(area))).x);
@@ -960,11 +910,6 @@ namespace ProjectCounty.Foundation
 
         void DrawAreaPanel()
         {
-            if(GUI.Button(boundaryButton,"Boundaries",boundaries.Visible?activeAction:action))
-            {
-                boundaries.Visible=!boundaries.Visible;
-                if(!boundaries.Visible)SelectArea(null);
-            }
             if(map.Towns.Towns.TryGetValue(selectedTown,out var town))
             {
                 DrawTownPanel(town);
@@ -972,7 +917,7 @@ namespace ProjectCounty.Foundation
             }
             var area=boundaries.Selected;
             if(area==null)return;
-            GUI.Box(areaPanel,GUIContent.none,panel);
+            Frame(areaPanel);
             float x=areaPanel.x+13,y=areaPanel.y+9,w=areaPanel.width-26;
             GUI.Label(new Rect(x,y,w-56,17),area.IsCity?"CITY":"COUNTY",caption);
             if(GUI.Button(new Rect(x+w-55,y,55,24),"Close",action))SelectArea(null);
@@ -999,7 +944,7 @@ namespace ProjectCounty.Foundation
 
         void DrawTownPanel(TownSimulation.Town town)
         {
-            GUI.Box(areaPanel,GUIContent.none,panel);
+            Frame(areaPanel);
             float x=areaPanel.x+13,y=areaPanel.y+9,w=areaPanel.width-26;
             GUI.Label(new Rect(x,y,w-56,17),"CITY",caption);
             if(GUI.Button(new Rect(x+w-55,y,55,24),"Close",action))SelectTown(0);
@@ -1016,11 +961,8 @@ namespace ProjectCounty.Foundation
 
         void DrawMultiplayer()
         {
-            string captionText=session.IsHost?"Multiplayer · "+session.Players:session.IsGuest?"Multiplayer · Joined":"Multiplayer";
-            if(GUI.Button(sessionButton,captionText,multiplayerOpen?activeAction:action))
-            { FinishStroke();multiplayerOpen=!multiplayerOpen;GUI.FocusControl(null); }
             if(!multiplayerOpen)return;
-            GUI.Box(networkPanel,GUIContent.none,panel);
+            Frame(networkPanel);
             float x=networkPanel.x+10,y=networkPanel.y+8;
             GUI.Label(new Rect(x,y,295,20),session.IsHost?session.Status+" · "+session.Players+" player(s)":session.Status,body);
             GUI.Label(new Rect(x,y+24,210,18),"Host address",caption);
@@ -1056,30 +998,6 @@ namespace ProjectCounty.Foundation
             GUI.Label(new Rect(x,y+119,295,18),networkNotice.Length>0?networkNotice:"Direct connection · trusted LAN or VPN",caption);
         }
 
-        void DrawToolbar()
-        {
-            GUI.Box(toolbar,GUIContent.none,panel);
-            string help=cityTool?"Click beside an existing street to found a town • Esc cancels":
-                roadTool?RoadHelp():waterTool?"Hold left mouse to pour water • Release to stop adding it":
-                editing?(range>EditDistance?"Zoom in to sculpt terrain":picking?"Click the ground to sample its elevation":
-                "Drag to sculpt  •  Shift reverses raise/lower  •  Ctrl+Z undo  •  Ctrl+Y redo"):
-                "Right drag to orbit  •  Middle drag or WASD to pan  •  Scroll to zoom";
-            GUI.Label(new Rect(toolbar.x+11,toolbar.y+4,toolbar.width-19,22),
-                Time.unscaledTime<noticeUntil?notice:hoveredFarm!=null?
-                $"Farm {hoveredFarm.Id} · {hoveredFarm.Acres:N0} acres · {hoveredFarm.WheatCount:N0} wheat · {hoveredFarm.WoodlandCount:N0} wooded":help,body);
-            string[] names={"Explore","Raise","Lower","Smooth","Flatten","Water","Roads","Place City"};
-            float width=(toolbar.width-26)/names.Length;
-            for(int i=0;i<names.Length;i++)
-            {
-                bool selected=i==0?!editing&&!waterTool&&!roadTool&&!cityTool:
-                    i==5?waterTool:i==6?roadTool:i==7?cityTool:editing&&(int)brushMode==i-1;
-                if(!GUI.Button(new Rect(toolbar.x+10+i*width,toolbar.y+31,width-5,26),names[i],selected?activeAction:action))continue;
-                FinishStroke();ResetRoadPlacement();picking=false;waterTool=i==5;roadTool=i==6;cityTool=i==7;editing=i>0&&i<5;
-                if(editing)brushMode=(BrushMode)(i-1);
-                session.RecordDebugAction("Tool selected: "+CaptureTool());
-            }
-        }
-
         string RoadHelp()
         {
             if(range>EditDistance)return "Zoom in to place roads";
@@ -1110,38 +1028,6 @@ namespace ProjectCounty.Foundation
                 $"Recommended grade ≤ {path.Profile.RecommendedGrade:0}%",caption);
             GUI.Label(new Rect(box.x+9,box.y+48,width-18,16),
                 $"Recommended turn ≤ {path.Profile.RecommendedTurn:0}°",caption);
-        }
-
-        void DrawSimulationSpeed()
-        {
-            GUI.Box(simulationControls,GUIContent.none,panel);
-            float x=simulationControls.x+9,y=simulationControls.y;
-            GUI.Label(new Rect(x,y+3,199,14),session.IsGuest?"SIMULATION SPEED · HOST":"SIMULATION SPEED",caption);
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled&&!session.IsGuest;
-            for(int i=0;i<SimulationSpeeds.Length;i++)
-            {
-                int speed=SimulationSpeeds[i];
-                if(GUI.Button(new Rect(x+i*51,y+20,47,24),SimulationLabels[i],
-                    session.SimulationSpeed==speed?activeAction:action))
-                    session.SetSimulationSpeed(speed);
-            }
-            GUI.enabled=enabled;
-        }
-
-        void DrawOverlayControls()
-        {
-            float x=overlayControls.x,y=overlayControls.y;
-            if(GUI.Button(new Rect(x,y,112,27),"Road overlay",roadOverlay?activeAction:action))roadOverlay=!roadOverlay;
-            if(GUI.Button(new Rect(x+118,y,112,27),"Farm overlay",farmOverlay?activeAction:action))farmOverlay=!farmOverlay;
-            if(GUI.Button(new Rect(x+236,y,112,27),"City phases",cityPhases.enabled?activeAction:action))
-                cityPhases.enabled=!cityPhases.enabled;
-            if(!farmOverlay)return;
-            double acres=0;
-            foreach(var farm in map.Farms.Farms.Values)acres+=farm.Acres;
-            var summary=new Rect(x+354,y,204,27);
-            GUI.Box(summary,GUIContent.none,panel);
-            GUI.Label(new Rect(summary.x+8,y+4,190,20),$"{map.Farms.Farms.Count:N0} farms  ·  {acres:N0} acres",body);
         }
 
         void DrawRegionalOverlays()
@@ -1195,7 +1081,7 @@ namespace ProjectCounty.Foundation
                 }
                 GL.End();
             }
-            if(farmOverlay&&range>=2500&&pitch>=54)
+            if(farmOverlay&&range>=2500&&(pitch>=54||range>EditDistance))
             {
                 GL.Begin(GL.TRIANGLES);
                 GL.Color(new Color(.52f,1f,.79f,1f));
@@ -1219,75 +1105,19 @@ namespace ProjectCounty.Foundation
             static void Vertex(Vector3 p)=>GL.Vertex3(p.x,p.y,0);
         }
 
-        void DrawAutomationControls()
-        {
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled&&!session.IsGuest;
-            if(GUI.Button(automaticFarmsButton,session.AutomaticFarmsEnabled?"Automatic farms · On":"Automatic farms · Off",
-                session.AutomaticFarmsEnabled?activeAction:action))
-                session.SetAutomaticFarms(!session.AutomaticFarmsEnabled);
-            GUI.enabled=enabled;
-        }
-
-        void DrawInspector()
-        {
-            GUI.Box(inspector,GUIContent.none,panel);
-            float x=inspector.x+13,y=inspector.y+9,w=inspector.width-26;
-            if(roadTool){DrawRoadInspector(x,y,w);return;}
-            if(cityTool){DrawTownInspector(x,y,w);return;}
-            if(waterTool)
-            {
-                GUI.Label(new Rect(x,y,w,20),"WATER SOURCE",caption);
-                GUI.Label(new Rect(x,y+28,w,20),"Flow rate   "+waterRate.ToString("N0")+" m³/s",body);
-                waterRate=GUI.HorizontalSlider(new Rect(x,y+54,w,16),waterRate,300,15000);
-                if(GUI.Button(new Rect(x,y+84,w,27),"Test boat wake",action))ShowWake();
-                if(GUI.Button(new Rect(x,y+117,w,27),"Contour lines",contours?activeAction:action))contours=!contours;
-                string flow=session.IsGuest?"Water simulated by host":water.ActiveCount==0?"Flow solver idle":
-                    water.ActiveCount+" active water tiles";
-                GUI.Label(new Rect(x,y+152,w,20),flow,caption);
-                GUI.Label(new Rect(x,y+173,w,20),"Surface updates   "+waterView.UploadMilliseconds.ToString("0.00")+" ms",caption);
-                return;
-            }
-            GUI.Label(new Rect(x,y,w,20),editing?"TERRAIN BRUSH":"MAP OPTIONS",caption);
-            if(editing)
-            {
-                GUI.Label(new Rect(x,y+27,w,18),"Radius   "+radius.ToString("0")+" m",body);
-                radius=GUI.HorizontalSlider(new Rect(x,y+49,w,15),radius,24,1600);
-                GUI.Label(new Rect(x,y+67,w,18),"Strength   "+Mathf.RoundToInt(strength*100)+"%",body);
-                strength=GUI.HorizontalSlider(new Rect(x,y+89,w,15),strength,.05f,1f);
-                if(brushMode==BrushMode.Flatten)
-                {
-                    GUI.Label(new Rect(x,y+108,110,22),"Target (meters)",body);
-                    GUI.SetNextControlName("height");
-                    string value=GUI.TextField(new Rect(x+111,y+108,62,22),targetText,10,field);
-                    if(value!=targetText)
-                    {
-                        targetText=value;
-                        if(float.TryParse(value,out float entered)&&float.IsFinite(entered))
-                            targetHeight=Mathf.Clamp(entered,TerrainMap.MinHeight,TerrainMap.MaxHeight);
-                    }
-                    if(GUI.Button(new Rect(x+179,y+108,w-179,22),"Sample",picking?activeAction:action))
-                        picking=!picking;
-                }
-                y+=136;
-            }
-            if(GUI.Button(new Rect(x,y+17,w,27),"Contour lines",contours?activeAction:action))contours=!contours;
-            GUI.enabled=map.CanUndo;
-            if(GUI.Button(new Rect(x,y+53,w*.5f-3,27),"Undo",action))History(false);
-            GUI.enabled=map.CanRedo;
-            if(GUI.Button(new Rect(x+w*.5f+3,y+53,w*.5f-3,27),"Redo",action))History(true);
-            GUI.enabled=true;
-            if(!editing&&hasLegacyDemoSave&&GUI.Button(new Rect(x,y+85,w,25),"Load old Boundary demo save",action))
-                Load(true);
-            if(editing)GUI.Label(new Rect(x,y+86,w,20),map.EditCount.ToString("N0")+" edited elevation samples",caption);
-        }
-
         void DrawTownInspector(float x,float y,float w)
         {
-            GUI.Label(new Rect(x,y,w,20),"PLACE CITY",caption);
-            GUI.Label(new Rect(x,y+25,w,20),townPending?"Waiting for host…":"Click dry, mostly flat ground",body);
+            GUI.Label(new Rect(x,y,w,20),cityTool?"PLACE CITY":"CITY DIRECTORY",caption);
+            GUI.Label(new Rect(x,y+25,w,20),townPending?"Waiting for host…":cityTool?"Click dry, mostly flat ground":"Select a city to visit it",body);
             GUI.Label(new Rect(x,y+55,w,19),"SETTLEMENTS",caption);
             int count=map.Towns.Towns.Count;
+            if(count==0)
+            {
+                Glyph(new Rect(x+w/2-34,y+88,68,50),"place",Color.white);
+                Text(new Rect(x,y+145,w,24),"No cities yet",16,Paper,TextAnchor.MiddleCenter,true);
+                Text(new Rect(x,y+171,w,24),"Use Place city to start a settlement.",14,Muted,TextAnchor.MiddleCenter);
+                return;
+            }
             const float listHeight=139;
             float listWidth=w-(count*27>listHeight?17:0);
             townListScroll=GUI.BeginScrollView(new Rect(x,y+80,w,listHeight),townListScroll,new Rect(0,0,listWidth,count*27));
@@ -1303,57 +1133,6 @@ namespace ProjectCounty.Foundation
             range=Mathf.Min(range,260);
         }
 
-        void DrawRoadInspector(float x,float y,float w)
-        {
-            GUI.Label(new Rect(x,y,w,20),"ROAD TYPE",caption);
-            string[] modes={"Straight","Curved","Parallel","Remove"};
-            float half=w*.5f-3;
-            for(int i=0;i<RoadProfile.Count;i++)
-            {
-                var type=(RoadType)i;
-                var profile=RoadProfile.For(type);
-                float bx=x+(i%2)*(half+6),by=y+23+(i/2)*27;
-                if(!GUI.Button(new Rect(bx,by,half,23),profile.Name,roadType==type?activeAction:action)||roadType==type)continue;
-                roadType=type;
-                if(roadMode==RoadMode.Parallel)HideRoadPreview();
-                else ResetRoadPlacement();
-            }
-            y+=105;
-            for(int i=0;i<modes.Length;i++)
-            {
-                float bx=x+(i%2)*(half+6),by=y+26+(i/2)*32;
-                if(GUI.Button(new Rect(bx,by,half,26),modes[i],(int)roadMode==i?activeAction:action))
-                {
-                    roadMode=(RoadMode)i;
-                    ResetRoadPlacement();
-                }
-            }
-            var selected=RoadProfile.For(roadType);
-            GUI.Label(new Rect(x,y+91,w,18),$"{selected.HalfWidth*2:F1} m wide  ·  {selected.HalfWidth*2/.3048f:F0} ft",body);
-            if(roadMode==RoadMode.Parallel)
-            {
-                var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
-                float minimum=RoadNetwork.ParallelMinimum(guide,selected);
-                float current=Mathf.Max(minimum,roadSpacing);
-                GUI.Label(new Rect(x,y+111,w,19),$"Centerline spacing  {current:0} m",body);
-                float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+130,w,16),current,
-                    minimum,RoadNetwork.MaximumSpacing));
-                if(spacing!=current){roadSpacing=spacing;HideRoadPreview();}
-            }
-            else GUI.Label(new Rect(x,y+120,w,18),"Rock cuts in tan · Embankments in green",caption);
-            if(roadPreviewVisible&&roadPreview.Path!=null)
-            {
-                var path=roadPreview.Path;
-                GUI.Label(new Rect(x,y+153,w,20),$"{path.Length:N0} m  ·  {path.GradePercent:F1}% grade",body);
-            }
-            string status=roadPreviewVisible?roadPreview.Error??roadPreview.Warning:null;
-            if(!string.IsNullOrEmpty(status))
-            {
-                var wrap=new GUIStyle(body){wordWrap=true,normal={textColor=Warm}};
-                GUI.Label(new Rect(x,y+175,w,48),status,wrap);
-            }
-        }
-
         void ShowWake()
         {
             FinishStroke();
@@ -1362,35 +1141,6 @@ namespace ProjectCounty.Foundation
             SetFocus(point.X,point.Z);range=720;pitch=42;heading=0;
             waterView.StartVessel(point);
             Notify("Boat wake test · Cedar Coast");
-        }
-
-        void DrawNavigation()
-        {
-            GUI.Box(navigation,GUIContent.none,panel);
-            GUI.Label(new Rect(navigation.x+13,navigation.y+6,192,20),"REGIONAL OVERVIEW",caption);
-            GUI.DrawTexture(overviewRect,overview,ScaleMode.StretchToFill);
-            if(overviewRoads)GUI.DrawTexture(overviewRect,overviewRoads,ScaleMode.StretchToFill);
-            float nx=(float)(focus.X/TerrainMap.Extent),nz=(float)(focus.Z/TerrainMap.Extent);
-            float ox=overviewRect.x+nx*overviewRect.width,oy=overviewRect.yMax-nz*overviewRect.height;
-            Color color=GUI.color;GUI.color=Warm;
-            GUI.DrawTexture(new Rect(ox-4,oy-1,8,2),Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(ox-1,oy-4,2,8),Texture2D.whiteTexture);
-            GUI.color=color;
-            Event input=Event.current;
-            if(input.type==EventType.MouseDown&&input.button==0&&overviewRect.Contains(input.mousePosition))
-            {
-                float px=(input.mousePosition.x-overviewRect.x)/overviewRect.width;
-                float pz=(overviewRect.yMax-input.mousePosition.y)/overviewRect.height;
-                SetFocus(px*TerrainMap.Extent,pz*TerrainMap.Extent);
-                range=Mathf.Min(range,25000);pitch=57;
-                input.Use();
-            }
-            float x=navigation.x+13,y=navigation.y+178;
-            if(GUI.Button(new Rect(x,y,46,24),"Coast",action))ReturnToCoast();
-            if(GUI.Button(new Rect(x+49,y,50,24),"Region",action))FitWorld();
-            if(GUI.Button(new Rect(x+102,y,44,24),"Save",action))Save();
-            if(GUI.Button(new Rect(x+149,y,44,24),"Load",action))Load();
-            GUI.Label(new Rect(x,y+25,196,18),range>=1000?(range/1000).ToString("0.0")+" km camera range":range.ToString("0")+" m camera range",caption);
         }
 
         void OnDestroy()
@@ -1405,6 +1155,7 @@ namespace ProjectCounty.Foundation
                 map.Roads.Changed-=InvalidateOverviewRoad;
                 map.Changed-=InvalidateAreaHover;
                 map.Towns.Reset-=ResetTownSelection;
+                map.Towns.Changed-=RefreshTownPopulation;
             }
             roadView?.Dispose();
             townView?.Dispose();
