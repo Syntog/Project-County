@@ -12,6 +12,8 @@ namespace ProjectCounty.Foundation
         public const int Size=2048;
         public const float PeakLimit=36000;
         public readonly bool HighPeaks;
+        public readonly WorldShorelines Shores;
+        internal readonly bool[] ValleyTrunk;
 
         // PCW2 raises highlands after routing drainage. The curve is monotone,
         // keeping outlets and lake planes intact. Low plains stay at their old
@@ -96,7 +98,7 @@ namespace ProjectCounty.Foundation
             return v*v*(3-2*v);
         }
 
-        sealed class Noise
+        internal sealed class Noise
         {
             readonly float[] samples=new float[512*512];
             public Noise(uint seed)
@@ -141,7 +143,8 @@ namespace ProjectCounty.Foundation
             public readonly uint Key;
             public readonly Landform Shape;
             public readonly ushort[] Bed=new ushort[Count], Spill=new ushort[Count];
-            public readonly int[] Flow=new int[Count];
+            public readonly int[] Flow=new int[Count],Links=new int[Count];
+            public readonly bool[] ValleyTrunk;
             public readonly byte[] Soil=new byte[Count], Woodland=new byte[Count];
             public readonly int[] Sea=new int[101], LakeDepth=new int[101];
             public readonly bool Tidal;
@@ -158,6 +161,7 @@ namespace ProjectCounty.Foundation
                 var basins=Basins();
                 if(shape==Landform.Valley)
                 {
+                    ValleyTrunk=new bool[Count];
                     vertical=(key&1)==0;
                     centre=new double[Size];
                     radius=new double[Size];
@@ -322,7 +326,7 @@ namespace ProjectCounty.Foundation
             // Flow follows previously removed cells, never uphill or in cycles.
             void RouteWater()
             {
-                int[] head=new int[65536],tail=new int[65536],links=new int[Count],order=new int[Count];
+                int[] head=new int[65536],tail=new int[65536],links=Links,order=new int[Count];
                 int[] offsets={-Size,1,Size,-1,1-Size,Size+1,Size-1,-Size-1};
                 int lake=Shape==Landform.GreatLakes?Datum+185*16:0;
                 for(int i=0;i<Count;i++)
@@ -387,7 +391,11 @@ namespace ProjectCounty.Foundation
                         int hi=Math.Min(Mask,(int)((centre[j]+radius[j])/Step-.5));
                         for(int t=lo;t<=hi;t++)
                             if(Math.Abs((t+.5)*Step-centre[j])<=radius[j])
-                                Flow[vertical?j*Size+t:t*Size+j]+=65000;
+                            {
+                                int i=vertical?j*Size+t:t*Size+j;
+                                Flow[i]+=65000;
+                                ValleyTrunk[i]=true;
+                            }
                     }
                 }
                 double tide=Random(12);
@@ -430,7 +438,8 @@ namespace ProjectCounty.Foundation
 
         WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,int version)
         {
-            HighPeaks=version==2;
+            HighPeaks=version>=2;
+            ValleyTrunk=baseMap.ValleyTrunk;
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
             int threshold=1150+(100-rivers)*(100-rivers);
             double relief=(1+(hills-50)*.0045)/16.0;
@@ -466,6 +475,7 @@ namespace ProjectCounty.Foundation
             var fresh=Distances(false);
             var salt=baseMap.Tidal?Distances(true):null;
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));
+            if(version>=3)Shores=new WorldShorelines(this,baseMap.Links,baseMap.Flow,baseMap.Key,workers);
         }
 
         // Two-pass chamfer distance, in thirds of a cell. A padded border

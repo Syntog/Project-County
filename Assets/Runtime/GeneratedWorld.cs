@@ -8,6 +8,7 @@ namespace ProjectCounty.Foundation
     {
         public readonly WorldRecipe Recipe;
         public readonly WorldAtlas Atlas;
+        public WorldShorelines Shores=>Atlas.Shores;
         public readonly JurisdictionMap Counties;
         public readonly MapPoint Start;
         readonly byte[] locations;
@@ -26,7 +27,7 @@ namespace ProjectCounty.Foundation
         {
             Recipe=r;
             key=Mix((uint)r.seed+0x4317bu);
-            // Both versions survey the same unamplified relief. Mountain height
+            // All versions survey the same unamplified relief. Mountain height
             // and slider choices must never move the county lines.
             var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties};
             var reference=WorldAtlas.Generate(original);
@@ -49,6 +50,7 @@ namespace ProjectCounty.Foundation
                 double dx=x-N*.5,dz=z-N*.5;
                 double score=Atlas.Fertility[i]*.15-(dx*dx+dz*dz)*.00012-Math.Max(0,h-160)*.05;
                 if(score+22<=bestScore)continue;
+                if(Shores!=null&&Shores.Signed((x+.5)*Cell,(z+.5)*Cell)>-.5f)continue;
                 float variation=0;
                 bool wet=false,near=false;
                 for(int a=-1;a<=1;a++)
@@ -93,7 +95,8 @@ namespace ProjectCounty.Foundation
         }
 
         // Deform the coordinate field, never the drainage graph. At most 100 m
-        // per axis on a 786 m atlas cell. The same lookup drives water and land.
+        // per axis on a 786 m atlas cell. PCW3 uses this lookup for terrain
+        // and water levels, and an independent world-space bank contour.
         void Grid(double x,double z,out int i,out float u,out float v)
         {
             x=Math.Clamp(x,0,TerrainMap.Extent);z=Math.Clamp(z,0,TerrainMap.Extent);
@@ -130,14 +133,64 @@ namespace ProjectCounty.Foundation
             return cover>=.5f?kind:(byte)0;
         }
 
+        // The PCW3 field determines which side of the bank we are on. Use
+        // the watershed only for physical properties. A curved channel can
+        // leave the four nearest atlas samples, especially on tight bends.
+        byte Channel(int i,float u,float v,float cover,out float level,out float depth)
+        {
+            level=depth=0;
+            if(cover<=0)return 0;
+            int x=i%N,z=i/N;
+            float total=0,head=0,bed=0,strongest=0;
+            byte kind=0;
+            void Gather(int radius)
+            {
+                int left=Math.Max(-x,1-radius),right=Math.Min(N-1-x,radius);
+                int south=Math.Max(-z,1-radius),north=Math.Min(N-1-z,radius);
+                for(int b=south;b<=north;b++)
+                for(int a=left;a<=right;a++)
+                {
+                    int j=i+b*N+a;
+                    byte wet=Atlas.Water[j];
+                    if(wet==0)continue;
+                    float w=radius*radius-(a-u)*(a-u)-(b-v)*(b-v);
+                    if(w<=0)continue;
+                    w=w*w*w;
+                    total+=w;
+                    head+=Atlas.Surface[j]*w;
+                    bed+=Atlas.Ground[j]*w;
+                    if(w>strongest){strongest=w;kind=wet;}
+                }
+            }
+            Gather(2);
+            if(total==0)Gather(4);
+            if(total==0)return 0;
+            level=kind==1?WaterFlow.SeaLevel:head/total;
+            depth=Math.Max(.6f,level-bed/total);
+            return cover>=.5f?kind:(byte)0;
+        }
+
         internal byte WaterAt(double x,double z,out float level)
         {
+            float cover=Shores==null?1:Clamp(.5f+Shores.Signed(x,z));
+            if(cover==0){level=0;return 0;}
             Grid(x,z,out int i,out float u,out float v);
-            return Water(i,u,v,out level,out _,out _);
+            return Shores!=null?Channel(i,u,v,cover,out level,out _):Water(i,u,v,out level,out _,out _);
         }
 
         internal float ShoreSample(double x,double z,out float level)
         {
+            if(Shores!=null)
+            {
+                float margin=Math.Clamp(Shores.Signed(x,z),-.5f,.5f);
+                level=0;
+                if(margin>-.5f)
+                {
+                    Grid(x,z,out int j,out float a,out float b);
+                    Channel(j,a,b,margin+.5f,out level,out _);
+                }
+                return margin;
+            }
             Grid(x,z,out int i,out float u,out float v);
             Water(i,u,v,out level,out _,out float cover);
             return cover-.5f;
@@ -146,9 +199,18 @@ namespace ProjectCounty.Foundation
         public float Height(double x,double z)
         {
             Grid(x,z,out int i,out float u,out float v);
-            var g=Atlas.Ground;
+            // Carve the bed once at the curved channel. The old gridded bed
+            // would otherwise remain visible as a trench on the dry side.
+            var g=Shores==null?Atlas.Ground:Atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
-            byte kind=Water(i,u,v,out float level,out float depth,out float cover);
+            float level,depth,cover;
+            byte kind;
+            if(Shores==null)kind=Water(i,u,v,out level,out depth,out cover);
+            else
+            {
+                cover=Clamp(.5f+Shores.Signed(x,z));
+                kind=Channel(i,u,v,cover,out level,out depth);
+            }
             if(kind!=0)
             {
                 float taper=Clamp((cover-.5f)*(kind==3?7:3.1f));
@@ -184,7 +246,7 @@ namespace ProjectCounty.Foundation
         public float Fertility(double x,double z)
         {
             Grid(x,z,out int i,out float u,out float v);
-            if(Water(i,u,v,out _,out _,out _)!=0)return -1;
+            if(Shores!=null?Shores.Signed(x,z)>=0:Water(i,u,v,out _,out _,out _)!=0)return -1;
             return Math.Clamp(Field(Atlas.Fertility,i,u,v)+5*Noise(x,z,514,997)+2*Noise(x,z,103,998),0,100);
         }
         public float Woodland(double x,double z)

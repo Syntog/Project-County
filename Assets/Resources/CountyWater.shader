@@ -3,6 +3,8 @@ Shader "County/Water"
     Properties
     {
         _DynamicWater("Streamed surface", Float) = 0
+        _SmoothShores("Use signed shorelines", Float) = 0
+        _ShoreDistance("Shore distance", 2D) = "black" {}
         [Enum(UnityEngine.Rendering.CompareFunction)] _DepthTest("Depth test", Float) = 4
     }
     SubShader
@@ -22,6 +24,8 @@ Shader "County/Water"
             float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled, _CountyDiagnosticMode;
             float _CountySimulationTime, _CountyWaterPresentationTime;
             sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
+            sampler2D _ShoreDistance;
+            float _SmoothShores;
             float4 _CountyWaterMaskArea, _CountyWaterOrigin, _CountyVessel;
             static const float TileCells=32;
             static const float AtlasPitch=34;
@@ -136,6 +140,9 @@ Shader "County/Water"
             fixed4 frag(Varying input):SV_Target
             {
                 float depth;
+                float distanceToView=length(_WorldSpaceCameraPos-input.world);
+                float2 p=input.world.xz+_CountyWaterOrigin.xy;
+                float shoreDistance=0;
                 if(_DynamicWater>.5)
                 {
                     float2 cell=WaterCell(input.world.xz);
@@ -156,9 +163,16 @@ Shader "County/Water"
                 else
                 {
                     if(_CountyWaterMaskEnabled>.5)clip(.5-Page(floor(WaterCell(input.world.xz)/TileCells)).x);
-                    // These signed distances interpolate over the same triangles as the land.
-                    clip(min(input.sample.g,input.sample.b));
-                    depth=1-exp(-input.sample.g*.5);
+                    if(_SmoothShores>.5)
+                    {
+                        // The depth buffer intersects the bed. Use the same
+                        // bank as CountyLand even between coarse mesh vertices.
+                        clip(12000-distanceToView);
+                        shoreDistance=CountyShore(_ShoreDistance,p);
+                        clip(shoreDistance);
+                    }
+                    else clip(min(input.sample.g,input.sample.b));
+                    depth=1-exp(-max(0,input.sample.g)*.5);
                 }
 
                 if(_CountyDiagnosticMode>1.5&&_CountyDiagnosticMode<2.5)
@@ -177,8 +191,6 @@ Shader "County/Water"
                 }
                 if(_CountyDiagnosticMode>.5)return float4(.14,.26,.35,1);
 
-                float2 p=input.world.xz+_CountyWaterOrigin.xy;
-                float distanceToView=length(_WorldSpaceCameraPos-input.world);
                 float2 dx,dz;
                 CountySurfaceFootprint(input.world,dx,dz);
                 float pixelMeters=max(length(dx),length(dz));
@@ -220,6 +232,12 @@ Shader "County/Water"
                 float2 wakes=Wake(input.world.xz);
                 float foam=shore+(wakes.x*.67+wakes.y*(.25+.25*fine.b))*saturate(1-distanceToView/6500);
                 color=lerp(color,float3(.90,.96,.94),saturate(foam));
+                if(_SmoothShores>.5)
+                {
+                    // Match the regional surface before dropping this sheet.
+                    float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),smoothstep(0,8,shoreDistance));
+                    color=lerp(color,water,smoothstep(6500,11500,distanceToView));
+                }
                 return float4(color,1);
             }
             ENDCG

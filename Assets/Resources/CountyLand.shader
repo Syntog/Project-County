@@ -11,6 +11,9 @@ Shader "County/Land"
         _HighPeaks("Extended mountain relief", Float) = 0
         _Fertility("Soil fertility", Float) = 0
         _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
+        _SmoothShores("Use signed shorelines", Float) = 0
+        _ShoreDistance("Shore distance", 2D) = "black" {}
+        _WaterCoverage("Regional water coverage", 2D) = "black" {}
         _CountyFarmMask("Farm field mask", 2D) = "black" {}
         _CountyFarmEdges("Farm field boundaries", 2D) = "black" {}
         _CountyFarmGrid("Farm grid", Vector) = (0,0,0,0)
@@ -32,6 +35,9 @@ Shader "County/Land"
             float _CountyDiagnosticMode, _CountyFarmSegmentRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
+            float _SmoothShores, _CountyWaterMaskEnabled;
+            float4 _CountyWaterMaskArea;
+            sampler2D _ShoreDistance, _WaterCoverage, _CountyWaterMask;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -215,8 +221,32 @@ Shader "County/Land"
                         float soil=lerp(input.color.r,cover.g,distant)/max(dry,.001);
                         rgb=lerp(rgb,SoilTint(soil),.81*saturate(dry*3));
                     }
-                    float3 water=lerp(float3(.14,.42,.48),float3(.08,.27,.35),cover.a);
-                    rgb=lerp(rgb,water,distant*smoothstep(.12,.74,cover.r));
+                    if(_SmoothShores>.5)
+                    {
+                        // The zero crossing stays fixed as the ground mesh
+                        // refines. Filter wet area once a pixel spans multiple
+                        // samples, never blend the old binary atlas into a bank.
+                        float shore=CountyShore(_ShoreDistance,p);
+                        float aa=max(.05,.64*fwidth(shore));
+                        float coverage=smoothstep(-aa,aa,shore);
+                        float remote=smoothstep(240,720,footprint);
+                        float area=CountySurfaceTexture(_WaterCoverage,p,dx,dz,1609344.0).r;
+                        coverage=lerp(coverage,area,remote);
+
+                        // Step 16 and coarser have no water mesh. On fine tiles
+                        // let the physical sheet take over as the camera nears.
+                        float regionWeight=max(step(.2,input.color.b),smoothstep(4000,9500,distanceToView));
+                        float2 page=(input.world.xz-_CountyWaterMaskArea.xy)*_CountyWaterMaskArea.z;
+                        if(_CountyWaterMaskEnabled>.5&&all(page>=0)&&all(page<1)&&
+                            tex2Dlod(_CountyWaterMask,float4(page,0,0)).r>0)regionWeight=0;
+                        float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),max(remote,smoothstep(0,8,shore)));
+                        rgb=lerp(rgb,water,coverage*regionWeight);
+                    }
+                    else
+                    {
+                        float3 water=lerp(float3(.14,.42,.48),float3(.08,.27,.35),cover.a);
+                        rgb=lerp(rgb,water,distant*smoothstep(.12,.74,cover.r));
+                    }
                 }
                 float interval=distanceToView>23000?200:distanceToView>5000?50:10;
                 float steps=input.world.y/interval;

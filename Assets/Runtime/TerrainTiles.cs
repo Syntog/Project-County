@@ -54,8 +54,9 @@ namespace ProjectCounty.Foundation
         readonly TerrainMap map;
         readonly Material ground, woodland, water;
         readonly Texture2D surfaceDetail;
-        Texture2D worldCover;
+        Texture2D worldCover,shoreDistance,waterCoverage;
         const int AtlasStride=TerrainMap.Samples/WorldAtlas.Size;
+        const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
         readonly Dictionary<Tile,Surface> tiles = new();
         readonly HashSet<Tile> displayed = new(), next = new();
@@ -105,10 +106,44 @@ namespace ProjectCounty.Foundation
             tiles.Clear();pending.Clear();prepared.Clear();displayed.Clear();next.Clear();
             staging=false;
             DestroyGeometry(worldCover);
+            DestroyGeometry(shoreDistance);
+            DestroyGeometry(waterCoverage);
             worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
+            var shores=map.World?.Shores;
+            shoreDistance=shores!=null?MakeShoreDistance(shores):null;
+            waterCoverage=shores!=null?MakeWaterCoverage(shores):null;
+            ground.SetTexture("_ShoreDistance",shoreDistance);
+            ground.SetTexture("_WaterCoverage",waterCoverage);
+            ground.SetFloat("_SmoothShores",shoreDistance?1:0);
+            water.SetTexture("_ShoreDistance",shoreDistance);
+            water.SetFloat("_SmoothShores",shoreDistance?1:0);
             ground.SetTexture("_WorldCover",worldCover);
             ground.SetFloat("_Procedural",map.IsProcedural?1:0);
             ground.SetFloat("_HighPeaks",map.Atlas?.HighPeaks==true?1:0);
+        }
+
+        // Match ShoreSample, including the texel centres. Averaging signed
+        // distances into mips would erase channels narrower than a pixel.
+        static Texture2D MakeShoreDistance(WorldShorelines shores)
+        {
+            const int n=WorldShorelines.Resolution;
+            var texture=new Texture2D(n,n,TextureFormat.R8,false,true){
+                name="Shore distance",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+            texture.SetPixelData(shores.Distance,0);
+            texture.Apply(false,true);
+            return texture;
+        }
+
+        // At world scale filter wet area from the same field as the preview.
+        static Texture2D MakeWaterCoverage(WorldShorelines shores)
+        {
+            const int n=WorldAtlas.Size;
+            var texture=new Texture2D(n,n,TextureFormat.R8,true,true){
+                name="Regional water coverage",filterMode=FilterMode.Trilinear,wrapMode=TextureWrapMode.Clamp};
+            var pixels=texture.GetPixelData<byte>(0);
+            for(int i=0;i<n*n;i++)pixels[i]=shores.Coverage(i);
+            texture.Apply(true,true);
+            return texture;
         }
 
         // Render the whole watershed from the atlas when the terrain mesh
@@ -567,7 +602,8 @@ namespace ProjectCounty.Foundation
                 surface.Lake=AxisDistance(lake.X,x,span)<=2000&&AxisDistance(lake.Z,z,span)<=1400;
             }
             surface.Land=AddMesh(node,null,ground,"Land");
-            if(surface.Ocean||surface.Lake||map.IsProcedural&&tile.Step<AtlasStride&&NearWater(tile))
+            int waterStep=shoreDistance?LastShoreStep:AtlasStride-1;
+            if(surface.Ocean||surface.Lake||map.IsProcedural&&tile.Step<=waterStep&&NearWater(tile))
                 surface.Water=AddMesh(node,null,water,"Water");
             if(tile.Level>=TerrainMap.Depth-2)
             {
@@ -757,13 +793,14 @@ namespace ProjectCounty.Foundation
         {
             const int n=TerrainMap.TileResolution,k=n+1;
             int step=tile.Step;
+            bool smooth=shoreDistance;
             bool wet=false;
             for(int z=-1,i=0;z<=k;z++)
             for(int x=-1;x<=k;x++,i++)
             {
                 var sample=ReadLevel(tile.X+x*step,tile.Z+z*step);
                 sheetLevels[i]=sample;
-                wet|=float.IsFinite(sample.x);
+                wet|=sample.y>=0&&float.IsFinite(sample.x);
             }
             if(!wet)return null;
             var vertices=new Vector3[k*k];
@@ -793,6 +830,14 @@ namespace ProjectCounty.Foundation
                 // Interpolate distance to the same shore that carved the terrain.
                 // A binary mask here gives stair steps along diagonals.
                 float distance=map.World.ShoreSample(x*TerrainMap.Spacing,z*TerrainMap.Spacing,out float level);
+                if(smooth&&distance<0&&distance>-.5f)
+                {
+                    // Extend the edge just below the natural bank so the bed
+                    // cannot cut a serrated line ahead of the signed shoreline.
+                    // Keep steep banks bounded and let roads and edits occlude it.
+                    float bank=Math.Min(level+.75f,map.UneditedSample(x,z)-.002f);
+                    return new Vector2(bank,distance);
+                }
                 return new Vector2(distance>=0?level:float.PositiveInfinity,distance);
             }
 
@@ -985,6 +1030,8 @@ namespace ProjectCounty.Foundation
             Object.Destroy(ground);Object.Destroy(woodland);Object.Destroy(water);
             Object.Destroy(surfaceDetail);
             DestroyGeometry(worldCover);
+            DestroyGeometry(shoreDistance);
+            DestroyGeometry(waterCoverage);
         }
     }
 }

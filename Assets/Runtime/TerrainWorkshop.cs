@@ -180,6 +180,27 @@ namespace ProjectCounty.Foundation
                     int stride=WorldAtlas.Size/size;
                     int offset=(z*stride+stride/2)*WorldAtlas.Size+x*stride+stride/2;
                     var atlas=map.Atlas;
+                    if(atlas.Shores!=null)
+                    {
+                        // Integrate the complete minimap footprint. A river can
+                        // wind between all four central atlas samples.
+                        int wet=0;
+                        bool channel=false;
+                        int first=z*stride*WorldAtlas.Size+x*stride;
+                        for(int row=0;row<stride;row++)
+                        for(int k=first+row*WorldAtlas.Size,end=k+stride;k<end;k++)
+                        {
+                            int fraction=atlas.Shores.Coverage(k);
+                            wet+=fraction;
+                            if(fraction>0&&atlas.Water[k]==3)channel=true;
+                        }
+                        float water=wet/(255f*stride*stride);
+                        if(channel)water=Mathf.Min(1,water*3.5f);
+                        Color land=Color.Lerp(new Color(.29f,.47f,.33f),new Color(.68f,.65f,.43f),
+                            Mathf.Clamp01(atlas.MapTone(atlas.Surface[offset])/450));
+                        pixels[z*size+x]=Color.Lerp(land,new Color(.12f,.31f,.37f),water);
+                        continue;
+                    }
                     h=atlas.Ground[offset];
                     if(atlas.Water[offset]!=0)h=-1;
                     else if(atlas.Water[offset+1]==3||atlas.Water[offset-1]==3||

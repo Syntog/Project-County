@@ -343,12 +343,20 @@ namespace ProjectCounty.Foundation
             var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..",".."));
             var target=RenderTexture.GetTemporary(Screen.width,Screen.height,24);
             var frame=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
-            void Shot(string name)
+            void Shot(string name,bool terrainOnly=false)
             {
                 var previous=RenderTexture.active;
                 try
                 {
-                    PaintHud(workshop,target);
+                    if(terrainOnly)
+                    {
+                        var camera=Read<Camera>("cameraView");
+                        var old=camera.targetTexture;
+                        camera.targetTexture=target;
+                        try {camera.Render();}
+                        finally {camera.targetTexture=old;}
+                    }
+                    else PaintHud(workshop,target);
                     RenderTexture.active=target;
                     frame.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                     frame.Apply();
@@ -446,6 +454,50 @@ namespace ProjectCounty.Foundation
                 Write("heading",-75f);
                 for(int i=0;i<45;i++)yield return null;
                 Shot("horizon");
+
+                // Fixed atlas cells on Coastal 360183. Shoot the same switchbacks at
+                // two scales, then a pocket bay and a double river mouth, north up.
+                foreach(var view in new[]{
+                    (name:"bends",x:1812,z:886,range:21000f),
+                    (name:"banks",x:1812,z:886,range:6000f),
+                    (name:"coast",x:1329,z:1158,range:24000f),
+                    (name:"mouth",x:1255,z:1538,range:21000f),
+                    (name:"bends-old",x:1812,z:886,range:21000f),
+                    (name:"coast-old",x:1329,z:1158,range:24000f)})
+                {
+                    if(view.name=="bends-old")
+                    {
+                        // Same seed and positions in PCW2. Changing back must
+                        // also release the PCW3 shader inputs and water sheets.
+                        Call("OpenWorldSetup");
+                        var old=first.Recipe.Copy();
+                        old.version=2;
+                        Write("draft",old);
+                        Call("RequestPreview",true);
+                        while(!Ready())yield return null;
+                        Shot("upgrade");
+                        var legacy=Accept();
+                        Check(legacy.Shores==null,"PCW2 still has PCW3 shorelines.");
+                        while(map.World!=legacy)yield return null;
+                        if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
+                    }
+                    Write("heading",0f);
+                    Write("pitch",90f);
+                    var stream=Read<TerrainTiles>("tiles");
+                    Call("SetFocus",(view.x+.5)*GeneratedWorld.Cell,(view.z+.5)*GeneratedWorld.Cell);
+                    Write("range",view.range);
+                    // Do not photograph a parent mesh while its children are streaming.
+                    int quiet=0;
+                    for(int frameIndex=0;frameIndex<360&&quiet<4;frameIndex++)
+                    {
+                        yield return null;
+                        quiet=stream.LastMeshBuildCount==0?quiet+1:0;
+                    }
+                    Check(Read<float>("range")==view.range&&Read<float>("pitch")==90f,
+                        "View changed while loading "+view.name);
+                    Check(Visible(view.range<10000?10:9),"Expected local terrain in "+view.name);
+                    Shot(view.name,true);
+                }
                 Call("OpenWorldSetup");
                 Write("draft",new WorldRecipe{type="MT",seed=4812,counties=11,hills=68});
                 Call("RequestPreview",true);

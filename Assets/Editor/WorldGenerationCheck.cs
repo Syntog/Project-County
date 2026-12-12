@@ -30,15 +30,51 @@ public static class WorldGenerationCheck
         return h;
     }
 
+    static uint ShoreHash(GeneratedWorld world)
+    {
+        uint h=2166136261u;
+        foreach(byte value in world.Shores.Distance)h=unchecked((h^value)*16777619u);
+        return h;
+    }
+
+    static void VerifyBends(GeneratedWorld world)
+    {
+        // Same reach as the overhead captures. Follow a 28 km run through
+        // two switchbacks. A diagonal cell pinch or dry gap fails this check.
+        const double spacing=TerrainMap.Extent/WorldAtlas.Size;
+        int previousFirst=-1,previousLast=-1;
+        for(int a=-18*16;a<=18*16;a++)
+        {
+            double x=(1812.5+a/16.0)*spacing;
+            int first=-1,last=-1;
+            for(int b=0;b<=16*32;b++)
+            {
+                double z=(878.5+b/32.0)*spacing;
+                if(world.Shores.Signed(x,z)<0)continue;
+                if(first<0)first=b;
+                else Require(b==last+1,"gap inside the channel");
+                last=b;
+                Require(world.Fertility(x,z)<0,"soil in a curved channel");
+            }
+            Require(first>=0&&last-first>=14,"dry or pinched bend at cross-section "+a);
+            Require(previousLast<0||previousLast>=first&&previousFirst<=last,"disconnected bend at cross-section "+a);
+            previousFirst=first;
+            previousLast=last;
+        }
+        uint signature=ShoreHash(world);
+        Require(signature==0x2354dcc0u,"PCW3 shoreline fingerprint changed to "+signature.ToString("X8"));
+        Debug.Log("Verified switchbacks and shoreline fingerprint "+signature.ToString("X8"));
+    }
+
     [MenuItem("Project County/Verify Generated Worlds")]
     public static void Verify()
     {
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
-        Require(!WorldRecipe.TryParse("PCW3-PL-000000-50-50-50-50-08",out _)&&
+        Require(!WorldRecipe.TryParse("PCW4-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
-        string code="PCW2-RV-004812-84-36-67-50-11";
+        string code="PCW3-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
         var world=GeneratedWorld.Generate(recipe);
         var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
@@ -86,6 +122,7 @@ public static class WorldGenerationCheck
             Check(sample);
             if(type=="CO")
             {
+                VerifyBends(sample);
                 VerifyHighlands(sample);
             }
         }
@@ -100,7 +137,13 @@ public static class WorldGenerationCheck
         var current=world.Atlas;
         uint signature=Fingerprint(old);
         Require(signature==0xfe530950u,"PCW1 atlas fingerprint changed to "+signature.ToString("X"));
-        Require(Fingerprint(current)==0xcddb73bau,"PCW2 atlas fingerprint changed");
+        Require(WorldRecipe.TryParse("PCW2-CO-360183-50-50-50-50-08",out var tall),"lost PCW2 code");
+        var pcw2=GeneratedWorld.Generate(tall);
+        Require(pcw2.Shores==null&&previous.Shores==null,"legacy world used smooth shoreline geometry");
+        Check(pcw2);
+        Check(previous);
+        Require(Fingerprint(pcw2.Atlas)==0xcddb73bau,"PCW2 atlas fingerprint changed");
+        Require(Fingerprint(current)==0xcddb73bau,"shore smoothing changed the underlying drainage");
         int peak=0;
         for(int i=0;i<old.Ground.Length;i++)
         {
@@ -131,6 +174,7 @@ public static class WorldGenerationCheck
         Require(a.World.Recipe.Code==b.World?.Recipe.Code&&a.Height(a.StartingPoint)==b.Height(a.StartingPoint),
             "map recipe or player edits did not survive");
         Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
+        Require(ShoreHash(a.World)==ShoreHash(b.World),"shoreline differs after reconstruction");
         // Visit a different set of tiles in reverse order. None of the finer
         // features may depend on the order in which the camera reached them.
         var heights=new float[1024];
@@ -161,8 +205,11 @@ public static class WorldGenerationCheck
         {
             int i=z*WorldAtlas.Size+x;
             var p=new MapPoint((x+.5)*spacing,(z+.5)*spacing);
-            Require(map.WaterKind(p.X,p.Z)==a.Water[i],"refinement changed a water or land anchor");
-            Require((map.Fertility(p)<0)==(a.Water[i]!=0),"water assigned soil");
+            byte kind=map.WaterKind(p.X,p.Z);
+            if(world.Shores==null)Require(kind==a.Water[i],"refinement changed a legacy water or land anchor");
+            else Require((kind!=0)==(world.Shores.Signed(p.X,p.Z)>=0),"water disagrees with curved shore");
+            Require((map.Fertility(p)<0)==(kind!=0),"water assigned soil");
+            if(kind!=0)Require(world.Height(p.X,p.Z)<map.WaterLevel(p.X,p.Z),"water above a dry bed");
             float h=map.Height(p);
             Require(float.IsFinite(h)&&h>=TerrainMap.MinHeight&&h<=TerrainMap.MaxHeight,"height outside limits");
             Require(world.Counties.CountyAt(p)?.Id=="county-"+world.CountyAt(x,z),"preview and playable counties differ");

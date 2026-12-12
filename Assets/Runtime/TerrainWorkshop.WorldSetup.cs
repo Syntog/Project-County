@@ -46,6 +46,8 @@ namespace ProjectCounty.Foundation
                 var level=regional?new float[N*N]:a.Surface;
                 var scores=regional?new byte[N*N]:a.Fertility;
                 var forest=regional?new byte[N*N]:a.Forest;
+                var shores=world.Shores;
+                var margins=regional&&shores!=null?new byte[N*N]:null;
                 if(regional)
                 {
                     double step=TerrainMap.Extent*area.width/N;
@@ -58,9 +60,14 @@ namespace ProjectCounty.Foundation
                         for(int x=0,i=N*row;x<N;x++,i++)
                         {
                             double east=x0+(x+.5)*step;
-                            wet[i]=world.WaterAt(east,z,out level[i]);
+                            if(margins!=null)
+                            {
+                                float distance=shores.Signed(east,z);
+                                margins[i]=(byte)(128+distance*128);
+                            }
+                            if(margins==null||margins[i]>=128)wet[i]=world.WaterAt(east,z,out level[i]);
                             e[i]=world.Height(east,z);
-                            if(wet[i]!=0)continue;
+                            if(wet[i]!=0){scores[i]=255;continue;}
                             scores[i]=(byte)(world.Fertility(east,z)+.5f);
                             forest[i]=(byte)(world.Woodland(east,z)*100+.5f);
                         }
@@ -73,32 +80,55 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<=100;i++)ramp[i]=SoilColor(i);
                 landColors=new Color32[N*N];
                 soilColors=new Color32[N*N];
-                int soil=0;
+                long soil=0;
+                int dryArea=0,seaArea=0,lakeArea=0,riverArea=0;
+                var heights=shores!=null&&!regional?a.Surface:e;
                 float highest=0;
                 for(int z=0,i=0;z<N;z++)
                 for(int x=0;x<N;x++,i++)
                 {
                     int w=x==0?i:i-1,r=x==N-1?i:i+1,s=z==0?i:i-N,n=z==N-1?i:i+N;
-                    float h=e[i];
-                    if(wet[i]!=0)
+                    float h=heights[i];
+                    int coverage=wet[i]==0?0:255;
+                    if(margins!=null)
                     {
-                        if(wet[i]==1)Ocean++;
-                        else if(wet[i]==2)Lakes++;
-                        else Rivers++;
-                        float shelf=1/(1+Math.Max(0,level[i]-h)*.023f);
-                        int coast=wet[w]*wet[r]*wet[s]*wet[n]==0?22:0;
-                        landColors[i]=soilColors[i]=wet[i]==3?new Color32(37,108,152,255):
-                            Rgb(27+shelf*72+coast,73+shelf*106+coast,106+shelf*84+coast);
-                        continue;
+                        // Integrate the bank over the pixel footprint. Reuse
+                        // adjacent signed samples to estimate the local slope.
+                        int d=margins[i]-128;
+                        if(Math.Abs(d)<96)
+                        {
+                            float width=.5f*(Math.Abs(margins[r]-margins[w])+Math.Abs(margins[n]-margins[s]));
+                            coverage=(int)(Clamp(.5f+d/Math.Max(width,2f))*255+.5f);
+                        }
                     }
-                    Land++;
+                    else if(shores!=null)coverage=shores.Coverage(i);
+                    byte kind=wet[i];
+                    Color32 water=default;
+                    if(coverage>0)
+                    {
+                        // A curved river can cross a dry atlas cell between
+                        // samples. Take its color from the adjacent water body.
+                        if(kind==0)kind=wet[w]!=0?wet[w]:wet[r]!=0?wet[r]:wet[s]!=0?wet[s]:wet[n]!=0?wet[n]:(byte)3;
+                        if(kind==1)seaArea+=coverage;
+                        else if(kind==2)lakeArea+=coverage;
+                        else riverArea+=coverage;
+                        float shelf=1/(1+Math.Max(0,level[i]-e[i])*.023f);
+                        float coast=shores==null?(wet[w]*wet[r]*wet[s]*wet[n]==0?22:0):22*(1-coverage/255f);
+                        water=kind==3?new Color32(37,108,152,255):
+                            Rgb(27+shelf*72+coast,73+shelf*106+coast,106+shelf*84+coast);
+                        if(coverage==255){landColors[i]=soilColors[i]=water;continue;}
+                    }
+                    dryArea+=255-coverage;
                     if(h>highest)highest=h;
-                    int fertility=scores[i];
-                    soil+=fertility;
-                    float gradient=(a.MapTone(e[r])-a.MapTone(e[w])+(a.MapTone(e[s])-a.MapTone(e[n]))*.8f)*relief;
+                    // A newly exposed bank may have had the old water sentinel
+                    // at its center. Borrow soil and trees from a dry neighbor.
+                    int dry=scores[i]<=100?i:scores[w]<=100?w:scores[r]<=100?r:scores[s]<=100?s:n;
+                    int fertility=scores[dry]<=100?scores[dry]:50;
+                    soil+=fertility*(255-coverage);
+                    float gradient=(a.MapTone(heights[r])-a.MapTone(heights[w])+(a.MapTone(heights[s])-a.MapTone(heights[n]))*.8f)*relief;
                     float tone=a.MapTone(h);
                     float sunlight=1+.38f*gradient/(1+Math.Abs(gradient));
-                    float trees=forest[i]/100f;
+                    float trees=forest[dry]/100f;
                     float stone=Clamp((tone-740)/770);
                     float snow=Clamp((tone-1660)/600);
                     float grass=fertility*.36f;
@@ -106,14 +136,31 @@ namespace ProjectCounty.Foundation
                     float green=((208+grass*.18f-trees*88)*(1-stone)+153*stone)*(1-snow)+247*snow;
                     float blue=((151-grass*.4f-trees*53)*(1-stone)+134*stone)*(1-snow)+241*snow;
                     Color32 c=Rgb(red*sunlight,green*sunlight,blue*sunlight);
-                    if(wet[w]==1||wet[r]==1||wet[s]==1||wet[n]==1)c=new Color32(245,231,181,255);
+                    if(shores!=null)
+                    {
+                        if(kind==1&&coverage>0)c=new Color32(245,231,181,255);
+                    }
+                    else if(wet[w]==1||wet[r]==1||wet[s]==1||wet[n]==1)c=new Color32(245,231,181,255);
                     else if(wet[w]==3||wet[r]==3||wet[s]==3||wet[n]==3)
                         c=Rgb(red*sunlight*.73f+8,green*sunlight*.73f+30,blue*sunlight*.73f+42);
                     landColors[i]=c;
                     var hue=ramp[fertility];
                     soilColors[i]=Rgb(c.r*.23f+hue.r*.77f,c.g*.23f+hue.g*.77f,c.b*.23f+hue.b*.77f);
+                    if(coverage>0)
+                    {
+                        float opacity=coverage/255f;
+                        // Emphasize thin channels in the downscaled overview
+                        // without counting that emphasis as additional water.
+                        if(!regional&&kind==3)opacity+=opacity*(1-opacity);
+                        landColors[i]=Color32.Lerp(c,water,opacity);
+                        soilColors[i]=Color32.Lerp(soilColors[i],water,opacity);
+                    }
                 }
-                MeanSoil=(soil+Land/2)/Math.Max(1,Land);
+                Land=(dryArea+127)/255;
+                Ocean=(seaArea+127)/255;
+                Lakes=(lakeArea+127)/255;
+                Rivers=(riverArea+127)/255;
+                MeanSoil=(int)((soil+dryArea/2)/Math.Max(1,dryArea));
                 Peak=(int)(highest+.5f);
 
                 // Use the actual jurisdiction geometry at every scale. Sampling
@@ -310,7 +357,7 @@ namespace ProjectCounty.Foundation
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
                 draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
-            else {seedError="Enter six digits or a PCW1 or PCW2 code.";return;}
+            else {seedError="Enter six digits or a PCW1, PCW2 or PCW3 code.";return;}
             GUI.FocusControl(null);
             RequestPreview(true);
         }
@@ -455,9 +502,10 @@ namespace ProjectCounty.Foundation
                 showBorders=true;
                 RequestPreview();
             }
-            if(draft.version==1)
+            if(draft.version<WorldRecipe.CurrentVersion)
             {
-                if(SetupButton(new Rect(x,top+side-90,336,30),"Use taller mountains (PCW2)",false,!SeedPending))
+                string upgrade=draft.version==1?"Smooth shores + tall peaks (PCW3)":"Use smooth shores (PCW3)";
+                if(SetupButton(new Rect(x,top+side-90,336,30),upgrade,false,!SeedPending))
                 {
                     draft.version=WorldRecipe.CurrentVersion;
                     RequestPreview(true);
@@ -687,9 +735,10 @@ namespace ProjectCounty.Foundation
                     int i=Mathf.Clamp((int)(p.x*n),0,n-1)+n*Mathf.Clamp((int)(p.y*n),0,n-1);
                     double east=p.x*TerrainMap.Extent,north=p.y*TerrainMap.Extent;
                     string county=world.Counties.CountyAt(new MapPoint(east,north))?.Name;
-                    byte wet=HasRegion?world.WaterAt(east,north,out _):world.Atlas.Water[i];
-                    double height=HasRegion?world.Height(east,north):world.Atlas.Ground[i];
-                    double fertility=HasRegion?world.Fertility(east,north):world.Atlas.Fertility[i];
+                    bool detailed=HasRegion||world.Shores!=null;
+                    byte wet=detailed?world.WaterAt(east,north,out _):world.Atlas.Water[i];
+                    double height=detailed?world.Height(east,north):world.Atlas.Ground[i];
+                    double fertility=detailed?world.Fertility(east,north):world.Atlas.Fertility[i];
                     string info=wet switch
                     {
                         1=>"Ocean",2=>"Lake",3=>"River",

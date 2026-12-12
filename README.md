@@ -51,17 +51,21 @@ To see the soil score at the pointer, open **Overlays → Map → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW2-RV-004812-84-36-67-50-11` is a River Valley map with seed
+For example, `PCW3-RV-004812-84-36-67-50-11` is a River Valley map with seed
 004812, the four slider values in display order, and 11 counties. Save the
 game to preserve sculpting and construction.
 
-New worlds use **PCW2**. Its highest peaks can reach 36,000 m. The increase
-starts above 600 m and preserves the rivers, lakes and county survey.
-Existing **PCW1** saves and full codes still reproduce the original terrain.
-To try the same layout with taller mountains, open **New world**, apply your
-PCW1 code and select **Use taller mountains (PCW2)**. This creates a new
-base world without carrying over construction or terrain edits. The earlier
-standalone lab uses a different scale and seed format.
+New worlds use **PCW3**. Rivers follow curves through the original drainage
+network. The map preview, terrain, water and soil all use the same rounded
+shorelines. PCW3 keeps the PCW2 mountain heights of up to 36,000 m.
+
+**PCW1 and PCW2 saves and full codes keep their original banks.** To try
+smoother shores on the same seed, open **New world**, paste your full code,
+and choose **Apply**. Select **Use smooth shores (PCW3)** for PCW2 or
+**Smooth shores + tall peaks (PCW3)** for PCW1. The county survey stays
+fixed, but individual banks can move. Creating this new world leaves your
+construction and terrain edits in the original save. The standalone lab
+uses a different scale and seed format.
 
 **Cedar Coast** still opens the original region. **Load map** restores either
 kind of save. Starting another world inside the workshop requires an offline
