@@ -12,7 +12,7 @@ namespace ProjectCounty.Foundation
             if(farms.Count==0)return false;
             double pad=path.Profile.HalfWidth+8;
             foreach(var at in path.Stations)
-                if(YardAt(at.Point,pad)!=null)return true;
+                if(!(path.Road.structure==RoadStructure.Tunnel&&path.OnSpan(at.Distance))&&YardAt(at.Point,pad)!=null)return true;
             return false;
         }
 

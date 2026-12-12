@@ -61,6 +61,8 @@ namespace ProjectCounty.Foundation
         public bool curved,cubic,loop;
         public bool generated;
         public bool farmConnector;
+        public RoadStructure structure;
+        public float lift,spanStart,spanEnd;
         public float[] groundProfile;
         public MapPoint Start=>RoadNetwork.Center(this,0);
         public MapPoint End=>RoadNetwork.Center(this,1);
@@ -78,6 +80,8 @@ namespace ProjectCounty.Foundation
         public double x0,z0,x1,z1,bendX,bendZ;
         public bool curved;
         public int parallelTo,fromRoadEnd;
+        public RoadStructure structure;
+        public float lift;
         public float offset;
         public static RoadRequest Between(MapPoint a,MapPoint b,MapPoint? bend,int fromRoadEnd=0,RoadType type=RoadType.Interstate)
         {
@@ -114,7 +118,12 @@ namespace ProjectCounty.Foundation
             internal readonly List<Junction> Junctions=new();
             internal Clipper2Lib.Paths64 ParcelCorridor;
             public float Length=>Stations[^1].Distance;
-            public float GradePercent=>Mathf.Abs(Road.y1-Road.y0)*100/Length;
+            public float GradePercent {get;private set;}
+            public bool Structured=>Road.structure!=RoadStructure.Surface;
+            public float SpanStart=>Road.spanStart*Length;
+            public float SpanEnd=>Road.spanEnd*Length;
+            public bool OnSpan(float travel)=>Structured&&travel>=SpanStart-.01f&&travel<=SpanEnd+.01f;
+            internal bool Interior(float travel)=>Structured&&travel>1.5f&&travel<Length-1.5f;
             public float CurveAngle {get;}
 
             internal Path(RoadRecord road)
@@ -152,7 +161,13 @@ namespace ProjectCounty.Foundation
                     Station a=Stations[i];
                     Stations[i]=new Station(a.Point,a.Direction,
                         BaseElevation(a.Distance),a.Distance);
+                    if(i>0&&Structured)
+                    {
+                        var prev=Stations[i-1];
+                        GradePercent=Math.Max(GradePercent,100*Math.Abs(Stations[i].Height-prev.Height)/Math.Max(.01f,a.Distance-prev.Distance));
+                    }
                 }
+                if(!Structured)GradePercent=Mathf.Abs(road.y1-road.y0)*100/Length;
                 Area=new TerrainMap.SampleArea((int)Math.Floor((minX-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Floor((minZ-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Ceiling((maxX+MaximumFootprint)/TerrainMap.Spacing),
@@ -197,6 +212,8 @@ namespace ProjectCounty.Foundation
             internal float BaseElevation(float travel)
             {
                 float ratio=Length>0?Mathf.Clamp01(travel/Length):0;
+                if(Structured)return Mathf.Lerp(Road.y0,Road.y1,ratio)+
+                    (Road.structure==RoadStructure.Bridge?1:-1)*Rise(Length,travel,Road.lift);
                 if(Road.groundProfile is not {Length:>=2})return Mathf.Lerp(Road.y0,Road.y1,ratio);
                 float position=ratio*(Road.groundProfile.Length-1);
                 int index=Math.Min((int)position,Road.groundProfile.Length-2);
@@ -304,7 +321,7 @@ namespace ProjectCounty.Foundation
 
         static bool ValidShape(RoadRecord road)
         {
-            if(!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>TerrainMap.Extent||
+            if(!ValidStructure(road)||!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>TerrainMap.Extent||
                 !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
                 Distance(road.Start,road.End)>(road.generated||road.farmConnector?14000:MaximumLength))return false;
@@ -352,7 +369,7 @@ namespace ProjectCounty.Foundation
                 if(span.Index==span.Path.Stations.Length-2)CheckEndpoint(b,b.Direction,span.Path);
                 double distance=Project(span,point,out float t);
                 float reach=Mathf.Min(SnapDistance,span.Path.Profile.HalfWidth+8);
-                if(distance>=nearest||distance>reach*reach)continue;
+                if(span.Path.Structured||distance>=nearest||distance>reach*reach)continue;
                 nearest=distance;
                 centerline=new Connection(span.Path,Mix(a.Point,b.Point,t),Mathf.Lerp(a.Height,b.Height,t));
             }
@@ -387,7 +404,7 @@ namespace ProjectCounty.Foundation
                 if(!ValidShape(parallel))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;
                 parallel.y1=map.GroundHeight(parallel.End)+.45f;
-                return Check(map,new Path(parallel),wet);
+                return Design(map,parallel,request,wet);
             }
             var start=new MapPoint(request.x0,request.z0);
             var end=new MapPoint(request.x1,request.z1);
@@ -417,7 +434,7 @@ namespace ProjectCounty.Foundation
                 y1=joinsEnd?bSnap.Height:map.GroundHeight(end)+.45f};
             SmoothJoin(ref road,aSnap,bSnap,control);
             if(!ValidShape(road))return new Blueprint(null,"Choose a longer segment or adjust its endpoints.");
-            return Check(map,new Path(road),wet);
+            return Design(map,road,request,wet);
         }
 
         Blueprint Check(TerrainMap map,Path path,Func<MapPoint,bool> wet)
@@ -432,7 +449,7 @@ namespace ProjectCounty.Foundation
             {
                 Station station=path.Stations[i];
                 if(station.Direction.sqrMagnitude<.9f)return new Blueprint(path,"The curve doubles back on itself.");
-                if(warning==null&&Mathf.Abs(station.Height-map.GroundHeight(station.Point))>30)
+                if(warning==null&&!path.OnSpan(station.Distance)&&Mathf.Abs(station.Height-map.GroundHeight(station.Point))>30)
                     warning="Deep cut or high embankment.";
                 if(i>0)
                 {
@@ -447,8 +464,10 @@ namespace ProjectCounty.Foundation
                 }
                 MapPoint left=station.Offset(-profile.HalfWidth),right=station.Offset(profile.HalfWidth);
                 if(!ValidPoint(left)||!ValidPoint(right))return new Blueprint(path,"Keep the pavement inside the map.");
-                if(wet!=null&&(wet(station.Point)||wet(left)||wet(right)))
-                    return new Blueprint(path,"Water crossing needs a bridge.");
+                if(CrossesWater(map,path,station,station.Point,wet)||CrossesWater(map,path,station,left,wet)||
+                    CrossesWater(map,path,station,right,wet))
+                    return new Blueprint(path,road.structure==RoadStructure.Bridge?
+                        "Raise the bridge or move both ends farther inland.":"Water crossing needs a bridge.");
                 if(OverlapsPavement(path,station,contacts))
                     return new Blueprint(path,"This alignment overlaps existing pavement. Move it or make a clearer junction.");
             }
@@ -540,10 +559,20 @@ namespace ProjectCounty.Foundation
             double bestEdge=double.PositiveInfinity;
             float elevation=0;
             RoadProfile profile=null;
-            bool underDeck=false;
+            bool underDeck=false,approach=false;
             foreach(Span span in spans)
             {
                 double d=Project(span,p,out float t);
+                if(span.Path.Structured)
+                {
+                    if(OffGround(span,t))continue;
+                    // Never extend an approach into the protected section just
+                    // because a different segment's projection clamps to its end.
+                    var a=span.Path.Stations[span.Index];var b=span.Path.Stations[span.Index+1];
+                    var closest=t<.5f?a:b;
+                    double along=(x-closest.Point.X)*closest.Direction.x+(z-closest.Point.Z)*closest.Direction.y;
+                    if(span.Path.OnSpan(closest.Distance+(float)along))continue;
+                }
                 var candidate=span.Path.Profile;
                 bool deck=d<=candidate.HalfWidth*candidate.HalfWidth;
                 double distanceToEdge=Math.Sqrt(d)-candidate.HalfWidth;
@@ -552,9 +581,14 @@ namespace ProjectCounty.Foundation
                 underDeck=deck;
                 bestEdge=distanceToEdge;
                 best=d;profile=span.Path.Profile;
+                approach=span.Path.Road.structure==RoadStructure.Tunnel;
                 elevation=Mathf.Lerp(span.Path.Stations[span.Index].Height,span.Path.Stations[span.Index+1].Height,t);
             }
-            float graded=profile==null?ground:GradedHeight(elevation,(float)Math.Sqrt(best),ground,profile);
+            // A terrain triangle can span the full width of a street. Leave
+            // room for its outer vertices below the portal approach as well.
+            float offset=(float)Math.Sqrt(best);
+            if(approach)offset=Math.Max(0,offset-(float)TerrainMap.Spacing*.58f);
+            float graded=profile==null?ground:GradedHeight(elevation,offset,ground,profile);
             return underDeck?graded:GradeJunction(p,graded);
         }
 
@@ -564,7 +598,7 @@ namespace ProjectCounty.Foundation
             foreach(var span in spans)
             {
                 float edge=span.Path.Profile.HalfWidth+(span.Path.Profile.Ditches?5:1.5f);
-                if(Project(span,point,out _)<edge*edge)return true;
+                if(Project(span,point,out float t)<edge*edge&&!(span.Path.Road.structure==RoadStructure.Tunnel&&OffGround(span,t)))return true;
             }
             return false;
         }
@@ -575,7 +609,7 @@ namespace ProjectCounty.Foundation
             foreach(var span in spans)
             {
                 float width=span.Path.Profile.HalfWidth;
-                if(Project(span,point,out _)<width*width)return true;
+                if(Project(span,point,out float t)<width*width&&!OffGround(span,t))return true;
             }
             return false;
         }

@@ -6,7 +6,7 @@ using Object=UnityEngine.Object;
 
 namespace ProjectCounty.Foundation
 {
-    public sealed class RoadView : IDisposable
+    public sealed partial class RoadView : IDisposable
     {
         const float OverviewStart=12000,DetailStart=11000;
         const int OverviewChunkSize=16384;
@@ -44,6 +44,7 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,(MapPoint anchoring,MeshFilter filter)> meshes=new();
         readonly Dictionary<RoadNetwork.Junction,MeshFilter> junctionMeshes=new();
         readonly HashSet<int> pendingRoads=new();
+        readonly HashSet<RoadNetwork.Path> bridges=new();
         readonly HashSet<RoadNetwork.Junction> pendingJunctions=new();
         readonly List<Vector3> vertices=new();
         readonly List<Color> colors=new();
@@ -104,6 +105,12 @@ namespace ProjectCounty.Foundation
         void OnChanged(RoadNetwork.Path path,bool added)
         {
             IndexOverview(path,added);
+            // Reposition supports when a lower road is added or removed.
+            if(showDetail)
+                foreach(var deck in bridges)
+                    if(deck!=path&&InDetailArea(deck)&&
+                        deck.Area.MinX<=path.Area.MaxX&&deck.Area.MaxX>=path.Area.MinX&&
+                        deck.Area.MinZ<=path.Area.MaxZ&&deck.Area.MaxZ>=path.Area.MinZ)pendingRoads.Add(deck.Road.id);
             int id=path.Road.id;
             if(!added)
             {
@@ -175,6 +182,7 @@ namespace ProjectCounty.Foundation
             ClearDetail();
             foreach(var chunk in overviewChunks.Values)
                 if(chunk.Filter)DestroyView(chunk.Filter);
+            bridges.Clear();
             overviewChunks.Clear();
             dirtyOverview.Clear();
             overviewMeshCount=0;
@@ -247,6 +255,11 @@ namespace ProjectCounty.Foundation
 
         void IndexOverview(RoadNetwork.Path path,bool added)
         {
+            if(path.Road.structure==RoadStructure.Bridge)
+            {
+                if(added)bridges.Add(path);
+                else bridges.Remove(path);
+            }
             var key=OverviewKey(path);
             if(added)
             {
@@ -405,7 +418,13 @@ namespace ProjectCounty.Foundation
             diagnosticValid=valid;
             diagnosticWarning=warning;
             ghost.transform.localPosition=Vector3.zero;
-            Build(path,origin,blueprint,true,valid?(warning?Caution:Color.white):Invalid,scale);
+            Color guideColor=path.Road.structure switch
+            {
+                RoadStructure.Bridge=>new Color(.18f,.85f,1),
+                RoadStructure.Tunnel=>new Color(.76f,.49f,1),
+                _=>warning?Caution:Color.white
+            };
+            Build(path,origin,blueprint,true,valid?guideColor:Invalid,scale);
             ghost.gameObject.SetActive(true);
         }
 
@@ -504,7 +523,7 @@ namespace ProjectCounty.Foundation
                 cursor=Mathf.Max(to,cursor);
             }
             if(cursor<path.Length)sections.Add((cursor,path.Length));
-            if(preview)Earthwork();
+            if(preview&&!path.Structured)Earthwork();
             if(median>0)
             {
                 Strip(-median,0,medianColor);
@@ -546,6 +565,7 @@ namespace ProjectCounty.Foundation
                 if(sections.Count>0&&sections[^1].to==path.Length)EndCap(path.Stations[^1]);
                 foreach(var junction in path.Junctions)if(junction.Paved)Junction(junction,at,true,tint);
             }
+            if(!preview&&path.Structured)BuildStructure(path,at);
             Upload(target);
 
             void Mark(float lateral,Color color)=>Strip(lateral-lineWidth*.5f,lateral+lineWidth*.5f,color,.035f);

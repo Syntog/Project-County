@@ -188,16 +188,56 @@ namespace ProjectCounty.Foundation
             string dimensions=$"{selected.HalfWidth*2:F1} m wide  ·  {selected.HalfWidth*2/.3048f:F0} ft";
             if(roadPreviewVisible&&roadPreview.Path!=null)dimensions+=$"  ·  {roadPreview.Path.Length:N0} m long";
             Text(new Rect(x,y+24,width,24),roadMode==RoadMode.Remove?"Click a segment to remove it":dimensions,14,Paper);
-            if(roadMode==RoadMode.Parallel)
+            if(roadMode==RoadMode.Remove)
             {
-                var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
-                float minimum=RoadNetwork.ParallelMinimum(guide,selected);
-                float current=Mathf.Max(minimum,roadSpacing);
-                Text(new Rect(x,y+51,width,24),$"Centerline spacing   {current:0} m",14,Paper);
-                float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+83,width,17),current,minimum,RoadNetwork.MaximumSpacing));
-                if(spacing!=current){roadSpacing=spacing;HideRoadPreview();}
+                Text(new Rect(x,y+52,width,22),"Terrain grading will be released",13,Muted);
+                return;
             }
-            else Text(new Rect(x,y+52,width,22),roadMode==RoadMode.Remove?"Terrain grading will be released":"Rock cuts in tan  ·  Embankments in green",13,Muted);
+            for(int i=0;i<BuildModes.Length;i++)
+            {
+                var mode=BuildModes[i];
+                var r=new Rect(x+i*68,y+53,65,31);
+                bool on=mode==roadStructure;
+                Fill(r,on?Mint:Well,6);
+                if(Hit(r)){roadStructure=mode;HideRoadPreview();}
+                Text(r,mode.ToString(),14,on?Ink:Paper,TextAnchor.MiddleCenter,on);
+            }
+            if(roadStructure is RoadStructure.Bridge or RoadStructure.Tunnel)
+            {
+                bool up=roadStructure==RoadStructure.Bridge;
+                float value=up?bridgeRise:tunnelDepth;
+                var minus=new Rect(x,y+92,34,29);var plus=new Rect(x+width-34,y+92,34,29);
+                if(IconButton(minus,"minus","Reduce offset"))AdjustElevation(up?-1:1);
+                if(IconButton(plus,"plus","Increase offset"))AdjustElevation(up?1:-1);
+                Text(new Rect(x+36,y+92,width-72,29),$"{(up?"Deck rise":"Bore depth")}   {value:0} m",15,up?DeckTint:BoreTint,TextAnchor.MiddleCenter,true);
+                Text(new Rect(x,y+124,width,20),"PgUp / PgDn   3 m     Shift   1 m",13,Muted,TextAnchor.MiddleCenter);
+            }
+            else
+            {
+                Text(new Rect(x,y+92,width,23),roadStructure==RoadStructure.Auto?"Cross water and steep terrain":"Grade the land along the road",14,Paper);
+                Text(new Rect(x,y+116,width,21),"PgUp / PgDn for manual elevation",13,Muted);
+            }
+            var design=roadPreviewVisible?roadPreview.Path:null;
+            string label=design==null?"Start and end on dry ground":
+                $"{design.Road.structure}    {design.Length:N0} m    Peak grade {design.GradePercent:F1}%";
+            Text(new Rect(x,y+145,width,22),label,13,Mint,bold:true);
+            if(roadMode!=RoadMode.Parallel)return;
+            var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
+            float minimum=RoadNetwork.ParallelMinimum(guide,selected);
+            float current=Mathf.Max(minimum,roadSpacing);
+            Text(new Rect(x,y+174,width,24),$"Centerline spacing   {current:0} m",14,Paper);
+            float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+208,width,17),current,minimum,RoadNetwork.MaximumSpacing));
+            if(spacing!=current){roadSpacing=spacing;HideRoadPreview();}
+        }
+
+        static readonly RoadStructure[] BuildModes={RoadStructure.Auto,RoadStructure.Surface,RoadStructure.Bridge,RoadStructure.Tunnel};
+        static readonly Color DeckTint=new(.22f,.89f,1),BoreTint=new(.79f,.59f,1);
+        void AdjustElevation(int delta)
+        {
+            if(roadStructure==RoadStructure.Bridge)bridgeRise=Mathf.Clamp(bridgeRise+delta,3,RoadNetwork.MaxLift);
+            else if(roadStructure==RoadStructure.Tunnel)tunnelDepth=Mathf.Clamp(tunnelDepth-delta,8,RoadNetwork.MaxLift);
+            else roadStructure=delta>0?RoadStructure.Bridge:RoadStructure.Tunnel;
+            HideRoadPreview();
         }
 
         void BrushSettings(float x,float y,float width)

@@ -111,7 +111,7 @@ namespace ProjectCounty.Foundation
         public static bool NewFieldIsWoodland(int farmId,int parcelId)=>
             FarmPlotGeometry.Roll(unchecked((uint)farmId*175649u+(uint)parcelId*42589u))<WoodlandChance;
 
-        static bool PublicAccess(RoadNetwork.Path path)=>path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
+        static bool PublicAccess(RoadNetwork.Path path)=>!path.Structured&&path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
         static int Bucket(double coordinate)=>(int)Math.Floor(coordinate/BucketWidth);
         static long Key(int x,int z)=>((long)x<<32)|(uint)z;
         static FarmBounds Around(MapPoint p,double radius)=>new FarmBounds(p.X,p.Z,p.X,p.Z).Expanded(radius);

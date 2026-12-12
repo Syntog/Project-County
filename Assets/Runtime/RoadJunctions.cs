@@ -219,6 +219,7 @@ namespace ProjectCounty.Foundation
 
             void Add(Path other,MapPoint point,float travel,float otherTravel)
             {
+                if(path.Interior(travel)||other.Interior(otherTravel))return;
                 foreach(var c in contacts)
                     if(c.Other==other&&Mathf.Abs(c.Travel-travel)<1.5f&&Mathf.Abs(c.OtherTravel-otherTravel)<1.5f)return;
                 contacts.Add(new Contact(other,point,travel,otherTravel));
@@ -351,7 +352,15 @@ namespace ProjectCounty.Foundation
                     if(Mathf.Abs(station.Distance-contact.Travel)<=allowance&&
                         Mathf.Abs(travel-contact.OtherTravel)<=allowance){connected=true;break;}
                 }
-                if(!connected)return true;
+                if(!connected)
+                {
+                    if(path.OnSpan(station.Distance)||span.Path.OnSpan(travel))
+                    {
+                        float elevation=Mathf.Lerp(span.Path.Stations[span.Index].Height,span.Path.Stations[span.Index+1].Height,t);
+                        if(Math.Abs(station.Height-elevation)>=CrossingClearance)continue;
+                    }
+                    return true;
+                }
             }
             return false;
         }

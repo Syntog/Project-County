@@ -106,6 +106,18 @@ namespace ProjectCounty.Foundation
         public static Paths64 Road(RoadNetwork.Path path)
         {
             if(path.ParcelCorridor!=null)return path.ParcelCorridor;
+            // Buried pavement only reserves land at its approaches.
+            if(path.Road.structure==RoadStructure.Tunnel)
+            {
+                var ends=new Paths64{new Path64(),new Path64()};
+                foreach(var station in path.Stations)
+                {
+                    if(station.Distance<=path.SpanStart+.01f)ends[0].Add(Point(station.Point.X,station.Point.Z));
+                    if(station.Distance>=path.SpanEnd-.01f)ends[1].Add(Point(station.Point.X,station.Point.Z));
+                }
+                return path.ParcelCorridor=Clipper.InflatePaths(ends,(path.Profile.HalfWidth+2.5)*Units,
+                    JoinType.Round,EndType.Butt,2,Units*.15);
+            }
             var points=new Path64(path.Stations.Length);
             foreach(var station in path.Stations)points.Add(Point(station.Point.X,station.Point.Z));
             return path.ParcelCorridor=Clipper.InflatePaths(new Paths64{points},(path.Profile.HalfWidth+(path.Profile.Ditches?2.5:1))*Units,

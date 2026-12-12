@@ -827,6 +827,53 @@ namespace ProjectCounty.Foundation
             Shot("10-plans","overlayControls");
             Check(Read<System.Collections.Generic.Dictionary<TownSimulation.Claim,BlockDisplay.Lot>>("roadside").Count>0,"Missing roadside household diagnostics.");
             Debug.Log($"Block survey passed: {count} proposals, {left} after growth, seven planning switches.");
+            Click(menu+new Vector2(220,24));
+            Click(menu+new Vector2(70,55));
+            Click(menu+new Vector2(260,296));
+            Check(Read<bool>("structureOverlay"),"Structure map toggle failed.");
+            Click(menu+new Vector2(220,24));
+            Check(!Read<bool>("structureOverlay"),"Clear all retained structure map.");
+            Call("CloseMenus");
+            Call("ChooseTab",1);
+            var panel=Read<Rect>("inspector");
+            Call("Layout");
+            panel=Read<Rect>("inspector");
+            Click(panel.position+new Vector2(182,77));
+            Check(Read<RoadStructure>("roadStructure")==RoadStructure.Bridge,"Bridge tool missing.");
+            var site=At(0,1900);
+            map.BeginStroke();map.Dab(site,990,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
+            MapPoint Here(float x,float z)=>new(site.X+x,site.Z+z);
+            var cross=RoadRequest.Between(Here(0,-210),Here(0,225),null,type:RoadType.LocalStreet);
+            Check(session.BuildRoad(cross),"Surface fixture failed.");
+            var span=RoadRequest.Between(Here(-225,0),Here(225,0),Here(0,54),type:RoadType.Collector);
+            span.structure=Read<RoadStructure>("roadStructure");
+            Check(session.BuildRoad(span),"Bridge fixture failed.");
+            Check(map.Roads.Roads[map.Roads.Roads.Count].Junctions.Count==0,"Bridge made a phantom junction.");
+            void View(MapPoint target,float pitch,float heading,float range)
+            {
+                Call("SetFocus",target.X,target.Z);
+                type.GetField("pitch",flags).SetValue(workshop,pitch);
+                type.GetField("heading",flags).SetValue(workshop,heading);
+                type.GetField("range",flags).SetValue(workshop,range);
+            }
+            View(Here(0,26),22,25,155);
+            for(int i=0;i<85;i++)yield return null;
+            Shot("11-bridge","inspector");
+            Click(panel.position+new Vector2(250,77));
+            Check(Read<RoadStructure>("roadStructure")==RoadStructure.Tunnel,"Tunnel tool missing.");
+            var bore=RoadRequest.Between(Here(-225,148),Here(225,148),null,type:RoadType.LocalStreet);
+            bore.structure=Read<RoadStructure>("roadStructure");
+            RoadNetwork.Path tunnel=null;
+            Check(session.BuildRoad(bore,path=>tunnel=path)&&tunnel.Junctions.Count==0,"Tunnel connected to the road above.");
+            View(tunnel.At(tunnel.SpanStart-25).Point,17,74,76);
+            for(int i=0;i<90;i++)yield return null;
+            Shot("12-tunnel","inspector");
+            var approach=tunnel.At(tunnel.SpanStart-24);
+            Check(map.Height(approach.Point)<approach.Height,"Terrain covered the tunnel entrance.");
+            View(tunnel.At(tunnel.SpanStart-20).Point,50,40,130);
+            for(int i=0;i<20;i++)yield return null;
+            Shot("13-cut","inspector");
+            Debug.Log("Structures smoke passed: HUD, isolated deck and bore, overlay and rendered approaches.");
             hudTarget.Release();
             Destroy(hudTarget);
 

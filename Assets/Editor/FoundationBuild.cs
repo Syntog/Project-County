@@ -24,6 +24,7 @@ public static class FoundationBuild
         VerifyRoads();
         VerifyRoadTypes();
         VerifyRoadJunctions();
+        VerifyStructures();
         VerifyTownGrowth();
         VerifyManualRoadGrowth();
         VerifyThroughRoadGrowth();
@@ -826,6 +827,70 @@ public static class FoundationBuild
         }
         finally {if(File.Exists(save))File.Delete(save);}
         Debug.Log("Road types passed: widths, all seven profiles, mixed junctions, short lanes, curves, parallel placement, saves and multiplayer.");
+    }
+
+    public static void VerifyStructures()
+    {
+        var map=new TerrainMap(manualRoadsOnly:true);
+        using var session=new TerrainSession(map);
+        var center=map.Jurisdictions.Find("kingsford").Label;
+        MapPoint At(float x,float z)=>new(center.X+x,center.Z+z);
+        map.BeginStroke();map.Dab(center,1100,1,1.5f,BrushMode.Flatten,150);map.EndStroke();
+        RoadRequest Segment(MapPoint a,MapPoint b,RoadStructure mode,MapPoint? bend=null)
+        {
+            var r=RoadRequest.Between(a,b,bend,type:RoadType.LocalStreet);
+            r.structure=mode;
+            return r;
+        }
+        RoadNetwork.Path Place(RoadRequest r)
+        {
+            var plan=session.PreviewRoad(r);
+            Require(plan.CanBuild,"Structure preview failed: "+plan.Error);
+            RoadNetwork.Path path=null;
+            Require(session.BuildRoad(r,p=>path=p)&&path!=null,"Approved structure did not build.");
+            return path;
+        }
+        var low=Place(Segment(At(0,-340),At(0,340),RoadStructure.Surface));
+        var crossing=Segment(At(-230,-94),At(230,-94),RoadStructure.Bridge);
+        crossing.lift=5;
+        Require(!session.PreviewRoad(crossing).CanBuild,"Undersized clearance allowed.");
+        crossing.lift=10;
+        var bridge=Place(crossing);
+        var tunnel=Place(Segment(At(-230,150),At(230,150),RoadStructure.Tunnel,At(0,90)));
+        Require(bridge.GradePercent>5&&bridge.At(230).Height-low.At(246).Height>9,"Bridge height or grade missing.");
+        Require(map.Height(At(80,124))-tunnel.Nearest(At(80,124)).Height>8,"Tunnel excavated the hill.");
+        Require(Math.Abs(map.Height(At(76,-94))-150)<1,"Deck filled the ground below.");
+        map.Roads.Snap(At(80,-94),out bool joined);
+        Require(!joined,"Snapped to midspan.");
+        var approach=Place(Segment(At(-350,-94),At(-230,-94),RoadStructure.Surface));
+        Require(approach.Road.endRoadId==bridge.Road.id,"Bridge end did not join a surface road.");
+        var file=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(file);
+            var copy=new TerrainMap(manualRoadsOnly:true);copy.Load(file);
+            var restored=copy.Roads.Roads[tunnel.Road.id];
+            Require(restored.Road.structure==RoadStructure.Tunnel&&Math.Abs(restored.At(220).Height-tunnel.At(220).Height)<.01f&&
+                copy.Roads.Roads[bridge.Road.id].Road.structure==RoadStructure.Bridge,"Structures changed on reload.");
+        }
+        finally{if(File.Exists(file))File.Delete(file);}
+        session.RemoveRoad(tunnel.Road.id);
+        Require(!map.Roads.Roads.ContainsKey(tunnel.Road.id)&&Math.Abs(map.Height(At(0,120))-150)<1,"Removal damaged the lower road.");
+
+        var lake=TerrainMap.LakeCenter;
+        var bankA=new MapPoint(lake.X,lake.Z-1700);
+        var bankB=new MapPoint(lake.X,lake.Z+1700);
+        foreach(var end in new[]{bankA,bankB})
+        {
+            map.BeginStroke();map.Dab(end,350,1,1.5f,BrushMode.Flatten,90);map.EndStroke();
+        }
+        var wet=Segment(bankA,bankB,RoadStructure.Surface);
+        Require(!session.PreviewRoad(wet).CanBuild,"Surface road crossed open water.");
+        float before=map.Height(lake);
+        wet.structure=RoadStructure.Auto;
+        var over=Place(wet);
+        Require(over.Road.structure==RoadStructure.Bridge&&Math.Abs(map.Height(lake)-before)<.01f,"Automatic crossing altered the lake bed.");
+        Debug.Log("Road structures passed: real lake, dry approaches, clearance, curved tunnel, ground preservation, save and removal.");
     }
 
     [MenuItem("Project County/Verify Road Junctions")]

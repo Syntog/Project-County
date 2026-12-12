@@ -65,7 +65,7 @@ namespace ProjectCounty.Foundation
             streets.Sort((a,b)=>a.Road.id.CompareTo(b.Road.id));
             foreach(var road in streets)
             {
-                if(road.Road.farmConnector)continue;
+                if(road.Structured||road.Road.farmConnector)continue;
                 var stops=new List<Node>(road.Junctions);
                 stops.Sort((a,b)=>a.Roads[road].CompareTo(b.Roads[road]));
                 for(int i=1;i<stops.Count;i++)
@@ -93,7 +93,7 @@ namespace ProjectCounty.Foundation
                     MapPoint target=default;
                     foreach(var other in network.PathsNear(at.Point,24))
                     {
-                        if(other==road||other.Road.farmConnector)continue;
+                        if(other==road||other.Structured||other.Road.farmConnector)continue;
                         var p=other.Nearest(at.Point).Point;
                         double x=p.X-at.Point.X,z=p.Z-at.Point.Z,d=Math.Sqrt(x*x+z*z);
                         if(d>=nearest||d<.02||(x*at.Direction.x+z*at.Direction.y)*sign<d*.5)continue;

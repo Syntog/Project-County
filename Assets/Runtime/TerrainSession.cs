@@ -181,6 +181,7 @@ namespace ProjectCounty.Foundation
         public TerrainSession(TerrainMap map,WaterWorld water=null)
         {
             this.map=map;this.water=water;
+            map.Roads.WaterSurface=WaterSurfaceAt;
             generatedRoads=new GeneratedRoads(map);
             generatedRoads.Completed+=PublishGeneratedRoads;
             Clock=water?.Clock??new SimulationClock();
@@ -706,7 +707,8 @@ namespace ProjectCounty.Foundation
             foreach(Peer peer in ready)peer.Send(update);
         }
 
-        internal bool WaterCover(MapPoint point)
+        internal bool WaterCover(MapPoint point)=>float.IsFinite(WaterSurfaceAt(point));
+        float WaterSurfaceAt(MapPoint point)
         {
             var key=WaterWorld.TileAt(point.X,point.Z);
             if(water!=null&&water.Surfaces.TryGetValue(key,out var surface))
@@ -716,11 +718,12 @@ namespace ProjectCounty.Foundation
                 if(x>=0&&z>=0&&x<WaterFlow.Side&&z<WaterFlow.Side)
                 {
                     int i=z*WaterFlow.Side+x;
-                    return surface.Depth[i]>.10f&&surface.Bed[i]+surface.Depth[i]>map.GroundHeight(point)+.05f;
+                    float top=surface.Bed[i]+surface.Depth[i];
+                    return surface.Depth[i]>.10f&&top>map.GroundHeight(point)+.05f?top:float.NaN;
                 }
             }
-            int source=map.InitialWater(point.X,point.Z);
-            return source!=0&&map.GroundHeight(point)<map.WaterLevel(point.X,point.Z)-.05f;
+            int source=map.WaterAt(point.X,point.Z,out float level);
+            return source!=0&&map.GroundHeight(point)<level-.05f?level:float.NaN;
         }
 
         public bool BuildRoad(RoadRequest request,Action<RoadNetwork.Path> completed=null)
@@ -1060,6 +1063,7 @@ namespace ProjectCounty.Foundation
 
         public void Dispose()
         {
+            if(map.Roads.WaterSurface==WaterSurfaceAt)map.Roads.WaterSurface=null;
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
             generatedRoads.Cancel();
             generatedRoads.Completed-=PublishGeneratedRoads;

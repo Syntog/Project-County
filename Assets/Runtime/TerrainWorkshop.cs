@@ -30,6 +30,9 @@ namespace ProjectCounty.Foundation
         int selectedTown;
         MapPoint hoveredPoint;
         RoadMode roadMode;
+        RoadStructure roadStructure=RoadStructure.Auto;
+        float bridgeRise=9,tunnelDepth=11;
+        bool structureOverlay;
         RoadType roadType=RoadType.LocalStreet;
         bool roadTool,hasRoadStart,hasRoadBend,roadPreviewVisible,waitingForRoad,cancelingRoad;
         int parallelRoad,parallelSide=1,roadPlacementVersion,continuationRoad;
@@ -381,6 +384,11 @@ namespace ProjectCounty.Foundation
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
                 if(Input.GetKeyDown(KeyCode.O))ToggleOverlays();
+                if(roadTool&&roadMode!=RoadMode.Remove)
+                {
+                    int delta=(Input.GetKeyDown(KeyCode.PageUp)?1:0)-(Input.GetKeyDown(KeyCode.PageDown)?1:0);
+                    if(delta!=0)AdjustElevation(delta*(Input.GetKey(KeyCode.LeftShift)?1:3));
+                }
                 if(Input.GetKeyDown(KeyCode.Space))TogglePause();
                 if(Input.GetKeyDown(KeyCode.Escape))
                 {
@@ -557,6 +565,8 @@ namespace ProjectCounty.Foundation
                 request=new RoadRequest{type=roadType,parallelTo=parallelRoad,offset=parallelSide*Mathf.Max(minimum,roadSpacing)};
             }
             else request=RoadRequest.Between(roadStart,point,hasRoadBend?roadBend:null,continuationRoad,roadType);
+            request.structure=roadStructure;
+            request.lift=roadStructure==RoadStructure.Bridge?bridgeRise:roadStructure==RoadStructure.Tunnel?tunnelDepth:0;
             if(place&&choosingBend)
             {
                 double dx=point.X-roadStart.X,dz=point.Z-roadStart.Z;
@@ -1150,7 +1160,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!farmOverlay&&planningMask==0))return;
+            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1164,13 +1174,16 @@ namespace ProjectCounty.Foundation
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,Screen.width,0,Screen.height);
             if(planningMask!=0)DrawPlanning();
-            if(roadOverlay)
+            if(roadOverlay||structureOverlay)
             {
                 GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);
                 GL.Begin(GL.QUADS);
                 GL.Color(new Color(1f,.80f,.43f,1f));
                 foreach(var road in map.Roads.Roads.Values)
                 {
+                    if(!roadOverlay&&!road.Structured)continue;
+                    GL.Color(structureOverlay&&road.Structured?
+                        (road.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):new Color(1f,.80f,.43f));
                     var area=road.Area;
                     double spacing=TerrainMap.Spacing;
                     var center=new MapPoint((area.MinX+area.MaxX)*spacing*.5,(area.MinZ+area.MaxZ)*spacing*.5);

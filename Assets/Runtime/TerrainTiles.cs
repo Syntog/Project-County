@@ -72,6 +72,29 @@ namespace ProjectCounty.Foundation
         MapPoint origin;
         int frame;
         bool staging;
+        int nearbyRefreshes;
+        // Topology may stream continuously. Give freshly cut approaches a
+        // chance to appear before distant tiles, still at one mesh per frame.
+        bool RefreshNearby(MapPoint focus)
+        {
+            Tile closest=default;
+            double best=1200*1200;
+            foreach(var tile in displayed)
+            {
+                if(!tiles[tile].Dirty)continue;
+                double span=tile.Size*TerrainMap.Spacing;
+                double dx=AxisDistance(focus.X,tile.X*TerrainMap.Spacing,span);
+                double dz=AxisDistance(focus.Z,tile.Z*TerrainMap.Spacing,span);
+                if(dx*dx+dz*dz>=best)continue;
+                best=dx*dx+dz*dz;
+                closest=tile;
+            }
+            if(best>=1200*1200)return false;
+            var build=Plan(closest);
+            Generate(build);
+            Apply(build);
+            return true;
+        }
         public int VisibleCount => displayed.Count;
         public int LastMeshBuildCount {get;private set;}
         public bool Contours { set => ground.SetFloat("_Contours",value?1:0); }
@@ -200,7 +223,11 @@ namespace ProjectCounty.Foundation
                     (float)origin.X,(float)origin.Z,(float)(origin.X%256),(float)(origin.Z%256)));
                 foreach(var (tile,surface) in tiles)surface.Root.transform.localPosition=Anchor(tile);
             }
-            if(!staging)Prepare(focus,distance);
+            if(!staging)
+            {
+                if(nearbyRefreshes<2&&RefreshNearby(focus))nearbyRefreshes++;
+                else {nearbyRefreshes=0;Prepare(focus,distance);}
+            }
             if(staging&&pending.Count>0)
             {
                 var build=pending.Dequeue();

@@ -408,7 +408,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static bool HasFrontage(RoadNetwork.Path path)=>!path.Road.farmConnector&&
+        static bool HasFrontage(RoadNetwork.Path path)=>!path.Structured&&!path.Road.farmConnector&&
             path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
 
         IEnumerable<LotSite> LotSites(RoadNetwork.Path path,JurisdictionMap.Area limits,MapPoint center,uint seed,

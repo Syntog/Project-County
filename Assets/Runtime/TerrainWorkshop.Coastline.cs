@@ -41,13 +41,13 @@ namespace ProjectCounty.Foundation
             menuButton=new Rect(w-Edge-51,Edge,51,51);
             sessionButton=new Rect(menuButton.x-61,Edge,51,51);
             overlayButton=new Rect(sessionButton.x-197,Edge,187,51);
-            overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:map.IsProcedural?365:285);
+            overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:map.IsProcedural?428:348);
             optionsPanel=new Rect(w-Edge-260,Edge+61,260,341+(hasLegacyDemoSave?41:0)+(map.IsProcedural?41:0));
             networkPanel=new Rect(w-Edge-320,Edge+61,320,158);
             areaPanel=new Rect(Edge,banner.yMax+12,300,228);
 
             float height=editing?(brushMode==BrushMode.Flatten?196:157):
-                roadTool?(roadMode==RoadMode.Parallel?130:100):waterTool?138:activeTab==3?241:0;
+                roadTool?(roadMode==RoadMode.Remove?100:roadMode==RoadMode.Parallel?244:186):waterTool?138:activeTab==3?241:0;
             inspector=new Rect(Edge,simulationControls.y-12-height,300,height);
             navigation=miniExpanded?new Rect(w-Edge-456,toolbar.y-59-306,456,306):
                 new Rect(w-Edge-254,h-Edge-170,254,170);
@@ -237,7 +237,7 @@ namespace ProjectCounty.Foundation
 
         void DrawUtilities()
         {
-            int count=SoilVisible?1:0;
+            int count=(SoilVisible?1:0)+(structureOverlay?1:0);
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
             float x=overlayButton.x,y=overlayButton.y;
             Frame(overlayButton);
@@ -270,6 +270,7 @@ namespace ProjectCounty.Foundation
                 var clear=new Rect(x+206,y+7,92,30);
                 if(count>0&&Hit(clear))
                 {
+                    structureOverlay=false;
                     if(SoilVisible)tiles.Fertility=showFertility=false;
                     for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
                 }
@@ -294,7 +295,17 @@ namespace ProjectCounty.Foundation
                     Switch(new Rect(row.xMax-45,row.center.y-10,36,21),LayerOn(index));
                 }
                 if(planningTab)DrawPlanLegend(x,y+345);
-                else if(map.IsProcedural)DrawFertility(x,y+276);
+                else
+                {
+                    if(map.IsProcedural)DrawFertility(x,y+276);
+                    var r=new Rect(x+10,y+(map.IsProcedural?356:276),292,39);
+                    if(Hit(r))structureOverlay=!structureOverlay;
+                    Glyph(new Rect(r.x+10,r.y+9,20,20),"roads",DeckTint);
+                    Text(new Rect(r.x+39,r.y,207,39),"Bridges and tunnels",16,Paper);
+                    Switch(new Rect(r.xMax-45,r.y+9,36,21),structureOverlay);
+                    Text(new Rect(r.x+39,r.y+36,106,20),"Cyan bridges",13,DeckTint);
+                    Text(new Rect(r.x+152,r.y+36,124,20),"Violet tunnels",13,BoreTint);
+                }
             }
             if(menuOpen)DrawOptions();
             if(multiplayerOpen)DrawMultiplayer();
