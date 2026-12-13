@@ -25,7 +25,13 @@ namespace ProjectCounty.Foundation
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll,townListScroll;
-        bool cityTool,townPending,hoverOnMap;
+        enum CityTool { Directory, Place, Factory, Plaza }
+        CityTool cityTool;
+        bool PlacingCityItem=>cityTool!=CityTool.Directory;
+        bool townPending,hoverOnMap;
+        float nextIndustryPreview;
+        readonly List<MapPoint> industryOutline=new();
+        string industryError;
         int selectedTown;
         MapPoint hoveredPoint;
         RoadMode roadMode;
@@ -384,7 +390,8 @@ namespace ProjectCounty.Foundation
         string CaptureTool()
         {
             if(roadTool)return "Roads / "+roadMode;
-            if(cityTool)return "Place City";
+            if(PlacingCityItem)return cityTool switch {
+                CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
             if(waterTool)return "Water";
             return editing?brushMode.ToString():"Explore";
         }
@@ -470,24 +477,25 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
-            if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!cityTool&&Input.GetMouseButtonDown(0))
+            if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!PlacingCityItem&&Input.GetMouseButtonDown(0))
             {
                 selectedBlockPoint=PickGround(out var hit)&&BlockAt(hit)!=null?hit:null;
                 if(selectedBlockPoint.HasValue)SelectArea(null);
             }
-            if(!(editing||waterTool||roadTool||cityTool)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
+            if(!(editing||waterTool||roadTool||PlacingCityItem)||onInterface||orbit||pan||(session.IsGuest&&!session.Ready))
             {HideRoadPreview();return;}
             if(range>EditDistance)
             {
                 HideRoadPreview();
                 if(Input.GetMouseButtonDown(0)) Notify(roadTool?"Zoom closer to place roads.":
-                    waterTool?"Zoom closer to pour water.":cityTool?"Zoom closer to place a city.":"Zoom closer to sculpt terrain.");
+                    waterTool?"Zoom closer to pour water.":PlacingCityItem?"Zoom closer to build.":"Zoom closer to sculpt terrain.");
                 return;
             }
             if(!PickGround(out MapPoint point)){HideRoadPreview();return;}
-            if(cityTool)
+            if(PlacingCityItem)
             {
-                ReadTown(point);
+                if(cityTool==CityTool.Place)ReadTown(point);
+                else ReadIndustry(point,cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza);
                 return;
             }
             if(roadTool){ReadRoad(point);return;}
@@ -707,12 +715,56 @@ namespace ProjectCounty.Foundation
             townPending=sent&&session.IsGuest;
         }
 
+        void ReadIndustry(MapPoint point,IndustryKind kind)
+        {
+            if(townPending)return;
+            if(Input.GetMouseButtonDown(0))
+            {
+                // The host validates the exact click, independent of the throttled preview.
+                townPending=session.PlaceIndustry(point,kind)&&session.IsGuest;
+                nextIndustryPreview=0;
+                return;
+            }
+            if(Time.unscaledTime>=nextIndustryPreview)
+            {
+                industryOutline.Clear();
+                if(session.PreviewIndustry(point,kind,out var preview,out industryError))
+                {
+                    // Subdivide long edges to follow the terrain and retain curved frontage.
+                    var points=preview.parcel.boundary[0].points;
+                    for(int i=0,j=points.Length-1;i<points.Length;j=i++)
+                    {
+                        var a=points[j];var b=points[i];
+                        double dx=b.x-a.x,dz=b.z-a.z;
+                        int segments=Math.Max(1,(int)Math.Ceiling(Math.Sqrt(dx*dx+dz*dz)/6));
+                        for(int s=0;s<segments;s++)
+                            industryOutline.Add(new MapPoint(a.x+dx*s/segments,a.z+dz*s/segments));
+                    }
+                }
+                nextIndustryPreview=Time.unscaledTime+.065f;
+            }
+            if(industryOutline.Count==0)
+            {
+                DrawFootprint(point,kind==IndustryKind.Factory?15:30,new Color(1,.36f,.24f));
+                return;
+            }
+            ring.enabled=true;
+            ring.positionCount=industryOutline.Count;
+            ring.startWidth=ring.endWidth=Mathf.Clamp(range*.002f,.5f,5);
+            ring.startColor=ring.endColor=Mint;
+            for(int i=0;i<industryOutline.Count;i++)
+            {
+                var p=industryOutline[i];
+                ring.SetPosition(i,p.RelativeTo(origin,map.Height(p)+Mathf.Max(.65f,range*.00025f)));
+            }
+        }
+
         void TownPlacementStatus(string message,int id)
         {
             townPending=false;
             Notify(message);
-            if(!cityTool||id==0||!map.Towns.Towns.TryGetValue(id,out var town))return;
-            cityTool=false;
+            if(cityTool!=CityTool.Place||id==0||!map.Towns.Towns.TryGetValue(id,out var town))return;
+            cityTool=CityTool.Directory;
             SelectTown(id);
             SetFocus(town.Center.X,town.Center.Z);
             range=Mathf.Min(range,260);
@@ -724,6 +776,7 @@ namespace ProjectCounty.Foundation
             if(guestSculpting)sculpting=false;
             selectedTown=0;
             townPending=false;
+            nextIndustryPreview=0;
             RecountPopulation();
         }
 
@@ -732,6 +785,7 @@ namespace ProjectCounty.Foundation
         void DrawFootprint(MapPoint center,float radius,Color color)
         {
             ring.enabled=true;
+            ring.positionCount=80;
             ring.startWidth=ring.endWidth=Mathf.Clamp(range*.003f,.8f,23);
             ring.startColor=ring.endColor=color;
             for(int i=0;i<ring.positionCount;i++)
@@ -1083,7 +1137,8 @@ namespace ProjectCounty.Foundation
         readonly int[] displayedHousing=new int[4];
         void DrawTownPanel(TownSimulation.Town town)
         {
-            if(DetailHeader("CITY",town.Name)){SelectTown(0);return;}
+            string stage=town.Stage.ToUpperInvariant();
+            if(DetailHeader(town.Automatic?stage+"  ·  LOCAL DEMAND":stage,town.Name)){SelectTown(0);return;}
             float x=areaPanel.x+12,y=areaPanel.y+61,w=areaPanel.width-24;
             if(Event.current.type==EventType.Repaint)
             {
@@ -1096,9 +1151,19 @@ namespace ProjectCounty.Foundation
                     Text(row,displayedHousing[i].ToString("N0"),13,Muted,TextAnchor.MiddleRight);
                 }
             }
-            Text(new Rect(x,y+87,w,20),town.LastDecision.action??"Growing within city limits",13,Accent);
-            var reason=new Rect(x,y+106,w,20);
+            string actionLabel=town.LastDecision.action??"Growing within city limits";
             string why=town.LastDecision.reason??"";
+            if(town.Automatic)
+            {
+                int target=town.HouseholdTarget;
+                actionLabel=$"Households  {town.HouseholdCount:N0}  ·  Target  {target:N0}";
+                why=target==0?"Restore road access or add nearby jobs.":
+                    town.HouseholdCount>=target?"Add nearby jobs to attract more homes.":
+                    town.Stalled?"Add a street with open land near jobs.":
+                    Clock.Speed==0?"Resume to let more households move in.":"Nearby jobs are attracting households.";
+            }
+            Text(new Rect(x,y+87,w,20),actionLabel,13,Accent);
+            var reason=new Rect(x,y+106,w,20);
             Text(reason,why,12,Muted);
             GUI.Label(reason,new GUIContent("",why),GUIStyle.none);
             var county=map.Jurisdictions.CountyAt(town.Center);
@@ -1258,34 +1323,61 @@ namespace ProjectCounty.Foundation
         {
             Text(new Rect(x,y,w-26,21),"CITY DIRECTORY",13,Accent,bold:true);
             if(IconButton(new Rect(x+w-22,y-4,26,26),"close","Close directory")){CollapseTools();return;}
-            Text(new Rect(x,y+25,w,21),townPending?"Waiting for host…":cityTool?"Choose flat, dry ground near a road":"Select a city to visit it",13,Muted);
+            if(Event.current.type==EventType.Repaint)
+            {
+                var local=map.Towns.EconomyAt(hoverOnMap?hoveredPoint:focus);
+                Text(new Rect(x,y+25,w-69,22),"Economic desirability",14,Paper);
+                Text(new Rect(x+w-69,y+25,69,22),$"{local.Score} / 100",14,Mint,TextAnchor.MiddleRight,true);
+                Fill(new Rect(x,y+51,w,5),Line);
+                Fill(new Rect(x,y+51,w*local.Score/100f,5),Mint);
+                Source(0,"Farms",local.Farms);
+                Source(1,"Factories",local.Factories);
+                Source(2,"Plazas",local.Plazas);
+                Text(new Rect(x,y+104,w,22),"Local demand",13,Paper);
+                string units=local.Households==1?"1 household":$"{local.Households:N0} households";
+                Text(new Rect(x,y+104,w,22),units,13,Paper,TextAnchor.MiddleRight);
+                Fill(new Rect(x,y+131,w,1),Line);
+
+                void Source(int index,string label,int value)
+                {
+                    float left=x+index*w/3;
+                    if(index!=0)Fill(new Rect(left,y+65,1,32),Line);
+                    Text(new Rect(left,y+60,w/3,24),value.ToString("N0"),15,Paper,TextAnchor.MiddleCenter,true);
+                    Text(new Rect(left,y+82,w/3,20),label,13,Muted,TextAnchor.MiddleCenter);
+                }
+            }
             int count=map.Towns.Towns.Count;
             if(count==0)
             {
-                Glyph(new Rect(x+w/2-15,y+78,30,30),"cities",Muted);
-                Text(new Rect(x,y+120,w,24),"No cities yet",15,Paper,TextAnchor.MiddleCenter,true);
-                Text(new Rect(x,y+144,w,24),"Use Place city to start a settlement.",13,Muted,TextAnchor.MiddleCenter);
+                Glyph(new Rect(x+w/2-15,y+158,30,30),"cities",Muted);
+                Text(new Rect(x,y+197,w,24),"No settlements yet",15,Paper,TextAnchor.MiddleCenter,true);
+                Text(new Rect(x,y+223,w,22),"Homes grow near farms and factories.",13,Muted,TextAnchor.MiddleCenter);
+                Text(new Rect(x,y+245,w,22),"Leave open land beside a local street.",13,Muted,TextAnchor.MiddleCenter);
+                if(Clock.Speed==0)Text(new Rect(x,y+267,w,22),"Resume the simulation to start growth.",13,Warm,TextAnchor.MiddleCenter);
                 return;
             }
-            var list=new Rect(x,y+76,w,144);
+            var list=new Rect(x,y+164,w,140);
             float listWidth=w-(count*28>list.height?17:0);
-            Text(new Rect(x,y+49,listWidth,24),"City",12,Muted);
-            Text(new Rect(x,y+49,listWidth,24),"Buildings",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+136,listWidth,24),"Settlement",12,Muted);
+            Text(new Rect(x,y+136,listWidth-81,24),"Stage",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+136,listWidth,24),"Households",12,Muted,TextAnchor.MiddleRight);
             townListScroll=GUI.BeginScrollView(list,townListScroll,new Rect(0,0,listWidth,count*28));
             TownSimulation.Town next=null;
             int i=0;
             foreach(var town in map.Towns.Towns.Values)
             {
                 var r=new Rect(0,28*i++,listWidth,28);
+                if(r.yMax<townListScroll.y||r.y>=townListScroll.y+list.height)continue;
                 Fill(new Rect(0,r.y,listWidth,1),Line);
-                if(Hit(r))next=town;
+                if(Hit(r,$"{town.Name}  ·  {town.Homes.Count:N0} buildings"))next=town;
                 Glyph(new Rect(1,r.y+7,14,14),"pin",Accent);
-                Text(new Rect(22,r.y,listWidth-81,28),town.Name,13,Paper);
-                Text(r,town.Homes.Count.ToString("N0"),13,Paper,TextAnchor.MiddleRight);
+                Text(new Rect(22,r.y,listWidth-157,28),town.Name,13,Paper);
+                Text(new Rect(0,r.y,listWidth-81,28),town.Stage,13,Muted,TextAnchor.MiddleRight);
+                Text(r,town.HouseholdCount.ToString("N0"),13,Paper,TextAnchor.MiddleRight);
             }
             GUI.EndScrollView();
             if(next==null)return;
-            cityTool=false;
+            cityTool=CityTool.Directory;
             SelectTown(next.Id);
             SetFocus(next.Center.X,next.Center.Z);
             range=Mathf.Min(range,260);

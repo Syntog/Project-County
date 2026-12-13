@@ -5,7 +5,7 @@ using Object=UnityEngine.Object;
 
 namespace ProjectCounty.Foundation
 {
-    public sealed class TownView : IDisposable
+    public sealed partial class TownView : IDisposable
     {
         static readonly Color[] Walls={new(.74f,.67f,.51f),new(.68f,.74f,.73f),new(.70f,.52f,.41f),
             new(.83f,.80f,.71f),new(.52f,.61f,.55f),new(.55f,.64f,.71f),new(.63f,.38f,.29f)};
@@ -55,6 +55,7 @@ namespace ProjectCounty.Foundation
             outlineChunks.Add(parcelLines);
             outlines.SetActive(false);
             map.Towns.Changed+=Mark;
+            map.Towns.WorkplaceAdded+=AddWorkplace;
             map.Towns.Reset+=Reload;
             map.Changed+=TerrainChanged;
             Reload();
@@ -65,7 +66,10 @@ namespace ProjectCounty.Foundation
             bool moved=origin.X!=next.X||origin.Z!=next.Z;
             origin=next;
             if(moved)
+            {
                 foreach(var (town,node) in townRoots.Values)node.localPosition=town.Center.RelativeTo(origin);
+                foreach(var (site,node) in workplaces)node.localPosition=site.Point.RelativeTo(origin,node.localPosition.y);
+            }
             // Leave distant dirty chunks queued until their town comes into view.
             (int town,int chunk)? visible=null;
             foreach(var key in dirty.Keys)
@@ -208,6 +212,12 @@ namespace ProjectCounty.Foundation
 
         void TerrainChanged(TerrainMap.SampleArea area)
         {
+            foreach(var (site,node) in workplaces)
+            {
+                int pad=1+Mathf.CeilToInt((site.parcel.buildingWidth+site.parcel.buildingDepth)*.5f/(float)TerrainMap.Spacing);
+                if(area.Overlaps((int)(site.x/TerrainMap.Spacing)-pad,(int)(site.z/TerrainMap.Spacing)-pad,pad*2))
+                    SetWorkplaceGrade(site,node);
+            }
             if(map.Towns.Towns.TryGetValue(outlinedTown,out var selected))
                 for(int i=0;i<selected.Claims.Count;i++)
                 {
@@ -390,10 +400,17 @@ namespace ProjectCounty.Foundation
         {
             Clear();
             foreach(var town in map.Towns.Towns.Values)Mark(town);
+            foreach(var workplace in map.Towns.Workplaces)AddWorkplace(workplace);
         }
 
         void Clear()
         {
+            foreach(var (_,node) in workplaces)
+            {
+                node.gameObject.SetActive(false);
+                Object.Destroy(node.gameObject);
+            }
+            workplaces.Clear();
             foreach(var filter in meshes.Values)
             {
                 if(filter.Filter)Object.Destroy(filter.Filter.sharedMesh);
@@ -410,9 +427,11 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Towns.Changed-=Mark;
+            map.Towns.WorkplaceAdded-=AddWorkplace;
             map.Towns.Reset-=Reload;
             map.Changed-=TerrainChanged;
             Clear();
+            foreach(var mesh in industryMeshes.Values)Object.Destroy(mesh);
             Object.Destroy(root.gameObject);
             Object.Destroy(material);
             foreach(var filter in outlineChunks)Object.Destroy(filter.sharedMesh);

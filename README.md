@@ -200,6 +200,25 @@ The host owns the water state in multiplayer. Lakes and channels retain
 their water levels in terrain saves. Run **Project County → Verify Water**
 for the basin, volume conservation, idle, save, and multiplayer checks.
 
+## Factories and local housing demand
+
+Pause, draw a long local street on level ground and connect a few side
+streets. Open **Cities**, choose **Factory** or **Factory plaza**, and click
+beside the street when the parcel outline turns green. Resume at 10× to
+watch the first households move in. The first home establishes a settlement.
+
+| Workplace | Housing demand | Peak desirability | Reach |
+| --- | ---: | ---: | ---: |
+| Farm | 3 households | 22 | 300 m |
+| Factory | 32 households | 56 | 650 m |
+| Factory plaza | 160 households | 92 | 1,100 m |
+
+Homes need dry, buildable lots with a road connection to work. Select an
+automatic settlement to compare household count with local demand. If
+there is demand but no room, add connected streets. If the target is met,
+add nearby jobs. Settlements become towns at 10 households and cities at
+80. High demand can also support duplexes, apartments and towers.
+
 ## Extending the map
 
 Run **Project County → Verify Generated Worlds** to check seed compatibility,

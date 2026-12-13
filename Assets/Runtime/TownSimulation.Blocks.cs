@@ -196,9 +196,20 @@ namespace ProjectCounty.Foundation
                 }
                 foreach(var lot in b.Lots)
                 {
-                    if(choice.Site.HasValue&&choice.Site.Value.Score<=lot.site.Score||!town.Limits.Contains(lot.home.Point))continue;
-                    if(!ValidatePrepared(lot.site,lot.home,wet))continue;
-                    choice.Site=lot.site;choice.Home=lot.home;
+                    var site=lot.site;
+                    if(!town.Limits.Contains(lot.home.Point))continue;
+                    // A block can be inside the same limits but across a river
+                    // with no road to the employer that attracted this household.
+                    if(town.Automatic)
+                    {
+                        double pull=Appeal(town.Employers,site.Edge,site.Road.Road.id);
+                        if(pull<1)continue;
+                        site=new LotSite(site.Road,site.Travel,site.Side,site.Edge,
+                            DistanceSquared(town.Center,site.Edge)*.001-pull*1000,(float)pull);
+                    }
+                    if(choice.Site.HasValue&&choice.Site.Value.Score<=site.Score)continue;
+                    if(!ValidatePrepared(site,lot.home,wet))continue;
+                    choice.Site=site;choice.Home=lot.home;
                 }
             }
         }

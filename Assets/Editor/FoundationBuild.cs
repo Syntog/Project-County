@@ -37,6 +37,7 @@ public static class FoundationBuild
         VerifyStructures();
         VerifyTownGrowth();
         VerifyManualRoadGrowth();
+        EconomyCheck.Verify();
         VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
         VerifyTownLayouts();

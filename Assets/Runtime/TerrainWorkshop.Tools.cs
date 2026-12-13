@@ -23,7 +23,7 @@ namespace ProjectCounty.Foundation
             collapsed=editing=picking=editingHeightText=false;
             roadTool=index==1;
             waterTool=index==2;
-            cityTool=false;
+            cityTool=CityTool.Directory;
             if(roadMode==RoadMode.Remove)roadMode=RoadMode.Straight;
             session.RecordDebugAction("Tool selected: "+CaptureTool());
         }
@@ -196,15 +196,19 @@ namespace ProjectCounty.Foundation
         void DrawHudStatus()
         {
             if(Event.current.type!=EventType.Repaint||debugOptions)return;
-            string warning=roadTool&&roadPreviewVisible?roadPreview.Error??roadPreview.Warning:null;
+            string warning=roadTool&&roadPreviewVisible?roadPreview.Error??roadPreview.Warning:
+                (cityTool is CityTool.Factory or CityTool.Plaza)&&ring.enabled?industryError:null;
             string message=Time.unscaledTime<noticeUntil?notice:
                 !string.IsNullOrEmpty(GUI.tooltip)?GUI.tooltip:
                 !string.IsNullOrEmpty(warning)?warning:
+                activeTab==3&&townPending?"Waiting for the host to confirm placement…":
+                range>EditDistance&&(editing||roadTool||PlacingCityItem||waterTool)?"Zoom closer to use this tool":
+                cityTool==CityTool.Place?"Click dry ground near a street to found a town  ·  Esc cancels":
+                PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
                 hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.Acres:N0} acres  ·  {hoveredFarm.WheatCount:N0} wheat  ·  {hoveredFarm.WoodlandCount:N0} wooded":
-                range>EditDistance&&(editing||roadTool||cityTool||waterTool)?"Zoom closer to use this tool":
-                cityTool?"Click dry ground near a street to found a town  ·  Esc cancels":
                 roadTool?RoadHelp():waterTool?Clock.Speed==0?"Resume the simulation to pour water":"Hold left mouse to pour water":
                 editing?picking?"Click the ground to sample elevation":"Drag to sculpt  ·  Shift reverses raise and lower  ·  Ctrl+Z undoes a stroke":
+                activeTab==3?"Move over the map to compare desirability  ·  Select a settlement to visit it":
                 activeTab==4?"Hover over a farm to see acreage and field counts":null;
             if(string.IsNullOrEmpty(message)){statusWidth=0;return;}
             statusWidth=Mathf.Min(MaxStatusWidth,TextWidth(message,13)+28);

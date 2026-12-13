@@ -37,6 +37,7 @@ namespace ProjectCounty.Foundation
             var jurisdictions=map.Jurisdictions;
             var edits=map.Export();
             var towns=map.Towns.Export();
+            var workplaces=map.Towns.ExportWorkplaces();
             var farms=map.Farms.Export();
             var retained=RetainedRoads(farms,towns,out int lastId,out int[] requiredAccess);
             sourceRevision=map.Roads.Revision;
@@ -49,7 +50,7 @@ namespace ProjectCounty.Foundation
             cancellation=new CancellationTokenSource();
             var token=cancellation.Token;
             var world=map.World;
-            planning=Task.Run(()=>Plan(jurisdictions,world,edits,towns,farms,retained,requiredAccess,lastId,token),token);
+            planning=Task.Run(()=>Plan(jurisdictions,world,edits,towns,workplaces,farms,retained,requiredAccess,lastId,token),token);
             return true;
         }
 
@@ -157,6 +158,7 @@ namespace ProjectCounty.Foundation
             var keep=new HashSet<int>();
             var hasGenerated=false;
             foreach(var farm in farms)keep.Add(farm.accessRoad);
+            foreach(var workplace in map.Towns.Workplaces)keep.Add(workplace.site.parcel.roadId);
             foreach(var town in towns)
                 foreach(var home in town.homes)
                     if(home.parcel?.roadId>0)keep.Add(home.parcel.roadId);
@@ -181,14 +183,15 @@ namespace ProjectCounty.Foundation
             return retained.ToArray();
         }
 
-        static Result Plan(JurisdictionMap jurisdictions,GeneratedWorld world,TerrainMap.SavedSample[] edits,TownRecord[] towns,FarmRecord[] farms,
+        static Result Plan(JurisdictionMap jurisdictions,GeneratedWorld world,TerrainMap.SavedSample[] edits,
+            TownRecord[] towns,Workplace[] workplaces,FarmRecord[] farms,
             RoadRecord[] retained,int[] requiredAccess,int lastId,CancellationToken token)
         {
             var draft=new TerrainMap(jurisdictions,world:world);
             draft.ApplyRemote(edits);
             var network=draft.Roads;
             foreach(var road in retained)network.Add(road,false);
-            draft.Towns.Replace(towns);
+            draft.Towns.Replace(towns,industry:workplaces);
             draft.Farms.Replace(farms);
             var additions=new List<RoadNetwork.Path>();
             var cities=new List<(JurisdictionMap.Area area,MapPoint site)>();

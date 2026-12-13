@@ -12,7 +12,7 @@ namespace ProjectCounty.Foundation
         void LayoutContextTools(float w,float h)
         {
             // The visible strips are also the hit masks. Map space around them stays interactive.
-            float width=activeTab switch {2=>waterTool?524:282,3=>248,4=>388,_=>500};
+            float width=activeTab switch {2=>waterTool?524:282,4=>388,_=>500};
             contextRow=new Rect((w-width)*.5f,toolbar.y-37,width,32);
             boundaryReservations.Add(contextRow);
             contextSettings=inspector=default;
@@ -26,7 +26,7 @@ namespace ProjectCounty.Foundation
             // The directory and farm readout share the left slot with pinned selection details.
             if(activeTab!=3&&(activeTab!=4||farmInspectorClosed))return;
             if(boundaries.Selected!=null||selectedTown!=0||ShowBlockDetails)return;
-            inspector=new Rect(Edge,TopHeight+Edge,activeTab==3?268:236,activeTab==3?240:136);
+            inspector=new Rect(Edge,TopHeight+Edge,activeTab==3?300:236,activeTab==3?326:136);
             boundaryReservations.Add(inspector);
         }
 
@@ -133,17 +133,23 @@ namespace ProjectCounty.Foundation
 
         void CityTools()
         {
-            bool directory=Segment(ToolCell(0,124),"City directory",!cityTool&&inspector.height>0);
-            bool place=Segment(ToolCell(124,124),"Place city",cityTool);
-            if(directory||place)
-            {
-                selectedBlockPoint=null;
-                SelectArea(null);
-                cityTool=place;
-            }
+            Tool(CityTool.Directory,"City directory","Compare local demand or visit a settlement");
+            Tool(CityTool.Place,"Place city","Start a city manually beside a street");
+            Tool(CityTool.Factory,"Factory","A factory attracts enough households for a town");
+            Tool(CityTool.Plaza,"Factory plaza","A factory plaza attracts enough households for a city");
             if(inspector.height<=0)return;
             Frame(inspector);
             DrawTownInspector(inspector.x+12,inspector.y+10,inspector.width-24);
+
+            void Tool(CityTool tool,string label,string tip)
+            {
+                bool active=cityTool==tool&&(tool!=CityTool.Directory||inspector.height>0);
+                if(!Segment(ToolCell((int)tool*125,125),label,active,tip:tip))return;
+                selectedBlockPoint=null;
+                SelectArea(null);
+                cityTool=tool;
+                nextIndustryPreview=0;
+            }
         }
 
         void FarmTools()

@@ -653,6 +653,7 @@ namespace ProjectCounty.Foundation
 
         bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet)
         {
+            if(map.Towns.OverlapsProperty(FarmPlotGeometry.Yard(home)))return false;
             float height=map.GroundHeight(home);
             for(int z=-1;z<=1;z++)
             for(int x=-1;x<=1;x++)

@@ -1023,7 +1023,7 @@ namespace ProjectCounty.Foundation
                 if(map.IsProcedural?map.WaterKind(x,z)!=0:x<TerrainMap.ShoreX(z)+85||TerrainMap.LakeDistance(x,z)<1.15)continue;
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 float h=map.Height(address);
-                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.HasHomeNear(address,8)||
+                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.OwnsPoint(address)||
                     (!plantedForest&&(field!=null||map.Farms.At(address)!=null))||
                     map.Gradient(address).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);

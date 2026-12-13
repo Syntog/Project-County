@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using Stopwatch=System.Diagnostics.Stopwatch;
+
+namespace ProjectCounty.Foundation
+{
+    public struct EconomicOutlook
+    {
+        public int Score,Farms,Factories,Plazas,Households;
+    }
+
+    public sealed partial class TownSimulation
+    {
+        // A job source supports a finite number of households. Reach is in metres.
+        // Network membership is captured on the main thread for immutable frontage surveys.
+        internal readonly struct Employer
+        {
+            internal readonly MapPoint Point;
+            internal readonly IndustryKind? Kind;
+            internal readonly int Households,Reach,Pull,HalfSize;
+            internal readonly HashSet<int> Network;
+
+            internal Employer(MapPoint point,IndustryKind? kind,HashSet<int> network)
+            {
+                Point=point;Kind=kind;Network=network;
+                var economy=TownGrowthRules.Current.tuning.version_one.economy;
+                var profile=kind switch {
+                    IndustryKind.Plaza=>economy.factory_plaza,
+                    IndustryKind.Factory=>economy.factory,
+                    _=>economy.farm
+                };
+                Households=profile.households;Reach=profile.reach_m;
+                Pull=profile.desirability;HalfSize=profile.starter_radius_m;
+            }
+
+            internal double Influence(MapPoint point)
+            {
+                double squared=DistanceSquared(point,Point);
+                return squared>=Reach*Reach?0:Pull*(1-Math.Sqrt(squared)/Reach);
+            }
+        }
+
+        public sealed partial class Town
+        {
+            public bool Automatic {get;}
+            internal int HalfSize {get;}
+            internal Employer[] Employers=Array.Empty<Employer>();
+            public int HouseholdTarget {get;internal set;}
+            public int HouseholdCount {get;private set;}
+            public string Stage=>HouseholdCount switch {<10=>"Hamlet",<80=>"Town",_=>"City"};
+
+            static int Units(HousingType type)=>type switch {
+                HousingType.Duplex=>2,HousingType.Apartment=>8,HousingType.Skyscraper=>40,_=>1
+            };
+
+            internal void SetType(int index,HousingType type)
+            {
+                var home=homes[index];
+                HouseholdCount+=Units(type)-Units(home.type);
+                home.type=type;
+                homes[index]=home;
+            }
+
+            internal double Cadence(double interval)=>!Automatic?interval:
+                interval*(HouseholdTarget switch {>=100=>.4,>=24=>.8,_=>1.5});
+
+            internal bool CanUpgrade(TownHome home,int remaining,out double appeal)
+            {
+                appeal=Appeal(Employers,home.Point,home.parcel.roadId);
+                var next=home.type+1;
+                if(Units(next)-Units(home.type)>remaining)return false;
+                return next switch {
+                    HousingType.Duplex=>HouseholdTarget>=12&&appeal>=18,
+                    HousingType.Apartment=>HouseholdTarget>=60&&homes.Count>=22&&appeal>=40,
+                    HousingType.Skyscraper=>HouseholdTarget>=140&&homes.Count>=48&&appeal>=75,
+                    _=>false
+                };
+            }
+        }
+
+        readonly List<Employer> employers=new(),unserved=new();
+        readonly Dictionary<int,HashSet<int>> components=new();
+        (int roads,int farms,int industry,int towns) economicRevision=(-1,-1,-1,-1);
+        GrowthReview founding;
+        int nextEmployer;
+        double nextFounding;
+        internal int FoundingCursor=>nextEmployer;
+        internal double FoundingWait=>founding==null?Math.Clamp(nextFounding-currentTime,0,3600):0;
+
+        public EconomicOutlook EconomyAt(MapPoint point)
+        {
+            RefreshEconomy();
+            var result=new EconomicOutlook();
+            double score=0;
+            foreach(var source in employers)
+            {
+                double pull=source.Influence(point);
+                if(pull<=0)continue;
+                score+=pull*(1-score/100);
+                result.Households+=source.Households;
+                switch(source.Kind)
+                {
+                    case IndustryKind.Plaza:result.Plazas++;break;
+                    case IndustryKind.Factory:result.Factories++;break;
+                    default:result.Farms++;break;
+                }
+            }
+            result.Score=(int)Math.Round(score);
+            return result;
+        }
+
+        // Overlapping job markets reinforce one another, with diminishing returns.
+        // A road across a river or a gap needs a real connection to qualify.
+        static double Appeal(Employer[] sources,MapPoint point,int roadId)
+        {
+            double score=0;
+            foreach(var source in sources)
+                if(source.Network.Contains(roadId))score+=source.Influence(point)*(1-score/100);
+            return score;
+        }
+
+        void ResetEconomy(int cursor,double wait)
+        {
+            economicRevision=(-1,-1,-1,-1);
+            components.Clear();employers.Clear();unserved.Clear();
+            nextEmployer=cursor;nextFounding=currentTime+wait;
+        }
+
+        internal void RefreshEconomy()
+        {
+            var revision=(map.Roads.Revision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
+            if(economicRevision==revision||TownGrowthRules.Current==null)return;
+            CancelFounding();
+            if(economicRevision.roads!=map.Roads.Revision)components.Clear();
+            economicRevision=revision;
+            employers.Clear();unserved.Clear();
+            var assigned=new Dictionary<Town,List<Employer>>();
+            foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind);
+            foreach(var farm in map.Farms.Farms.Values)Register(farm.Home,farm.AccessRoad,null);
+            foreach(var town in schedule)
+            {
+                assigned.TryGetValue(town,out var local);
+                var sources=local?.ToArray()??Array.Empty<Employer>();
+                if(System.Linq.Enumerable.SequenceEqual(town.Employers,sources))continue;
+                town.Employers=sources;
+                town.HouseholdTarget=0;
+                if(town.Automatic)foreach(var source in sources)town.HouseholdTarget+=source.Households;
+                town.Frontage.Reset();
+                if(town.Review!=null)town.Review.Invalidated=true;
+            }
+
+            void Register(MapPoint point,int roadId,IndustryKind? kind)
+            {
+                if(!map.Roads.Roads.TryGetValue(roadId,out var path))return;
+                if(!components.TryGetValue(roadId,out var network))
+                {
+                    network=RoadNetwork.ConnectedTo(path);
+                    foreach(int id in network)components[id]=network;
+                }
+                var source=new Employer(point,kind,network);
+                employers.Add(source);
+                // Allocate the demand once, even if two centers can reach this employer.
+                Town owner=At(point);
+                if(owner==null&&map.BaseJurisdictions.CityAt(point)==null)
+                {
+                    double nearest=Math.Pow(Math.Min(400,source.Reach),2);
+                    foreach(var town in schedule)
+                    {
+                        if(!town.Automatic||!network.Contains(town.roads[0]))continue;
+                        double d=DistanceSquared(town.Center,point);
+                        if(d<nearest){owner=town;nearest=d;}
+                    }
+                }
+                if(owner==null){unserved.Add(source);return;}
+                if(!assigned.TryGetValue(owner,out var group))assigned[owner]=group=new();
+                group.Add(source);
+            }
+        }
+
+        List<RoadNetwork.Path> GrowthStreets(Town town)
+        {
+            if(!town.Automatic)return NearbyStreets(town.Center,town.SearchRadius);
+            var streets=new List<RoadNetwork.Path>();
+            var seen=new HashSet<int>();
+            foreach(var source in town.Employers)
+                foreach(var path in map.Roads.PathsNear(source.Point,source.Reach))
+                    if(source.Network.Contains(path.Road.id)&&seen.Add(path.Road.id))streets.Add(path);
+            streets.Sort((a,b)=>a.Road.id.CompareTo(b.Road.id));
+            return streets;
+        }
+
+        void CancelFounding()
+        {
+            if(founding==null)return;
+            founding.End();
+            founding=null;
+            nextFounding=currentTime;
+        }
+
+        // Survey one proposed settlement at a time using the ordinary parcel worker.
+        // Nothing enters the directory, save or network until the first home actually fits.
+        void AdvanceFounding(Func<MapPoint,bool> wet,double interval,long deadline)
+        {
+            if(unserved.Count==0||towns.Count>=MaximumTowns||nextId==int.MaxValue)return;
+            bool background=deadline!=long.MaxValue;
+            if(founding?.Invalidated==true)CancelFounding();
+            if(founding==null)
+            {
+                if(currentTime<nextFounding)return;
+                nextFounding=currentTime+interval;
+                nextEmployer%=unserved.Count;
+                var source=unserved[nextEmployer];
+                if(!Dry(source.Point,wet)){nextEmployer++;return;}
+                var point=source.Point;
+                int size=source.HalfSize;
+                var limits=map.BaseJurisdictions.TownLimits(nextId,point,size);
+                if(map.BaseJurisdictions.Find(limits.Id)==null)
+                {
+                    while(OverlapsCity(limits))
+                    {
+                        size/=2;
+                        if(size<60){nextEmployer++;return;}
+                        limits=map.BaseJurisdictions.TownLimits(nextId,point,size);
+                    }
+                }
+                var record=new TownRecord{id=nextId,x=point.X,z=point.Z,automatic=true,halfSize=size,
+                    roads=Array.Empty<int>(),homes=Array.Empty<TownHome>()};
+                var proposed=new Town(record,currentTime,limits){Employers=new[]{source},HouseholdTarget=source.Households};
+                founding=new GrowthReview{Town=proposed,Background=background};
+                founding.Steps=Grow(founding,wet).GetEnumerator();
+            }
+            while(!background||LastFrameEvaluationCount<FrameSteps/3&&Stopwatch.GetTimestamp()<deadline)
+            {
+                if(background&&founding.Waiting is {IsCompleted:false})return;
+                LastFrameEvaluationCount++;
+                if(founding.Steps.MoveNext())continue;
+                var town=founding.Town;
+                founding.End();
+                founding=null;
+                // A successful site drops out of the queue. Rotate past blocked sites.
+                if(town.homes.Count==0){nextEmployer++;return;}
+                int road=town.homes[0].parcel.roadId;
+                town.roads.Add(road);
+                town.Due=currentTime+town.Cadence(interval);
+                town.LastDecision=new TownGrowthDecision{townId=town.Id,roadId=road,action="Founded",
+                    reason="First household near local jobs"};
+                nextId++;
+                towns.Add(town.Id,town);
+                schedule.Add(town);
+                RefreshEconomy();
+                Changed?.Invoke(town);
+                return;
+            }
+
+            bool OverlapsCity(JurisdictionMap.Area candidate)
+            {
+                foreach(var area in map.Jurisdictions.Areas)
+                    if(area.IsCity&&candidate.Overlaps(area))return true;
+                return false;
+            }
+        }
+    }
+}

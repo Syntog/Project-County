@@ -778,6 +778,32 @@ namespace ProjectCounty.Foundation
                 yield return null;
                 Check(Read<int>("activeTab")==tab,"Category click failed.");
                 Shot(new[]{"05-water","06-cities","07-farms"}[tab-2],"contextRow");
+                if(tab==3&&signal)
+                {
+                    session.SetSimulationSpeed(0);
+                    var region=Read<TerrainMap>("map");
+                    double middle=TerrainMap.Extent*.5;
+                    var hub=new MapPoint(TerrainMap.ShoreX(middle)+21500,middle+8000);
+                    MapPoint Near(float x,float z)=>new(hub.X+x,hub.Z+z);
+                    region.BeginStroke();region.Dab(hub,950,1,7,BrushMode.Flatten,100);region.EndStroke();
+                    Check(session.BuildRoad(RoadRequest.Between(Near(-530,0),Near(530,0),null,type:RoadType.LocalStreet)),
+                        "Factory street was rejected.");
+                    View(hub,41,0,320);
+                    ClickRow(310);
+                    Check(Read<object>("cityTool").ToString()=="Factory"&&session.PlaceIndustry(Near(-78,30),IndustryKind.Factory),
+                        "Factory button or placement failed.");
+                    ClickRow(430);
+                    Check(Read<object>("cityTool").ToString()=="Plaza"&&session.PlaceIndustry(Near(75,32),IndustryKind.Plaza),
+                        "Factory plaza button or placement failed.");
+                    for(int i=0;i<80;i++)yield return null;
+                    Check(region.Towns.Workplaces.Count==2&&region.Towns.EconomyAt(hub).Households==192,
+                        "Missing employers or household demand.");
+                    Shot("06-factories","contextRow","inspector");
+                    ClickRow(180);
+                    Check(Read<object>("cityTool").ToString()=="Place","Place city no longer selectable.");
+                    ClickRow(55);
+                    Check(Read<object>("cityTool").ToString()=="Directory","City directory no longer selectable.");
+                }
             }
             bool farms=session.AutomaticFarmsEnabled;
             ClickRow(308); // Automatic farms

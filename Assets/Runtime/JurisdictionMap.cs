@@ -179,11 +179,10 @@ namespace ProjectCounty.Foundation
         }
 
         internal Definition Export()=>definition;
-        internal Area TownLimits(int id,MapPoint center)
+        internal Area TownLimits(int id,MapPoint center,double halfSize=200)
         {
             var existing=CityAt(center);
             if(existing!=null)return existing;
-            const double halfSize=200;
             double west=Math.Max(0,center.X-halfSize),east=Math.Min(TerrainMap.Extent,center.X+halfSize);
             double south=Math.Max(0,center.Z-halfSize),north=Math.Min(TerrainMap.Extent,center.Z+halfSize);
             var label=new Vertex{x=(west+east)*.5,z=(south+north)*.5};

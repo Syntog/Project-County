@@ -64,6 +64,11 @@
   "tuning": {
     "version_one": {
       "growth_interval_seconds": 5,
+      "economy": {
+        "farm":          {"households": 3,   "reach_m": 300,  "desirability": 22, "starter_radius_m": 200},
+        "factory":       {"households": 32,  "reach_m": 650,  "desirability": 56, "starter_radius_m": 340},
+        "factory_plaza": {"households": 160, "reach_m": 1100, "desirability": 92, "starter_radius_m": 540}
+      },
       "minimum_street_sites": 2,
       "frontage_search_step_m": 6,
       "compact_radius_m": 80,

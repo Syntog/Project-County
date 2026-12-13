@@ -68,7 +68,7 @@ namespace ProjectCounty.Foundation
             }
             statusRect=new Rect((w-statusWidth)*.5f,top-33,statusWidth,28);
             // Farm hover text must not suppress the map hit that caused it to appear.
-            if(statusWidth>0&&(Time.unscaledTime<noticeUntil||editing||roadTool||waterTool||cityTool))
+            if(statusWidth>0&&(Time.unscaledTime<noticeUntil||editing||roadTool||waterTool||PlacingCityItem))
                 boundaryReservations.Add(statusRect);
             float miniWidth=Mathf.Clamp(Mathf.Round(w*.11f),146,186);
             float miniHeight=Mathf.Round(miniWidth/1.24f);
@@ -191,11 +191,7 @@ namespace ProjectCounty.Foundation
         }
         void RefreshTownPopulation(TownSimulation.Town town)
         {
-            int estimate=0;
-            for(int i=0;i<town.Homes.Count;i++)
-                estimate+=town.Homes[i].type switch {
-                    HousingType.House=>3,HousingType.Duplex=>6,HousingType.Apartment=>24,
-                    HousingType.Skyscraper=>120,_=>0};
+            int estimate=town.HouseholdCount*3;
             townPopulation.TryGetValue(town.Id,out int old);
             residents+=estimate-old;
             townPopulation[town.Id]=estimate;

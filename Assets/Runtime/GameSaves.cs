@@ -43,6 +43,7 @@ namespace ProjectCounty.Foundation
             var entries=new List<Entry>();
             AddLegacy("FoundationMap.json","Workshop map");
             AddLegacy("BoundaryDemo.json","Boundary demo");
+            AddLegacy("EconomyMap.json","Economy preview");
             if(Directory.Exists(Folder))
             {
                 foreach(string path in Directory.EnumerateFiles(Folder,"*.county*"))

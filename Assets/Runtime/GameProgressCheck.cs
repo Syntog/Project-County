@@ -91,6 +91,12 @@ namespace ProjectCounty.Foundation
             malformed.game.legendIndex=2;
             Reject(malformed,"inactive planning legend");
             malformed.game.legendIndex=0;
+            malformed.foundingCursor=-1;
+            Reject(malformed,"settlement founding cursor");
+            malformed.foundingCursor=0;
+            malformed.foundingWait=3601;
+            Reject(malformed,"settlement founding wait");
+            malformed.foundingWait=0;
             malformed.farmSchedule.roads=new[]{1,1};
             Reject(malformed,"farm survey queue");
         }

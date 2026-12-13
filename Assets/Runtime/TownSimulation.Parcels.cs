@@ -52,8 +52,9 @@ namespace ProjectCounty.Foundation
             public readonly int Side;
             public readonly MapPoint Edge;
             public readonly double Score;
-            public LotSite(RoadNetwork.Path road,float travel,int side,MapPoint edge,double score)
-            {Road=road;Travel=travel;Side=side;Edge=edge;Score=score;}
+            public readonly float Demand;
+            public LotSite(RoadNetwork.Path road,float travel,int side,MapPoint edge,double score,float demand=0)
+            {Road=road;Travel=travel;Side=side;Edge=edge;Score=score;Demand=demand;}
         }
 
         sealed class FrontageChoice
@@ -216,12 +217,14 @@ namespace ProjectCounty.Foundation
             if(missing.Count>0)
             {
                 float step=FrontageStep();
+                var employers=town.Employers;
                 foreach(byte slice in Survey(work,token=>{
                     var result=new List<StreetFrontage>();
                     foreach(var path in missing)
                     {
                         token.ThrowIfCancellationRequested();
-                        var sites=new List<LotSite>(SurveyStreet(path,town.Limits,town.Center,town.LayoutSeed,step));
+                        var sites=new List<LotSite>(SurveyStreet(path,town.Limits,town.Center,town.LayoutSeed,step,
+                            employers:employers,automatic:town.Automatic));
                         result.Add(new StreetFrontage(sites));
                     }
                     return result;
@@ -251,7 +254,7 @@ namespace ProjectCounty.Foundation
                 if(visited.Contains(Key(anchor))||Unbuildable(anchor))continue;
                 if(BlockedDriveway(anchor)){street.Occupy(index);inventory.Ready.Remove(Key(anchor));continue;}
 
-                var range=DrivewayRange(town.Limits.SettlementPhase(anchor.Edge));
+                var range=DrivewayRange(ResidentialPhase(town.Limits,anchor));
                 // A fully sized lot anywhere in the window wins. Only keep a
                 // modestly smaller alternative in the initial search distance.
                 var fallback=new FrontageChoice();
@@ -331,10 +334,10 @@ namespace ProjectCounty.Foundation
 
             bool BlockedDriveway(LotSite site)
             {
-                if(OccupiedFrontage(site.Edge))return true;
+                if(OwnsPoint(site.Edge))return true;
                 // Older parcels can start behind the current road setback and still
                 // occupy the approach between a new house and the pavement.
-                return map.ManualRoadsOnly&&OccupiedFrontage(site.Road.At(site.Travel)
+                return map.ManualRoadsOnly&&OwnsPoint(site.Road.At(site.Travel)
                     .Offset(site.Side*(FrontOffset(site.Road)+6)));
             }
 
@@ -416,7 +419,7 @@ namespace ProjectCounty.Foundation
         {
             if(!HasFrontage(path))yield break;
             foreach(var site in SurveyStreet(path,limits,center,seed,FrontageStep(),radius))
-                if(!OccupiedFrontage(site.Edge))yield return site;
+                if(!OwnsPoint(site.Edge))yield return site;
         }
 
         float FrontageStep()
@@ -429,7 +432,7 @@ namespace ProjectCounty.Foundation
         }
 
         static IEnumerable<LotSite> SurveyStreet(RoadNetwork.Path path,JurisdictionMap.Area limits,MapPoint center,
-            uint seed,float step,double radius=double.PositiveInfinity)
+            uint seed,float step,double radius=double.PositiveInfinity,Employer[] employers=null,bool automatic=false)
         {
             float first=8+step*FarmPlotGeometry.Roll(seed^(uint)path.Road.id)*.6f;
             double left=Math.Max(center.X-radius,limits.minX),right=Math.Min(center.X+radius,limits.maxX);
@@ -451,16 +454,29 @@ namespace ProjectCounty.Foundation
                     {
                         var edge=at.Offset(side*FrontOffset(path));
                         double score=DistanceSquared(center,edge)+FarmPlotGeometry.Roll(seed^(uint)(travel*233+side))*3;
-                        yield return new LotSite(path,travel,side,edge,score);
+                        double pull=employers==null?0:Appeal(employers,edge,path.Road.id);
+                        if(automatic&&pull<1)continue;
+                        // Rank actual road frontage by job access, then distance to the settlement core.
+                        if(automatic)score=score*.001-pull*1000;
+                        else score/=1+pull*.1;
+                        yield return new LotSite(path,travel,side,edge,score,automatic?(float)pull:0);
                     }
                 }
             }
         }
 
         static readonly int[] LotSides={-1,1};
+        static float ResidentialPhase(JurisdictionMap.Area limits,LotSite site)
+        {
+            float phase=limits.SettlementPhase(site.Edge);
+            if(site.Demand<=0)return phase;
+            // Keep room for yards around farms and allow compact lots near larger job centers.
+            float compact=Mathf.InverseLerp(22,80,site.Demand);
+            return Mathf.Lerp(Mathf.Max(.52f,phase),phase*.35f,compact);
+        }
         static float FrontOffset(RoadNetwork.Path path)=>path.Profile.HalfWidth+(path.Profile.Ditches?2.5f:1)+ParcelClearance;
 
-        bool OccupiedFrontage(MapPoint edge)
+        internal bool OwnsPoint(MapPoint edge)
         {
             long key=ClaimKey((int)(edge.X/ClaimBucket),(int)(edge.Z/ClaimBucket));
             if(!parcelIndex.TryGetValue(key,out var claims))return false;
@@ -486,7 +502,7 @@ namespace ProjectCounty.Foundation
             var rules=TownGrowthRules.Current;
             var lots=rules.parcel_templates;
             uint seed=SiteSeed(site.Edge);
-            float phase=limits.SettlementPhase(site.Edge);
+            float phase=ResidentialPhase(limits,site);
             float rank=Mathf.Clamp(1+6*phase+(FarmPlotGeometry.Roll(seed)-.5f)*.6f,1,7);
             int low=Mathf.FloorToInt(rank),high=Mathf.CeilToInt(rank);
             var lower=Dimensions(low);
@@ -675,7 +691,7 @@ namespace ProjectCounty.Foundation
             float buildingDepth=footprint/buildingWidth;
             float setback=Mathf.Min(5,depth*.14f);
             var place=at.Offset(outward+site.Side*(setback+buildingDepth*.5f));
-            if(!limits.Contains(place)||survey==null&&!Dry(place,wet))return false;
+            if(limits!=null&&!limits.Contains(place)||survey==null&&!Dry(place,wet))return false;
             var building=BuildingCorners(place,at.Direction,buildingWidth,buildingDepth);
             float ground=survey==null?map.GroundHeight(place):0;
             if(survey==null)foreach(var p in building)
@@ -713,7 +729,7 @@ namespace ProjectCounty.Foundation
                 return box.right<actual.left||box.left>actual.right||box.bottom<actual.top||box.top>actual.bottom;
             });
             bool within=true;
-            for(int i=0,j=ring.Length-1;i<ring.Length;j=i++)
+            for(int i=0,j=ring.Length-1;limits!=null&&i<ring.Length;j=i++)
                 if(!limits.ContainsSegment(ring[j].Point,ring[i].Point)){within=false;break;}
             if(!within)
             {
@@ -834,6 +850,11 @@ namespace ProjectCounty.Foundation
             var claim=new Claim(home);
             town.Claims.Add(claim);
             if(notify&&map.ManualRoadsOnly)town.Frontage.Invalidate(claim.Bounds.Samples,newClaim:true);
+            IndexClaim(claim,notify);
+        }
+
+        void IndexClaim(Claim claim,bool notify)
+        {
             foreach(long key in ClaimKeys(claim.Bounds))
             {
                 if(!parcelIndex.TryGetValue(key,out var entries))parcelIndex[key]=entries=new();

@@ -60,6 +60,7 @@ namespace ProjectCounty.Foundation
                 var old=fresh.List().Where(e=>e.Legacy).ToArray();
                 Require(old.Length==2&&old.All(e=>!e.CanOverwrite&&fresh.Read(e).game==null)&&
                     fresh.Read(old.Single(e=>e.Path==legacy)).samples.Length==1,"Legacy save discovery failed.");
+                VerifyEconomy(root);
                 VerifyGeneratedWorld(root,first);
 
                 // Corrupt the payload while keeping the archive itself readable and internally consistent.
@@ -79,6 +80,48 @@ namespace ProjectCounty.Foundation
                 Debug.Log("Save archives passed: named slots, quicksave, backups, failures, legacy maps and tampering.");
             }
             finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        }
+
+        static void VerifyEconomy(string root)
+        {
+            var map=new TerrainMap(manualRoadsOnly:true);
+            using var session=new TerrainSession(map);
+            double mid=TerrainMap.Extent*.5;
+            var center=new MapPoint(TerrainMap.ShoreX(mid)+21500,mid+8000);
+            MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();map.Dab(center,1250,1,7,BrushMode.Flatten,100);map.EndStroke();
+            Require(session.BuildRoad(RoadRequest.Between(At(-800,0),At(800,0),null,type:RoadType.LocalStreet))&&
+                session.PlaceIndustry(At(0,30),IndustryKind.Factory),"The saved factory fixture could not be placed.");
+            map.Towns.Advance(500,_=>true);
+            var state=new GameState{seconds=500,speed=0,focusX=center.X,focusZ=center.Z,range=900,pitch=60};
+            var saves=new GameSaves(root);
+            saves.Write(map,null,state,"Foundry");
+            var restored=saves.Read(saves.List().Single(e=>e.Name=="Foundry"));
+            Require(restored.foundingWait>0&&restored.foundingCursor==1,"The blocked workplace did not retain its turn.");
+            session.LoadSave(restored);
+            Require(map.Towns.Workplaces.Count==1&&map.Towns.Workplaces[0].kind==IndustryKind.Factory&&
+                map.Towns.FoundingWait==restored.foundingWait&&map.Towns.FoundingCursor==restored.foundingCursor,
+                "Reloading a named save lost the workplace or its next founding review.");
+            map.Towns.Advance(state.seconds+restored.foundingWait-.1,_=>false);
+            Require(map.Towns.Towns.Count==0,"The workplace was reviewed too soon after loading.");
+            map.Towns.Advance(state.seconds+restored.foundingWait+.1,_=>false);
+            Require(map.Towns.Towns.Count==1&&map.Towns.Towns[1].Automatic,"The workplace did not resume founding.");
+            state.seconds+=restored.foundingWait+.1;
+            saves.Write(map,null,state,null,quick:true);
+            session.LoadSave(saves.Read(saves.List().Single(e=>e.Quick)));
+            Require(map.Towns.Towns[1].Automatic&&map.Towns.Towns[1].HouseholdTarget>0,
+                "Quicksave lost the automatic settlement or its local demand.");
+
+            // The local prototype wrote standalone Cedar Coast maps as v8, before named saves.
+            string preview=map.CreateSave(null).Replace("\"version\":9","\"version\":8");
+            File.WriteAllText(Path.Combine(root,"EconomyMap.json"),preview);
+            var legacy=saves.Read(saves.List().Single(e=>e.Legacy&&e.Name=="Economy preview"));
+            Require(legacy.version==8&&legacy.game==null&&legacy.workplaces.Length==1&&legacy.towns[0].automatic,
+                "The original economy preview could not be imported.");
+            restored.workplaces[0].site.parcel.roadId=int.MaxValue;
+            try {TerrainMap.ParseSave(JsonUtility.ToJson(restored));}
+            catch(InvalidDataException){return;}
+            throw new InvalidOperationException("A saved workplace with no access road was accepted.");
         }
 
         static void VerifyGeneratedWorld(string root,GameSaves.Entry classicEntry)
@@ -106,19 +149,22 @@ namespace ProjectCounty.Foundation
 
             var reopened=new GameSaves(root);
             var classic=reopened.Read(classicEntry);
-            Require(classic.version==8&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
+            Require(classic.version==9&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
                 "The classic game used the wrong save version or generator.");
             // Early .county saves used version 7 for a full Cedar Coast game.
             var early=reopened.Read(classicEntry);
             early.version=7;
             Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
                 "A version 7 Cedar Coast game lost its simulation state.");
+            early.version=8;
+            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
+                "A version 8 Cedar Coast game was mistaken for the economy preview.");
             session.LoadSave(classic);
             float coastHeight=map.Height(untouched);
             Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length,
                 "A classic save retained the previous generated map.");
             var restored=reopened.Read(reopened.List().Single(e=>e.Name=="River Valley"));
-            Require(restored.version==8&&restored.generator==2&&restored.worldCode==code&&
+            Require(restored.version==9&&restored.generator==2&&restored.worldCode==code&&
                 JsonUtility.ToJson(restored.game)==JsonUtility.ToJson(state),
                 "A generated game lost its recipe, overlays or camera.");
             session.LoadSave(restored);
