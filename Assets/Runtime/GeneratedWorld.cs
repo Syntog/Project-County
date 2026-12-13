@@ -37,6 +37,19 @@ namespace ProjectCounty.Foundation
             Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations):
                 WorldCounties.Survey(reference,r,out locations);
             Start=ChooseStart();
+            if(r.regionalRoads)
+            {
+                var target=Start;
+                double nearest=double.PositiveInfinity;
+                foreach(var city in Counties.Areas)
+                {
+                    if(!city.IsCountySeat)continue;
+                    double dx=city.Label.X-target.X,dz=city.Label.Z-target.Z;
+                    if(dx*dx+dz*dz>=nearest)continue;
+                    nearest=dx*dx+dz*dz;
+                    Start=city.Label;
+                }
+            }
         }
 
         // Prefer a gently sloping, fertile overlook near water, with space to build.

@@ -144,6 +144,7 @@ namespace ProjectCounty.Foundation
         {
             if(World==world)return;
             World=world;
+            Roads.RegionalAccess=world?.Recipe.regionalRoads==true;
             baseSamples.Clear();
             WorldChanged?.Invoke();
         }
@@ -155,6 +156,7 @@ namespace ProjectCounty.Foundation
         {
             ManualRoadsOnly=manualRoadsOnly;
             World=world;
+            Roads.RegionalAccess=world?.Recipe.regionalRoads==true;
             Jurisdictions=BaseJurisdictions=jurisdictions??world?.Counties??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);
@@ -168,6 +170,16 @@ namespace ProjectCounty.Foundation
         }
 
         void RebuildTownLimits()=>Jurisdictions=BaseJurisdictions.WithFoundedTowns(Towns.Towns.Values);
+
+        // Attach the completed spatial index before play. Saved and network maps
+        // restore their actual roads, including any removals, through Replace.
+        public void InstallRegionalRoads(RoadNetwork network)
+        {
+            if(network==null||network==Roads||Roads.Roads.Count!=0||StarterRoadsInitialized||
+                World?.Recipe.regionalRoads!=true)throw new InvalidOperationException("Expected a fresh regional map.");
+            StarterRoadsInitialized=true;
+            Roads.Accept(network);
+        }
 
         public static double ShoreX(double z)
         {

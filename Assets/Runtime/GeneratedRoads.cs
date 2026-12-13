@@ -149,7 +149,7 @@ namespace ProjectCounty.Foundation
             var network=ready.Network;
             StopJob();
             map.Roads.Accept(network);
-            Status="Roads connect all cities.";
+            Status=remote?"Road network received.":"Roads connect all cities.";
             Completed?.Invoke();
         }
 
@@ -276,7 +276,7 @@ namespace ProjectCounty.Foundation
                 double nearest=4300;
                 foreach(var road in network.PathsNear(city.Label,4300))
                 {
-                    if(road.Road.type is RoadType.Interstate or RoadType.RegionalHighway)continue;
+                    if(road.Road.type is RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway)continue;
                     var at=road.Nearest(city.Label).Point;
                     double distance=Distance(city.Label,at);
                     if(distance>=nearest||!city.Contains(at,false)||Water(at))continue;

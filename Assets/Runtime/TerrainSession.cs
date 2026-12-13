@@ -150,7 +150,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=25; // Municipal policies, named owners and approved boundaries.
+        const int ProtocolVersion=26; // Regional county roads, divided highways and generated bridges.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -421,7 +421,7 @@ namespace ProjectCounty.Foundation
                 if(peer!=host)return;
                 if(generatedRoads.Busy&&message.kind is ("road-add" or "road-built" or "road-remove" or
                     "farm-founded" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
-                    or "ready" or "farms" or "farm-parcels" or "workplaces" or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth"))
+                    or "ready" or "farms" or "farm-parcels" or "workplaces" or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "city-policy"))
                 {
                     if(deferredRoadMessages.Count>=1024)throw new ArgumentException("Too many queued road updates.");
                     deferredRoadMessages.Enqueue(packet);
@@ -461,7 +461,7 @@ namespace ProjectCounty.Foundation
                 }
                 else if(message.kind=="road-network-chunk")
                 {
-                    if(receivedNetwork==null||message.roads is not {Length:>=1 and <=64}||
+                    if(receivedNetwork==null||message.roads is not {Length:>=1 and <=256}||
                         receivedNetwork.Count+message.roads.Length>expectedRoadCount)
                         throw new ArgumentException("Invalid road network chunk.");
                     receivedNetwork.AddRange(message.roads);
@@ -907,9 +907,9 @@ namespace ProjectCounty.Foundation
         static IEnumerable<byte[]> PackRoadNetwork(RoadRecord[] roads)
         {
             yield return Encode(new Message{kind="road-network-begin",roadId=roads.Length});
-            for(int i=0;i<roads.Length;i+=64)
+            for(int i=0;i<roads.Length;i+=256)
             {
-                var batch=new RoadRecord[Math.Min(64,roads.Length-i)];
+                var batch=new RoadRecord[Math.Min(256,roads.Length-i)];
                 Array.Copy(roads,i,batch,0,batch.Length);
                 yield return Encode(new Message{kind="road-network-chunk",roads=batch});
             }

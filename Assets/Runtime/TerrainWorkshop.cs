@@ -106,6 +106,7 @@ namespace ProjectCounty.Foundation
         void EnterWorkshop()
         {
             map=new TerrainMap(manualRoadsOnly:true,world:pendingWorld);
+            InstallPendingRoads();
             pendingWorld=null;
             map.WorldChanged+=RefreshRegion;
             WatchPlanning();
@@ -224,42 +225,84 @@ namespace ProjectCounty.Foundation
             overview.Apply();
         }
 
+        static Color32 RoadColor(RoadType type)=>type switch
+        {
+            RoadType.Interstate or RoadType.DividedHighway or RoadType.RegionalHighway=>new(255,98,129,255),
+            RoadType.PavedCounty=>new(255,232,146,255),
+            RoadType.Arterial=>new(255,139,76,255),
+            RoadType.Collector=>new(135,177,255,255),
+            RoadType.RuralGravel or RoadType.NarrowLane=>new(221,176,144,255),
+            _=>new(241,245,252,255)
+        };
+
+        const int RoadRasterSize=384;
+        readonly Color32[] roadPixels=new Color32[RoadRasterSize*RoadRasterSize];
+        bool newRoadPixels,overviewStructures;
         void InvalidateOverviewRoads()=>overviewRoadsDirty=true;
         void InvalidateOverviewRoad(RoadNetwork.Path path,bool added)
         {
-            overviewRoadsDirty=true;
+            if(!added)overviewRoadsDirty=true;
+            else if(!overviewRoadsDirty)
+            {
+                // A city can extend a street every few seconds. Add just that
+                // segment instead of tracing the regional network each time.
+                PaintOverviewRoad(path);
+                newRoadPixels=true;
+            }
         }
 
         void RefreshOverviewRoads()
         {
-            if(!overviewRoadsDirty)return;
-            overviewRoadsDirty=false;
-            const int size=256;
-            if(!overviewRoads)overviewRoads=new Texture2D(size,size,TextureFormat.RGBA32,false){
-                wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
-            var pixels=new Color32[size*size];
-            var color=new Color32(224,195,139,220);
-            foreach(var path in map.Roads.Roads.Values)
+            if(overviewStructures!=structureOverlay)
             {
-                var last=Project(path.Stations[0].Point);
-                pixels[last.y*size+last.x]=color;
-                int stride=Math.Max(1,(int)(path.Stations.Length*550/path.Length));
-                for(int segment=Math.Min(stride,path.Stations.Length-1);;segment=Math.Min(segment+stride,path.Stations.Length-1))
-                {
-                    Vector2Int next=Project(path.Stations[segment].Point);
-                    int steps=Mathf.Max(Mathf.Abs(next.x-last.x),Mathf.Abs(next.y-last.y));
-                    for(int i=0;i<=steps&&steps>0;i++)
-                    {
-                        float t=i/(float)steps;
-                        int x=Mathf.RoundToInt(Mathf.Lerp(last.x,next.x,t)),z=Mathf.RoundToInt(Mathf.Lerp(last.y,next.y,t));
-                        pixels[z*size+x]=color;
-                    }
-                    last=next;
-                    if(segment==path.Stations.Length-1)break;
-                }
+                overviewStructures=structureOverlay;
+                overviewRoadsDirty=true;
             }
-            overviewRoads.SetPixels32(pixels);
-            overviewRoads.Apply(false);
+            if(!overviewRoadsDirty&&!newRoadPixels)return;
+            if(!overviewRoads)overviewRoads=new Texture2D(RoadRasterSize,RoadRasterSize,TextureFormat.RGBA32,true){
+                wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
+            if(overviewRoadsDirty)
+            {
+                Array.Clear(roadPixels,0,roadPixels.Length);
+                foreach(var path in map.Roads.Roads.Values)PaintOverviewRoad(path);
+            }
+            overviewRoads.SetPixels32(roadPixels);
+            overviewRoads.Apply(true);
+            overviewRoadsDirty=newRoadPixels=false;
+        }
+
+        void PaintOverviewRoad(RoadNetwork.Path path)
+        {
+            const int size=RoadRasterSize;
+            bool crossing=overviewStructures&&path.Structured;
+            var color=crossing?(Color32)(path.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):RoadColor(path.Road.type);
+            bool major=crossing||path.Road.type is RoadType.RegionalHighway or RoadType.DividedHighway or RoadType.Interstate or RoadType.PavedCounty;
+            var last=Project(path.Stations[0].Point);
+            Mark(last.x,last.y);
+            int stride=path.Road.curved?Math.Max(1,(int)(path.Stations.Length*550/path.Length)):path.Stations.Length-1;
+            for(int segment=Math.Min(stride,path.Stations.Length-1);;segment=Math.Min(segment+stride,path.Stations.Length-1))
+            {
+                Vector2Int next=Project(path.Stations[segment].Point);
+                int steps=Math.Max(Math.Abs(next.x-last.x),Math.Abs(next.y-last.y));
+                for(int i=1;i<=steps;i++)
+                {
+                    float t=i/(float)steps;
+                    Mark(Mathf.RoundToInt(Mathf.Lerp(last.x,next.x,t)),Mathf.RoundToInt(Mathf.Lerp(last.y,next.y,t)));
+                }
+                last=next;
+                if(segment==path.Stations.Length-1)break;
+            }
+            void Mark(int x,int z)
+            {
+                int i=z*size+x;
+                roadPixels[i]=color;
+                // Leave major routes about one screen pixel wide when collapsed.
+                if(!major)return;
+                if(x>0)roadPixels[i-1]=color;
+                if(x<size-1)roadPixels[i+1]=color;
+                if(z>0)roadPixels[i-size]=color;
+                if(z<size-1)roadPixels[i+size]=color;
+            }
             static Vector2Int Project(MapPoint p)=>new(
                 Mathf.Clamp((int)(p.X/TerrainMap.Extent*size),0,size-1),
                 Mathf.Clamp((int)(p.Z/TerrainMap.Extent*size),0,size-1));
@@ -320,6 +363,7 @@ namespace ProjectCounty.Foundation
                     resumeAfterSetup=Clock.Speed;
                     session.SetSimulationSpeed(0);
                 }
+                UpdateRegionalPlan();
                 return;
             }
             // Wait for IMGUI to release the menu before creating or replacing a world.
@@ -347,6 +391,7 @@ namespace ProjectCounty.Foundation
                 pendingWorld=null;
                 session.CloseStroke();
                 map.ReplaceRemote(next.Counties,world:next);
+                InstallPendingRoads();
                 water.Replace(null);
                 Clock.Reset();
                 session.SetSimulationSpeed(1);
@@ -1319,12 +1364,9 @@ namespace ProjectCounty.Foundation
             {
                 GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);
                 GL.Begin(GL.QUADS);
-                GL.Color(new Color(1f,.80f,.43f,1f));
                 foreach(var road in map.Roads.Roads.Values)
                 {
                     if(!roadOverlay&&!road.Structured)continue;
-                    GL.Color(structureOverlay&&road.Structured?
-                        (road.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):new Color(1f,.80f,.43f));
                     var area=road.Area;
                     double spacing=TerrainMap.Spacing;
                     var center=new MapPoint((area.MinX+area.MaxX)*spacing*.5,(area.MinZ+area.MaxZ)*spacing*.5);
@@ -1333,6 +1375,10 @@ namespace ProjectCounty.Foundation
                         new Vector3((float)((area.MaxX-area.MinX)*spacing),maxHeight-minHeight,
                             (float)((area.MaxZ-area.MinZ)*spacing)));
                     if(!GeometryUtility.TestPlanesAABB(overlayFrustum,bounds))continue;
+                    bool highlighted=structureOverlay&&road.Structured;
+                    GL.Color(highlighted?(road.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):(Color)RoadColor(road.Road.type));
+                    float halfWidth=highlighted?2:road.Road.type is RoadType.RegionalHighway or
+                        RoadType.DividedHighway or RoadType.Interstate?1.6f:1;
                     var stations=road.Stations;
                     int step=range>=10000&&!road.Road.curved?stations.Length-1:
                         Math.Clamp((int)(range*.002f*stations.Length/road.Length),1,40);
@@ -1346,6 +1392,7 @@ namespace ProjectCounty.Foundation
                         {
                             Vector2 direction=((Vector2)next-(Vector2)previous).normalized;
                             Vector3 side=new(-direction.y,direction.x,0);
+                            side*=halfWidth;
                             Vertex(previous-side);Vertex(previous+side);Vertex(next+side);Vertex(next-side);
                         }
                         if(i==stations.Length-1)break;

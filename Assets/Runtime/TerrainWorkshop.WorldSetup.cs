@@ -377,6 +377,7 @@ namespace ProjectCounty.Foundation
         readonly List<Rect> previewLabels=new();
         readonly List<(CityPreview city,Vector2 point)> previewMarkers=new();
         JurisdictionMap.Area previewStart;
+        string retainedStartId;
         (GeneratedWorld world,MapPoint point)? pendingPreviewStart;
         bool showSoil,showBorders,showCities,confirmWorld,dragDivider;
         bool WorldSetupOpen=>draft!=null;
@@ -392,12 +393,14 @@ namespace ProjectCounty.Foundation
             previewSplit=.5f;
             previewZoom=1;
             previewCenter=new Vector2(.5f,.5f);
-            draft=map?.World?.Recipe.Copy()??new WorldRecipe();
+            draft=map?.World?.Recipe.Copy()??new WorldRecipe{regionalRoads=true};
             RequestPreview(true);
         }
 
         void DisposeWorldSetup()
         {
+            CancelRegionalPlan();
+            retainedStartId=null;
             previewStart=null;
             previewMarkers.Clear();
             if(reference!=preview)reference?.Release();
@@ -413,6 +416,7 @@ namespace ProjectCounty.Foundation
 
         void RequestPreview(bool immediate=false)
         {
+            retainedStartId=null;
             if(!PreviewCurrent){previewStart=null;previewMarkers.Clear();}
             copyUntil=0;
             previewError=seedError=null;
@@ -444,6 +448,11 @@ namespace ProjectCounty.Foundation
                     preview=finished.Result;
                     preview.Upload();
                 }
+            }
+            if(PreviewCurrent&&retainedStartId!=null)
+            {
+                previewStart=preview.World.Counties.Find(retainedStartId);
+                retainedStartId=null;
             }
             if(PreviewCurrent||previewError!=null||Time.unscaledTime<buildAfter)return;
             var requested=draft.Copy();
@@ -505,7 +514,8 @@ namespace ProjectCounty.Foundation
         {
             string text=seedEntry.Trim();
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
-                draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties,conversion=draft.conversion};
+                draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties,conversion=draft.conversion,
+                    regionalRoads=draft.version<6||draft.regionalRoads};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
             else {seedError="Enter six digits or a PCW1–PCW6 code.";return;}
             GUI.FocusControl(null);
@@ -525,6 +535,7 @@ namespace ProjectCounty.Foundation
 
         void DrawWorldSetup()
         {
+            if(roadPlan!=null||roadPlanError!=null){DrawRegionalPlan();return;}
             var e=Event.current;
             if(e.type==EventType.KeyDown&&e.keyCode==KeyCode.Escape)
             {
@@ -573,7 +584,20 @@ namespace ProjectCounty.Foundation
         // The camera choice belongs to this launch, never to the world seed.
         void AcceptWorldPreview()
         {
+            if(preview.World.Recipe.regionalRoads)
+            {
+                confirmWorld=false;
+                DropRegion();
+                roadPlan=new RegionalPlan(preview.World);
+                return;
+            }
+            CommitWorldPreview(null);
+        }
+
+        void CommitWorldPreview(RoadNetwork roads)
+        {
             var world=preview.World;
+            pendingRoads=roads;
             pendingPreviewStart=previewStart==null?null:(world,previewStart.Label);
             DisposeWorldSetup();
             StartGeneratedWorld(world);
@@ -603,7 +627,8 @@ namespace ProjectCounty.Foundation
                 Fill(tile,chosen?Accent:Well);
                 if(Hit(tile)&&!chosen)
                 {
-                    draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties,conversion=draft.conversion};
+                    draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties,conversion=draft.conversion,
+                        regionalRoads=draft.version<6||draft.regionalRoads};
                     RequestPreview(true);
                 }
                 Glyph(new Rect(tile.x+10,tile.y+7,20,20),WorldIcons[i],chosen?Ink:Accent);
@@ -617,7 +642,8 @@ namespace ProjectCounty.Foundation
                 int old=draft.seed;
                 var random=new System.Random(Guid.NewGuid().GetHashCode());
                 int next=random.Next(999999);
-                draft=new WorldRecipe{type=draft.type,counties=draft.counties,seed=next>=old?next+1:next,conversion=draft.conversion};
+                draft=new WorldRecipe{type=draft.type,counties=draft.counties,seed=next>=old?next+1:next,
+                    conversion=draft.conversion,regionalRoads=draft.version<6||draft.regionalRoads};
                 GUI.FocusControl(null);
                 RequestPreview(true);
             }
@@ -686,13 +712,25 @@ namespace ProjectCounty.Foundation
                 if(SetupButton(new Rect(x,top+side-90,336,30),upgrade,false,!SeedPending))
                 {
                     draft.version=WorldRecipe.CurrentVersion;
+                    draft.regionalRoads=true;
                     showBorders=showCities=true;
                     RequestPreview(true);
                 }
             }
-            else if(PreviewCurrent)
-                Text(new Rect(x,top+side-86,336,24),
-                    $"{preview.Cities.Count} settlements  ·  {draft.counties} county seats",15,Muted);
+            else
+            {
+                float row=top+side-90;
+                Text(new Rect(x,row,106,32),"ROADS",13,Muted,bold:true);
+                bool start=SetupButton(new Rect(x+108,row,96,32),"Regional",draft.regionalRoads,!SeedPending);
+                bool empty=SetupButton(new Rect(x+210,row,126,32),"No roads",!draft.regionalRoads,!SeedPending);
+                if((start||empty)&&draft.regionalRoads!=start)
+                {
+                    string chosen=previewStart?.Id??retainedStartId;
+                    draft.regionalRoads=start;
+                    RequestPreview(true);
+                    retainedStartId=chosen;
+                }
+            }
 
             void Tune(string label,string icon,ref int amount,bool available=true)
             {
@@ -770,6 +808,8 @@ namespace ProjectCounty.Foundation
                 Fact("Lakes and rivers",Percent(preview.Lakes+preview.Rivers));
                 Fact("Highest peak",preview.Peak.ToString("N0")+" m");
                 Fact("Mean fertility",preview.MeanSoil+" / 100");
+                if(preview.World.Recipe.version>=6)
+                    Fact("County seats / sites",$"{preview.World.Recipe.counties} / {preview.Cities.Count}");
                 string Percent(int count)=>(count/total).ToString("P1");
                 void Bar(int count,Color color)
                 {
@@ -843,9 +883,9 @@ namespace ProjectCounty.Foundation
             }
             void Fact(string key,string value)
             {
-                Text(new Rect(x,y,145,25),key,15,Muted);
-                Text(new Rect(x+134,y,90,25),value,15,Paper,TextAnchor.MiddleRight,true);
-                y+=25;
+                Text(new Rect(x,y,145,21),key,15,Muted);
+                Text(new Rect(x+134,y,90,21),value,15,Paper,TextAnchor.MiddleRight,true);
+                y+=21;
             }
         }
 

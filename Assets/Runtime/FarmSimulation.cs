@@ -111,7 +111,7 @@ namespace ProjectCounty.Foundation
         public static bool NewFieldIsWoodland(int farmId,int parcelId)=>
             FarmPlotGeometry.Roll(unchecked((uint)farmId*175649u+(uint)parcelId*42589u))<WoodlandChance;
 
-        static bool PublicAccess(RoadNetwork.Path path)=>!path.Structured&&path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
+        static bool PublicAccess(RoadNetwork.Path path)=>!path.Structured&&path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway);
         static int Bucket(double coordinate)=>(int)Math.Floor(coordinate/BucketWidth);
         static long Key(int x,int z)=>((long)x<<32)|(uint)z;
         static FarmBounds Around(MapPoint p,double radius)=>new FarmBounds(p.X,p.Z,p.X,p.Z).Expanded(radius);
@@ -126,6 +126,7 @@ namespace ProjectCounty.Foundation
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
+            if(map.ManualRoadsOnly&&path.Road.generated&&path.Road.type is not (RoadType.RuralGravel or RoadType.NarrowLane))return;
             if(added&&!map.Roads.PublishingFarmAccess&&!path.Road.farmConnector&&PublicAccess(path)&&
                 YardAt(path.Road.End,30)==null&&surveyedRoads.Add(path.Road.id))
             {
@@ -229,8 +230,8 @@ namespace ProjectCounty.Foundation
             float margin=Mathf.Min(350,path.Length*.30f);
             float station=Mathf.Lerp(margin,path.Length-margin,FarmPlotGeometry.Roll(seed));
             int side=FarmPlotGeometry.Roll(seed^0xeb44accbu)<.5f?1:-1;
-            bool localFrontage=!path.Road.generated&&path.Road.type is
-                RoadType.RuralGravel or RoadType.LocalStreet or RoadType.NarrowLane;
+            bool localFrontage=path.Road.type is RoadType.RuralGravel or RoadType.NarrowLane||
+                !path.Road.generated&&path.Road.type==RoadType.LocalStreet;
             if(localFrontage&&(starterNetwork&&path.Length<2500||FarmPlotGeometry.Roll(seed^0xa13fc49bu)<.13f))
                 return Found(path,station,side,wet);
             if(map.ManualRoadsOnly)return false;

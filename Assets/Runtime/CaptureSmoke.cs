@@ -23,7 +23,8 @@ namespace ProjectCounty.Foundation
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
             bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
-            bool world=survey||settlements||municipal||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool regional=Array.IndexOf(args,"-regionalSmoke")>=0;
+            bool world=survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -36,8 +37,8 @@ namespace ProjectCounty.Foundation
                         problem??=message+"\n"+trace;
                 }
                 Application.logMessageReceived+=Log;
-                float deadline=Time.realtimeSinceStartup+180;
-                var run=world?WorldSmoke(workshop,survey,settlements,municipal):HudSmoke(workshop,signal);
+                float deadline=Time.realtimeSinceStartup+(regional?360:180);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -55,6 +56,7 @@ namespace ProjectCounty.Foundation
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
                 else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
+                else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -324,7 +326,7 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal)
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -393,6 +395,101 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 Call("OpenWorldSetup");
+                if(regional)
+                {
+                    Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
+                    while(!Ready())yield return null;
+                    Shot("regional-setup");
+                    var requested=Accept();
+                    Check(Read<object>("roadPlan")!=null,"Create skipped regional generation.");
+                    Call("CancelRegionalPlan");
+                    Check(Read<TerrainMap>("map")==null&&Ready(),"Cancellation lost the preview or committed an unfinished map.");
+
+                    var seatStart=requested.Counties.Find("city-0");
+                    Write("previewStart",seatStart);
+                    float began=Time.realtimeSinceStartup,report=began+5;
+                    Accept();
+                    Shot("regional-loading");
+                    bool captured=false;
+                    while(Read<object>("roadPlan") is { } task)
+                    {
+                        if(!captured||Time.realtimeSinceStartup>=report)
+                        {
+                            var taskType=task.GetType();
+                            var fraction=(float)taskType.GetField("Progress").GetValue(task);
+                            if(Time.realtimeSinceStartup>=report)
+                            {
+                                Debug.Log($"Regional roads {Time.realtimeSinceStartup-began:F1}s, {fraction:P0}  "+taskType.GetField("Status").GetValue(task));
+                                report=Time.realtimeSinceStartup+5;
+                            }
+                            if(!captured&&fraction>.2f){Shot("regional-progress");captured=true;}
+                        }
+                        yield return null;
+                    }
+                    Check(Read<string>("roadPlanError")==null,"Regional generation failed.");
+                    yield return null;
+                    var built=Read<TerrainMap>("map");
+                    Check(built?.World==requested&&built.StarterRoadsInitialized&&built.Roads.Roads.Count>0,
+                        "The workshop opened without the generated network.");
+                    Check(Read<MapPoint>("focus").Equals(seatStart.Label),"The preview camera selection was lost.");
+                    Read<TerrainSession>("session").SetSimulationSpeed(0);
+                    RoadNetwork.Path crossing=null;
+                    var kinds=new HashSet<RoadType>();
+                    int bridges=0;
+                    foreach(var path in built.Roads.Roads.Values)
+                    {
+                        kinds.Add(path.Road.type);
+                        if(path.Road.structure!=RoadStructure.Bridge)continue;
+                        if(crossing==null||path.Length<crossing.Length)crossing=path;
+                        bridges++;
+                    }
+                    Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
+                    Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
+                        "Incorrect mix of starting roads.");
+                    Write("pitch",79f);Write("heading",0f);Write("range",1650f);
+                    for(int i=0;i<90;i++)yield return null;
+                    Shot("regional-town");
+                    Call("ToggleOverlays");
+                    Write("overlayCategory",0);
+                    Call("Layout");
+                    void RoadOption(int index)
+                    {
+                        var panel=Read<Rect>("overlayPanel");
+                        PaintHud(workshop,target,new Vector2(panel.center.x,panel.y+48+30*index)*Read<float>("uiScale"));
+                        Call("Layout");
+                    }
+                    RoadOption(0);RoadOption(1);
+                    Check(Read<bool>("roadOverlay")&&Read<bool>("structureOverlay"),"The road overlays failed to open.");
+                    Write("range",6200f);
+                    for(int i=0;i<40;i++)yield return null;
+                    Shot("regional-streets");
+                    Call("FitWorld");
+                    for(int i=0;i<90;i++)yield return null;
+                    Shot("regional-network");
+                    if(crossing!=null)
+                    {
+                        var at=crossing.At(crossing.Length*.5f).Point;
+                        Call("SetFocus",at.X,at.Z);
+                        Write("framingRegion",false);Write("pitch",62f);
+                        Write("range",Mathf.Clamp(crossing.Length*1.55f,400,8300));
+                        for(int i=0;i<105;i++)yield return null;
+                        Shot("regional-bridge");
+                    }
+                    Call("OpenWorldSetup");
+                    var manual=requested.Recipe.Copy();
+                    manual.regionalRoads=false;
+                    Write("draft",manual);
+                    Call("RequestPreview",true);
+                    while(!Ready())yield return null;
+                    var blank=Accept();
+                    while(built.World!=blank)yield return null;
+                    Check(!built.StarterRoadsInitialized&&built.Roads.Roads.Count==0,
+                        "The previous world's roads leaked into the manual map.");
+                    yield break;
+                }
+                // These regression fixtures exercise their original road-free layouts.
+                Write("draft",new WorldRecipe());
+                Call("RequestPreview",true);
                 if(municipal)
                 {
                     while(!Ready())yield return null;

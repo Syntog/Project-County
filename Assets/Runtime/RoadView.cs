@@ -530,7 +530,7 @@ namespace ProjectCounty.Foundation
                 Strip(0,median,medianColor);
             }
             if(profile.TurnHalf>0)Strip(-profile.TurnHalf,profile.TurnHalf,main);
-            if(path.Road.type is RoadType.RegionalHighway or RoadType.Collector or RoadType.LocalStreet)
+            if(path.Road.type is RoadType.RegionalHighway or RoadType.PavedCounty or RoadType.Collector or RoadType.LocalStreet)
             {
                 float offset=path.Road.type==RoadType.RegionalHighway?lineWidth*.8f:0;
                 Mark(-offset,medianLine);
@@ -555,7 +555,7 @@ namespace ProjectCounty.Foundation
                     Strip(side*inner-turnLineWidth*.5f,side*inner+turnLineWidth*.5f,medianLine,.05f);
                     if(!preview)TurnArrows(side);
                 }
-                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway)Mark(side*lanes,line);
+                if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway)Mark(side*lanes,line);
                 if(preview)Strip(side*edge-lineWidth,side*edge+lineWidth,line,.05f);
                 for(int lane=1;lane<profile.LanesPerSide;lane++)Dash(side*(inner+lane*profile.Lane),line);
             }

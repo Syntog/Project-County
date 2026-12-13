@@ -4,7 +4,9 @@ using UnityEngine;
 
 namespace ProjectCounty.Foundation
 {
-    public enum RoadType { Interstate, RegionalHighway, Arterial, Collector, RuralGravel, LocalStreet, NarrowLane }
+    // Preserve the first seven serialized IDs for existing roads and saves.
+    public enum RoadType { Interstate, RegionalHighway, Arterial, Collector, RuralGravel, LocalStreet, NarrowLane,
+        PavedCounty, DividedHighway }
 
     public sealed class RoadProfile
     {
@@ -36,7 +38,9 @@ namespace ProjectCounty.Foundation
             new("Collector",1,10,8,75,35,sidewalk:5),
             new("Rural Gravel",1,10,10,85,27,shoulder:2,gravel:true,ditches:true),
             new("Local Street",1,9,10,90,22,sidewalk:5),
-            new("Narrow Lane",1,6,12,90,12)
+            new("Narrow Lane",1,6,12,90,12),
+            new("Paved County Road",1,10,8,65,40,shoulder:3,ditches:true),
+            new("Divided Highway",2,11,6,45,140,shoulder:4,inside:2,median:12*Foot,ditches:true)
         };
         public static int Count=>profiles.Length;
         public static bool Valid(RoadType type)=>(uint)type<profiles.Length;
@@ -137,7 +141,8 @@ namespace ProjectCounty.Foundation
                     if(road.loop)length+=Distance(road.Bend,road.Via)+Distance(road.Via,road.Control);
                     length+=Math.Abs(road.lateralOffset)*Math.PI;
                 }
-                double step=road.generated||road.farmConnector?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
+                double step=road.generated&&road.structure==RoadStructure.Bridge?14:
+                    road.generated||road.farmConnector?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
                 int segments=Math.Clamp((int)Math.Ceiling(length/step),2,4000);
                 Stations=new Station[segments+1];
                 float traveled=0;
@@ -213,7 +218,7 @@ namespace ProjectCounty.Foundation
             {
                 float ratio=Length>0?Mathf.Clamp01(travel/Length):0;
                 if(Structured)return Mathf.Lerp(Road.y0,Road.y1,ratio)+
-                    (Road.structure==RoadStructure.Bridge?1:-1)*Rise(Length,travel,Road.lift);
+                    (Road.structure==RoadStructure.Bridge?1:-1)*Rise(Length,travel,Road.lift,Road.generated);
                 if(Road.groundProfile is not {Length:>=2})return Mathf.Lerp(Road.y0,Road.y1,ratio);
                 float position=ratio*(Road.groundProfile.Length-1);
                 int index=Math.Min((int)position,Road.groundProfile.Length-2);
@@ -252,6 +257,7 @@ namespace ProjectCounty.Foundation
         int nextId=1;
         internal int NextId=>nextId;
         int networkRevision=-1;
+        internal bool RegionalAccess {get;set;}
         HashSet<int> connected;
         internal int Revision {get;private set;}
         public IReadOnlyDictionary<int,Path> Roads=>roads;
@@ -658,6 +664,24 @@ namespace ProjectCounty.Foundation
         {
             if(!ValidRecord(road)||roads.ContainsKey(road.id))return false;
             var path=new Path(road);
+            return Register(path,notify);
+        }
+
+        // RegionalRouting checks the terrain and pavement edges off-thread.
+        // Test each surveyed segment against earlier alignments before indexing.
+        internal bool AddSurveyRoad(RoadRecord road)
+        {
+            if(!ValidRecord(road)||roads.ContainsKey(road.id))return false;
+            var path=new Path(road);
+            var contacts=FindContacts(path);
+            foreach(var station in path.Stations)
+                if(OverlapsPavement(path,station,contacts))return false;
+            return Register(path,false);
+        }
+
+        bool Register(Path path,bool notify)
+        {
+            var road=path.Road;
             roads.Add(road.id,path);
             nextId=Math.Max(nextId,road.id+1);
             Index(path,true);
@@ -744,10 +768,22 @@ namespace ProjectCounty.Foundation
                     if(!road.Road.generated||visited.Contains(road.Road.id))continue;
                     var component=ConnectedTo(road);
                     visited.UnionWith(component);
-                    if(component.Count>connected.Count)connected=component;
+                    // Each island can serve its own farms. A severed gravel
+                    // spur without any town streets no longer provides access.
+                    if(RegionalAccess)
+                    {
+                        foreach(int id in component)
+                        {
+                            var street=roads[id].Road;
+                            if(!street.generated||street.type is not (RoadType.LocalStreet or RoadType.Arterial or RoadType.Collector))continue;
+                            connected.UnionWith(component);
+                            break;
+                        }
+                    }
+                    else if(component.Count>connected.Count)connected=component;
                 }
             }
-            return connected.Count==0?path.Junctions.Count>0:connected.Contains(path.Road.id);
+            return !RegionalAccess&&connected.Count==0?path.Junctions.Count>0:connected.Contains(path.Road.id);
         }
 
         internal bool AddGenerated(TerrainMap map,RoadRecord road,Func<MapPoint,bool> wet)

@@ -17,7 +17,7 @@ namespace ProjectCounty.Foundation
     public sealed partial class RoadNetwork
     {
         internal static bool ProvidesFrontage(Path path)=>!path.Structured&&!path.Road.farmConnector&&
-            path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
+            path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway);
 
         // Use the existing span index and keep the actual projected station. A
         // bridge, tunnel or controlled highway can carry a trip without
@@ -105,14 +105,14 @@ namespace ProjectCounty.Foundation
 
         static float Cost(Path road)=>road.Road.type switch
         {
-            RoadType.Interstate=>.48f,RoadType.RegionalHighway=>.60f,
+            RoadType.Interstate=>.48f,RoadType.DividedHighway=>.54f,RoadType.RegionalHighway=>.60f,RoadType.PavedCounty=>.88f,
             RoadType.Arterial=>.75f,RoadType.Collector=>.9f,
             RoadType.RuralGravel=>1.3f,RoadType.NarrowLane=>1.5f,_=>1
         };
 
         static float Freight(Path road)=>road.Road.type switch
         {
-            RoadType.Interstate or RoadType.RegionalHighway=>1,
+            RoadType.Interstate or RoadType.DividedHighway or RoadType.RegionalHighway=>1,
             RoadType.Arterial=>.65f,RoadType.Collector=>.35f,_=>0
         };
 

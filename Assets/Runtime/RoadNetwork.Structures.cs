@@ -15,13 +15,14 @@ namespace ProjectCounty.Foundation
         static bool ValidStructure(RoadRecord r)
         {
             if(r.structure==RoadStructure.Surface)return r.lift==0&&r.spanStart==0&&r.spanEnd==0;
-            if(r.generated||r.farmConnector||r.structure is not (RoadStructure.Bridge or RoadStructure.Tunnel))return false;
+            if(r.farmConnector||r.structure is not (RoadStructure.Bridge or RoadStructure.Tunnel))return false;
+            if(r.generated&&(r.structure!=RoadStructure.Bridge||r.curved||r.groundProfile is {Length:>0}))return false;
             return r.lift>=0&&r.lift<=MaxLift&&r.spanStart>0&&r.spanStart<r.spanEnd&&r.spanEnd<1;
         }
 
-        static float Rise(float length,float travel,float lift)
+        static float Rise(float length,float travel,float lift,bool regional=false)
         {
-            float ramp=Math.Min(length*.39f,Math.Max(55,lift*12));
+            float ramp=Math.Min(length*.39f,Math.Max(55,lift*(regional?25:12)));
             return Mathf.SmoothStep(0,lift,Math.Min(travel,length-travel)/ramp);
         }
 

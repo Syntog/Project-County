@@ -1,0 +1,336 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace ProjectCounty.Foundation
+{
+    // A surveyor works against the ungraded map. Survey order and the player's
+    // opening camera therefore cannot change the route chosen for a given pair.
+    internal sealed class RegionalRouting
+    {
+        const int N=WorldAtlas.Size;
+        const double Cell=GeneratedWorld.Cell;
+        readonly TerrainMap terrain;
+        readonly GeneratedWorld world;
+        readonly CancellationToken cancel;
+        readonly Dictionary<int,double> costs=new();
+        readonly Dictionary<int,int> previous=new();
+        readonly HashSet<int> closed=new();
+        readonly SortedSet<(double estimate,int index)> open=new();
+
+        public RegionalRouting(TerrainMap draft,CancellationToken token)
+        {
+            terrain=draft;world=draft.World;cancel=token;
+        }
+
+        static double Distance(MapPoint a,MapPoint b)
+        {
+            double x=b.X-a.X,z=b.Z-a.Z;
+            return Math.Sqrt(x*x+z*z);
+        }
+        static MapPoint Mix(MapPoint a,MapPoint b,double t)=>new(a.X+(b.X-a.X)*t,a.Z+(b.Z-a.Z)*t);
+        static MapPoint Center(int i)=>new((i%N+.5)*Cell,(i/N+.5)*Cell);
+        static int CellAt(MapPoint p)=>(int)(p.Z/Cell)*N+(int)(p.X/Cell);
+        static bool Inside(MapPoint p,double pad)=>p.X>=pad&&p.Z>=pad&&
+            p.X<=TerrainMap.Extent-pad&&p.Z<=TerrainMap.Extent-pad;
+
+        // Search the regional watershed first. Steep climbs, repeated changes
+        // of direction and wide crossings compete with taking a longer pass.
+        // A blocked island should only consume a bounded amount of search.
+        List<MapPoint> Survey(MapPoint from,MapPoint to,MapPoint? avoid)
+        {
+            int start=CellAt(from),end=CellAt(to);
+            var level=world.Atlas.Surface;
+            var water=world.Atlas.Water;
+            double Length(int a,int b)
+            {
+                int x=b%N-a%N,z=b/N-a/N;
+                return Math.Sqrt(x*x+z*z);
+            }
+            costs.Clear();previous.Clear();closed.Clear();open.Clear();
+            int limit=Math.Clamp((int)(Length(start,end)*135),1800,24000);
+            costs[start]=0;
+            open.Add((0,start));
+            while(open.Count>0&&closed.Count<limit)
+            {
+                var next=open.Min;
+                open.Remove(next);
+                int i=next.index;
+                if(!closed.Add(i))continue;
+                if((closed.Count&255)==1)cancel.ThrowIfCancellationRequested();
+                if(i==end)
+                {
+                    var path=new List<MapPoint>{to};
+                    while(i!=start)
+                    {
+                        i=previous[i];
+                        if(i==start||water[i]!=0)continue;
+                        var p=Center(i);
+                        if(Distance(from,p)>300&&Distance(to,p)>300&&DryDistance(p)>90)path.Add(p);
+                    }
+                    path.Add(from);
+                    path.Reverse();
+                    return path;
+                }
+                int ix=i%N,iz=i/N;
+                for(int dz=-1;dz<=1;dz++)
+                for(int dx=-1;dx<=1;dx++)
+                {
+                    if(dx==0&&dz==0||ix+dx<1||ix+dx>=N-1||iz+dz<1||iz+dz>=N-1)continue;
+                    int j=i+dx+dz*N;
+                    if(closed.Contains(j)||water[j]==1)continue;
+                    double step=dx==0||dz==0?1:1.41421356237;
+                    double climb=Math.Abs(level[j]-level[i])/(Cell*step);
+                    if(climb>.145)continue;
+                    double cost=costs[i]+step*(1+210*climb*climb);
+                    if(water[j]!=0)cost+=step*(water[j]==3?2.2:5.5);
+                    if(previous.TryGetValue(i,out int parent)&&i-parent!=j-i)cost+=.16;
+                    if(avoid.HasValue&&Distance(Center(j),avoid.Value)<Cell*2)cost+=12;
+                    if(costs.TryGetValue(j,out double known)&&known<=cost)continue;
+                    costs[j]=cost;
+                    previous[j]=i;
+                    open.Add((cost+1.035*Length(j,end),j));
+                }
+            }
+            return null;
+        }
+
+        public List<RoadRecord> Route(MapPoint from,MapPoint to,RoadType type)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Inside(from,16)||!Inside(to,16))return null;
+            if(world==null||Distance(from,to)<2*Cell)return Straight(from,to,type);
+            MapPoint? avoid=null;
+            for(int pass=0;pass<2;pass++)
+            {
+                var chain=Survey(from,to,avoid);
+                if(chain==null)break;
+                var result=new List<RoadRecord>();
+                for(int i=0;i<chain.Count-1;)
+                {
+                    int end=Math.Min(i+14,chain.Count-1);
+                    List<RoadRecord> legs=null;
+                    // Advance only as far as a real grade and bank survey allows.
+                    // Keep the A* bends where cutting a corner would lose the valley.
+                    for(;end>i;end--)
+                    {
+                        var a=chain[i];var b=chain[end];
+                        double length=Distance(a,b);
+                        if(length>12000)continue;
+                        double tolerance=pass==0?Cell*.93:Cell*.5;
+                        bool fits=true;
+                        for(int k=i+1;k<end;k++)
+                        {
+                            var p=chain[k];
+                            double side=Math.Abs((p.X-a.X)*(b.Z-a.Z)-(p.Z-a.Z)*(b.X-a.X));
+                            if(side>length*tolerance){fits=false;break;}
+                        }
+                        if(!fits)continue;
+                        legs=Straight(a,b,type);
+                        if(legs!=null)break;
+                    }
+                    if(legs==null)
+                    {
+                        avoid=Mix(chain[i],chain[i+1],.5);
+                        result.Clear();break;
+                    }
+                    result.AddRange(legs);
+                    i=end;
+                }
+                if(result.Count>0)return RoundCorners(result);
+            }
+            return Distance(from,to)<=12000?Straight(from,to,type):null;
+        }
+
+        double DryDistance(MapPoint p)
+        {
+            if(world?.Shores!=null)return -world.Shores.Signed(p.X,p.Z)*Cell;
+            return terrain.WaterKind(p.X,p.Z)==0?30:-1;
+        }
+
+        // Bend the alignment around surveyed corners where both tangencies
+        // fit on dry land. Leave a bridge and its approaches exactly as surveyed.
+        List<RoadRecord> RoundCorners(List<RoadRecord> route)
+        {
+            var result=new List<RoadRecord>{route[0]};
+            for(int i=1;i<route.Count;i++)
+            {
+                var next=route[i];
+                var prior=result[^1];
+                if(prior.structure==RoadStructure.Surface&&next.structure==RoadStructure.Surface&&
+                    TryBend(prior.Start,next.Start,next.End,next.type,out var entry,out var bend,out var exit))
+                {
+                    result[^1]=entry;result.Add(bend);result.Add(exit);
+                }
+                else result.Add(next);
+            }
+            return result;
+        }
+
+        bool TryBend(MapPoint a,MapPoint apex,MapPoint b,RoadType type,
+            out RoadRecord entry,out RoadRecord bend,out RoadRecord exit)
+        {
+            entry=bend=exit=default;
+            double first=Distance(a,apex),last=Distance(apex,b);
+            double offset=Math.Min(440,.29*Math.Min(first,last));
+            if(offset<155)return false;
+            double cosine=((apex.X-a.X)*(b.X-apex.X)+(apex.Z-a.Z)*(b.Z-apex.Z))/(first*last);
+            if(cosine>.974||cosine<-.2)return false;
+            var start=Mix(apex,a,offset/first);
+            var end=Mix(apex,b,offset/last);
+            bend=Road(start,end,type);
+            bend.curved=true;bend.bendX=apex.X;bend.bendZ=apex.Z;
+            // Curve stations are not equally spaced in travel metres. Sample
+            // the stored elevation profile by distance, as the road renderer does.
+            var path=new RoadNetwork.Path(bend);
+            int n=path.Stations.Length-1;
+            var profile=bend.groundProfile=new float[n+1];
+            profile[0]=bend.y0;profile[n]=bend.y1;
+            double grade=Math.Min(.119,(path.Profile.RecommendedGrade+2)*.01);
+            for(int j=1;j<=n;j++)
+            {
+                if(!SurveyLine(path.Stations[j-1].Point,path.Stations[j].Point,type,null))return false;
+                if(j<n)profile[j]=terrain.GroundHeight(path.At(path.Length*j/n).Point)+.45f;
+                if(Math.Abs(profile[j]-profile[j-1])>grade*path.Length/n)return false;
+            }
+            return Profile(a,start,type,out entry)&&Profile(end,b,type,out exit);
+        }
+
+        // Check the whole road corridor, including narrow tributaries that
+        // can slip entirely between adjacent road stations. Take short steps
+        // at the banks and skip ahead only on unambiguous dry or open water.
+        bool SurveyLine(MapPoint a,MapPoint b,RoadType type,List<(double start,double end)> crossings)
+        {
+            cancel.ThrowIfCancellationRequested();
+            double length=Distance(a,b),radius=RoadProfile.For(type).HalfWidth;
+            if(length<Math.Max(12,radius*2.56)||length>12000||
+                !Inside(a,radius)||!Inside(b,radius))return false;
+            double ox=(b.Z-a.Z)*radius/length,oz=(a.X-b.X)*radius/length;
+            double start=-1;
+            for(double t=0;;)
+            {
+                var p=Mix(a,b,t/length);
+                double dry=DryDistance(p)-radius-2;
+                if(dry<70&&dry>-50)
+                {
+                    dry=Math.Min(dry,DryDistance(new MapPoint(p.X+ox,p.Z-oz))-2);
+                    dry=Math.Min(dry,DryDistance(new MapPoint(p.X-ox,p.Z+oz))-2);
+                }
+                if(dry<=0)
+                {
+                    if(crossings==null||t==0||t==length)return false;
+                    if(start<0)start=t;
+                }
+                else if(start>=0)
+                {
+                    int last=crossings.Count-1;
+                    if(last>=0&&start-crossings[last].end<395)
+                        crossings[last]=(crossings[last].start,t);
+                    else crossings.Add((start,t));
+                    start=-1;
+                }
+                if(t==length)return true;
+                t=Math.Min(length,t+Math.Clamp(Math.Abs(dry)*.4,3,65));
+            }
+        }
+
+        public bool TrySurface(MapPoint from,MapPoint to,RoadType type,out RoadRecord road)
+        {
+            road=default;
+            return SurveyLine(from,to,type,null)&&Profile(from,to,type,out road);
+        }
+
+        public List<RoadRecord> Straight(MapPoint from,MapPoint to,RoadType type)
+        {
+            var water=new List<(double start,double end)>();
+            if(!SurveyLine(from,to,type,water))return null;
+            var result=new List<RoadRecord>();
+            double length=Distance(from,to);
+            var at=from;
+            foreach(var span in water)
+            {
+                if(span.end-span.start>5200)return null;
+                var west=span.start<225?from:Mix(from,to,(span.start-175)/length);
+                var east=length-span.end<225?to:Mix(from,to,(span.end+175)/length);
+                if(!Surface(at,west)||!Bridge(west,east,type,span.start-Distance(from,west),
+                    Distance(from,east)-span.end,out var bridge))return null;
+                result.Add(bridge);
+                at=east;
+            }
+            return Surface(at,to)?result:null;
+
+            bool Surface(MapPoint a,MapPoint b)
+            {
+                if(Distance(a,b)<.001)return true;
+                if(!Profile(a,b,type,out var road))return false;
+                result.Add(road);return true;
+            }
+        }
+
+        RoadRecord Road(MapPoint a,MapPoint b,RoadType type)=>new(){
+            generated=true,type=type,x0=a.X,z0=a.Z,x1=b.X,z1=b.Z,
+            y0=terrain.GroundHeight(a)+.45f,y1=terrain.GroundHeight(b)+.45f
+        };
+
+        bool Profile(MapPoint a,MapPoint b,RoadType type,out RoadRecord road)
+        {
+            road=Road(a,b,type);
+            double length=Distance(a,b);
+            double grade=Math.Min(.119,(RoadProfile.For(type).RecommendedGrade+2)*.01);
+            if(Math.Abs(road.y1-road.y0)>length*grade)return false;
+            int n=Math.Max(2,(int)Math.Ceiling(length/96));
+            double step=grade*length/n;
+            var heights=new float[n+1];
+            heights[0]=road.y0;heights[n]=road.y1;
+            for(int i=1;i<n;i++)
+            {
+                var p=Mix(a,b,i/(double)n);
+                float ground=terrain.GroundHeight(p)+.45f;
+                double low=Math.Max(heights[i-1]-step,road.y1-(n-i)*step);
+                double high=Math.Min(heights[i-1]+step,road.y1+(n-i)*step);
+                heights[i]=(float)Math.Max(low,Math.Min(high,ground));
+                if(Math.Abs(heights[i]-ground)>10)return false;
+            }
+            road.groundProfile=heights;
+            return true;
+        }
+
+        bool Bridge(MapPoint a,MapPoint b,RoadType type,double first,double last,out RoadRecord road)
+        {
+            road=Road(a,b,type);
+            double length=Distance(a,b);
+            if(first<56||last<56)return false;
+            road.structure=RoadStructure.Bridge;
+            road.spanStart=(float)((first-16)/length);
+            road.spanEnd=(float)(1-(last-16)/length);
+            road.lift=5;
+            // The generated and restored bridge use the same deck and ramp
+            // interpolation. Reject any buried span or flooded approach.
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                var path=new RoadNetwork.Path(road);
+                if(path.GradePercent>12.4f)return false;
+                float shortfall=0;
+                // A narrow creek may run between the normal deck stations.
+                int steps=(int)Math.Ceiling(path.Length/5);
+                for(int j=0;j<=steps;j++)
+                for(int side=-1;side<=1;side++)
+                {
+                    var s=path.At(path.Length*j/steps);
+                    var p=s.Offset(side*path.Profile.HalfWidth);
+                    if(terrain.WaterAt(p.X,p.Z,out float level)!=0)
+                    {
+                        if(!path.OnSpan(s.Distance))return false;
+                        shortfall=Math.Max(shortfall,level+3.4f-s.Height);
+                    }
+                    else if(path.OnSpan(s.Distance))
+                        shortfall=Math.Max(shortfall,terrain.GroundHeight(p)+1.8f-s.Height);
+                }
+                if(shortfall<=0)return true;
+                road.lift+=(float)Math.Ceiling(shortfall+.5f);
+                if(road.lift>24)return false;
+            }
+            return false;
+        }
+    }
+}

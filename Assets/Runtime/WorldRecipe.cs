@@ -14,6 +14,7 @@ namespace ProjectCounty.Foundation
         public int version=CurrentVersion,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8;
         public string type="CO";
         public LandConversion conversion;
+        public bool regionalRoads;
         public WorldRecipe Copy()=>(WorldRecipe)MemberwiseClone();
         public bool HasOcean=>type=="CO"||type=="AR"||type=="MX";
         public string TypeName=>type switch
@@ -23,23 +24,25 @@ namespace ProjectCounty.Foundation
         };
         public string Code=>FormattableString.Invariant(
             $"PCW{version}-{type}-{seed:D6}-{rivers:D2}-{lakes:D2}-{hills:D2}-{(HasOcean?ocean:50):D2}-{counties:D2}")+
-            (conversion==LandConversion.Unrestricted?"-U":"");
+            (conversion==LandConversion.Unrestricted?"-U":"")+(regionalRoads?"-R":"");
         public bool Valid=>version>=1&&version<=CurrentVersion&&TypeName!=null&&seed>=0&&seed<=999999&&
             InRange(rivers)&&InRange(lakes)&&InRange(hills)&&InRange(ocean)&&
             (HasOcean||ocean==50)&&counties>=4&&counties<=16&&
-            (conversion==LandConversion.Organic||conversion==LandConversion.Unrestricted);
+            (conversion==LandConversion.Organic||conversion==LandConversion.Unrestricted)&&(!regionalRoads||version>=6);
         static bool InRange(int n)=>n>=0&&n<=100;
         public static bool TryParse(string text,out WorldRecipe recipe)
         {
             recipe=null;
             if(text==null||text.Length>64)return false;
-            string[] parts=text.Trim().ToUpperInvariant().Split('-');
+            string code=text.Trim().ToUpperInvariant();
+            bool roads=code.EndsWith("-R",StringComparison.Ordinal);
+            string[] parts=(roads?code[..^2]:code).Split('-');
             // Legacy codes retain their exact spelling. The optional suffix is a
             // land-use decision only. It never enters the physical terrain seed.
             bool unrestricted=parts.Length==9&&parts[8]=="U";
             if((parts.Length!=8&&!unrestricted)||parts[2].Length!=6)return false;
             int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,_=>0};
-            var r=new WorldRecipe {version=generation,type=parts[1]};
+            var r=new WorldRecipe {version=generation,type=parts[1],regionalRoads=roads};
             if(unrestricted)r.conversion=LandConversion.Unrestricted;
             bool Read(int i,out int n)=>int.TryParse(parts[i],NumberStyles.None,CultureInfo.InvariantCulture,out n);
             if(!Read(2,out r.seed)||!Read(3,out r.rivers)||!Read(4,out r.lakes)||!Read(5,out r.hills)||

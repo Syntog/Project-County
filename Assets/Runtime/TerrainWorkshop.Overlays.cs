@@ -62,7 +62,7 @@ namespace ProjectCounty.Foundation
             int legend=overlayCategory switch {
                 PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
                 TerrainGroup when SoilVisible=>31,
-                RoadGroup when structureOverlay=>28,
+                RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0),
                 WaterGroup when waterDepthOverlay=>31,
                 _=>0
             };
@@ -120,6 +120,16 @@ namespace ProjectCounty.Foundation
                 if(overlayCategory==RoadGroup)
                 {
                     if(Option("Bridges and tunnels",structureOverlay))structureOverlay=!structureOverlay;
+                    if(roadOverlay)
+                    {
+                        Key(0,0,"Highway",RoadType.RegionalHighway);
+                        Key(1,0,"County road",RoadType.PavedCounty);
+                        Key(0,1,"Arterial",RoadType.Arterial);
+                        Key(1,1,"Collector",RoadType.Collector);
+                        Key(0,2,"Gravel / lane",RoadType.RuralGravel);
+                        Key(1,2,"Local street",RoadType.LocalStreet);
+                        y+=76;
+                    }
                     if(structureOverlay)
                     {
                         Fill(new Rect(x+13,y+8,10,10),DeckTint);
@@ -158,6 +168,13 @@ namespace ProjectCounty.Foundation
                 if(on)Glyph(box,"check",Ink);
                 else Fill(new Rect(box.x+1,box.y+1,12,12),Surface);
                 return clicked;
+            }
+
+            void Key(int column,int row,string label,RoadType type)
+            {
+                float left=x+13+column*109,top=y+2+24*row;
+                Fill(new Rect(left,top+10,12,4),RoadColor(type));
+                Text(new Rect(left+18,top,90,24),label,12,Paper);
             }
         }
 

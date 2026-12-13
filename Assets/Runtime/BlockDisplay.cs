@@ -120,7 +120,7 @@ namespace ProjectCounty.Foundation
                 if(HasWorkingWidth(part,3)&&Acres(Clipper.Difference(part,accessBand,FillRule.NonZero))>.002)
                     foreach(var e in face.Edges)
                     {
-                        if(e.Street.Road.type is RoadType.Interstate or RoadType.RegionalHighway)continue;
+                        if(e.Street.Road.type is RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway)continue;
                         var near=Clipper.InflatePaths(Road(e.Street),1.5*Units,JoinType.Miter,EndType.Polygon);
                         if(Acres(Clipper.Intersect(part,near,FillRule.NonZero))>.0018){reachable=true;break;}
                     }

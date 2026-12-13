@@ -36,6 +36,7 @@ public static class FoundationBuild
         VerifyRoadTypes();
         VerifyRoadJunctions();
         VerifyStructures();
+        RegionalRoadCheck.Verify();
         VerifyTownGrowth();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();
@@ -804,7 +805,8 @@ public static class FoundationBuild
         map.BeginStroke();
         map.Dab(site,1500,1,1.5f,BrushMode.Flatten,80);
         map.EndStroke();
-        float[] widths={115.37f,32,66,30,24,28,12};
+        float[] widths={115.37f,32,66,30,24,28,12,26,68};
+        Require(RoadProfile.Count==widths.Length,"A road width is missing from the profile checks.");
         for(int i=0;i<RoadProfile.Count;i++)
         {
             var type=(RoadType)i;
@@ -833,20 +835,24 @@ public static class FoundationBuild
             var copy=new TerrainMap();
             copy.Load(save);
             using var guest=new TerrainSession(copy);
-            Require(copy.Roads.Roads[8].Road.type==RoadType.RuralGravel,"Road type was lost from the save.");
+            Require(copy.Roads.Roads[RoadProfile.Count+1].Road.type==RoadType.RuralGravel&&
+                copy.Roads.Roads[8].Road.type==RoadType.PavedCounty&&
+                copy.Roads.Roads[9].Road.type==RoadType.DividedHighway,"Road type was lost from the save.");
             host.Host(0);guest.Join("127.0.0.1",host.Port);
             var clock=Stopwatch.StartNew();
             while(!guest.Ready&&clock.ElapsedMilliseconds<6000){host.Pump();guest.Pump();Thread.Sleep(8);}
-            Require(guest.Ready&&copy.Roads.Roads[3].Road.type==RoadType.Arterial,"Road type was lost from the host snapshot.");
+            Require(guest.Ready&&copy.Roads.Roads[3].Road.type==RoadType.Arterial&&
+                copy.Roads.Roads[8].Road.type==RoadType.PavedCounty&&
+                copy.Roads.Roads[9].Road.type==RoadType.DividedHighway,"Road type was lost from the host snapshot.");
             RoadNetwork.Path confirmed=null;
             Require(guest.BuildRoad(parallel,path=>confirmed=path),"Guest parallel placement was not sent.");
             clock.Restart();
             while(confirmed==null&&clock.ElapsedMilliseconds<6000){host.Pump();guest.Pump();Thread.Sleep(8);}
-            Require(confirmed?.Road.type==RoadType.LocalStreet&&map.Roads.Roads[9].Road.type==RoadType.LocalStreet,
+            Require(confirmed?.Road.type==RoadType.LocalStreet&&map.Roads.Roads[RoadProfile.Count+2].Road.type==RoadType.LocalStreet,
                 "Road type was lost on guest placement.");
         }
         finally {if(File.Exists(save))File.Delete(save);}
-        Debug.Log("Road types passed: widths, all seven profiles, mixed junctions, short lanes, curves, parallel placement, saves and multiplayer.");
+        Debug.Log($"Road types passed: widths, all {RoadProfile.Count} profiles, mixed junctions, short lanes, curves, parallel placement, saves and multiplayer.");
     }
 
     public static void VerifyStructures()

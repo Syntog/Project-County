@@ -53,14 +53,15 @@ At 16× the preview samples the terrain at about 98 m intervals.
 
 **Create world** keeps the approved terrain and county layout. The game
 loads finer terrain as you explore, down to about 12.3 m between elevation
-samples. Start with your own roads and settlements. Higher fertility gives
+samples. Choose **Regional** to start with roads or **No roads** to lay out
+the whole network yourself. Higher fertility gives
 established farms a better chance to expand where the ground is suitable.
 To see the soil score at the pointer, open **Overlays → Terrain → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW6-RV-004812-84-36-67-50-11` is a River Valley map with seed
-004812, the four slider values in display order, and 11 counties. Save the
+For example, `PCW6-RV-004812-84-36-67-50-11-R` is a River Valley map with seed
+004812, the four slider values in display order, 11 counties and regional roads. Save the
 game to preserve sculpting and construction.
 
 Follow a river inland and zoom in to see its tributaries divide into creeks and small springs.
@@ -184,6 +185,37 @@ game profile on rejoining. The host can manage the city offline.
 Run **Project County → Verify Municipal Growth and Annexation** in Unity
 for the simulation, save and multiplayer checks. Use `-municipalSmoke`
 in the screenshot test player to exercise the city controls.
+
+## System 04 · Regional road networks
+
+Open **New world** and choose **Roads → Regional**. This is the default for
+fresh maps. Pick a settlement marker to choose your opening view or start
+at the county seat closest to the original starting point. **Create world**
+surveys the whole network before play. **Back to setup** cancels the survey.
+
+- Follow a paved county road or a regional highway into town. Approaches
+  meet local streets, collectors and arterials. A few larger towns can have
+  a divided bypass. Players build the first interstates.
+- Routes favor easier grades and practical river crossings. A bridge passing
+  over another road provides no turn between them. Islands and steep valleys
+  can have separate networks. Farms can use the local town on each network.
+- Gravel roads and short dead-end lanes reach farmland. A road by itself
+  leaves room for open country. Use **Cities → Place city** to start homes
+  and growth on suitable frontage at a surveyed site or elsewhere.
+- Open **Overlays → Roads → Road network** for the road colors. Turn on
+  **Bridges and tunnels** to highlight structures. Zoom out to trace routes
+  between towns or zoom in to see individual intersections.
+
+The final `-R` in a PCW6 code includes roads. It follows `-U` if land
+conversion is unrestricted. Switching to **No roads** preserves terrain,
+county lines and settlement sites. Older codes keep their original settings.
+Saves and multiplayer sessions preserve road edits, including removed segments.
+
+Run **Project County → Verify Regional Roads** in Unity to check access,
+player-founded cities, bridges, saving and multiplayer. **Verify Regional
+Road Landscapes** and **Verify Regional Road Water Clearance** cover additional
+seeds and terrain settings. Use `-regionalSmoke` in the screenshot test
+player to check setup, cancellation, map views and overlays.
 
 ## Save and load games
 
