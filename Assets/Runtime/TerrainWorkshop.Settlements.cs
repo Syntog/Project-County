@@ -17,11 +17,9 @@ namespace ProjectCounty.Foundation
         {
             get
             {
-                if(HasSeatDirectory&&boundaries.Selected is { } area)
-                {
-                    if(!area.IsCity)return 280;
-                    if(selectedTown!=0&&!string.IsNullOrEmpty(area.CountyId))return 276;
-                }
+                if(map.Towns.Towns.TryGetValue(selectedTown,out var town))
+                    return MunicipalPanelHeight(town);
+                if(boundaries.Selected is {IsCity:false})return HasSeatDirectory?305:255;
                 return 224;
             }
         }
@@ -105,6 +103,7 @@ namespace ProjectCounty.Foundation
         void DrawSurveyCounty(Area county)
         {
             if(DetailHeader("COUNTY",county.Name)){SelectArea(null);return;}
+            CountyPopulation(county);
             float x=areaPanel.x+12,y=areaPanel.y,w=areaPanel.width-24;
             var seat=map.Jurisdictions.SeatOf(county);
             var related=map.Jurisdictions.RelatedAreas(county);

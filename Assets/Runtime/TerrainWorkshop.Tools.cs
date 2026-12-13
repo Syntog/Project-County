@@ -17,6 +17,7 @@ namespace ProjectCounty.Foundation
         void ChooseTab(int index)
         {
             FinishStroke();
+            EndAnnexationReview();
             surveyOpen=false;
             ResetRoadPlacement();
             if(Event.current!=null)GUI.FocusControl(null);
@@ -204,7 +205,8 @@ namespace ProjectCounty.Foundation
                 !string.IsNullOrEmpty(warning)?warning:
                 activeTab==3&&townPending?"Waiting for the host to confirm placement…":
                 range>EditDistance&&(editing||roadTool||PlacingCityItem||waterTool)?"Zoom closer to use this tool":
-                cityTool==CityTool.Place?"Click dry ground near a street to found a town  ·  Esc cancels":
+                ReviewingAnnexation?"Click a parcel on the map or list to change the proposed boundary":
+                cityTool==CityTool.Place?"Click dry ground to start a city  ·  A street is added if needed":
                 PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
                 hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.Acres:N0} acres  ·  {hoveredFarm.WheatCount:N0} wheat  ·  {hoveredFarm.WoodlandCount:N0} wooded":
                 roadTool?RoadHelp():waterTool?Clock.Speed==0?"Resume the simulation to pour water":"Hold left mouse to pour water":

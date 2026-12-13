@@ -11,7 +11,7 @@ using Stopwatch=System.Diagnostics.Stopwatch;
 
 namespace ProjectCounty.Foundation
 {
-    public sealed class TerrainSession : IDisposable
+    public sealed partial class TerrainSession : IDisposable
     {
         [Serializable] public struct Dab
         {
@@ -61,6 +61,10 @@ namespace ProjectCounty.Foundation
             public RoadRequest road;
             public int roadId;
             public int requestId;
+            public int revision,parcelMask;
+            public MunicipalAction municipalAction;
+            public MunicipalRecord municipality;
+            public string playerKey;
             public string roadStatus;
             public JurisdictionMap.Definition jurisdictions;
             public string worldCode;
@@ -84,7 +88,8 @@ namespace ProjectCounty.Foundation
         }
 
         TownRecord incomingTown;
-        int incomingTownHomes;
+        int expectedTownHomes;
+        readonly List<TownHome> incomingTownHomes=new();
 
         const int MaxPacket=2*1024*1024;
         const int BatchSize=4096;
@@ -97,6 +102,7 @@ namespace ProjectCounty.Foundation
             readonly TcpClient client;
             readonly BlockingCollection<byte[]> outgoing=new(128);
             public readonly int Number;
+            public string MunicipalOwner;
             public long PendingProbe,LastProbeReply;
             public double RoundTripMilliseconds=-1;
             public int OutgoingDepth=>outgoing.Count;
@@ -144,7 +150,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=24; // Industrial parcels, economic growth and single-house settlements.
+        const int ProtocolVersion=25; // Municipal policies, named owners and approved boundaries.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -196,6 +202,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Built+=PublishBuiltRoad;
             map.Roads.FarmAccessBuilt+=PublishFarmAccess;
             map.Towns.Changed+=PublishTown;
+            map.Towns.MunicipalityChanged+=PublishMunicipality;
             map.Farms.Changed+=PublishFarm;
             if(water!=null)water.Published+=QueueWater;
         }
@@ -292,7 +299,7 @@ namespace ProjectCounty.Foundation
                         pending=null;
                         host=new Peer(client,++nextPeerNumber);
                         Start(host,run);
-                        host.Send(Encode(new Message{kind="hello"}));
+                        host.Send(Encode(new Message{kind="hello",playerKey=LocalPlayerKey}));
                         Status="Receiving host terrain…";
                     });
                 }
@@ -355,6 +362,8 @@ namespace ProjectCounty.Foundation
                     if(message.kind!="hello"&&message.worldRevision!=worldRevision)return;
                     if(message.kind=="hello"&&ready.Add(peer))
                     {
+                        if(!Guid.TryParseExact(message.playerKey,"N",out _)){peer.Dispose();return;}
+                        peer.MunicipalOwner=OwnerId(message.playerKey);
                         RecordAction("multiplayer.connection","joined",objectId:peer.Number);
                         if(water!=null)water.PublishFrames=true;
                         Snapshot(peer);
@@ -364,6 +373,11 @@ namespace ProjectCounty.Foundation
                     {
                         water?.Pour(message.x,message.z,message.volume);
                         RecordAction("water.pour","host-queued",new MapPoint(message.x,message.z));
+                    }
+                    else if(message.kind=="city-review"&&ready.Contains(peer))
+                    {
+                        ApplyCityReview(message,peer.MunicipalOwner,out string result);
+                        peer.Send(Encode(new Message{kind="town-status",townStatus=result}));
                     }
                     else if(message.kind=="town-place"&&ready.Contains(peer))
                     {
@@ -483,27 +497,30 @@ namespace ProjectCounty.Foundation
                     foreach(var item in message.workplaces)map.Towns.AddWorkplace(item);
                 }
                 else if(message.kind=="town")map.Towns.Receive(message.town);
+                else if(message.kind=="city-policy")map.Towns.ReceiveMunicipality(message.requestId,message.municipality);
                 else if(message.kind=="town-growth")
                     map.Towns.ReceiveGrowth(message.townDecision,message.townHome,message.townStalled);
                 else if(message.kind=="town-start")
                 {
                     if(incomingTown!=null||message.town==null||
-                        message.townHomeCount<(message.town.automatic?1:3)||message.townHomeCount>TownSimulation.MaximumHomes)
+                        message.townHomeCount<(message.town.automatic?1:3))
                         throw new ArgumentException("Invalid city snapshot.");
                     incomingTown=message.town;
-                    incomingTown.homes=new TownHome[message.townHomeCount];
-                    incomingTownHomes=0;
+                    // Allocate only for received properties, never for a peer-supplied total.
+                    expectedTownHomes=message.townHomeCount;
+                    incomingTownHomes.Clear();
                 }
                 else if(message.kind=="town-homes")
                 {
-                    if(incomingTown==null||message.townHomeOffset!=incomingTownHomes||
+                    if(incomingTown==null||message.townHomeOffset!=incomingTownHomes.Count||
                         message.townHomes is not {Length:>0}||
-                        message.townHomes.Length>incomingTown.homes.Length-incomingTownHomes)
+                        message.townHomes.Length>expectedTownHomes-incomingTownHomes.Count)
                         throw new ArgumentException("Invalid property snapshot.");
-                    Array.Copy(message.townHomes,0,incomingTown.homes,incomingTownHomes,message.townHomes.Length);
-                    incomingTownHomes+=message.townHomes.Length;
-                    if(incomingTownHomes==incomingTown.homes.Length)
+                    incomingTownHomes.AddRange(message.townHomes);
+                    if(incomingTownHomes.Count==expectedTownHomes)
                     {
+                        incomingTown.homes=incomingTownHomes.ToArray();
+                        incomingTownHomes.Clear();
                         map.Towns.Receive(incomingTown);
                         incomingTown=null;
                     }
@@ -1159,6 +1176,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Built-=PublishBuiltRoad;
             map.Roads.FarmAccessBuilt-=PublishFarmAccess;
             map.Towns.Changed-=PublishTown;
+            map.Towns.MunicipalityChanged-=PublishMunicipality;
             map.Farms.Changed-=PublishFarm;
             if(water!=null)water.Published-=QueueWater;
         }

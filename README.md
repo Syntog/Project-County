@@ -144,14 +144,46 @@ fertile districts, timber and low passes. Each center needs usable ground
 for a street and adjacent lots. The survey favors different spacing for
 different sizes of community. Those distances apply only to the initial map.
 
-New sites start as named municipal boundaries. Build a local street and use
-**Place city** on available frontage, or let industrial demand start a town.
+New sites start as named municipal boundaries. Use **Place city** on suitable
+dry land, or let industrial demand start a town.
 The live population can outgrow the survey classification. A larger neighbor
 never takes the county seat. Farms still cannot start settlements.
 
 Run **Project County → Verify Settlement Distribution** in Unity to exercise
 the settlement survey and growth checks. The screenshot test player accepts
 `-settlementSmoke` to verify preview selection and county navigation.
+
+## System 03 · Municipal growth and annexation
+
+Choose **Cities → Place city** on dry ground with room for three homes.
+The city uses suitable nearby frontage or creates a local starter street.
+Let the clock run to watch it fill vacant lots, extend connected streets
+and redevelop properties. Regional roads and farm access keep their own rules.
+
+Select a developed city to see its population, area and county breakdown.
+Cities can annex adjoining land after repeated growth reviews find no room
+for additional lots. A county line can run through a city. Each residence
+counts in the county where it stands, including farmhouses. Annexing a farm
+leaves its owner, fields and access intact.
+
+- **Claim city** puts boundary changes under your control. Local streets,
+  homes and upgrades can still develop inside the city.
+- **Survey new land** starts a review immediately. **Review annexation**
+  opens a pending request. Select parcel groups in the list or on the map
+  to adjust the outline, acreage, affected properties and estimated housing.
+- **Approve** adds the selected land. **Defer** keeps the request available
+  for later. **Reject** leaves the existing line in place. A competing city
+  cannot take land already inside another municipality.
+- **Block requests** pauses annexation. **Allow requests** resumes it.
+  **Release city** restores autonomous decisions.
+
+Saves retain claims, deferred proposals and approved limits. A multiplayer
+host checks each boundary decision. A guest claim follows the same local
+game profile on rejoining. The host can manage the city offline.
+
+Run **Project County → Verify Municipal Growth and Annexation** in Unity
+for the simulation, save and multiplayer checks. Use `-municipalSmoke`
+in the screenshot test player to exercise the city controls.
 
 ## Save and load games
 
@@ -250,9 +282,9 @@ The `.county.bak` files are the previous copies.
   or tunnel depth. Page Up and Page Down adjust elevation in 3 m steps.
   Hold Shift for 1 m steps. **Overlays → Roads → Bridges and tunnels**
   highlights these structures.
-- Draw a local street on dry, mostly flat ground with room for three houses.
-  Choose **Place City** and click beside the street. Towns use existing city limits or
-  receive a fixed starter boundary on unincorporated land. They fill
+- Choose **Place city** and click dry, mostly flat ground. A town can build
+  its own first street. Towns use surveyed limits or receive a starter
+  boundary on unincorporated land. They fill
   available frontage on eligible streets, including player-built roads,
   before extending their street network. When a town reaches its limits
   and runs out of room, houses can upgrade to duplexes, apartments, then
@@ -293,8 +325,9 @@ works on suitable nearby land, and existing settlements keep their homes.
 Homes need dry, buildable lots with a road connection to work. Select an
 automatic settlement to compare household count with local demand. If
 there is demand but no room, add connected streets. If the target is met,
-add nearby jobs. Settlements become towns at 10 households and cities at
-80. High demand can also support duplexes, apartments and towers.
+add nearby jobs. The live classification follows estimated residents from
+homestead through megacity. High demand can support duplexes, apartments
+and towers.
 
 ## Extending the map
 

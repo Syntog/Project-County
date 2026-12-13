@@ -22,7 +22,8 @@ namespace ProjectCounty.Foundation
             var args=Environment.GetCommandLineArgs();
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
-            bool world=survey||settlements||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
+            bool world=survey||settlements||municipal||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -36,7 +37,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+180;
-                var run=world?WorldSmoke(workshop,survey,settlements):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -53,6 +54,7 @@ namespace ProjectCounty.Foundation
                 else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
+                else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -322,7 +324,7 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements)
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -391,6 +393,103 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 Call("OpenWorldSetup");
+                if(municipal)
+                {
+                    while(!Ready())yield return null;
+                    var world=Accept();
+                    yield return null;
+                    while(!Visible(TerrainMap.Depth-2))yield return null;
+                    var terrain=Read<TerrainMap>("map");
+                    var liveSession=Read<TerrainSession>("session");
+                    liveSession.SetSimulationSpeed(0);
+                    Call("ChooseTab",3);
+                    PaintHud(workshop,target);
+                    void Click(Vector2 point)
+                    {
+                        Check((bool)Call("OnFixedInterface",point),"Municipal click was outside its panel.");
+                        PaintHud(workshop,target,point*Read<float>("uiScale"));
+                        Call("Layout");
+                    }
+                    void Bottom(float left,float bottom)
+                    {
+                        var box=Read<Rect>("areaPanel");
+                        Check(box.yMax<Read<Rect>("contextRow").y,"Municipal panel covered the toolbar.");
+                        Click(new Vector2(box.x+left,box.yMax-bottom));
+                    }
+                    var tools=Read<Rect>("contextRow");
+                    Click(new Vector2(tools.x+185,tools.center.y));
+                    var center=world.Counties.Find("city-0").Label;
+                    Check(terrain.Roads.Roads.Count==0&&liveSession.PlaceTown(center)&&terrain.Roads.Roads.Count>0,
+                        "Place city did not start its own street.");
+                    var town=terrain.Towns.Towns[1];
+                    Check(Read<int>("selectedTown")==town.Id,"The founded city was not selected.");
+                    for(int i=0;i<60;i++)yield return null;
+                    Shot("municipal-city");
+                    Bottom(135,23);
+                    Check(town.Claimed,"The Claim city button did not take control.");
+                    int starter=town.Roads[0];
+                    bool newLot=false;
+                    for(int tick=1;tick<=65;tick++)
+                    {
+                        terrain.Towns.Advance(workshop.Clock.Seconds+tick*5.1,liveSession.WaterCover);
+                        if(town.Roads.Count>1&&town.Homes[town.Homes.Count-1].parcel.roadId!=starter)newLot=true;
+                    }
+                    Check(newLot&&town.Claimed&&town.Homes.Count>3,
+                        $"Claimed city had {town.Roads.Count} streets, {town.Homes.Count} homes and no home on a new street.");
+                    Check(town.Proposal==null,"Riverton requested expansion while its center was far from the boundary.");
+                    // Frame the full development, accounting for the left inspector.
+                    double west=center.X,east=center.X,south=center.Z,north=center.Z;
+                    foreach(var home in town.Homes)
+                    {
+                        west=Math.Min(west,home.x);east=Math.Max(east,home.x);
+                        south=Math.Min(south,home.z);north=Math.Max(north,home.z);
+                    }
+                    Debug.Log($"Claimed {town.Name} grew to {town.Roads.Count} streets and {town.Homes.Count} homes after 65 turns, including a new street lot. Home centers span {east-west:N0} by {north-south:N0} m.");
+                    float distance=(float)Math.Max((east-west+50)*1.07,(north-south+55)*1.62);
+                    Write("range",distance);
+                    Write("pitch",70f);Write("heading",0f);
+                    Call("SetFocus",(east+west)*.5-distance*.14,(north+south)*.5);
+                    for(int i=0;i<100;i++)yield return null;
+                    Shot("municipal-growth");
+                    Bottom(210,59);
+                    Check(town.Restricted,"Block requests failed.");
+                    Bottom(210,23);
+                    Check(!town.Restricted,"Allow requests failed.");
+                    Bottom(144,23);
+                    Check(town.Proposal is {Length:>1}&&Read<int>("annexTown")==town.Id,"The land survey did not open.");
+                    double originalArea=town.Limits.SquareMiles;
+                    for(int i=0;i<24;i++)yield return null;
+                    Shot("municipal-review");
+                    Bottom(145,62);
+                    Check(town.Deferred&&town.Limits.SquareMiles==originalArea,"Defer changed the boundary.");
+                    Shot("municipal-deferred");
+                    Bottom(148,23);
+                    var review=Read<Rect>("areaPanel");
+                    Click(review.position+new Vector2(263,203)); // None
+                    Check(Read<int>("annexMask")==0,"Clear selection failed.");
+                    Click(review.position+new Vector2(116,237));
+                    Check(Read<int>("annexMask")==1,"Selecting just the first parcel failed.");
+                    var firstLabel=Read<MapPoint[]>("annexLabels")[0];
+                    Call("ToggleAnnexParcel",firstLabel);
+                    Check(Read<int>("annexMask")==0,"Map selection did not remove the first parcel.");
+                    Call("ToggleAnnexParcel",firstLabel);
+                    Check(Read<int>("annexMask")==1,"Map selection did not restore the edited boundary.");
+                    double addition=town.Proposal[0].Acres;
+                    Shot("municipal-edited");
+                    Bottom(144,25);
+                    Check(town.Proposal==null&&Math.Abs((town.Limits.SquareMiles-originalArea)*640-addition)<.01,
+                        "The approved boundary did not match the selected land.");
+                    yield return null;
+                    Shot("municipal-approved");
+                    Bottom(74,59);
+                    Check(!town.Claimed,"Release city did not return control.");
+                    Click(new Vector2(tools.x+66,tools.center.y));
+                    yield return null;
+                    Shot("municipal-directory");
+                    Click(Read<Rect>("inspector").position+new Vector2(74,187));
+                    Check(Read<int>("selectedTown")==town.Id,"City directory did not reopen municipal details.");
+                    yield break;
+                }
                 if(survey)
                 {
                     const string code="PCW5-RV-004812-84-36-67-50-11-U";

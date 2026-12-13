@@ -25,14 +25,22 @@ namespace ProjectCounty.Foundation
 
         // Compare the next buildable frontage to a new block once the core starts filling.
         // Revisit periodically as households move in, and immediately when all frontage is full.
-        static bool NeedsStreetReview(Town town, LotSite? frontage)
+        static bool NeedsStreetReview(Town town,int streetCount, LotSite? frontage)
         {
-            if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes)return false;
             if(!frontage.HasValue)return true;
+            if(BranchBeforeLots(town,streetCount))return true;
             if(town.LastDecision.action=="Opened street"||town.homes.Count%5!=0)return false;
             float block=Spacing[town.Layout];
             return town.homes.Count>=10&&frontage.Value.Score>=block*block;
         }
+
+        // Once both sides of a short street fill in there may be no room for a
+        // crossing. Consider one perpendicular connection before selling the lots.
+        // Requiring three buildings per segment prevents a chain of empty roads.
+        // With additional player streets, use the established blocks first.
+        static bool BranchBeforeLots(Town town,int streetCount)=>streetCount<=town.roads.Count&&
+            town.LastDecision.action=="Opened street"&&
+            town.roads.Count%2==0&&town.homes.Count>=town.roads.Count*3;
 
         IEnumerable<byte> PlanStreet(GrowthReview work,List<RoadNetwork.Path> streets,LotSite? frontage,
             Func<MapPoint,bool> wet,StreetPlan plan)
@@ -41,14 +49,29 @@ namespace ProjectCounty.Foundation
             double bestStreet=double.PositiveInfinity;
             int reviewed=0;
             const int candidateBudget=24;
+            bool branch=BranchBeforeLots(town,streets.Count);
             bool preferJunction=frontage.HasValue||town.roads.Count>1&&(town.Layout!=2||town.roads.Count%3==0);
+            if(branch&&map.Roads.Roads.TryGetValue(town.LastDecision.roadId,out var fresh))
+            {
+                var at=fresh.At(fresh.Length>=62?fresh.Length*.52f:fresh.Length);
+                Vector2 across=new(-at.Direction.y,at.Direction.x);
+                foreach(byte step in Extend(at,across,0,true))yield return step;
+                foreach(byte step in Extend(at,-across,0,true))yield return step;
+                if(plan.Request.HasValue||frontage.HasValue)yield break;
+            }
             if(frontage is LotSite next)
             {
                 // This point already passed the parcel fit test on this side of the street.
                 // It can provide access even when both ends of a through road lie outside town.
                 foreach(byte step in TryBranch(next.Road,next.Travel,next.Side))yield return step;
             }
-            int first=town.LastDecision.action=="Waited"&&streets.Count>0?town.LastDecision.review%streets.Count:0;
+            // A single blocked junction can consume the whole preview budget.
+            // When frontage is exhausted start with a new street, then rotate
+            // through alternatives even on reviews that upgraded a building.
+            int first=0;
+            if(streets.Count>0&&!frontage.HasValue)
+                first=town.LastDecision.action is "Waited" or "Added density"?
+                    town.LastDecision.review%streets.Count:streets.Count-1;
             for(int i=0;i<streets.Count&&reviewed<candidateBudget;i++)
             {
                 var path=streets[(first+i)%streets.Count];
@@ -94,7 +117,7 @@ namespace ProjectCounty.Foundation
 
             IEnumerable<byte> Extend(RoadNetwork.Station end,Vector2 outward,int continuation,bool sideStreet)
             {
-                if(town.homes.Count>=MaximumHomes||town.roads.Count>=MaximumHomes||reviewed>=candidateBudget)yield break;
+                if(reviewed>=candidateBudget)yield break;
                 float[] turns=StreetTurns[town.Layout],lengths=StreetLengths[town.Layout];
                 bool firstExtension=town.roads.Count==1;
                 int turnCount=sideStreet?2:turns.Length;
@@ -124,7 +147,7 @@ namespace ProjectCounty.Foundation
                     double score=proposal.Length/sites.Count+(sideStreet==preferJunction?0:7)+
                         (curved?(town.Layout==1?-8:4):0)-(link?13:0)+Mathf.Abs(turn)*.07+
                         Math.Sqrt(DistanceSquared(end.Point,town.Center))*.025;
-                    if(frontage.HasValue)
+                    if(frontage.HasValue&&!branch)
                     {
                         double nearest=double.PositiveInfinity;
                         foreach(var lot in sites)

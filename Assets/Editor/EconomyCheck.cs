@@ -119,7 +119,7 @@ public static class EconomyCheck
         Debug.Log($"{kind} drew {town.HouseholdCount}/{town.HouseholdTarget} households in " +
             $"{town.Homes.Count} buildings. Desirability {local.Score}/100. {town.LastDecision.reason}");
         Require(town.Automatic&&town.Homes.Count>0&&town.HouseholdCount==town.HouseholdTarget&&
-            town.HouseholdTarget==local.Households&&town.Stage==(kind==IndustryKind.Factory?"Town":"City"),
+            town.HouseholdTarget==local.Households&&town.Stage==TownSimulation.Classification(town.HouseholdCount*3),
             "The settlement did not stabilize at the expected stage and demand.");
         foreach(var home in town.Homes)
         {

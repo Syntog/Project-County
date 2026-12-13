@@ -134,7 +134,7 @@ namespace ProjectCounty.Foundation
         void CityTools()
         {
             Tool(CityTool.Directory,"City directory","Compare local demand or visit a settlement");
-            Tool(CityTool.Place,"Place city","Start a city manually beside a street");
+            Tool(CityTool.Place,"Place city","Choose dry ground. The city can build its own streets and homes.");
             Tool(CityTool.Factory,"Factory","A factory attracts enough households for a town");
             Tool(CityTool.Plaza,"Factory plaza","A factory plaza attracts enough households for a city");
             if(inspector.height<=0)return;

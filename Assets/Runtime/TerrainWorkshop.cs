@@ -125,6 +125,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Changed+=InvalidateOverviewRoad;
             map.Towns.Reset+=ResetTownSelection;
             map.Towns.Changed+=RefreshTownPopulation;
+            map.Towns.MunicipalityChanged+=NotifyAnnexation;
             waterView=new WaterView(transform,water,map);
             capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
@@ -422,6 +423,7 @@ namespace ProjectCounty.Foundation
                 {
                     if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
+                    else if(ReviewingAnnexation)EndAnnexationReview();
                     else if(roadTool&&(hasRoadStart||parallelRoad!=0||waitingForRoad))ResetRoadPlacement();
                     else CollapseTools();
                 }
@@ -487,6 +489,15 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
+            if(ReviewingAnnexation)
+            {
+                if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
+                {
+                    UpdateCurrentAreas();
+                    if(hoverOnMap)ToggleAnnexParcel(hoveredPoint);
+                }
+                return;
+            }
             if(surveyOpen)
             {
                 if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
@@ -791,6 +802,7 @@ namespace ProjectCounty.Foundation
 
         void ResetTownSelection()
         {
+            EndAnnexationReview();
             // A guest can receive a complete snapshot within a single frame of a drag.
             if(guestSculpting)sculpting=false;
             selectedTown=0;
@@ -928,6 +940,7 @@ namespace ProjectCounty.Foundation
             if(debugOptions)GUI.enabled=false;
             if(surveyOpen&&surveyPin.HasValue)DrawSurveyPin(surveyPin.Value);
             DrawBoundaryLabels();
+            if(ReviewingAnnexation)DrawAnnexNumbers();
             DrawDashboard();
             DrawTools();
             DrawNavigation();
@@ -1088,6 +1101,7 @@ namespace ProjectCounty.Foundation
 
         void SelectArea(string id)
         {
+            EndAnnexationReview();
             if(id!=null){selectedBlockPoint=null;surveyOpen=false;}
             var town=map.Towns.InArea(id);
             if(town!=null)
@@ -1104,6 +1118,8 @@ namespace ProjectCounty.Foundation
 
         void SelectTown(int id)
         {
+            EndAnnexationReview();
+            areaScroll=Vector2.zero;
             FinishStroke();
             surveyOpen=false;
             if(map.Towns.Towns.TryGetValue(id,out var town))
@@ -1140,6 +1156,7 @@ namespace ProjectCounty.Foundation
                 if(!string.IsNullOrEmpty(area.CountyId)){DrawSurveySite(area);return;}
             }
             if(DetailHeader(area.IsCity?"CITY":"COUNTY",area.Name)){SelectArea(null);return;}
+            if(!area.IsCity)CountyPopulation(area);
             float x=areaPanel.x+12,y=areaPanel.y,w=areaPanel.width-24;
             Text(new Rect(x,y+61,w,28),"Area",13,Paper);
             Text(new Rect(x,y+61,w,28),$"{area.SquareMiles:N1} sq mi",13,Muted,TextAnchor.MiddleRight);
@@ -1150,14 +1167,15 @@ namespace ProjectCounty.Foundation
                 Text(new Rect(x,y+114,w,26),area.IsCity?"Outside county areas":"Unincorporated land",13,Muted);
                 return;
             }
-            var list=new Rect(x,y+112,w,areaPanel.height-119);
+            var list=new Rect(x,y+112,w,105);
             float contentW=w-(related.Count*26>list.height?17:0);
+            int requested=DirectoryClick(new Rect(x,list.y,contentW,list.height),areaScroll.y,related.Count,26,"Open details");
             areaScroll=GUI.BeginScrollView(list,areaScroll,new Rect(0,0,contentW,related.Count*26));
             string next=null;
             for(int i=0;i<related.Count;i++)
             {
                 var row=new Rect(0,i*26,contentW,26);
-                if(Hit(row))next=related[i].Id;
+                if(i==requested)next=related[i].Id;
                 Text(row,related[i].Name,13,Paper);
                 Glyph(new Rect(contentW-18,row.y+6,14,14),"arrowDown",Muted);
             }
@@ -1169,6 +1187,7 @@ namespace ProjectCounty.Foundation
         readonly int[] displayedHousing=new int[4];
         void DrawTownPanel(TownSimulation.Town town)
         {
+            if(ReviewingAnnexation){DrawAnnexationReview(town);return;}
             string stage=town.Stage.ToUpperInvariant();
             var site=town.Limits;
             bool surveyed=HasSeatDirectory&&!string.IsNullOrEmpty(site.CountyId);
@@ -1207,8 +1226,7 @@ namespace ProjectCounty.Foundation
             var reason=new Rect(x,y+106,w,20);
             Text(reason,why,12,Muted);
             GUI.Label(reason,new GUIContent("",why),GUIStyle.none);
-            var county=surveyed?map.Jurisdictions.Find(site.CountyId):map.Jurisdictions.CountyAt(town.Center);
-            if(county!=null&&Segment(new Rect(x,y+128,w,27),county.Name,icon:"pin"))SelectArea(county.Id);
+            DrawMunicipality(town,x,y+130,w);
         }
 
         void DrawMultiplayer()
@@ -1283,7 +1301,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0))return;
+            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1354,6 +1372,7 @@ namespace ProjectCounty.Foundation
                 }
                 GL.End();
             }
+            if(ReviewingAnnexation)DrawPlanning(annexation:true);
             GL.PopMatrix();
 
             Vector3 Project(MapPoint point,float height)=>cameraView.WorldToScreenPoint(point.RelativeTo(origin,height));
@@ -1405,8 +1424,9 @@ namespace ProjectCounty.Foundation
             var list=new Rect(x,y+164,w,140);
             float listWidth=w-(count*28>list.height?17:0);
             Text(new Rect(x,y+136,listWidth,24),"Settlement",12,Muted);
-            Text(new Rect(x,y+136,listWidth-81,24),"Stage",12,Muted,TextAnchor.MiddleRight);
-            Text(new Rect(x,y+136,listWidth,24),"Households",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+136,listWidth-78,24),"Stage",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+136,listWidth,24),"Residents",12,Muted,TextAnchor.MiddleRight);
+            int requested=DirectoryClick(new Rect(x,list.y,listWidth,list.height),townListScroll.y,count,28,"View city and annexation details");
             townListScroll=GUI.BeginScrollView(list,townListScroll,new Rect(0,0,listWidth,count*28));
             TownSimulation.Town next=null;
             int i=0;
@@ -1415,11 +1435,13 @@ namespace ProjectCounty.Foundation
                 var r=new Rect(0,28*i++,listWidth,28);
                 if(r.yMax<townListScroll.y||r.y>=townListScroll.y+list.height)continue;
                 Fill(new Rect(0,r.y,listWidth,1),Line);
-                if(Hit(r,$"{town.Name}  ·  {town.Homes.Count:N0} buildings"))next=town;
-                Glyph(new Rect(1,r.y+7,14,14),"pin",Accent);
-                Text(new Rect(22,r.y,listWidth-157,28),town.Name,13,Paper);
-                Text(new Rect(0,r.y,listWidth-81,28),town.Stage,13,Muted,TextAnchor.MiddleRight);
-                Text(r,town.HouseholdCount.ToString("N0"),13,Paper,TextAnchor.MiddleRight);
+                if(i-1==requested)next=town;
+                if(town.Proposal is {Length:>0}&&session.CanManageCity(town))
+                    Text(new Rect(1,r.y,14,28),"!",16,town.Deferred?Muted:Accent,TextAnchor.MiddleCenter,true);
+                else Glyph(new Rect(1,r.y+7,14,14),"pin",Accent);
+                Text(new Rect(20,r.y,listWidth-170,28),town.Name,13,Paper);
+                Text(new Rect(0,r.y,listWidth-78,28),town.Stage,13,Muted,TextAnchor.MiddleRight);
+                Text(r,town.Residents.ToString("N0"),13,Paper,TextAnchor.MiddleRight);
             }
             GUI.EndScrollView();
             if(next==null)return;
@@ -1457,6 +1479,7 @@ namespace ProjectCounty.Foundation
                 map.WorldChanged-=RefreshRegion;
                 map.Towns.Reset-=ResetTownSelection;
                 map.Towns.Changed-=RefreshTownPopulation;
+                map.Towns.MunicipalityChanged-=NotifyAnnexation;
             }
             roadView?.Dispose();
             townView?.Dispose();

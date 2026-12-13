@@ -162,6 +162,7 @@ namespace ProjectCounty.Foundation
             if(manualRoadsOnly)Towns.WatchBlocks();
             Farms.LandChanged+=Towns.InvalidateReview;
             Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};
+            Towns.BoundaryChanged+=RebuildTownLimits;
             Towns.Reset+=RebuildTownLimits;
             Roads.Changed+=(path,_)=>Changed?.Invoke(path.Area);
         }
@@ -533,6 +534,8 @@ namespace ProjectCounty.Foundation
             file.validatedWorld=ResolveWorld(file.worldCode,current?.World);
             file.validatedJurisdictions=file.validatedWorld?.Counties??
                 (file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
+            if(!TownSimulation.ValidBoundaries(file.validatedJurisdictions,file.towns))
+                throw new InvalidDataException("The save contains conflicting municipal boundaries.");
             return file;
         }
 

@@ -41,6 +41,7 @@ public static class FoundationBuild
         EconomyCheck.Verify();
         VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
+        MunicipalCheck.Verify();
         VerifyTownLayouts();
         VerifyCityParcels();
         VerifyPhaseLotSizes();
@@ -433,18 +434,20 @@ public static class FoundationBuild
         map.BeginStroke();map.Dab(center,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
         using var session=new TerrainSession(map);
         Require(!session.StartGeneratedRoads()&&!session.StartGeneratedRoads(reset:true)&&
-            !session.PlaceTown(center)&&map.Roads.Roads.Count==0,"Manual mode created a starter road.");
+            map.Roads.Roads.Count==0,"The city tool enabled automatic regional roads.");
         Require(session.BuildRoad(RoadRequest.Between(new MapPoint(center.X-605,center.Z),
             new MapPoint(center.X+605,center.Z),null,type:RoadType.LocalStreet))&&session.PlaceTown(center),
             "Manual mode could not found a city on player frontage.");
+        Require(map.Roads.Roads.Count==1&&map.Towns.Towns[1].Roads[0]==1,"The city ignored usable player frontage.");
         double clock=session.Clock.Seconds;
         for(int i=1;i<=65;i++)
         {
             map.Towns.Advance(clock+i*5.1,_=>false);
             map.Farms.Advance(clock+i*5.1,_=>false);
         }
-        Require(map.Towns.Towns[1].Homes.Count>3&&map.Roads.Roads.Count==1,
-            "A growing city or farm created a road, or manual frontage failed to develop.");
+        Require(map.Towns.Towns[1].Homes.Count>3&&map.Roads.Roads.Count>1&&
+            map.Roads.Roads.Count==map.Towns.Towns[1].Roads.Count,
+            "The placed town failed to extend the existing street network or an unrelated road was built.");
         var rural=new TerrainMap(manualRoadsOnly:true);
         using var farmSession=new TerrainSession(rural);
         var ruralCenter=new MapPoint(TerrainMap.ShoreX(z)+21500,z+8000);
@@ -460,7 +463,7 @@ public static class FoundationBuild
         Require(rural.Towns.Towns.Count==0,"Farm growth on a rural road started an automatic city.");
         Require(rural.Roads.Roads.Count==1&&rural.Farms.Farms.TryGetValue(1,out var farm)&&
             farm.AccessRoad==1&&farm.Fields.Count>2,"Manual farm frontage failed to support founding and expansion.");
-        Debug.Log("Manual roads passed: starter and regional roads suppressed, cities and farms grew along player roads.");
+        Debug.Log("Placed cities extended player streets. Automatic regional roads and farm spurs stayed off.");
     }
 
     [MenuItem("Project County/Verify Basic Town Growth")]

@@ -47,9 +47,9 @@ namespace ProjectCounty.Foundation
             internal Employer[] Employers=Array.Empty<Employer>();
             public int HouseholdTarget {get;internal set;}
             public int HouseholdCount {get;private set;}
-            public string Stage=>HouseholdCount switch {<10=>"Hamlet",<80=>"Town",_=>"City"};
+            public string Stage=>Classification(Residents);
 
-            static int Units(HousingType type)=>type switch {
+            internal static int Units(HousingType type)=>type switch {
                 HousingType.Duplex=>2,HousingType.Apartment=>8,HousingType.Skyscraper=>40,_=>1
             };
 
@@ -233,7 +233,7 @@ namespace ProjectCounty.Foundation
                 }
                 var record=new TownRecord{id=nextId,x=point.X,z=point.Z,automatic=true,halfSize=size,
                     roads=Array.Empty<int>(),homes=Array.Empty<TownHome>()};
-                var proposed=new Town(record,currentTime,limits){Employers=new[]{source},HouseholdTarget=source.Households};
+                var proposed=new Town(record,currentTime,limits,map){Employers=new[]{source},HouseholdTarget=source.Households};
                 founding=new GrowthReview{Town=proposed,Background=background};
                 founding.Steps=Grow(founding,wet).GetEnumerator();
             }

@@ -30,6 +30,7 @@ namespace ProjectCounty.Foundation
         public bool automatic;
         public int halfSize;
         public TownGrowthDecision decision;
+        public MunicipalRecord municipality;
     }
 
     [Serializable]
@@ -43,7 +44,6 @@ namespace ProjectCounty.Foundation
     {
         const float StreetLength=72;
         const float LocalGrowthRadius=1100;
-        internal const int MaximumHomes=2048;
         internal const int FrameSteps=96;
         const int MinimumDensity=6;
         static readonly float[] Headings={0,-16,18,-30,32,45};
@@ -86,7 +86,7 @@ namespace ProjectCounty.Foundation
         {
             public readonly int Id;
             public readonly MapPoint Center;
-            public readonly JurisdictionMap.Area Limits;
+            public JurisdictionMap.Area Limits {get;internal set;}
             internal readonly List<int> roads;
             internal readonly List<TownHome> homes;
             internal readonly List<Claim> Claims=new();
@@ -102,9 +102,12 @@ namespace ProjectCounty.Foundation
             public bool Stalled {get;internal set;}
             public TownGrowthDecision LastDecision {get;internal set;}
 
-            internal Town(TownRecord record,double clock,JurisdictionMap.Area limits)
+            internal Town(TownRecord record,double clock,JurisdictionMap.Area limits,TerrainMap map)
             {
-                Id=record.id;Center=new MapPoint(record.x,record.z);Limits=limits;
+                Id=record.id;Center=new MapPoint(record.x,record.z);
+                region=map;
+                policy=record.municipality??new MunicipalRecord();
+                Limits=limits.WithOutline(policy.outline);
                 Automatic=record.automatic;
                 HalfSize=record.halfSize;
                 LayoutSeed=SiteSeed(Center);
@@ -135,6 +138,8 @@ namespace ProjectCounty.Foundation
         internal TownSimulation(TerrainMap map)
         {
             this.map=map;
+            Changed+=_=>populationRevision++;
+            Reset+=()=>populationRevision++;
             map.Changed+=InvalidateReview;
             map.Roads.Reset+=CancelReview;
             map.Roads.Changed+=(path,added)=>{
@@ -221,11 +226,8 @@ namespace ProjectCounty.Foundation
                 error=null;
                 return true;
             }
-            if(map.ManualRoadsOnly)
-            {
-                error="Draw a street with room for three properties, then place the city beside it.";
-                return false;
-            }
+            // Placing a city authorizes its own local streets even when automatic
+            // regional roads and farm access are disabled.
             int firstHeading=(int)(seed%Headings.Length);
             for(int option=0;option<Headings.Length;option++)
             {
@@ -296,7 +298,8 @@ namespace ProjectCounty.Foundation
                 var founded=new Town(new TownRecord{id=id,x=site.X,z=site.Z,wait=rules.tuning.version_one.growth_interval_seconds,
                     homes=lots.ToArray(),roads=new[]{road},decision=new TownGrowthDecision{townId=id,roadId=road,
                         action="Founded",reason=newStreet?"Placed starter street and three parcels":"Used three sites on an existing street"}},
-                    currentTime,limits);
+                    currentTime,limits,map);
+                CancelFounding();
                 towns.Add(id,founded);
                 schedule.Add(founded);
                 foreach(var home in founded.Homes)IndexHome(founded,home);
@@ -379,6 +382,7 @@ namespace ProjectCounty.Foundation
                 bool wasStalled=town.Stalled;
                 town.Stalled=!work.Grew;
                 if(work.Grew||wasStalled!=town.Stalled)Changed?.Invoke(town);
+                ReviewBoundary(town,work.Grew,wet);
                 completed++;CompletedReviews++;if(background)serviced++;
             }while(skipped<schedule.Count&&(background||completed<schedule.Count)&&
                 LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline);
@@ -421,10 +425,9 @@ namespace ProjectCounty.Foundation
             streets.RemoveAll(path=>!HasFrontage(path)||path.Area.MinX>bounds.MaxX||path.Area.MaxX<bounds.MinX||
                 path.Area.MinZ>bounds.MaxZ||path.Area.MaxZ<bounds.MinZ);
             var frontage=new FrontageChoice();
-            if(town.homes.Count<MaximumHomes)
-                foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
+            foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
 
-            bool planned=!town.Automatic&&!map.ManualRoadsOnly&&NeedsStreetReview(town,frontage.Site);
+            bool planned=!town.Automatic&&NeedsStreetReview(town,streets.Count,frontage.Site);
             if(planned)
             {
                 var plan=new StreetPlan();
@@ -457,11 +460,8 @@ namespace ProjectCounty.Foundation
                 }
             }
 
-            bool reachedLimits=town.homes.Count>=MaximumHomes||streets.Exists(path=>
-                Array.Exists(path.Stations,s=>town.Limits.Contains(s.Point)&&town.Limits.NearEdge(s.Point,StreetLength+6)));
-            if((reachedLimits||town.Automatic)&&Upgrade(town,wet)){work.Grew=true;yield break;}
-            Decide(town,"Waited",town.Automatic?"No suitable frontage near jobs":
-                map.ManualRoadsOnly?"No usable frontage on existing streets":"No usable frontage or street fit");
+            if(Upgrade(town,wet)){work.Grew=true;yield break;}
+            Decide(town,"Waited",town.Automatic?"No suitable frontage near jobs":"No usable frontage or street fit");
         }
 
         bool Upgrade(Town town,Func<MapPoint,bool> wet)
@@ -552,7 +552,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal TownRecord Export(Town town)=>new(){id=town.Id,x=town.Center.X,z=town.Center.Z,homes=town.homes.ToArray(),
-            automatic=town.Automatic,halfSize=town.HalfSize,
+            automatic=town.Automatic,halfSize=town.HalfSize,municipality=town.policy.Copy(),
             roads=town.roads.ToArray(),stalled=town.Stalled,decision=town.LastDecision,wait=Math.Clamp(town.Due-currentTime,-3600,3600)};
 
         internal TownRecord[] Export()
@@ -568,9 +568,9 @@ namespace ProjectCounty.Foundation
             if(record==null||record.id<=0||record.id==int.MaxValue||!ValidPoint(new MapPoint(record.x,record.z))||
                 !double.IsFinite(record.wait)||record.wait< -3600||record.wait>3600||
                 !ValidDecision(record.decision)||
-                record.homes==null||record.homes.Length<(record.automatic?1:3)||record.homes.Length>MaximumHomes||
+                record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality)||
                 (record.automatic?record.halfSize is <60 or >600:record.halfSize!=0)||
-                record.roads==null||record.roads.Length is <1 or >MaximumHomes)return false;
+                record.roads==null||record.roads.Length<1)return false;
             foreach(int road in record.roads)if(road<=0)return false;
             foreach(var home in record.homes)
                 if(!ValidHome(home)||record.automatic&&home.parcel?.boundary is not {Length:>0})return false;
@@ -590,7 +590,7 @@ namespace ProjectCounty.Foundation
             switch(decision.action)
             {
                 case "Built home":
-                    if(decision.homeIndex!=town.Homes.Count||town.Homes.Count>=MaximumHomes||!ValidHome(home)||
+                    if(decision.homeIndex!=town.Homes.Count||!ValidHome(home)||
                         home.parcel?.roadId!=decision.roadId)throw new ArgumentException("Invalid new city property.");
                     town.Add(home);
                     IndexHome(town,home);
@@ -602,7 +602,7 @@ namespace ProjectCounty.Foundation
                     town.SetType(decision.homeIndex,home.type);
                     break;
                 case "Opened street":
-                    if(decision.roadId<=0||town.roads.Count>=MaximumHomes||town.roads.Contains(decision.roadId))
+                    if(decision.roadId<=0||town.roads.Contains(decision.roadId))
                         throw new ArgumentException("Invalid new city street.");
                     town.roads.Add(decision.roadId);
                     break;
@@ -669,7 +669,7 @@ namespace ProjectCounty.Foundation
         }
 
         Town Read(TownRecord record)=>new(record,currentTime,
-            map.BaseJurisdictions.TownLimits(record.id,new MapPoint(record.x,record.z),record.automatic?record.halfSize:200));
+            map.BaseJurisdictions.TownLimits(record.id,new MapPoint(record.x,record.z),record.automatic?record.halfSize:200),map);
 
         static Vector2 Rotate(Vector2 direction,float angle)
         {

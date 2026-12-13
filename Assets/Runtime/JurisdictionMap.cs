@@ -79,6 +79,20 @@ namespace ProjectCounty.Foundation
                 SquareMiles=Math.Abs(area)*.5/(1609.344*1609.344);
             }
 
+            internal AreaDefinition Describe(int border)=>new(){id=Id,name=Name,city=true,
+                countyId=CountyId,countySeat=IsCountySeat,settlementType=SettlementType,siteReason=SiteReason,
+                label=new Vertex{x=Label.X,z=Label.Z},ring=new[]{border}};
+
+            // A new outline never mutates the seed catalog or its shared county edges.
+            internal Area WithOutline(FarmVertex[] outline)
+            {
+                if(outline==null||outline.Length==0)return this;
+                var points=new MapPoint[outline.Length+1];
+                for(int i=0;i<outline.Length;i++)points[i]=outline[i].Point;
+                points[^1]=points[0];
+                return new Area(Describe(1),points);
+            }
+
             public bool Contains(MapPoint point,bool includeEdge=true)
             {
                 if(point.X<minX||point.X>maxX||point.Z<minZ||point.Z>maxZ)return false;
@@ -209,14 +223,15 @@ namespace ProjectCounty.Foundation
             foreach(var town in towns)
             {
                 var area=town.Limits;
-                if(Find(area.Id)!=null)continue;
+                var original=Find(area.Id);
+                if(original==area)continue;
                 borders??=new List<Border>(definition.borders);
                 areas??=new List<AreaDefinition>(definition.areas);
                 var points=new Vertex[area.Perimeter.Count];
                 for(int i=0;i<points.Length;i++)points[i]=new Vertex{x=area.Perimeter[i].X,z=area.Perimeter[i].Z};
                 borders.Add(new Border{points=points});
-                areas.Add(new AreaDefinition{id=area.Id,name=area.Name,city=true,
-                    label=new Vertex{x=area.Label.X,z=area.Label.Z},ring=new[]{borders.Count}});
+                if(original==null)areas.Add(area.Describe(borders.Count));
+                else areas[areas.FindIndex(item=>item.id==area.Id)]=area.Describe(borders.Count);
             }
             return areas==null?this:new JurisdictionMap(new Definition{mapId=MapId,zoomScale=ZoomScale,
                 borders=borders.ToArray(),areas=areas.ToArray()},derived:true);

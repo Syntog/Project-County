@@ -196,14 +196,25 @@ namespace ProjectCounty.Foundation
             UpdateRoadsides(until);
         }
 
-        void DrawPlanning()
+        void DrawPlanning(bool annexation=false)
         {
             var sim=map.Towns;
-            if(!sim.CurrentBlocks)return;
+            if(!annexation&&!sim.CurrentBlocks)return;
             bool detail=range<12000;
             GL.Begin(GL.QUADS);
             try
             {
+                if(annexation)
+                {
+                    for(int i=0;i<annexShapes.Length;i++)
+                    {
+                        bool included=(annexMask&(1<<i))!=0;
+                        var shape=annexShapes[i];
+                        if(included)Paint(shape,Accent,.38f);
+                        Outline(shape,included?Accent:Paper,!included,included?3:2);
+                    }
+                    return;
+                }
                 var selected=SelectedBlock;
                 foreach(var b in sim.Blocks)
                 {
