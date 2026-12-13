@@ -1,0 +1,165 @@
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public static class GameSaveCheck
+    {
+        public static void Verify()
+        {
+            string root=Path.Combine(Path.GetTempPath(),"ProjectCountySaves-"+Guid.NewGuid().ToString("N"));
+            var saves=new GameSaves(root);
+            Require(saves.List().Count==0,"The empty save list failed.");
+            try
+            {
+                var map=new TerrainMap(manualRoadsOnly:true);
+                var state=new GameState{seconds=45.5,speed=3,focusX=1234.5,focusZ=5678,heading=-25,range=351,
+                    pitch=62,roadOverlay=true,contours=true,cityPhases=true,boundaries=true};
+                saves.Write(map,null,state,"Kingsford / West");
+                var first=saves.List().Single();
+                Require(first.CanOverwrite&&Path.GetDirectoryName(first.Path)==saves.Folder,
+                    "A slot name changed the save path.");
+                map.BeginStroke();map.Dab(TerrainMap.Start,80,1,.5f,BrushMode.Raise,0);map.EndStroke();
+                saves.Write(map,null,state,"County Two");
+                saves.Write(map,null,state,null,quick:true);
+                var fresh=new GameSaves(root);
+                var second=fresh.List().Single(e=>e.Name=="County Two");
+                var loaded=fresh.Read(second);
+                Require(JsonUtility.ToJson(loaded.game)==JsonUtility.ToJson(state)&&
+                    loaded.samples.Length>0&&fresh.Read(first).samples.Length==0&&fresh.List().Single(e=>e.Quick)!=null,
+                    "Saving to different slots lost their camera or map state.");
+                saves.Write(map,null,state,null,first);
+                state.seconds=71;
+                saves.Write(map,null,state,null,first);
+                saves.Write(map,null,state,null,quick:true);
+                var copies=fresh.List();
+                Require(copies.Count==5&&copies.Count(e=>e.Backup)==2&&fresh.Read(first).game.seconds==71&&
+                    fresh.Read(copies.Single(e=>e.Backup&&e.Name==first.Name)).game.seconds==45.5,
+                    "Overwriting a named save or quicksave did not retain the previous revision.");
+
+#if UNITY_EDITOR_WIN
+                using(var locked=File.Open(first.Path,FileMode.Open,FileAccess.Read,FileShare.None))
+                {
+                    Require(fresh.List().Any(e=>e.Unreadable),"A locked file interrupted save browsing.");
+                    bool failed=false;
+                    try {saves.Write(map,null,state,null,first);}
+                    catch(IOException){failed=true;}
+                    Require(failed,"Replacing a locked save should fail on Windows.");
+                }
+                Require(fresh.Read(first).game.seconds==71&&!Directory.EnumerateFiles(saves.Folder,"*.tmp").Any(),
+                    "An interrupted overwrite damaged the original or left a temporary file.");
+#endif
+
+                string legacy=Path.Combine(root,"FoundationMap.json");
+                File.WriteAllText(legacy,"{\"version\":1,\"generator\":1,\"samples\":[{\"x\":2,\"z\":5,\"height\":35}]}");
+                map.Save(Path.Combine(root,"BoundaryDemo.json"));
+                var old=fresh.List().Where(e=>e.Legacy).ToArray();
+                Require(old.Length==2&&old.All(e=>!e.CanOverwrite&&fresh.Read(e).game==null)&&
+                    fresh.Read(old.Single(e=>e.Path==legacy)).samples.Length==1,"Legacy save discovery failed.");
+                VerifyGeneratedWorld(root,first);
+
+                // Corrupt the payload while keeping the archive itself readable and internally consistent.
+                using(var zip=ZipFile.Open(second.Path,ZipArchiveMode.Update))
+                {
+                    zip.GetEntry("map.json").Delete();
+                    using var writer=new StreamWriter(zip.CreateEntry("map.json").Open());
+                    writer.Write(map.CreateSave(null,state));
+                }
+                bool rejected=false;
+                try {fresh.Read(second);}
+                catch(InvalidDataException){rejected=true;}
+                Require(rejected,"A changed save passed its checksum.");
+                File.WriteAllText(second.Path,"truncated");
+                Require(fresh.List().Any(e=>e.Unreadable)&&fresh.Read(first).game.seconds==71,
+                    "A broken file prevented loading another save.");
+                Debug.Log("Save archives passed: named slots, quicksave, backups, failures, legacy maps and tampering.");
+            }
+            finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        }
+
+        static void VerifyGeneratedWorld(string root,GameSaves.Entry classicEntry)
+        {
+            const string code="PCW5-RV-004812-84-36-67-50-11";
+            Require(WorldRecipe.TryParse(code,out var recipe),"Could not parse the test world's recipe.");
+            var map=new TerrainMap(manualRoadsOnly:true,world:GeneratedWorld.Generate(recipe));
+            using var session=new TerrainSession(map);
+            var start=map.StartingPoint;
+            var untouched=new MapPoint(start.X+700,start.Z+500);
+            float original=map.Height(start),natural=map.Height(untouched),soil=map.Fertility(start);
+            string boundaries=map.Jurisdictions.ToJson();
+            map.BeginStroke();map.Dab(start,150,.75f,.14f,BrushMode.Raise,0);map.EndStroke();
+            float edited=map.Height(start);
+            Require(edited>original,"The generated map edit failed.");
+            AddCrossing(1,RoadStructure.Bridge,start.Z+250,9);
+            AddCrossing(2,RoadStructure.Tunnel,start.Z-250,11);
+            var state=new GameState{seconds=123.5,speed=0,resumeSpeed=3,focusX=start.X,focusZ=start.Z,
+                pitch=52,range=960,showFertility=true,structureOverlay=true,planningMask=5,legendIndex=2};
+            var saves=new GameSaves(root);
+            saves.Write(map,null,state,"River Valley");
+            string legacy=Path.Combine(root,"FoundationMap.json");
+            map.Save(legacy);
+
+            var reopened=new GameSaves(root);
+            var classic=reopened.Read(classicEntry);
+            Require(classic.version==8&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
+                "The classic game used the wrong save version or generator.");
+            // Early .county saves used version 7 for a full Cedar Coast game.
+            var early=reopened.Read(classicEntry);
+            early.version=7;
+            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
+                "A version 7 Cedar Coast game lost its simulation state.");
+            session.LoadSave(classic);
+            float coastHeight=map.Height(untouched);
+            Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length,
+                "A classic save retained the previous generated map.");
+            var restored=reopened.Read(reopened.List().Single(e=>e.Name=="River Valley"));
+            Require(restored.version==8&&restored.generator==2&&restored.worldCode==code&&
+                JsonUtility.ToJson(restored.game)==JsonUtility.ToJson(state),
+                "A generated game lost its recipe, overlays or camera.");
+            session.LoadSave(restored);
+            CheckWorld();
+            Require(session.SimulationSpeed==0&&session.Clock.Seconds==state.seconds,"The game resumed while paused.");
+            var old=reopened.Read(reopened.List().Single(e=>e.Path==legacy),map);
+            Require(old.version==7&&old.generator==2&&old.worldCode==code&&old.game==null,
+                "The legacy seeded map was mistaken for a full game.");
+            session.LoadSave(classic);
+            Require(!map.IsProcedural&&map.Height(untouched)==coastHeight&&map.Roads.Roads.Count==0,
+                "Returning to Cedar Coast retained generated heights or structures.");
+            session.LoadSave(old);
+            CheckWorld();
+            Debug.Log("Generated saves passed: world switching, terrain edits, bridge and tunnel spans, overlays and v7 maps.");
+
+            void AddCrossing(int id,RoadStructure kind,double z,float lift)
+            {
+                Require(map.Roads.Add(new RoadRecord{id=id,type=RoadType.LocalStreet,structure=kind,
+                    x0=start.X-180,x1=start.X+180,z0=z,z1=z,y0=100,y1=100,lift=lift,spanStart=.25f,spanEnd=.75f}),
+                    "Could not create the "+kind+" fixture.");
+            }
+
+            void CheckWorld()
+            {
+                Require(map.World?.Recipe.Code==code&&map.Height(start)==edited&&map.Height(untouched)==natural&&
+                    map.Fertility(start)==soil&&map.Jurisdictions.ToJson()==boundaries,
+                    "The world, terrain edits, soil or county survey changed on reload.");
+                Require(map.Roads.Roads.Count==2,"A crossing disappeared on reload.");
+                foreach(var path in map.Roads.Roads.Values)
+                {
+                    bool bridge=path.Road.id==1;
+                    Require(path.Road.structure==(bridge?RoadStructure.Bridge:RoadStructure.Tunnel)&&
+                        path.Road.lift==(bridge?9:11)&&path.Road.spanStart==.25f&&path.Road.spanEnd==.75f&&
+                        path.OnSpan(path.Length*.5f),"A structure or its span changed on reload.");
+                }
+            }
+        }
+
+        static void Require(bool pass,string message)
+        {
+            if(!pass)throw new InvalidOperationException(message);
+        }
+    }
+}
+#endif

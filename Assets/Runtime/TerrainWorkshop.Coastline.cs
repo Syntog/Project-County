@@ -42,7 +42,7 @@ namespace ProjectCounty.Foundation
             sessionButton=new Rect(menuButton.x-61,Edge,51,51);
             overlayButton=new Rect(sessionButton.x-197,Edge,187,51);
             overlayControls=new Rect(w-Edge-312,Edge+61,312,planningTab?PlanMenuHeight:map.IsProcedural?428:348);
-            optionsPanel=new Rect(w-Edge-260,Edge+61,260,341+(hasLegacyDemoSave?41:0)+(map.IsProcedural?41:0));
+            optionsPanel=new Rect(w-Edge-260,Edge+61,260,341+(map.IsProcedural?41:0));
             networkPanel=new Rect(w-Edge-320,Edge+61,320,158);
             areaPanel=new Rect(Edge,banner.yMax+12,300,228);
 
@@ -343,9 +343,8 @@ namespace ProjectCounty.Foundation
                 GUIUtility.systemCopyBuffer=map.World.Recipe.Code;
                 Notify("Copied  ·  "+map.World.Recipe.Code);
             }
-            if(Row("save","Save map",!session.IsGuest))Save();
-            if(Row("load","Load map",!session.IsGuest))Load();
-            if(hasLegacyDemoSave&&Row("load","Load old boundary demo",!session.IsGuest))Load(true);
+            if(Row("save","Save game  ·  Ctrl+S",!session.IsGuest))OpenSaveMenu(SaveMenu.Save);
+            if(Row("load","Load game  ·  Ctrl+L",!session.IsGuest))OpenSaveMenu(SaveMenu.Load);
             if(Row("target",map.IsProcedural?"Return to start":"Return to coast"))ReturnToCoast();
             if(Row("map","View full region  ·  Home"))FitWorld();
             if(Row("undo","Undo terrain  ·  Ctrl+Z",map.CanUndo&&!session.IsGuest))History(false);

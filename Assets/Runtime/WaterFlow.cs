@@ -142,6 +142,15 @@ namespace ProjectCounty.Foundation
 
         public float DepthAt(TileKey key,int x,int z)=>tiles.TryGetValue(key,out Tile tile)?tile.Depth[z*Side+x]:0;
 
+        internal WaterFrame[] CaptureSave()
+        {
+            var frames=new WaterFrame[tiles.Count];
+            int i=0;
+            foreach(var (key,tile) in tiles)
+                frames[i++]=WaterFrame.Pack(key,tile.Bed,tile.Depth);
+            return frames;
+        }
+
         public void Tick(int tileBudget=32,long surgeDeadline=long.MaxValue)
         {
             if(ActiveCount==0)return;

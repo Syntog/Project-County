@@ -528,6 +528,7 @@ namespace ProjectCounty.Foundation
 
         void Clear()
         {
+            nextSpray=0;
             boatActive=false;
             boat.SetActive(false);
             spray.Clear();

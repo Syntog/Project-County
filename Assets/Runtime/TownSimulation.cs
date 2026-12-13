@@ -52,6 +52,7 @@ namespace ProjectCounty.Foundation
         double currentTime;
         readonly List<Town> schedule=new();
         int nextTurn;
+        internal int NextTurn=>nextTurn;
         internal double FrameBudgetMilliseconds=2;
         long sampleStarted;
         int serviced;
@@ -604,10 +605,11 @@ namespace ProjectCounty.Foundation
             Changed?.Invoke(town);
         }
 
-        internal void Replace(TownRecord[] records)
+        internal void Replace(TownRecord[] records,double seconds=0,int turn=0)
         {
             CancelReview();
-            towns.Clear();schedule.Clear();nextTurn=0;sampleStarted=0;ReviewSpeed=0;
+            currentTime=seconds;
+            towns.Clear();schedule.Clear();nextTurn=turn;sampleStarted=0;ReviewSpeed=0;CompletedReviews=0;
             parcelIndex.Clear();
             nextId=1;
             if(records!=null)foreach(var record in records)

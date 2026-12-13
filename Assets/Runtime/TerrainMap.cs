@@ -15,6 +15,24 @@ namespace ProjectCounty.Foundation
             new((float)(X - origin.X), elevation, (float)(Z - origin.Z));
     }
 
+    [Serializable]
+    public sealed class GameState
+    {
+        public double seconds,focusX,focusZ;
+        public int speed,resumeSpeed=1;
+        public float range,heading,pitch;
+        public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
+        public bool showFertility,structureOverlay;
+        public int planningMask,legendIndex;
+
+        internal bool Valid=>seconds>=0&&seconds<=TimeSpan.MaxValue.TotalSeconds&&speed is 0 or 1 or 3 or 5 or 10&&
+            resumeSpeed is 1 or 3 or 5 or 10&&
+            planningMask is >=0 and <128&&legendIndex is >=0 and <7&&
+            (planningMask==0||(planningMask&(1<<legendIndex))!=0)&&
+            focusX>=0&&focusX<=TerrainMap.Extent&&focusZ>=0&&focusZ<=TerrainMap.Extent&&
+            range>=28&&range<=TerrainMap.Extent*128&&float.IsFinite(heading)&&pitch>=18&&pitch<=90;
+    }
+
     public sealed class TerrainMap
     {
         public const int GeneratorVersion = 1;
@@ -24,7 +42,7 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 38000, LakeHeight = 56;
-        const int SaveVersion = 7;
+        const int ClassicMapVersion = 6, SeededMapVersion = 7, SaveVersion = 8;
         const int SeededGenerator = 2;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
@@ -40,17 +58,23 @@ namespace ProjectCounty.Foundation
         }
 
         [Serializable] public struct SavedSample { public int x,z; public float height; }
-        [Serializable] sealed class SaveFile
+        [Serializable] internal sealed class SaveFile
         {
             public int version, generator;
             public string worldCode;
-            public List<SavedSample> samples = new();
+            public SavedSample[] samples;
             public WaterFrame[] water;
             public RoadRecord[] roads;
             public TownRecord[] towns;
             public FarmRecord[] farms;
             public JurisdictionMap.Definition jurisdictions;
             public bool automaticFarmsOff,starterRoadsInitialized;
+            public GameState game;
+            public bool manualRoadsOnly;
+            public int nextRoadId,nextTownTurn;
+            public FarmSimulation.SavedSchedule farmSchedule;
+            [NonSerialized] internal JurisdictionMap validatedJurisdictions;
+            [NonSerialized] internal GeneratedWorld validatedWorld;
         }
 
         sealed class Stroke
@@ -99,10 +123,12 @@ namespace ProjectCounty.Foundation
 
         // The code selects the generator before edits, roads or water are applied.
         // Reuse the preview verbatim when starting, and rebuild it on load or join.
-        internal GeneratedWorld ResolveWorld(string code)
+        internal GeneratedWorld ResolveWorld(string code)=>ResolveWorld(code,World);
+
+        static GeneratedWorld ResolveWorld(string code,GeneratedWorld current)
         {
             if(string.IsNullOrEmpty(code))return null;
-            if(World!=null&&World.Recipe.Code==code)return World;
+            if(current!=null&&current.Recipe.Code==code)return current;
             if(!WorldRecipe.TryParse(code,out var recipe)||recipe.Code!=code)
                 throw new ArgumentException("Unsupported world seed.");
             return GeneratedWorld.Generate(recipe);
@@ -424,50 +450,91 @@ namespace ProjectCounty.Foundation
             else File.Move(temporary,path);
         }
 
-        internal string CreateSave(WaterFrame[] water)
+        internal string CreateSave(WaterFrame[] water,GameState game=null)
         {
-            var file=new SaveFile { version=IsProcedural?SaveVersion:6,generator=IsProcedural?SeededGenerator:GeneratorVersion,
-                worldCode=World?.Recipe.Code,water=water,roads=Roads.Export(),
-                jurisdictions=BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export(),
+            if(game!=null&&!game.Valid)throw new InvalidDataException("Cannot save an invalid camera or simulation clock.");
+            // Standalone terrain exports and debug reports remain readable by the map-only loader.
+            var file=new SaveFile { version=game!=null?SaveVersion:IsProcedural?SeededMapVersion:ClassicMapVersion,
+                generator=IsProcedural?SeededGenerator:GeneratorVersion,worldCode=World?.Recipe.Code,
+                samples=Export(),water=water,roads=Roads.Export(),
+                jurisdictions=IsProcedural?null:BaseJurisdictions.Export(),towns=Towns.Export(),farms=Farms.Export(),
                 automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
-            foreach(var (key,height) in edits) file.samples.Add(new SavedSample {x=X(key),z=Z(key),height=height});
+            if(game!=null)
+            {
+                file.game=game;
+                file.manualRoadsOnly=ManualRoadsOnly;
+                file.nextRoadId=Roads.NextId;
+                file.nextTownTurn=Towns.NextTurn;
+                file.farmSchedule=Farms.ExportSchedule();
+            }
             return JsonUtility.ToJson(file);
         }
 
-        public WaterFrame[] Load(string path)
+        public WaterFrame[] Load(string path)=>LoadSave(ParseSave(File.ReadAllText(path),this));
+
+        internal static SaveFile ParseSave(string json,TerrainMap current=null)
         {
-            SaveFile file=JsonUtility.FromJson<SaveFile>(File.ReadAllText(path));
-            if(file==null || file.version<1||file.version>SaveVersion || file.samples==null ||
-                (file.version<7 ? file.generator!=GeneratorVersion||!string.IsNullOrEmpty(file.worldCode) :
-                    file.generator!=SeededGenerator||string.IsNullOrEmpty(file.worldCode)))
+            SaveFile file=JsonUtility.FromJson<SaveFile>(json);
+            if(file==null||file.version<1||file.version>SaveVersion||file.samples==null)
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
-            var replacement=new Dictionary<long,float>(file.samples.Count);
+            bool seeded=!string.IsNullOrEmpty(file.worldCode);
+            if(seeded ? file.generator!=SeededGenerator||file.version<SeededMapVersion : file.generator!=GeneratorVersion)
+                throw new InvalidDataException("This save uses an unsupported world generator.");
+            // Version 7 denotes seeded terrain exports and early Cedar Coast full games.
+            if(file.version<=ClassicMapVersion||file.version==SeededMapVersion&&seeded)
+            {
+                file.game=null;
+                file.nextRoadId=1;
+                file.nextTownTurn=0;
+                file.farmSchedule=null;
+            }
+            else
+            {
+                if(file.game==null||!file.game.Valid)
+                    throw new InvalidDataException("The save contains an invalid camera or simulation clock.");
+                if(file.roads==null||file.towns==null||file.farms==null||
+                    file.nextRoadId<1||file.nextTownTurn<0||file.nextTownTurn>=Math.Max(1,file.towns.Length)||
+                    file.farmSchedule==null||!file.farmSchedule.Valid(file.nextRoadId,file.farms.Length))
+                    throw new InvalidDataException("The save contains invalid simulation progress.");
+            }
+            var keys=new HashSet<long>();
             foreach(SavedSample sample in file.samples)
             {
                 if(sample.x<0 || sample.x>Samples || sample.z<0 || sample.z>Samples ||
-                    !float.IsFinite(sample.height) || sample.height<MinHeight || sample.height>MaxHeight)
+                    !float.IsFinite(sample.height) || sample.height<MinHeight || sample.height>MaxHeight||
+                    !keys.Add(Key(sample.x,sample.z)))
                     throw new InvalidDataException("The map save contains an invalid elevation sample.");
-                replacement.Add(Key(sample.x,sample.z),sample.height);
             }
             var roadIds=new HashSet<int>();
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
-                if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id))
+                if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id)||file.game!=null&&road.id>=file.nextRoadId)
                     throw new InvalidDataException("The map save contains an invalid road segment.");
             if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
             if(!FarmSimulation.ValidSnapshot(file.farms))throw new InvalidDataException("The map save contains invalid farm properties.");
-            var world=ResolveWorld(file.worldCode);
-            JurisdictionMap jurisdictions=world?.Counties??(file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
-            SetWorld(world);
+            if(!WaterFrame.ValidSnapshot(file.water))throw new InvalidDataException("The map save contains invalid water data.");
+            file.validatedWorld=ResolveWorld(file.worldCode,current?.World);
+            file.validatedJurisdictions=file.validatedWorld?.Counties??
+                (file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
+            return file;
+        }
+
+        internal WaterFrame[] LoadSave(SaveFile file,Action beforeReloaded=null)
+        {
+            if(file?.validatedJurisdictions==null)throw new InvalidDataException("The map save was not validated.");
+            SetWorld(file.validatedWorld);
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
-            foreach(var row in replacement)edits.Add(row.Key,row.Value);
-            Jurisdictions=BaseJurisdictions=jurisdictions;
+            foreach(var sample in file.samples)edits.Add(Key(sample.x,sample.z),sample.height);
+            Jurisdictions=BaseJurisdictions=file.validatedJurisdictions;
             AutomaticFarmsEnabled=!file.automaticFarmsOff;
             StarterRoadsInitialized=file.starterRoadsInitialized;
-            Roads.Replace(file.roads);
-            Towns.Replace(file.towns);
-            Farms.Replace(file.farms);
+            if(file.game!=null)ManualRoadsOnly=file.manualRoadsOnly;
+            Roads.Replace(file.roads,file.nextRoadId);
+            double seconds=file.game?.seconds??0;
+            Towns.Replace(file.towns,seconds,file.nextTownTurn);
+            Farms.Replace(file.farms,seconds,file.farmSchedule);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+            beforeReloaded?.Invoke();
             Reloaded?.Invoke();
             return file.water;
         }

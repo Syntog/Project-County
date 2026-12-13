@@ -14,11 +14,21 @@ public static class FoundationBuild
 {
     const string Scene = "Assets/Scenes/CedarCoast.unity";
 
+    [MenuItem("Project County/Verify Save Games")]
+    public static void VerifySaveGames()
+    {
+        GameSaveCheck.Verify();
+        GameProgressCheck.Verify();
+        GameWaterCheck.Verify();
+        Debug.Log("Save games passed: archive, resume timing, world state and multiplayer.");
+    }
+
     [MenuItem("Project County/Build Windows Player")]
     public static void BuildWindows()
     {
         Verify();
         WorldGenerationCheck.Verify();
+        VerifySaveGames();
         VerifyMultiplayer();
         VerifyWater();
         VerifyRoads();

@@ -215,13 +215,58 @@ namespace ProjectCounty.Foundation
             return records;
         }
 
-        internal void Replace(FarmRecord[] records)
+        // Farm time stops while automatic farming is off. Keep these timers relative
+        // to that clock, and resume the survey queue at the same road and seed.
+        [Serializable] internal sealed class SavedSchedule
         {
+            [Serializable] internal struct Cooldown { public double x,z,wait; }
+            public double surveyWait,foundingWait;
+            public int surveyTurn,regionSite;
+            public int[] roads;
+            public Cooldown[] cooldowns;
+            public bool wasSimulating,preferGrowth;
+
+            internal bool Valid(int nextRoadId,int farmCount)
+            {
+                if(!(surveyWait>=0&&surveyWait<=2&&foundingWait>=0&&foundingWait<=2)||
+                    surveyTurn<0||regionSite<0||roads==null||cooldowns==null||cooldowns.Length>farmCount)return false;
+                var seen=new HashSet<int>();
+                foreach(int id in roads)if(id<=0||id>=nextRoadId||!seen.Add(id))return false;
+                foreach(var entry in cooldowns)
+                    if(!InMap(entry.x,entry.z)||!(entry.wait>=0&&entry.wait<=5))return false;
+                return true;
+            }
+        }
+
+        internal SavedSchedule ExportSchedule()
+        {
+            var cooldowns=new List<SavedSchedule.Cooldown>();
+            foreach(var (home,until) in foundingCooldowns)
+                if(until>now)cooldowns.Add(new SavedSchedule.Cooldown{x=home.X,z=home.Z,wait=Math.Min(5,until-now)});
+            return new SavedSchedule{
+                surveyWait=Math.Clamp(nextSurvey-now,0,2),foundingWait=Math.Clamp(nextFounding-now,0,2),
+                surveyTurn=surveyTurn,regionSite=regionSite,roads=surveys.ToArray(),cooldowns=cooldowns.ToArray(),
+                wasSimulating=wasSimulating,preferGrowth=preferGrowth};
+        }
+
+        internal void Replace(FarmRecord[] records,double seconds=0,SavedSchedule saved=null)
+        {
+            now=0;
+            lastSimulationTime=saved==null?double.NaN:seconds;
+            wasSimulating=saved?.wasSimulating??false;
             farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextFounding=now+2;
             foundingCooldowns.Clear();
             Reset?.Invoke();
             if(records!=null)foreach(var record in records)Receive(record);
-            ResetSurveys();
+            if(saved==null){ResetSurveys();return;}
+            CancelRemoteSurvey();
+            surveys.Clear();surveyedRoads.Clear();
+            foreach(int id in saved.roads){surveys.Enqueue(id);surveyedRoads.Add(id);}
+            foreach(var entry in saved.cooldowns)foundingCooldowns.Enqueue((new MapPoint(entry.x,entry.z),now+entry.wait));
+            nextSurvey=now+saved.surveyWait;
+            nextFounding=now+saved.foundingWait;
+            surveyTurn=saved.surveyTurn;regionSite=saved.regionSite;
+            preferGrowth=saved.preferGrowth;
         }
 
         static bool Valid(FarmRecord record)

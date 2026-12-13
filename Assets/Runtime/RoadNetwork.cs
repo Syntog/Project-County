@@ -250,6 +250,7 @@ namespace ProjectCounty.Foundation
         Dictionary<int,Path> roads=new();
         Dictionary<long,List<Span>> buckets=new();
         int nextId=1;
+        internal int NextId=>nextId;
         int networkRevision=-1;
         HashSet<int> connected;
         internal int Revision {get;private set;}
@@ -708,9 +709,9 @@ namespace ProjectCounty.Foundation
             return result;
         }
 
-        internal void Replace(RoadRecord[] replacement)
+        internal void Replace(RoadRecord[] replacement,int firstUnusedId=1)
         {
-            roads.Clear();buckets.Clear();junctionBuckets.Clear();nextId=1;
+            roads.Clear();buckets.Clear();junctionBuckets.Clear();nextId=firstUnusedId;
             if(replacement!=null)
             {
                 var ordered=(RoadRecord[])replacement.Clone();

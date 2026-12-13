@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using UnityEngine;
 
 namespace ProjectCounty.Foundation
@@ -65,7 +64,7 @@ namespace ProjectCounty.Foundation
         Material ringMaterial;
         Texture2D overview,overviewRoads,panelTexture,buttonTexture,highlightTexture;
         Texture2D titleArtwork,titleShade,brandLogo;
-        bool openWorkshop,framingRegion,hasLegacyDemoSave,loadOnOpen,showFertility,hasTerrainSave;
+        bool openWorkshop,framingRegion,showFertility;
         int resumeAfterSetup=-1;
         GeneratedWorld pendingWorld;
         GUIStyle panel,title,caption,body,action,activeAction,field;
@@ -78,14 +77,12 @@ namespace ProjectCounty.Foundation
         Material regionalOverlayMaterial;
         bool overviewRoadsDirty=true;
         readonly Plane[] overlayFrustum=new Plane[6];
-        string SavePath => Path.Combine(Application.persistentDataPath,"FoundationMap.json");
-        string LegacyDemoPath => Path.Combine(Application.persistentDataPath,"BoundaryDemo.json");
 
         void Awake()
         {
+            saves=new GameSaves(Application.persistentDataPath);
             debugHistory=new WorkshopDebugHistory();
             LoadHudArt();
-            hasTerrainSave=File.Exists(SavePath);
             Application.targetFrameRate=60;
             titleArtwork=Resources.Load<Texture2D>("CedarCoastSkyline");
             brandLogo=Resources.Load<Texture2D>("ProjectCountyLogo");
@@ -105,7 +102,6 @@ namespace ProjectCounty.Foundation
             map=new TerrainMap(manualRoadsOnly:true,world:pendingWorld);
             pendingWorld=null;
             map.WorldChanged+=RefreshRegion;
-            hasLegacyDemoSave=File.Exists(LegacyDemoPath);
             WatchPlanning();
             map.Changed+=InvalidateAreaHover;
             if(titleArtwork)Resources.UnloadAsset(titleArtwork);
@@ -149,7 +145,6 @@ namespace ProjectCounty.Foundation
             ring.sharedMaterial=ringMaterial;
             ring.loop=true;ring.positionCount=80;ring.enabled=false;
             CreateOverview();
-            if(loadOnOpen)Load();
             UpdateCamera();
         }
 
@@ -311,9 +306,18 @@ namespace ProjectCounty.Foundation
                 }
                 return;
             }
+            // Wait for IMGUI to release the menu before creating or replacing a world.
+            if(pendingLoad!=null)
+            {
+                var entry=pendingLoad;
+                pendingLoad=null;
+                LoadGame(entry);
+                return;
+            }
             if(tiles==null)
             {
-                if(pendingWorld!=null||loadOnOpen||openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
+                if(pendingWorld==null&&!openWorkshop&&HandleSaveShortcuts())return;
+                if(pendingWorld!=null||openWorkshop||Input.GetKeyDown(KeyCode.Return))EnterWorkshop();
                 return;
             }
             if(resumeAfterSetup>=0)
@@ -334,17 +338,21 @@ namespace ProjectCounty.Foundation
                 activeTab=0;
                 Notify(next.Recipe.TypeName+"  ·  "+next.Recipe.Code);
             }
+            bool menuInput=HandleSaveShortcuts();
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             // Use spare frame time for larger maps; reduce the allowance promptly on a hitch.
             double target=map.Towns.Towns.Count>=8&&Time.unscaledDeltaTime<=.018f?5:1.8;
             map.Towns.FrameBudgetMilliseconds=Math.Min(target,map.Towns.FrameBudgetMilliseconds+.15);
-            session.Pump();
-            if(planningMask!=0)UpdatePlanning();
+            if(!menuSpeed.HasValue)
+            {
+                session.Pump();
+                if(planningMask!=0)UpdatePlanning();
+            }
             long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
             Layout();
-            if(!debugOptions)ReadInputs();
+            if(!debugOptions&&!menuInput)ReadInputs();
             UpdateCamera();
             roadView.UpdatePending(focus,range);
             RefreshOverviewRoads();
@@ -366,7 +374,7 @@ namespace ProjectCounty.Foundation
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
                 townsViewEnd,System.Diagnostics.Stopwatch.GetTimestamp(),water,
                 session.LastCityGrowthMilliseconds,session.LastFarmGrowthMilliseconds);
-            ReadCaptureHotkeys();
+            if(!menuInput)ReadCaptureHotkeys();
         }
 
         string CaptureTool()
@@ -707,6 +715,8 @@ namespace ProjectCounty.Foundation
 
         void ResetTownSelection()
         {
+            // A guest can receive a complete snapshot within a single frame of a drag.
+            if(guestSculpting)sculpting=false;
             selectedTown=0;
             townPending=false;
             RecountPopulation();
@@ -766,32 +776,6 @@ namespace ProjectCounty.Foundation
             Notify(map.World?.Recipe.TypeName??"Cedar Coast");
         }
 
-        void Save()
-        {
-            if(session.IsGuest){Notify("The host saves the shared map");return;}
-            FinishStroke();
-            session.CloseStroke();
-            try { map.Save(SavePath,water.Export());session.RecordDebugAction("Map saved");Notify("Map saved"); }
-            catch(IOException error) { Notify("Save failed · "+error.Message); }
-            catch(UnauthorizedAccessException error) { Notify("Save failed · "+error.Message); }
-        }
-        void Load(bool legacy=false)
-        {
-            if(session.IsGuest){Notify("The host loads the shared map");return;}
-            FinishStroke();
-            session.CloseStroke();
-            try
-            {
-                string path=!legacy&&File.Exists(SavePath)?SavePath:LegacyDemoPath;
-                if(!File.Exists(path)){Notify("Create a terrain save first");return;}
-                water.Replace(map.Load(path));
-                session.SyncWater();
-                session.RecordDebugAction("Map loaded");
-                Notify("Map loaded");
-            }
-            catch(Exception error) { Notify("Load failed · "+error.Message); }
-        }
-
         GUIStyle Skin(int size,Color color,bool bold=false)
         {
             return new GUIStyle(GUI.skin.label){fontSize=size,fontStyle=bold?FontStyle.Bold:FontStyle.Normal,
@@ -839,6 +823,12 @@ namespace ProjectCounty.Foundation
                 GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*before;
                 DrawWorldSetup();
                 GUI.matrix=before;
+                return;
+            }
+            if(saveMenu!=SaveMenu.Closed)
+            {
+                if(tiles==null)DrawTitleBackground();
+                DrawSaveMenu();
                 return;
             }
             if(tiles==null)
@@ -963,12 +953,17 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void DrawTitleScreen()
+        void DrawTitleBackground()
         {
-            float width=Screen.width,height=Screen.height;
-            var fullScreen=new Rect(0,0,width,height);
+            var fullScreen=new Rect(0,0,Screen.width,Screen.height);
             GUI.DrawTexture(fullScreen,titleArtwork?titleArtwork:panelTexture,ScaleMode.ScaleAndCrop);
             GUI.DrawTexture(fullScreen,titleShade);
+        }
+
+        void DrawTitleScreen()
+        {
+            DrawTitleBackground();
+            float width=Screen.width,height=Screen.height;
             float left=Mathf.Clamp(width*.067f,20,125);
             float scale=Mathf.Clamp(Mathf.Min(width/1250f,height/700f),.45f,1.6f);
             float top=Mathf.Max(12,height-173*scale);
@@ -983,8 +978,8 @@ namespace ProjectCounty.Foundation
                 OpenWorldSetup();
             if(GUI.Button(new Rect(left+190*scale,top+91*scale,180*scale,43*scale),"Cedar Coast",action))
                 openWorkshop=true;
-            if(hasTerrainSave&&GUI.Button(new Rect(left+380*scale,top+91*scale,180*scale,43*scale),"Load map",action))
-                loadOnOpen=true;
+            if(GUI.Button(new Rect(left+380*scale,top+91*scale,180*scale,43*scale),"Load game",action))
+                OpenSaveMenu(SaveMenu.Load);
         }
 
         void DrawBoundaryLabels()

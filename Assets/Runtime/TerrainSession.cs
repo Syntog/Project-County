@@ -49,12 +49,12 @@ namespace ProjectCounty.Foundation
 
         [Serializable] sealed class Message
         {
-            public int version;
+            public int version,worldRevision;
             public string kind;
             public Dab dab;
             public TerrainMap.SavedSample[] samples;
             public WaterFrame[] water;
-            public double x,z;
+            public double x,z,simulationSeconds;
             public float volume;
             public int speed;
             public RoadRecord[] roads;
@@ -140,7 +140,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=22; // Guests must agree on the county and city survey.
+        const int ProtocolVersion=23; // Guest edits must refer to the current world revision.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -159,8 +159,8 @@ namespace ProjectCounty.Foundation
         TcpClient pending;
         Peer host;
         Peer remoteStroke;
-        bool localStroke;
-        int generation;
+        bool localStroke,loadingSave;
+        int generation,worldRevision;
         int localSpeed=1;
         public bool IsHost => listener!=null;
         public bool IsGuest => host!=null||pending!=null;
@@ -346,6 +346,8 @@ namespace ProjectCounty.Foundation
                 }
                 if(IsHost)
                 {
+                    // A guest may still be editing the previous map while the reset travels to them.
+                    if(message.kind!="hello"&&message.worldRevision!=worldRevision)return;
                     if(message.kind=="hello"&&ready.Add(peer))
                     {
                         RecordAction("multiplayer.connection","joined",objectId:peer.Number);
@@ -395,7 +397,7 @@ namespace ProjectCounty.Foundation
                 if(peer!=host)return;
                 if(generatedRoads.Busy&&message.kind is ("road-add" or "road-built" or "road-remove" or
                     "farm-founded" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
-                    or "ready" or "farms" or "town" or "town-batch"))
+                    or "ready" or "farms" or "farm-parcels" or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth"))
                 {
                     if(deferredRoadMessages.Count>=1024)throw new ArgumentException("Too many queued road updates.");
                     deferredRoadMessages.Enqueue(packet);
@@ -403,8 +405,11 @@ namespace ProjectCounty.Foundation
                 }
                 if(message.kind=="reset")
                 {
+                    if(!ValidSpeed(message.speed))throw new ArgumentException("Invalid simulation speed.");
                     var world=map.ResolveWorld(message.worldCode);
                     var jurisdictions=world?.Counties??new JurisdictionMap(message.jurisdictions);
+                    worldRevision=message.worldRevision;
+                    Clock.Restore(message.simulationSeconds,message.speed);
                     Ready=false;FailRoadRequests();water?.SetAuthority(false);
                     generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
                     map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized,world);
@@ -586,6 +591,12 @@ namespace ProjectCounty.Foundation
             float.IsFinite(dab.target)&&dab.target>=TerrainMap.MinHeight&&dab.target<=TerrainMap.MaxHeight&&
             (int)dab.mode>=0&&(int)dab.mode<=3;
 
+        void SendEdit(Message edit)
+        {
+            edit.worldRevision=worldRevision;
+            host?.Send(Encode(edit));
+        }
+
         public void Sculpt(Dab dab)
         {
             if(IsGuest)
@@ -594,7 +605,7 @@ namespace ProjectCounty.Foundation
                 {
                     long editId=NextTerrainEditId();
                     pendingTerrainEdits[(int)(editId&(pendingTerrainEdits.Length-1))]=(editId,Stopwatch.GetTimestamp());
-                    host.Send(Encode(new Message{kind="dab",dab=dab,terrainEditId=editId}));
+                    SendEdit(new Message{kind="dab",dab=dab,terrainEditId=editId});
                     lastSentTerrainEdit=editId;
                     RecordAction("terrain.dab","queued-to-host",new MapPoint(dab.x,dab.z),editId:editId,brush:dab);
                 }
@@ -627,7 +638,7 @@ namespace ProjectCounty.Foundation
         {
             if(IsGuest)
             {
-                if(Ready)host?.Send(Encode(new Message{kind="end"}));
+                if(Ready)SendEdit(new Message{kind="end"});
             }
             else if(localStroke)CloseStroke();
         }
@@ -639,7 +650,7 @@ namespace ProjectCounty.Foundation
             {
                 if(Ready&&host!=null)
                 {
-                    host.Send(Encode(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters}));
+                    SendEdit(new Message{kind="pour",x=point.X,z=point.Z,volume=cubicMeters});
                     RecordAction("water.pour","queued-to-host",point);
                 }
             }
@@ -666,7 +677,7 @@ namespace ProjectCounty.Foundation
             if(IsGuest)
             {
                 if(!Ready||host==null)return false;
-                host.Send(Encode(new Message{kind="town-place",x=point.X,z=point.Z}));
+                SendEdit(new Message{kind="town-place",x=point.X,z=point.Z});
                 RecordAction("town.place","queued-to-host",point);
                 return true;
             }
@@ -699,7 +710,8 @@ namespace ProjectCounty.Foundation
 
         void PublishFarm(FarmSimulation.Farm farm,FarmParcel[] added)
         {
-            if(added==null||added.Length==0)return;
+            // Restored farms are sent in batches with the complete map snapshot.
+            if(loadingSave||added==null||added.Length==0)return;
             RecordAction(added.Length==2?"farm.founded":"farm.expanded",
                 IsHost?"host-applied":IsGuest?"guest-applied":"local-applied",farm.Home,farm.Id);
             if(!IsHost||ready.Count==0||map.Roads.PublishingFarmAccess)return;
@@ -733,7 +745,7 @@ namespace ProjectCounty.Foundation
                 if(!Ready||host==null)return false;
                 int requestId=0;
                 if(completed!=null)roadRequests.Add(requestId=++nextRoadRequest,completed);
-                host.Send(Encode(new Message{kind="road-build",road=request,requestId=requestId}));
+                SendEdit(new Message{kind="road-build",road=request,requestId=requestId});
                 RecordAction("road.build","queued-to-host",new MapPoint(request.x1,request.z1));
                 return true;
             }
@@ -752,7 +764,7 @@ namespace ProjectCounty.Foundation
             {
                 if(Ready&&host!=null)
                 {
-                    host.Send(Encode(new Message{kind="road-remove",roadId=id}));
+                    SendEdit(new Message{kind="road-remove",roadId=id});
                     RecordAction("road.remove","queued-to-host",objectId:id);
                 }
                 return;
@@ -865,15 +877,25 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        public void SyncWater()
+        internal void LoadSave(TerrainMap.SaveFile file)
         {
-            waterUpdates.Clear();
-            waterOrder.Clear();
-            foreach(Peer peer in ready)
+            if(IsGuest)throw new InvalidOperationException("Only the host can load a shared game.");
+            CloseStroke();
+            loadingSave=true;
+            try
             {
-                peer.Send(Encode(new Message{kind="water-reset"}));
-                SendWaterSnapshot(peer);
+                // PublishSnapshot runs on Reloaded. Replace the clock and water first
+                // so guests receive one consistent world, including a cleared map.
+                map.LoadSave(file,()=>
+                {
+                    localSpeed=file.game?.speed??1;
+                    Clock.Restore(file.game?.seconds??0,localSpeed);
+                    waterUpdates.Clear();
+                    waterOrder.Clear();
+                    water?.Replace(file.water);
+                });
             }
+            finally {loadingSave=false;}
         }
 
         public void CloseStroke()
@@ -905,6 +927,7 @@ namespace ProjectCounty.Foundation
 
         void PublishSnapshot()
         {
+            worldRevision++;
             generatedRoads.Cancel();deferredRoadMessages.Clear();
             RecordAction("map.load",IsHost?"host-applied":"local-applied");
             if(IsHost)foreach(Peer peer in ready)Snapshot(peer);
@@ -912,8 +935,9 @@ namespace ProjectCounty.Foundation
 
         void Snapshot(Peer peer)
         {
-            peer.Send(Encode(new Message{kind="reset",worldCode=map.World?.Recipe.Code,
+            peer.Send(Encode(new Message{kind="reset",worldRevision=worldRevision,worldCode=map.World?.Recipe.Code,
                 jurisdictions=map.IsProcedural?null:map.BaseJurisdictions.Export(),
+                simulationSeconds=Clock.Seconds,speed=SimulationSpeed,
                 automaticFarmsOff=!map.AutomaticFarmsEnabled,starterRoadsInitialized=map.StarterRoadsInitialized}));
             foreach(byte[] packet in Pack(map.Export()))peer.Send(packet);
             RoadRecord[] roads=map.Roads.Export();
@@ -948,7 +972,6 @@ namespace ProjectCounty.Foundation
             }
             FlushFarms();
             SendWaterSnapshot(peer);
-            peer.Send(Encode(new Message{kind="speed",speed=SimulationSpeed}));
             peer.Send(Encode(new Message{kind="ready"}));
 
             void QueueFarm(FarmRecord record)

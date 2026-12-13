@@ -24,7 +24,14 @@ namespace ProjectCounty.Foundation
         public double Seconds=>rate.Read(Stopwatch.GetTimestamp());
         internal event Action SpeedChanged;
 
-        internal void Reset()=>rate=new Rate(Stopwatch.GetTimestamp(),0,Speed);
+        internal void Reset()=>Restore(0);
+
+        internal void Restore(double seconds,int? speed=null)
+        {
+            if(!double.IsFinite(seconds)||seconds<0)throw new ArgumentOutOfRangeException(nameof(seconds));
+            rate=new Rate(Stopwatch.GetTimestamp(),seconds,speed??rate.Speed);
+            SpeedChanged?.Invoke();
+        }
 
         internal void SetSpeed(int speed)
         {

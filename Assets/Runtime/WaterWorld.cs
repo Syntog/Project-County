@@ -22,6 +22,15 @@ namespace ProjectCounty.Foundation
             return new WaterFrame{x=key.X,z=key.Z,samples=Convert.ToBase64String(bytes)};
         }
 
+        internal static bool ValidSnapshot(WaterFrame[] frames)
+        {
+            if(frames==null)return true;
+            var keys=new HashSet<WaterFlow.TileKey>();
+            foreach(var frame in frames)
+                if(frame==null||!keys.Add(frame.Key)||!frame.Unpack(out _,out _))return false;
+            return true;
+        }
+
         internal bool Unpack(out float[] bed,out float[] depth)
         {
             bed=null;depth=null;
@@ -142,8 +151,10 @@ namespace ProjectCounty.Foundation
             {
                 while(!stopped)
                 {
-                    int n=0;
+                    int epoch=workerRevision,n=0;
                     while(n++<24&&commands.TryDequeue(out Action action))action();
+                    // A loaded game's clock can predate the previous world's next tick.
+                    if(workerRevision!=epoch){next=0;wasActive=false;}
                     double now=Clock.Seconds;
                     int speed=Clock.Speed;
                     const double interval=WaterFlow.TickSeconds;
@@ -274,13 +285,9 @@ namespace ProjectCounty.Foundation
             Request(key);
         }
 
-        public void Update()
+        void SampleTerrain(long deadline,bool flush=false)
         {
-            long start=Stopwatch.GetTimestamp();
-            long budget=Math.Max(1,Stopwatch.Frequency/1350);
-            for(int i=0;i<8&&needed.TryDequeue(out var request);i++)
-                if(authoritative&&request.epoch==revision&&!known.Contains(request.key))Request(request.key);
-            if(authoritative&&(job!=null||sampling.Count>0))
+            while(job!=null||sampling.Count>0)
             {
                 if(job==null)
                 {
@@ -325,7 +332,7 @@ namespace ProjectCounty.Foundation
                         current.Initial??=new float[WaterFlow.Count];
                         current.Initial[n]=Math.Max(0,level-Math.Max(originalBed,current.Bed[n]));
                     }
-                    if(i%16==15&&Stopwatch.GetTimestamp()-start>=budget)break;
+                    if(i%16==15&&Stopwatch.GetTimestamp()>=deadline)break;
                 }
                 if(current.Cursor==WaterFlow.Count)
                 {
@@ -340,7 +347,17 @@ namespace ProjectCounty.Foundation
                             solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
                     });
                 }
+                if(!flush)break;
             }
+        }
+
+        public void Update()
+        {
+            long start=Stopwatch.GetTimestamp();
+            long budget=Math.Max(1,Stopwatch.Frequency/1350);
+            for(int i=0;i<8&&needed.TryDequeue(out var request);i++)
+                if(authoritative&&request.epoch==revision&&!known.Contains(request.key))Request(request.key);
+            if(authoritative)SampleTerrain(start+budget);
             int accepted=0;
             while(accepted<4&&finishedOrder.TryDequeue(out var completed))
             {
@@ -368,6 +385,24 @@ namespace ProjectCounty.Foundation
             if(current.Sampled[index])return current.Corners[index];
             current.Sampled[index]=true;
             return current.Corners[index]=terrain.Sample(x,z);
+        }
+
+        // The render surfaces can trail the solver, especially just after a pour.
+        // Finish queued terrain and pours, then snapshot between ticks on the worker.
+        public WaterFrame[] CaptureSave()
+        {
+            if(stopped)throw new ObjectDisposedException(nameof(WaterWorld));
+            if(!authoritative)throw new InvalidOperationException("Only the host can save water.");
+            SampleTerrain(long.MaxValue,true);
+            var capture=new TaskCompletionSource<WaterFrame[]>();
+            Submit(()=>
+            {
+                try {capture.SetResult(solver.CaptureSave());}
+                catch(Exception error){capture.SetException(error);}
+            });
+            if(!capture.Task.Wait(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("The water simulation did not finish saving.");
+            return capture.Task.Result;
         }
 
         public WaterFrame[] Export()

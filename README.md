@@ -7,7 +7,7 @@ or extract it from the repository ZIP. Select **Install game** on the first run,
 use **Play**. The launcher checks GitHub for the newest packaged Windows
 build and updates the per-user installation automatically when the game
 is closed. **Uninstall game** removes that installation and keeps your
-terrain saves. The launcher can play an installed build while offline.
+saved games. The launcher can play an installed build while offline.
 
 The `Play Windows` folder is also available for standalone play. Keep its
 files and folders alongside `ProjectCounty.exe`.
@@ -77,10 +77,39 @@ mountains. Buildings and terrain edits remain in your original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
-**Cedar Coast** still opens the original region. **Load map** restores either
+**Cedar Coast** still opens the original region. **Load game** restores either
 kind of save. Starting another world inside the workshop requires an offline
 session and discards unsaved work after confirmation. Multiplayer guests
 receive the host's world code automatically. Update all players together.
+
+## Save and load games
+
+Choose **Save game** in the upper-right workshop menu or press **Ctrl+S**. Give the
+game a name, or leave it blank for a dated name, then choose **New save**.
+Use **Overwrite** to replace an existing named save. **F5** updates a
+separate quicksave. Both kinds of saves keep one **Previous copy**.
+
+Choose **Load game** on the title screen or in the workshop menu.
+**Ctrl+L** opens the same list, newest first. A load in the workshop asks
+for confirmation before replacing the current game. **Esc** goes back.
+The simulation pauses while either menu is open in single player. If you
+saved while paused, press **Space** after loading to resume at the previous speed.
+In multiplayer the host saves and loads for everyone, and the simulation
+continues while the host browses. All players need the same build.
+
+Saves include the world code for generated regions, edited terrain, water,
+roads, bridges, tunnels, boundaries, towns, homes,
+farm parcels, growth timers, automatic farming, simulation time and speed,
+camera position and map overlays. Loading returns you to Explore and clears
+undo and redo history. Old `FoundationMap.json` and `BoundaryDemo.json`
+files appear as legacy maps. Load one and make a new save to keep playing
+in the new format. The original files stay intact.
+
+Use **Open save folder** to find the local files. Each `.county` file
+contains one game. Copy it to the same folder on another PC and choose
+**Refresh** to load it there. Windows stores them under
+`%USERPROFILE%\AppData\LocalLow\Project County\Project County Terrain Workshop\SaveGames`.
+The `.county.bak` files are the previous copies.
 
 ## Controls
 
@@ -113,8 +142,7 @@ receive the host's world code automatically. Update all players together.
   Hold Shift to reverse raise or lower. The **Sample** button in Flatten
   picks an elevation from the ground.
 - **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
-  and redo individual strokes. **Save** and **Load** use a single local
-  terrain save in Unity's application data directory.
+  and redo individual strokes.
 - **F9** saves a local debug ZIP in `Documents/Project County Debug Captures`.
   It contains a screenshot, a diagnostic view for the active tool, recent
   Unity logs, up to 30 seconds of frame timings, and game and multiplayer
@@ -184,7 +212,11 @@ moving render origin, so persistent roads and other feature positions
 should use map coordinates. Water and vegetation rendering share the
 terrain view and can evolve into their own data layers.
 
-The save stores edited elevation samples separately from the base terrain.
+Run **Project County → Verify Save Games** for slot isolation, recovery,
+legacy maps, generated worlds, city and farm growth timing, queued water and host reloads.
+Each save is a ZIP containing `info.json` for browsing and a checksummed
+`map.json` for the full game. The save stores edited elevation samples
+separately from the base terrain.
 If the generator changes, retain the previous generator or add a save
 migration before accepting older saves with the new terrain. Run
 **Project County → Verify Terrain Data** to check cross-tile edits, history,
