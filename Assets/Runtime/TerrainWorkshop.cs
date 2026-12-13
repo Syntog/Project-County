@@ -1370,8 +1370,9 @@ namespace ProjectCounty.Foundation
             {
                 Glyph(new Rect(x+w/2-15,y+158,30,30),"cities",Muted);
                 Text(new Rect(x,y+197,w,24),"No settlements yet",15,Paper,TextAnchor.MiddleCenter,true);
-                Text(new Rect(x,y+223,w,22),"Homes grow near farms and factories.",13,Muted,TextAnchor.MiddleCenter);
-                Text(new Rect(x,y+245,w,22),"Leave open land beside a local street.",13,Muted,TextAnchor.MiddleCenter);
+                Text(new Rect(x,y+223,w,22),"Factories can start settlements",13,Muted,TextAnchor.MiddleCenter);
+                if(TownGrowthRules.Current is { } rules)
+                    Text(new Rect(x,y+245,w,22),$"at least {rules.tuning.version_one.economy.farm.reach_m} m from farmhouses.",13,Muted,TextAnchor.MiddleCenter);
                 if(Clock.Speed==0)Text(new Rect(x,y+267,w,22),"Resume the simulation to start growth.",13,Warm,TextAnchor.MiddleCenter);
                 return;
             }

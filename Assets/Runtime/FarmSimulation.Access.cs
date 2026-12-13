@@ -104,6 +104,8 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        internal bool NearFarmhouse(MapPoint site,double radius)=>!RoomForFarmGroup(site,radius,1);
+
         bool RoomForFarmGroup(MapPoint site,double radius,int limit)
         {
             if(farms.Count<limit)return true;

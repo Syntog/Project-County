@@ -130,6 +130,7 @@ namespace ProjectCounty.Foundation
         {
             var revision=(map.Roads.Revision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
             if(economicRevision==revision||TownGrowthRules.Current==null)return;
+            int farmReach=TownGrowthRules.Current.tuning.version_one.economy.farm.reach_m;
             CancelFounding();
             if(economicRevision.roads!=map.Roads.Revision)components.Clear();
             economicRevision=revision;
@@ -171,7 +172,14 @@ namespace ProjectCounty.Foundation
                         if(d<nearest){owner=town;nearest=d;}
                     }
                 }
-                if(owner==null){unserved.Add(source);return;}
+                if(owner==null)
+                {
+                    // Farms still supply jobs and demand to existing settlements.
+                    // Only industry outside farmhouse reach can start a new one.
+                    if(kind.HasValue&&!map.Farms.NearFarmhouse(point,farmReach))
+                        unserved.Add(source);
+                    return;
+                }
                 if(!assigned.TryGetValue(owner,out var group))assigned[owner]=group=new();
                 group.Add(source);
             }

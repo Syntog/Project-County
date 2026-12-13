@@ -452,7 +452,12 @@ public static class FoundationBuild
         Require(farmSession.BuildRoad(RoadRequest.Between(new MapPoint(ruralCenter.X-800,ruralCenter.Z),
             new MapPoint(ruralCenter.X+800,ruralCenter.Z+290),new MapPoint(ruralCenter.X-70,ruralCenter.Z-510),
             type:RoadType.RuralGravel)),"Could not place the manual farm road.");
-        for(int tick=0;tick<90;tick++)rural.Farms.Advance(tick*5.1,_=>false);
+        for(int tick=0;tick<90;tick++)
+        {
+            rural.Farms.Advance(tick*5.1,_=>false);
+            rural.Towns.Advance(tick*5.1,_=>false);
+        }
+        Require(rural.Towns.Towns.Count==0,"Farm growth on a rural road started an automatic city.");
         Require(rural.Roads.Roads.Count==1&&rural.Farms.Farms.TryGetValue(1,out var farm)&&
             farm.AccessRoad==1&&farm.Fields.Count>2,"Manual farm frontage failed to support founding and expansion.");
         Debug.Log("Manual roads passed: starter and regional roads suppressed, cities and farms grew along player roads.");

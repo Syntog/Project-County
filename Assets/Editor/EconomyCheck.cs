@@ -16,7 +16,7 @@ public static class EconomyCheck
         var plaza=Run(IndustryKind.Plaza);
         Require(farm.score>0&&farm.score<factory.score&&factory.score<plaza.score&&plaza.score<=100,
             $"Expected increasing economic desirability, got {farm.score}, {factory.score}, {plaza.score}.");
-        Require(farm.households is >=1 and <=5&&factory.households>farm.households*2&&plaza.households>factory.households,
+        Require(farm.households==0&&factory.households>0&&plaza.households>factory.households,
             $"Expected distinct settlement sizes, got {farm.households}, {factory.households}, {plaza.households} households.");
         VerifyAccessAndDemand();
         Debug.Log("Economic growth passed for farms, factories, plazas, street access and changing demand.");
@@ -62,9 +62,7 @@ public static class EconomyCheck
         {
             for(int i=0;i<20&&map.Farms.Farms.Count==0;i++)map.Farms.Advance(time+=2,_=>false);
             Require(map.Farms.Farms.Count==1,"The rural road failed to attract a farm.");
-            var farm=map.Farms.Farms[1];
-            anchor=farm.Home;
-            foreach(var plot in farm.Fields)occupied.AddRange(Polygon(plot.Rings));
+            anchor=map.Farms.Farms[1].Home;
         }
 
         int roads=map.Roads.Roads.Count;
@@ -75,6 +73,37 @@ public static class EconomyCheck
         Require(map.Towns.Towns.Count==0,"Paused simulation founded a settlement.");
         for(int i=0;i<3;i++)map.Towns.Advance(time+=5.1,_=>true);
         Require(map.Towns.Towns.Count==0,"A settlement grew on flooded land.");
+        if(!kind.HasValue)
+        {
+            for(int i=0;i<150;i++)map.Towns.Advance(time+=5.1,_=>false);
+            Require(local.Farms==1&&local.Households>0&&map.Towns.Towns.Count==0&&map.Roads.Roads.Count==roads,
+                "A farm founded a settlement or lost its local jobs.");
+            // A real industrial site on the opposite side of the road still
+            // contributes demand but cannot start a town beside the farmhouse.
+            double x=anchor.X-center.X,side=anchor.Z>center.Z?-1:1;
+            Require(session.PlaceIndustry(At(x,side*30),IndustryKind.Factory),
+                "Could not place the farm-adjacent factory.");
+            Require(map.Towns.EconomyAt(anchor).Factories==1&&map.Towns.EconomyAt(map.Towns.Workplaces[0].site.Point).Farms==1,
+                "The industrial site was outside farm reach.");
+            for(int i=0;i<32;i++)map.Towns.Advance(time+=5.1,_=>false);
+            Require(map.Towns.Towns.Count==0,"A nearby employer founded a city inside the farmhouse buffer.");
+            var restored=RoundTrip(map);
+            using var replay=new TerrainSession(restored);
+            for(int i=1;i<=32;i++)restored.Towns.Advance(i*5.1,_=>false);
+            Require(restored.Towns.Towns.Count==0&&restored.Farms.Farms.Count==1&&restored.Towns.Workplaces.Count==1,
+                "Reloading the farm and nearby factory did not preserve the rural area.");
+            Require(replay.PlaceIndustry(At(x>0?-660:660,side*30),IndustryKind.Factory),
+                "Could not place a second factory away from the farm.");
+            for(int i=33;i<=64;i++)restored.Towns.Advance(i*5.1,_=>false);
+            Require(restored.Towns.Towns.Count==1&&restored.Towns.Towns[1].Automatic&&
+                restored.Towns.Towns[1].Center.Equals(restored.Towns.Workplaces[1].site.Point),
+                "The distant factory should be the only site to start a settlement.");
+            var manual=At(x+(x>0?-155:155),side*15);
+            Require(session.PlaceTown(manual)&&map.Towns.Towns.Count==1&&!map.Towns.Towns[1].Automatic,
+                "The farmhouse buffer prevented a player from placing a city.");
+            Debug.Log("Farm founding check passed. Jobs retained, rural area preserved on reload, distant growth and manual city allowed.");
+            return (0,local.Score);
+        }
         int stalled=0;
         for(int i=0;i<150&&stalled<6;i++)
         {
@@ -87,11 +116,10 @@ public static class EconomyCheck
             "Expected one autonomous settlement on the original road network.");
         var town=map.Towns.Towns[1];
         for(int i=0;i<4;i++)map.Towns.Advance(time+=5.1,_=>false);
-        Debug.Log($"{kind?.ToString()??"Farm"} drew {town.HouseholdCount}/{town.HouseholdTarget} households in " +
+        Debug.Log($"{kind} drew {town.HouseholdCount}/{town.HouseholdTarget} households in " +
             $"{town.Homes.Count} buildings. Desirability {local.Score}/100. {town.LastDecision.reason}");
         Require(town.Automatic&&town.Homes.Count>0&&town.HouseholdCount==town.HouseholdTarget&&
-            town.HouseholdTarget==local.Households&&town.Stage==(kind switch {
-                IndustryKind.Factory=>"Town",IndustryKind.Plaza=>"City",_=>"Hamlet"}),
+            town.HouseholdTarget==local.Households&&town.Stage==(kind==IndustryKind.Factory?"Town":"City"),
             "The settlement did not stabilize at the expected stage and demand.");
         foreach(var home in town.Homes)
         {
@@ -144,12 +172,18 @@ public static class EconomyCheck
         Debug.Log($"A short road limited the town to {constrained} households. More frontage and jobs brought it to {town.HouseholdCount}.");
     }
 
-    static void CheckRestore(TerrainMap original,TownSimulation.Town town,MapPoint secondFactory)
+    static TerrainMap RoundTrip(TerrainMap original)
     {
         string path=Path.Combine(Path.GetTempPath(),"County-economy-"+Guid.NewGuid().ToString("N")+".json");
         var restored=new TerrainMap(manualRoadsOnly:true);
         try{original.Save(path);restored.Load(path);}
         finally{if(File.Exists(path))File.Delete(path);}
+        return restored;
+    }
+
+    static void CheckRestore(TerrainMap original,TownSimulation.Town town,MapPoint secondFactory)
+    {
+        var restored=RoundTrip(original);
         CheckCopy(restored);
         var remote=new TerrainMap(manualRoadsOnly:true);
         using var host=new TerrainSession(restored);

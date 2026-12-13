@@ -254,6 +254,12 @@ streets. Open **Cities**, choose **Factory** or **Factory plaza**, and click
 beside the street when the parcel outline turns green. Resume at 10× to
 watch the first households move in. The first home establishes a settlement.
 
+Farms grow independently and can supply jobs to an existing settlement.
+They no longer start settlements. A factory or factory plaza can start one
+when its center is at least 300 m from every farmhouse, using the farm reach
+below. This rule applies only to automatic founding. **Place City** still
+works on suitable nearby land, and existing settlements keep their homes.
+
 | Workplace | Housing demand | Peak desirability | Reach |
 | --- | ---: | ---: | ---: |
 | Farm | 3 households | 22 | 300 m |
