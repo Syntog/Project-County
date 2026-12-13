@@ -81,7 +81,7 @@ namespace ProjectCounty.Foundation
             if(overlaysOpen)LayoutOverlays(w,h);
             if(surveyOpen)
             {
-                surveyPanel=new Rect(Edge,overlaysOpen?overlayControls.yMax+8:TopHeight+Edge,298,455);
+                surveyPanel=new Rect(Edge,overlaysOpen?overlayControls.yMax+8:TopHeight+Edge,298,530);
                 boundaryReservations.Add(surveyPanel);
                 // The hint vanishes off the row, so the map below it stays interactive.
                 surveyHint=new Rect(surveyPanel.x,surveyPanel.yMax+6,surveyPanel.width,28);

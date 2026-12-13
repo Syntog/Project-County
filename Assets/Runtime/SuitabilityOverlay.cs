@@ -8,6 +8,8 @@ using Object=UnityEngine.Object;
 
 namespace ProjectCounty.Foundation
 {
+    internal enum SurveyMode {Combined,Area,Property}
+
     // Only immutable survey data goes to the worker. Live routes, surface
     // water, sculpted ground and Unity textures all belong to the main thread.
     internal sealed class SuitabilityOverlay : IDisposable
@@ -31,15 +33,21 @@ namespace ProjectCounty.Foundation
         readonly LandSuitability.SurveyBatch neighborhood=new();
         readonly Color32[] pixels=new Color32[Side*Side];
         float refreshAt;
-        int roadRevision=-1;
-        float nextActivity;
-        bool dirty;
-        IEnumerator<MapPoint> frontage;
-        readonly Dictionary<int,byte> boosts=new();
-        readonly HashSet<int> painted=new();
-        public bool Ready=>visible&&atlas&&pending==null;
+        internal const int AreaPercent=65;
+        readonly SurveyActivity activity;
+        public bool Ready=>visible&&atlas&&pending==null&&activity.Ready;
+        public static int CombinedScore(int area,int property)=>
+            (area*AreaPercent+property*(100-AreaPercent)+50)/100;
+
+        public int AreaScore(MapPoint point)
+        {
+            if(!Ready)return -1;
+            var t=atlas.GetPixelBilinear((float)(point.X/TerrainMap.Extent),(float)(point.Z/TerrainMap.Extent));
+            float baseline=Mathf.Clamp01(t.r/Mathf.Max(.001f,t.g));
+            return Mathf.RoundToInt(100*Mathf.Lerp(baseline,1,activity.At(point).y));
+        }
 #if COUNTY_CAPTURE_SMOKE
-        public int ActiveCells=>painted.Count;
+        public int ActiveCells=>activity.ActiveCells;
         public bool LocalReady=>front.Width==Side&&front.Step==targetStep&&front.X==work.X&&front.Z==work.Z;
         public Vector4 DisplayedWindow=>ground.GetVector("_SurveyWindow");
         public Vector4 PreviousWindow=>ground.GetVector("_SurveyOldWindow");
@@ -73,6 +81,7 @@ namespace ProjectCounty.Foundation
         {
             this.map=map;
             this.ground=ground;
+            activity=new SurveyActivity(map,ground);
             for(int i=0;i<Ramp.Length;i++)ground.SetVector("_SurveyStop"+i,Ramp[i]);
             map.WorldChanged+=Clear;
             map.Reloaded+=Clear;
@@ -87,23 +96,25 @@ namespace ProjectCounty.Foundation
         void LandChanged(TerrainMap.SampleArea area)=>Invalidate();
         void Invalidate()
         {
-            dirty=cacheDirty=true;
+            activity.Invalidate();
+            cacheDirty=true;
             refreshAt=0;
         }
 
-        // One byte per cell. Multiplying scores by land coverage before
-        // filtering keeps water from pulling down the scores along a bank.
+        // Filter land coverage and scores together. The terrain material's
+        // own water mask uses different coast detail at different scales.
         static byte[] Bake(RegionalSurvey survey,LandUse use,CancellationToken token)
         {
-            var data=new byte[N*N];
-            // Commerce requires customers or a road. Neither exists in the
-            // underlying terrain. The road survey adds both below.
-            if(use==LandUse.Commerce)return data;
+            var data=new byte[2*N*N];
             var options=new ParallelOptions{CancellationToken=token,
                 MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount/2,1,4)};
             Parallel.For(0,N,options,z=>{
                 for(int x=0,i=z*N;x<N;x++,i++)
-                    data[i]=(byte)((survey.CellAt(x,z).Score(use)*255+50)/100);
+                {
+                    var site=survey.CellAt(x,z);
+                    data[2*i]=(byte)((site.Score(use)*255+50)/100);
+                    data[2*i+1]=site.Wet?(byte)0:(byte)255;
+                }
             });
             return data;
         }
@@ -126,7 +137,7 @@ namespace ProjectCounty.Foundation
         {
             if(!atlas)
             {
-                atlas=new Texture2D(N,N,TextureFormat.R8,true,true){
+                atlas=new Texture2D(N,N,TextureFormat.RG16,true,true){
                     name="Regional suitability",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
                 ground.SetTexture("_SurveyAtlas",atlas);
             }
@@ -135,12 +146,9 @@ namespace ProjectCounty.Foundation
             pending=null;
             cancel.Dispose();
             cancel=null;
-            roadRevision=-1;
-            painted.Clear();
-            ground.SetFloat("_Survey",1);
         }
 
-        public void Update(bool show,LandUse use,MapPoint focus,float range)
+        public void Update(bool show,LandUse use,MapPoint focus,float range,SurveyMode mode)
         {
             if(!show||!map.IsProcedural)
             {
@@ -156,72 +164,16 @@ namespace ProjectCounty.Foundation
             if(!visible||layer!=use)Select(use);
             visible=true;
             if(pending!=null&&pending.IsCompleted)PublishAtlas();
-            if(Ready&&layer!=LandUse.Agriculture)UpdateActivity();
             if(localRevision!=map.Roads.Revision)
             {
                 localRevision=map.Roads.Revision;
                 Invalidate();
             }
+            activity.Update(layer);
+            ground.SetFloat("_Survey",Ready?1:0);
+            ground.SetFloat("_SurveyAreaWeight",mode==SurveyMode.Area?1:
+                mode==SurveyMode.Property?0:AreaPercent*.01f);
             Refine(focus,range);
-        }
-
-        // At regional zoom a road is narrower than one pixel. Use the best
-        // accessible frontage within a cell so towns remain visible when
-        // zooming out. Only the local window resolves individual setbacks.
-        IEnumerable<MapPoint> SampleRoads()
-        {
-            foreach(var road in map.Roads.Roads.Values)
-            {
-                if(road.Structured||road.Road.farmConnector||
-                    road.Road.type is RoadType.RegionalHighway or RoadType.Interstate)continue;
-                int count=Math.Max(1,(int)Math.Ceiling(road.Length/(GeneratedWorld.Cell*.5)));
-                for(int i=0;i<count;i++)yield return road.At((i+.5f)*road.Length/count).Point;
-            }
-        }
-
-        void UpdateActivity()
-        {
-            // A topology change invalidates the enumerator. Discard the
-            // unfinished pass and never publish a mixture of network versions.
-            if(roadRevision!=map.Roads.Revision)
-            {
-                frontage?.Dispose();
-                frontage=null;
-                roadRevision=map.Roads.Revision;
-                nextActivity=0;
-                dirty=true;
-            }
-            if(frontage==null)
-            {
-                if(!dirty||Time.unscaledTime<nextActivity)return;
-                dirty=false;
-                boosts.Clear();
-                frontage=SampleRoads().GetEnumerator();
-            }
-            var survey=map.World.Survey;
-            long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/2000;
-            while(frontage.MoveNext())
-            {
-                var p=frontage.Current;
-                int i=survey.Index(p.X,p.Z);
-                var s=survey.CellAt(i%N,i/N,map.Suitability.AccessAt(p));
-                int score=s.Score(layer);
-                if(score!=0&&(!boosts.TryGetValue(i,out byte best)||score>best))boosts[i]=(byte)score;
-                if(Stopwatch.GetTimestamp()>=deadline)return;
-            }
-            frontage.Dispose();
-            frontage=null;
-            nextActivity=Time.unscaledTime+1;
-            if(painted.Count==0&&boosts.Count==0)return;
-            var data=atlas.GetPixelData<byte>(0);
-            foreach(int i in painted)data[i]=(byte)((survey.CellAt(i%N,i/N).Score(layer)*255+50)/100);
-            painted.Clear();
-            foreach(var pair in boosts)
-            {
-                data[pair.Key]=(byte)((pair.Value*255+50)/100);
-                painted.Add(pair.Key);
-            }
-            atlas.Apply(true,false);
         }
 
         // Quantise to one world lattice. A point shared by two zoom levels has
@@ -243,12 +195,13 @@ namespace ProjectCounty.Foundation
         // survey without clearing the current texture or moving its world bounds.
         void Refine(MapPoint focus,float range)
         {
-            if(range>8000)
+            // Keep the shared field until the local grid can resolve a street.
+            if(range>=1050)
             {
                 ground.SetFloat("_SurveyLocal",0);
                 return;
             }
-            ground.SetFloat("_SurveyLocal",1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(5000,8000,range)));
+            ground.SetFloat("_SurveyLocal",1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(720,1050,range)));
             float now=Time.unscaledTime;
             float blend=Mathf.Clamp01((now-swappedAt)/Transition);
             ground.SetFloat("_SurveyBlend",blend);
@@ -258,7 +211,7 @@ namespace ProjectCounty.Foundation
             bool moved=step!=targetStep||Math.Abs(x-work.X)>step*6||Math.Abs(z-work.Z)>step*6;
             if(moved)
             {
-                bool preview=!front.Covers(x,z,step*12);
+                bool preview=step<=2&&!front.Covers(x,z,step*12);
                 targetStep=step;
                 work=new Window(x,z,preview?step*4:step,preview?PreviewSide:Side);
                 cursor=0;
@@ -346,8 +299,7 @@ namespace ProjectCounty.Foundation
         }
         void Cancel()
         {
-            frontage?.Dispose();
-            frontage=null;
+            activity.Deselect();
             if(cancel==null)return;
             cancel.Cancel();
             cancel.Dispose();
@@ -362,8 +314,7 @@ namespace ProjectCounty.Foundation
             visible=false;
             cache.Clear();
             neighborhood.Clear();
-            boosts.Clear();
-            painted.Clear();
+            activity.Clear();
             if(atlas)Object.Destroy(atlas);
             if(detail)Object.Destroy(detail);
             if(previous)Object.Destroy(previous);

@@ -49,6 +49,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
@@ -382,6 +383,12 @@ namespace ProjectCounty.Foundation
             try
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                if(survey&&SurveyReplay.Requested)
+                {
+                    var replay=SurveyReplay.Run(workshop,name=>Shot("land-replay-"+name));
+                    while(replay.MoveNext())yield return replay.Current;
+                    yield break;
+                }
                 Call("OpenWorldSetup");
                 if(survey)
                 {
@@ -424,18 +431,27 @@ namespace ProjectCounty.Foundation
                         hint.yMax*Read<float>("uiScale")<=Screen.height&&!(bool)Call("OnFixedInterface",hint.center),
                         "The survey hint overlaps the menu, leaves the viewport or blocks map input.");
                     Shot("land-hint",hover:(panel.position+new Vector2(132,361))*Read<float>("uiScale"));
-                    void ClickSurvey(float top)
+                    void ClickSurvey(float top,float left=132)
                     {
-                        var point=Read<Rect>("surveyPanel").position+new Vector2(132,top);
+                        var point=Read<Rect>("surveyPanel").position+new Vector2(left,top);
                         Check((bool)Call("OnFixedInterface",point),"Survey control passes clicks to the map.");
                         PaintHud(workshop,target,point*Read<float>("uiScale"));
                     }
+                    Check(Read<SurveyMode>("surveyMode")==SurveyMode.Combined,"Survey must default to Combined.");
+                    int areaScore=heatmap.AreaScore(surveyWorld.Start);
+                    Check(areaScore>=0&&areaScore<=100,"Missing area survey.");
+                    ClickSurvey(438,57);
+                    Check(Read<SurveyMode>("surveyMode")==SurveyMode.Area,"Cannot isolate the area.");
+                    ClickSurvey(438,149);
+                    Check(Read<SurveyMode>("surveyMode")==SurveyMode.Property,"Cannot isolate the property.");
+                    ClickSurvey(438,241);
+                    Check(Read<SurveyMode>("surveyMode")==SurveyMode.Combined,"Cannot restore the combined map.");
                     ClickSurvey(186);
                     for(int i=0;i<8;i++)yield return null;
                     Check(!Read<bool>("surveyTint")&&Read<bool>("surveyOpen"),"Heatmap toggle closed the survey.");
                     Shot("land-off");
                     var plain=Probe();
-                    var tint=SuitabilityOverlay.ColorFor(expected.Agriculture);
+                    var tint=SuitabilityOverlay.ColorFor(SuitabilityOverlay.CombinedScore(areaScore,expected.Agriculture));
                     var half=Color.Lerp(plain,tint,.5f);
                     Check(Mathf.Abs(plain.g-tinted.g)>.08f&&Mathf.Abs(half.g-tinted.g)<.055f,
                         "The tint did not blend halfway with the terrain.");
@@ -479,6 +495,10 @@ namespace ProjectCounty.Foundation
                         null,type:RoadType.LocalStreet),path=>id=path.Road.id),"Survey test street failed.");
                     for(int i=0;i<16;i++)yield return null;
                     Check(heatmap.ActiveCells>0,"New frontage did not reach the regional overlay.");
+                    int center=heatmap.AreaScore(startPoint);
+                    Check(center>0&&center<live.Suitability.At(startPoint.X,startPoint.Z).Commerce&&
+                        heatmap.AreaScore(new MapPoint(startPoint.X,startPoint.Z+400))==0,
+                        "One street inflated the entire neighborhood or supplied no access.");
                     // Force the same rapid zoom that used to erase all local
                     // cells. The shader must retain the old world bounds until
                     // it can transition to another *complete* window.
@@ -522,6 +542,7 @@ namespace ProjectCounty.Foundation
                     Check(!live.Roads.Roads.ContainsKey(id),"The survey test road could not be removed.");
                     for(int i=0;i<16;i++)yield return null;
                     Check(heatmap.ActiveCells==0,"Removed road left residual regional activity.");
+                    Check(heatmap.AreaScore(startPoint)==0,"Removed street left a commerce hotspot.");
                     Call("ChooseBrush",BrushMode.Lower);
                     Check(!Read<bool>("surveyOpen")&&Read<bool>("editing"),"Switching tools did not close the survey.");
                     Check((bool)type.GetProperty("SoilVisible",flags).GetValue(workshop),

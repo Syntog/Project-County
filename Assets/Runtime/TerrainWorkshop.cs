@@ -372,7 +372,7 @@ namespace ProjectCounty.Foundation
             SetWaterOverlays();
             tiles.Contours=contours;
             tiles.Fertility=SoilVisible;
-            tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range);
+            tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range,surveyMode);
             tiles.Update(focus,origin,range,pitch);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             water.Update();

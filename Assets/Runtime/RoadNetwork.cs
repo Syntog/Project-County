@@ -93,7 +93,7 @@ namespace ProjectCounty.Foundation
 
     public sealed partial class RoadNetwork
     {
-        const float MaximumFootprint=125;
+        internal const float MaximumFootprint=125;
         public const float MaximumSpacing=220;
         const float SnapDistance=25,MaximumLength=6500;
         const float EndpointSnapDistance=12;

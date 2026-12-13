@@ -16,6 +16,9 @@ namespace ProjectCounty.Foundation
 
     public sealed partial class RoadNetwork
     {
+        internal static bool ProvidesFrontage(Path path)=>!path.Structured&&!path.Road.farmConnector&&
+            path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway);
+
         // Use the existing span index and keep the actual projected station. A
         // bridge, tunnel or controlled highway can carry a trip without
         // granting access to land immediately above or below it.
@@ -29,8 +32,7 @@ namespace ProjectCounty.Foundation
             foreach(var span in spans)
             {
                 Path path=span.Path;
-                if(path.Structured||path.Road.farmConnector||
-                    path.Road.type is RoadType.Interstate or RoadType.RegionalHighway)continue;
+                if(!ProvidesFrontage(path))continue;
                 double d=Project(span,point,out float t);
                 if(d>best||d==best&&chosen!=null&&chosen.Road.id<=path.Road.id)continue;
                 chosen=path;

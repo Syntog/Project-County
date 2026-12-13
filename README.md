@@ -92,13 +92,25 @@ or choose **Unpin** to follow the pointer. Press **L** again to close the panel.
 The survey opens with a **50% transparent** heatmap. Select a score row
 to map agriculture, housing, commerce, industry, settlement or transportation.
 The legend runs from red for low suitability through yellow to turquoise for
-high suitability. Turn off **Suitability heatmap** to inspect the terrain with
+high suitability. Turn off **Heatmap** to inspect the terrain with
 the readings still visible. The separate Fertility layer shows soil quality.
 Only one of these color layers is visible at a time.
 
-At regional zoom, the heatmap combines a 2,048 × 2,048 terrain survey with
-the best sampled road access in each cell. Zoom closer to see local variation.
-The current layer stays aligned with the land while finer detail loads.
+The three **Map view** buttons show scores at the same point.
+
+- **Area** shows neighborhood desirability. It accounts for surrounding
+  terrain, the extent of accessible streets, households, farms and employers
+  according to the selected use. Nearby workplaces have diminishing returns.
+- **Property** maps local conditions. Pin a site for its live reading,
+  including slope, drainage and access along connected roads.
+- **Combined** opens by default with 65% area and 35% property. A desirable
+  neighborhood can contain a poor lot. Check both scores before building.
+
+Zooming keeps area desirability anchored to the same ground. A distant map
+averages the land covered by each pixel. At street level finer terrain and
+driveway checks refine the property layer. These views leave building and
+growth rules unchanged.
+
 Hover over a score to see its hint directly below the survey panel.
 The pinned reading checks the exact site. Connected acreage measures the
 reachable part of a 7.3-acre sample around that site. Steep edges and streams

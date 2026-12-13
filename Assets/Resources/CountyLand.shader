@@ -13,6 +13,10 @@ Shader "County/Land"
         _Fertility("Soil fertility", Float) = 0
         [HideInInspector] _Survey("Land suitability", Float) = 0
         [HideInInspector] _SurveyAtlas("Regional suitability", 2D) = "black" {}
+        [HideInInspector] _ActivityPages("Activity pages", 2D) = "black" {}
+        [HideInInspector] _ActivityAtlas("Property and area activity", 2D) = "black" {}
+        [HideInInspector] _ActivityLayout("Activity layout", Vector) = (0,0,0,0)
+        [HideInInspector] _SurveyAreaWeight("Area weight", Float) = 0
         [HideInInspector] _SurveyDetail("Local suitability", 2D) = "black" {}
         [HideInInspector] _SurveyPrevious("Previous local suitability", 2D) = "black" {}
         _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
@@ -39,6 +43,7 @@ Shader "County/Land"
             #pragma fragment frag
             #include "UnityCG.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
+            #include "../Shaders/SurveyActivity.cginc"
             float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
             float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
@@ -48,7 +53,7 @@ Shader "County/Land"
             float4 _CountyWaterMaskArea;
             sampler2D _ShoreDistance, _WaterCoverage, _CountyWaterMask;
             sampler2D _SurveyAtlas, _SurveyDetail, _SurveyPrevious;
-            float _Survey, _SurveyBlend, _SurveyLocal;
+            float _Survey, _SurveyBlend, _SurveyLocal, _SurveyAreaWeight;
             float4 _SurveyWindow, _SurveyOldWindow, _SurveyStop0, _SurveyStop1, _SurveyStop2, _SurveyStop3, _SurveyStop4;
             float LocalSurvey(sampler2D field,float4 window,float2 p,float regional)
             {
@@ -331,9 +336,13 @@ Shader "County/Land"
                     UNITY_BRANCH
                     if(_Survey>.5)
                     {
-                        float score=tex2D(_SurveyAtlas,p/1609344.0).r/landFraction;
+                        float2 terrain=tex2D(_SurveyAtlas,p/1609344.0).rg;
+                        float baseline=saturate(terrain.r/max(.001,terrain.g));
+                        float2 activity=SurveyActivity(p,footprint);
+                        float area=lerp(baseline,1,activity.g);
+                        float score=saturate(baseline+activity.r);
                         UNITY_BRANCH
-                        if(_SurveyLocal>0)
+                        if(_SurveyLocal>0 && _SurveyAreaWeight<1)
                         {
                             float local=LocalSurvey(_SurveyDetail,_SurveyWindow,p,score);
                             // Each finished texture has its own fixed world bounds.
@@ -344,7 +353,7 @@ Shader "County/Land"
                                     local,smoothstep(0,1,_SurveyBlend));
                             score=lerp(score,local,_SurveyLocal);
                         }
-                        rgb=lerp(rgb,SurveyTint(score),.5);
+                        rgb=lerp(rgb,SurveyTint(lerp(score,area,_SurveyAreaWeight)),.5);
                     }
                     else if(_Fertility>.5)
                     {
