@@ -130,7 +130,7 @@ namespace ProjectCounty.Foundation
             roadView=new RoadView(transform,map);
             townView=new TownView(transform,map);
             farmView=new FarmView(transform,map);
-            focus=map.StartingPoint;
+            focus=TakePreviewStart();
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
             viewer.transform.SetParent(transform,false);
             cameraView=viewer.GetComponent<Camera>();
@@ -157,13 +157,17 @@ namespace ProjectCounty.Foundation
         void RefreshRegion()
         {
             boundaries.Select(null);
+            seatLabels.Clear();
+            countySeats.Clear();
+            directoryCatalog=null;
+            seatDirectory=false;
             surveyOpen=false;
             showFertility=waterDepthOverlay=shorelineOverlay=false;
             tiles.Fertility=false;
             selectedBlockPoint=null;
             hudJurisdictions=null;
             previousFocus=new MapPoint(double.NaN,double.NaN);
-            var start=map.StartingPoint;
+            var start=TakePreviewStart();
             SetFocus(start.X,start.Z);
             range=5400;heading=-8;pitch=54;
             CreateOverview();
@@ -1061,7 +1065,7 @@ namespace ProjectCounty.Foundation
         {
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
-                area=>AreaStyle(area).CalcSize(new GUIContent(AreaTagText(area))).x);
+                AreaTagWidth);
             foreach(var label in boundaries.Labels)
             {
                 if(GUI.Button(label.Box,AreaTagText(label.Area),AreaStyle(label.Area)))
@@ -1069,7 +1073,11 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static string AreaTagText(JurisdictionMap.Area area)=>area.Name;
+        float AreaTagWidth(JurisdictionMap.Area area)
+        {
+            measuredText.text=AreaTagText(area);
+            return AreaStyle(area).CalcSize(measuredText).x;
+        }
 
         GUIStyle AreaStyle(JurisdictionMap.Area area)
         {
@@ -1126,6 +1134,11 @@ namespace ProjectCounty.Foundation
             }
             var area=boundaries.Selected;
             if(area==null)return;
+            if(HasSeatDirectory)
+            {
+                if(!area.IsCity){DrawSurveyCounty(area);return;}
+                if(!string.IsNullOrEmpty(area.CountyId)){DrawSurveySite(area);return;}
+            }
             if(DetailHeader(area.IsCity?"CITY":"COUNTY",area.Name)){SelectArea(null);return;}
             float x=areaPanel.x+12,y=areaPanel.y,w=areaPanel.width-24;
             Text(new Rect(x,y+61,w,28),"Area",13,Paper);
@@ -1157,8 +1170,17 @@ namespace ProjectCounty.Foundation
         void DrawTownPanel(TownSimulation.Town town)
         {
             string stage=town.Stage.ToUpperInvariant();
-            if(DetailHeader(town.Automatic?stage+"  ·  LOCAL DEMAND":stage,town.Name)){SelectTown(0);return;}
+            var site=town.Limits;
+            bool surveyed=HasSeatDirectory&&!string.IsNullOrEmpty(site.CountyId);
+            string kind=town.Automatic?stage+"  ·  LOCAL DEMAND":stage;
+            if(surveyed&&site.IsCountySeat)kind="COUNTY SEAT  ·  "+stage;
+            if(DetailHeader(kind,town.Name)){SelectTown(0);return;}
             float x=areaPanel.x+12,y=areaPanel.y+61,w=areaPanel.width-24;
+            if(surveyed)
+            {
+                SurveyFacts(site,x,y,w);
+                y+=52;
+            }
             if(Event.current.type==EventType.Repaint)
             {
                 Array.Clear(displayedHousing,0,displayedHousing.Length);
@@ -1185,7 +1207,7 @@ namespace ProjectCounty.Foundation
             var reason=new Rect(x,y+106,w,20);
             Text(reason,why,12,Muted);
             GUI.Label(reason,new GUIContent("",why),GUIStyle.none);
-            var county=map.Jurisdictions.CountyAt(town.Center);
+            var county=surveyed?map.Jurisdictions.Find(site.CountyId):map.Jurisdictions.CountyAt(town.Center);
             if(county!=null&&Segment(new Rect(x,y+128,w,27),county.Name,icon:"pin"))SelectArea(county.Id);
         }
 
@@ -1340,8 +1362,12 @@ namespace ProjectCounty.Foundation
 
         void DrawTownInspector(float x,float y,float w)
         {
-            Text(new Rect(x,y,w-26,21),"CITY DIRECTORY",13,Accent,bold:true);
             if(IconButton(new Rect(x+w-22,y-4,26,26),"close","Close directory")){CollapseTools();return;}
+            if(HasSeatDirectory&&cityTool==CityTool.Directory)
+            {
+                if(DrawDirectoryTabs(x,y,w))return;
+            }
+            else Text(new Rect(x,y,w-26,21),"CITY DIRECTORY",13,Accent,bold:true);
             if(Event.current.type==EventType.Repaint)
             {
                 var local=map.Towns.EconomyAt(hoverOnMap?hoveredPoint:focus);
@@ -1369,7 +1395,7 @@ namespace ProjectCounty.Foundation
             if(count==0)
             {
                 Glyph(new Rect(x+w/2-15,y+158,30,30),"cities",Muted);
-                Text(new Rect(x,y+197,w,24),"No settlements yet",15,Paper,TextAnchor.MiddleCenter,true);
+                Text(new Rect(x,y+197,w,24),HasSeatDirectory?"No developed settlements yet":"No settlements yet",15,Paper,TextAnchor.MiddleCenter,true);
                 Text(new Rect(x,y+223,w,22),"Factories can start settlements",13,Muted,TextAnchor.MiddleCenter);
                 if(TownGrowthRules.Current is { } rules)
                     Text(new Rect(x,y+245,w,22),$"at least {rules.tuning.version_one.economy.farm.reach_m} m from farmhouses.",13,Muted,TextAnchor.MiddleCenter);

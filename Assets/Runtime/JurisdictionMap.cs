@@ -18,6 +18,8 @@ namespace ProjectCounty.Foundation
         {
             public string id,name;
             public bool city;
+            public bool countySeat;
+            public string countyId,settlementType,siteReason;
             public Vertex label;
             // Rings reference a border by one-based index. Negative indices reverse it.
             public int[] ring;
@@ -35,6 +37,10 @@ namespace ProjectCounty.Foundation
         {
             public readonly string Id,Name;
             public readonly bool IsCity;
+            // Survey roles belong to the jurisdiction. Live population and
+            // development stages belong to the town occupying its land.
+            public readonly bool IsCountySeat;
+            public readonly string CountyId,SettlementType,SiteReason;
             public readonly MapPoint Label;
             public readonly IReadOnlyList<int> Ring;
             public readonly IReadOnlyList<MapPoint> Perimeter;
@@ -49,6 +55,10 @@ namespace ProjectCounty.Foundation
             internal Area(AreaDefinition definition,MapPoint[] perimeter)
             {
                 Id=definition.id;Name=definition.name;IsCity=definition.city;Label=definition.label.Point;
+                IsCountySeat=definition.countySeat;
+                CountyId=definition.countyId;
+                SettlementType=definition.settlementType;
+                SiteReason=definition.siteReason;
                 if(IsCity)
                 {
                     uint key=2166136261u;
@@ -147,6 +157,7 @@ namespace ProjectCounty.Foundation
         static JurisdictionMap cedarCoast,legacyCedarCoast;
         readonly Definition definition;
         readonly Dictionary<string,Area> byId=new(StringComparer.Ordinal);
+        readonly Dictionary<string,Area> seats=new(StringComparer.Ordinal);
         readonly Dictionary<string,IReadOnlyList<Area>> neighbors=new(StringComparer.Ordinal);
         public readonly IReadOnlyList<Area> Areas;
         public string MapId=>definition.mapId;
@@ -208,15 +219,15 @@ namespace ProjectCounty.Foundation
                     label=new Vertex{x=area.Label.X,z=area.Label.Z},ring=new[]{borders.Count}});
             }
             return areas==null?this:new JurisdictionMap(new Definition{mapId=MapId,zoomScale=ZoomScale,
-                borders=borders.ToArray(),areas=areas.ToArray()});
+                borders=borders.ToArray(),areas=areas.ToArray()},derived:true);
         }
         public string ToJson()=>JsonUtility.ToJson(definition);
 
-        internal JurisdictionMap(Definition definition)
+        internal JurisdictionMap(Definition definition,bool derived=false)
         {
             if(definition==null||string.IsNullOrWhiteSpace(definition.mapId)||definition.mapId.Length>80||
                 !float.IsFinite(definition.zoomScale)||definition.zoomScale<=0||definition.borders==null||
-                definition.borders.Length>4096||definition.areas==null||definition.areas.Length>512)
+                definition.areas==null||!derived&&(definition.borders.Length>4096||definition.areas.Length>512))
                 throw new ArgumentException("Invalid jurisdiction map.");
             this.definition=definition;
             foreach(var border in definition.borders)
@@ -251,12 +262,20 @@ namespace ProjectCounty.Foundation
                     throw new ArgumentException("Invalid jurisdiction perimeter, label or duplicate ID.");
                 areas.Add(area);
             }
+            foreach(var area in areas)
+            {
+                if(!area.IsCountySeat)continue;
+                if(!area.IsCity||Find(area.CountyId) is not {IsCity:false} county||
+                    !county.Contains(area.Label,false)||!seats.TryAdd(county.Id,area))
+                    throw new ArgumentException("Invalid or duplicate county seat.");
+            }
             areas.Sort((a,b)=>string.CompareOrdinal(a.Id,b.Id));
             Areas=areas.AsReadOnly();
         }
 
         public IReadOnlyList<Vertex> BorderPoints(int index)=>definition.borders[index].points;
         public Area Find(string id)=>id!=null&&byId.TryGetValue(id,out var area)?area:null;
+        public Area SeatOf(Area county)=>county!=null&&seats.TryGetValue(county.Id,out var seat)?seat:null;
         public Area CountyAt(MapPoint point)=>At(point,false);
         public Area CityAt(MapPoint point)=>At(point,true);
 
@@ -271,6 +290,7 @@ namespace ProjectCounty.Foundation
             if(neighbors.TryGetValue(area.Id,out var cached))return cached;
             var related=new List<Area>();
             foreach(var other in Areas)if(area.IsCity!=other.IsCity&&area.Overlaps(other))related.Add(other);
+            if(!area.IsCity&&seats.Count>0)related.Sort((a,b)=>string.CompareOrdinal(a.Name,b.Name));
             return neighbors[area.Id]=related.AsReadOnly();
         }
 

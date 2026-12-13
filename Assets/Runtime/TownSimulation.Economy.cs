@@ -209,7 +209,7 @@ namespace ProjectCounty.Foundation
         // Nothing enters the directory, save or network until the first home actually fits.
         void AdvanceFounding(Func<MapPoint,bool> wet,double interval,long deadline)
         {
-            if(unserved.Count==0||towns.Count>=MaximumTowns||nextId==int.MaxValue)return;
+            if(unserved.Count==0||nextId==int.MaxValue)return;
             bool background=deadline!=long.MaxValue;
             if(founding?.Invalidated==true)CancelFounding();
             if(founding==null)

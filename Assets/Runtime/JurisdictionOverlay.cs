@@ -62,6 +62,7 @@ namespace ProjectCounty.Foundation
         readonly List<int> cityBorders=new(),countyBorders=new();
         readonly HashSet<int> pinned=new(),seen=new();
         readonly List<Label> labels=new();
+        readonly List<JurisdictionMap.Area> labelOrder=new();
         readonly TerrainMap map;
         readonly Material material;
         JurisdictionMap catalog;
@@ -123,6 +124,13 @@ namespace ProjectCounty.Foundation
                 paths.Clear();survey.Clear();countyBorders.Clear();cityBorders.Clear();
                 AddBorders(false,countyBorders);
                 AddBorders(true,cityBorders);
+                labelOrder.Clear();
+                labelOrder.AddRange(catalog.Areas);
+                labelOrder.Sort((a,b)=>
+                {
+                    int priority=LabelOrder(a).CompareTo(LabelOrder(b));
+                    return priority!=0?priority:string.CompareOrdinal(a.Id,b.Id);
+                });
                 dirty=true;
             }
             if(!Visible)return;
@@ -235,40 +243,50 @@ namespace ProjectCounty.Foundation
             return height;
         }
 
+        // Counties and their permanent seats get space first. Smaller surveyed
+        // places are revealed as the player zooms in, before doing any projection.
+        static int LabelOrder(JurisdictionMap.Area area)=>!area.IsCity?0:area.IsCountySeat?1:
+            area.SettlementType switch {"Town"=>3,"Village"=>4,"Hamlet"=>5,_=>2};
+
         public void PlaceLabels(Camera camera,MapPoint focus,MapPoint origin,float range,float scale,
             Rect viewport,IReadOnlyList<Rect> reserved,Func<JurisdictionMap.Area,float> labelWidth)
         {
             labels.Clear();
             if(!Visible||catalog==null)return;
-            PlaceGroup(false);
-            PlaceGroup(true);
-
-            void PlaceGroup(bool city)
+            float distance=range/catalog.ZoomScale;
+            if(distance<8000)return;
+            foreach(var area in labelOrder)
             {
-                if(range/catalog.ZoomScale<(city?8000:60000))return;
-                foreach(var area in catalog.Areas)
+                bool city=area.IsCity;
+                if(!city&&distance<60000)continue;
+                if(city&&!area.IsCountySeat&&!string.IsNullOrEmpty(area.CountyId))
                 {
-                    if(area.IsCity!=city)continue;
-                    if(!Project(area.Label,out var anchor))continue;
-                    float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
-                    float height=city?17:21;
-                    foreach(var offset in LabelOffsets)
+                    float limit=area.SettlementType switch {
+                        "Hamlet"=>140000,"Village"=>260000,"Town"=>510000,_=>900000};
+                    if(distance>limit)continue;
+                }
+                if(!Project(area.Label,out var anchor))continue;
+                float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
+                float height=city?17:21;
+                foreach(var offset in LabelOffsets)
+                {
+                    Vector2 at=anchor+offset;
+                    var box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
+                    if(box.xMin<viewport.xMin||box.xMax>viewport.xMax||
+                        box.yMin<viewport.yMin||box.yMax>viewport.yMax)continue;
+                    if(Available(box,reserved))
                     {
-                        Vector2 at=anchor+offset;
-                        var box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
-                        if(box.xMin<viewport.xMin||box.xMax>viewport.xMax||
-                            box.yMin<viewport.yMin||box.yMax>viewport.yMax)continue;
-                        if(Available(box,reserved))
-                        {
-                            labels.Add(new Label(area,box));
-                            break;
-                        }
+                        labels.Add(new Label(area,box));
+                        break;
                     }
                 }
             }
 
             bool Project(MapPoint point,out Vector2 location)
             {
+                if(survey.Count>0&&!GeometryUtility.TestPlanesAABB(frustum,
+                    new Bounds(point.RelativeTo(origin,TerrainMap.MaxHeight*.5f),new Vector3(4,TerrainMap.MaxHeight+4,4))))
+                {location=default;return false;}
                 Vector3 screen=camera.WorldToScreenPoint(point.RelativeTo(origin,Elevation(point,focus,range)));
                 location=new Vector2(screen.x,previousHeight-screen.y)/scale;
                 return screen.z>camera.nearClipPlane&&screen.z<camera.farClipPlane&&viewport.Contains(location);

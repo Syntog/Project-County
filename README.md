@@ -34,17 +34,19 @@ Choose **New world** on the title screen. Each region measures 1,000 × 1,000 mi
 Choose Coastal, Plains, Mountains, Rolling Hills, Great Lakes, River Valley,
 Archipelago or Mixed. Enter six digits or choose **New seed**. Rivers, Lakes,
 Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
-Pick 4–16 counties. New worlds use **PCW5**. County lines follow river bends
-and mountain crests where possible. Each county has one named city with
-limits shaped by the local banks, slopes and ridges. The city starts empty.
-Build a street inside the limits and use **Place City** to start development.
+Pick 4–16 counties. New worlds use **PCW6**. County lines follow river bends
+and mountain crests where possible. Each county has a permanent seat.
+Other surveyed sites range from hamlets to regional cities.
 The terrain sliders can adjust borders and city sites before you create the
 world. Sculpting in the game leaves the survey in place.
 
 Choose **Pin current map** to compare another seed or slider setting with the
 current one. Drag the divider to inspect differences. Toggle **Fertility**,
-**County lines** and **City limits** independently. Click a mint city marker
-to inspect its limits at 16×. Scroll to zoom and drag to pan.
+**County lines** and **Settlements** independently. Squares mark county
+seats. Circles mark other sites. Zoom to 2× for villages or 4× for hamlets.
+Click a marker on the current map to inspect its limits at 16× and choose
+the opening view. This choice leaves the world code and all sites unchanged.
+Clicking the pinned comparison map only changes the zoom. Drag to pan.
 With comparison off, hold a view at 4× or closer for a more detailed survey.
 At 16× the preview samples the terrain at about 98 m intervals.
 **Locate starting point** shows the dry site where the camera will open.
@@ -57,7 +59,7 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW5-RV-004812-84-36-67-50-11` is a River Valley map with seed
+For example, `PCW6-RV-004812-84-36-67-50-11` is a River Valley map with seed
 004812, the four slider values in display order, and 11 counties. Save the
 game to preserve sculpting and construction.
 
@@ -69,10 +71,10 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW4 saves and full codes keep their original surveys.**
-To try new borders with the same settings, paste the full code into **New world**,
-choose **Apply**, then **Use terrain borders and cities (PCW5)**. PCW4 terrain
-and water stay the same. Earlier versions also gain the newer streams and
+**PCW1 through PCW5 saves and full codes keep their original surveys.**
+To try the new survey with the same settings, paste the full code into **New world**,
+choose **Apply**, then **Use surveyed settlements (PCW6)**. PCW5 retains its
+terrain, water and county boundaries. Earlier versions may gain newer streams and
 mountains. Buildings and terrain edits remain in your original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
@@ -128,6 +130,28 @@ For automatic settlements, nearby employers set the housing target. Roads
 and connected towns, farms and factories supply the estimates for jobs, traffic, customers
 and goods. Bridges and tunnels can shorten trips. A road passing above or
 below another street gives no automatic connection or driveway access.
+
+## System 02 · Settlement distribution
+
+Open **Cities → City directory → County seats**. Select a county to see its
+settlements, or select a seat to visit it. The site panel shows its survey
+classification, the geographic reason for its location, and its parent county.
+The **Developed** tab lists settlements that already have homes.
+
+The survey covers the whole region, from outer islands to inland valleys.
+It uses System 01 terrain scores, the shape of river crossings and harbors,
+fertile districts, timber and low passes. Each center needs usable ground
+for a street and adjacent lots. The survey favors different spacing for
+different sizes of community. Those distances apply only to the initial map.
+
+New sites start as named municipal boundaries. Build a local street and use
+**Place city** on available frontage, or let industrial demand start a town.
+The live population can outgrow the survey classification. A larger neighbor
+never takes the county seat. Farms still cannot start settlements.
+
+Run **Project County → Verify Settlement Distribution** in Unity to exercise
+the settlement survey and growth checks. The screenshot test player accepts
+`-settlementSmoke` to verify preview selection and county navigation.
 
 ## Save and load games
 

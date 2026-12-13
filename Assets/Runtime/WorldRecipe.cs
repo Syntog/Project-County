@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class WorldRecipe
     {
-        public const int CurrentVersion=5;
+        public const int CurrentVersion=6;
         public int version=CurrentVersion,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8;
         public string type="CO";
         public LandConversion conversion;
@@ -38,7 +38,7 @@ namespace ProjectCounty.Foundation
             // land-use decision only. It never enters the physical terrain seed.
             bool unrestricted=parts.Length==9&&parts[8]=="U";
             if((parts.Length!=8&&!unrestricted)||parts[2].Length!=6)return false;
-            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,_=>0};
+            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,_=>0};
             var r=new WorldRecipe {version=generation,type=parts[1]};
             if(unrestricted)r.conversion=LandConversion.Unrestricted;
             bool Read(int i,out int n)=>int.TryParse(parts[i],NumberStyles.None,CultureInfo.InvariantCulture,out n);

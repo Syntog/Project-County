@@ -53,7 +53,7 @@ namespace ProjectCounty.Foundation
             toolbar=new Rect(Mathf.Round((w-500)*.5f),h-Edge-36,500,36);
             optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+(map.IsProcedural?8:7)*32);
             networkPanel=new Rect(w-Edge-318,TopHeight+8,318,166);
-            areaPanel=new Rect(Edge,TopHeight+Edge,300,224);
+            areaPanel=new Rect(Edge,TopHeight+Edge,300,AreaDetailHeight);
 
             // Input, label collision checks and painting use the same logical bounds.
             boundaryReservations.Clear();
@@ -198,6 +198,8 @@ namespace ProjectCounty.Foundation
         }
         void RefreshTownPopulation(TownSimulation.Town town)
         {
+            if(HasSeatDirectory&&selectedTown==0&&boundaries.Selected?.Id==town.Limits.Id)
+                selectedTown=town.Id;
             int estimate=town.HouseholdCount*3;
             townPopulation.TryGetValue(town.Id,out int old);
             residents+=estimate-old;

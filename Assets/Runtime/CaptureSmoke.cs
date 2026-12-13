@@ -21,7 +21,8 @@ namespace ProjectCounty.Foundation
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
             var args=Environment.GetCommandLineArgs();
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
-            bool world=survey||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
+            bool world=survey||settlements||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -35,7 +36,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+180;
-                var run=world?WorldSmoke(workshop,survey):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey,settlements):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -51,6 +52,7 @@ namespace ProjectCounty.Foundation
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
                 else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
+                else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -320,7 +322,7 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey)
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -369,8 +371,7 @@ namespace ProjectCounty.Foundation
                 var preview=Read<object>("preview");
                 var world=(GeneratedWorld)preview.GetType().GetField("World").GetValue(preview);
                 Check(world.Recipe.Code==Read<WorldRecipe>("draft").Code,"Preview is stale.");
-                Call("DisposeWorldSetup");
-                Call("StartGeneratedWorld",world);
+                Call("AcceptWorldPreview");
                 return world;
             }
             bool Visible(int level)
@@ -573,6 +574,15 @@ namespace ProjectCounty.Foundation
                     yield return null;
                 }
                 Shot("city");
+                if(settlements)
+                {
+                    float scale=Read<float>("uiScale");
+                    var center=new Vector2(Screen.width*.5f+57*scale,Screen.height*.5f);
+                    PaintHud(workshop,target,center);
+                    Check(city.IsCountySeat&&Read<JurisdictionMap.Area>("previewStart")==city,
+                        "The preview marker did not choose the county seat.");
+                    Shot("seat-start",hover:center);
+                }
                 Write("showCities",false);
                 Check(Read<bool>("showBorders"),"City overlay hid counties.");
                 Shot("city-off");
@@ -584,6 +594,35 @@ namespace ProjectCounty.Foundation
                     map.Jurisdictions.CountyAt(first.Start)!=null,"The accepted world or its start is invalid.");
                 for(int i=0;i<16;i++)yield return null;
                 Shot("local");
+                if(settlements)
+                {
+                    Check(Read<MapPoint>("focus").Equals(city.Label),"The chosen seat was not the opening view.");
+                    void Click(Vector2 point)=>PaintHud(workshop,target,point*Read<float>("uiScale"));
+                    var toolbar=Read<Rect>("toolbar");
+                    Click(new Vector2(toolbar.x+toolbar.width*.7f,toolbar.center.y));
+                    yield return null;
+                    Click(Read<Rect>("inspector").position+new Vector2(194,21));
+                    yield return null;
+                    Check(Read<bool>("seatDirectory"),"The county list did not open.");
+                    Shot("county-directory");
+                    Click(Read<Rect>("inspector").position+new Vector2(204,77));
+                    for(int i=0;i<20;i++)yield return null;
+                    var selection=Read<JurisdictionOverlay>("boundaries");
+                    var seat=selection.Selected;
+                    Shot("county-seat");
+                    Check(seat?.IsCountySeat==true,"The county directory did not select the first seat.");
+                    Check(Read<MapPoint>("focus").Equals(seat.Label),"The camera did not reach "+seat.Name);
+                    Click(Read<Rect>("areaPanel").position+new Vector2(150,173));
+                    yield return null;
+                    Check(selection.Selected?.Id==seat.CountyId,"Seat did not link to its county.");
+                    Shot("county-settlements");
+                    Click(Read<Rect>("areaPanel").position+new Vector2(150,167));
+                    for(int i=0;i<26;i++)yield return null;
+                    Check(selection.Selected is {IsCity:true,IsCountySeat:false} other&&other.CountyId==seat.CountyId,
+                        "The county list did not visit a second settlement.");
+                    Shot("other-settlement");
+                    yield break;
+                }
 
                 if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
                 PaintHud(workshop,target);
@@ -701,7 +740,7 @@ namespace ProjectCounty.Foundation
                 var next=Accept();
                 yield return null;
                 while(map.World!=next||!Visible(TerrainMap.Depth-2))yield return null;
-                Check(map.World!=first&&map.Jurisdictions.Areas.Count==22&&map.Jurisdictions.Find("city-10")?.IsCity==true&&map.Fertility(next.Start)>=0&&
+                Check(map.World!=first&&map.Jurisdictions.Areas.Count>22&&map.Jurisdictions.Find("city-10")?.IsCountySeat==true&&map.Fertility(next.Start)>=0&&
                     !Read<bool>("showFertility"),"World replacement did not reset the map.");
                 Shot("switched");
 
@@ -811,12 +850,13 @@ namespace ProjectCounty.Foundation
                         {
                             // Applying GUI.matrix restores the native pointer. Inject at the
                             // same logical coordinates used by the already scaled HUD.
-                            typeof(TerrainWorkshop).GetMethod("Layout",instance).Invoke(workshop,null);
+                            bool setup=(bool)typeof(TerrainWorkshop).GetProperty("WorldSetupOpen",instance).GetValue(workshop);
+                            if(!setup)typeof(TerrainWorkshop).GetMethod("Layout",instance).Invoke(workshop,null);
                             float scale=(float)typeof(TerrainWorkshop).GetField("uiScale",instance).GetValue(workshop);
                             var previousMatrix=GUI.matrix;
                             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
                             Event.current.mousePosition=(click??hover.Value)/scale;
-                            try { typeof(TerrainWorkshop).GetMethod("DrawHud",instance).Invoke(workshop,null); }
+                            try { typeof(TerrainWorkshop).GetMethod(setup?"DrawWorldSetup":"DrawHud",instance).Invoke(workshop,null); }
                             finally { GUI.matrix=previousMatrix; }
                         }
                         else typeof(TerrainWorkshop).GetMethod("OnGUI",instance).Invoke(workshop,null);

@@ -71,12 +71,14 @@ public static class WorldGenerationCheck
     {
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
-        Require(!WorldRecipe.TryParse("PCW6-PL-000000-50-50-50-50-08",out _)&&
+        Require(!WorldRecipe.TryParse("PCW7-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
-        string code="PCW5-RV-004812-84-36-67-50-11";
-        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code,"lost leading zeros or settings");
+        string code="PCW6-RV-004812-84-36-67-50-11";
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==new WorldRecipe().version,
+            "new games must use the current settlement survey and preserve leading zeros");
         var world=GeneratedWorld.Generate(recipe);
+        VerifyPreviousSurvey(world);
         var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
         Check(world);
         int same=0,total=0;
@@ -125,6 +127,7 @@ public static class WorldGenerationCheck
             var r=new WorldRecipe{type=type,counties=type=="AR"?16:type=="PL"?4:8,hills=type=="MT"?100:50};
             var sample=GeneratedWorld.Generate(r);
             Check(sample);
+            if(type=="PL")SurveyCheck.GrowNeighbors(sample);
             if(type=="CO")
             {
                 SurveyCheck.FoundCity(sample);
@@ -138,6 +141,30 @@ public static class WorldGenerationCheck
             }
         }
         Debug.Log("Procedural worlds verified for all eight landscapes, shorelines, spawn, soil and county coverage.");
+    }
+
+    static void VerifyPreviousSurvey(GeneratedWorld current)
+    {
+        Require(WorldRecipe.TryParse("PCW5-RV-004812-84-36-67-50-11",out var recipe),"lost PCW5 code");
+        var old=GeneratedWorld.Generate(recipe);
+        Check(old);
+        Require(Fingerprint(old.Atlas)==Fingerprint(current.Atlas)&&ShoreHash(old)==ShoreHash(current)&&
+            HeadwaterCheck.Fingerprint(old.Shores.Streams)==HeadwaterCheck.Fingerprint(current.Shores.Streams),
+            "settlement distribution changed the PCW5 landscape");
+        for(int i=0;i<recipe.counties;i++)
+        {
+            var a=old.Counties.Find("county-"+i);
+            var b=current.Counties.Find(a.Id);
+            Require(b!=null&&a.Name==b.Name&&a.Perimeter.Count==b.Perimeter.Count,"county changed: "+a.Id);
+            for(int j=0;j<a.Perimeter.Count;j++)
+                Require(a.Perimeter[j].X==b.Perimeter[j].X&&a.Perimeter[j].Z==b.Perimeter[j].Z,
+                    "settlement distribution moved a county boundary");
+        }
+        for(int z=0;z<WorldAtlas.Size;z++)
+        for(int x=0;x<WorldAtlas.Size;x++)
+            if(old.CountyAt(x,z)!=current.CountyAt(x,z))
+                throw new InvalidOperationException($"County survey changed at cell {x}, {z}.");
+        Debug.Log("PCW5 and PCW6 share terrain, waterways, county boundaries and county ownership.");
     }
 
     static void VerifyCoast(GeneratedWorld world)
@@ -249,6 +276,7 @@ public static class WorldGenerationCheck
             "map recipe or player edits did not survive");
         Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
         Require(a.Jurisdictions.ToJson()==b.Jurisdictions.ToJson(),"city or county geometry changed on reload");
+        if(a.World.Recipe.version>=6)SurveyCheck.CompareSites(a,b);
         Require(ShoreHash(a.World)==ShoreHash(b.World),"shoreline differs after reconstruction");
         Require(HeadwaterCheck.Fingerprint(a.World.Shores.Streams)==HeadwaterCheck.Fingerprint(b.World.Shores.Streams),
             "stream geometry or water levels changed after reconstruction");
@@ -272,7 +300,7 @@ public static class WorldGenerationCheck
         var a=world.Atlas;
         var origin=world.Start;
         Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
-        if(world.Recipe.version>=5)SurveyCheck.Verify(world);
+        if(world.Recipe.version>=5)SurveyCheck.Verify(world,map);
         else Require(world.Counties.Areas.Count==world.Recipe.counties,"legacy county count mismatch");
         double area=0;
         foreach(var county in world.Counties.Areas)if(!county.IsCity)area+=county.SquareMiles;

@@ -212,6 +212,7 @@ namespace ProjectCounty.Foundation
                 var seen=new HashSet<int>();
                 foreach(var county in world.Counties.Areas)
                 {
+                    if(token.IsCancellationRequested)return;
                     if(county.IsCity)
                     {
                         if(!regional)Cities.Add(new CityPreview(county));
@@ -223,6 +224,9 @@ namespace ProjectCounty.Foundation
                         if(seen.Add(id))DrawBorder(world.Counties.BorderPoints(id));
                     }
                 }
+                // Reserve marker space for the seats and larger sites first.
+                Cities.Sort((a,b)=>a.Priority!=b.Priority?a.Priority.CompareTo(b.Priority):
+                    string.CompareOrdinal(a.Area.Id,b.Area.Id));
                 void DrawBorder(IReadOnlyList<JurisdictionMap.Vertex> path)
                 {
                     for(int k=1;k<path.Count;k++)
@@ -242,7 +246,6 @@ namespace ProjectCounty.Foundation
                 Terrain=Texture(resolution,ref landColors);
                 Soil=Texture(resolution,ref soilColors);
                 Borders=Texture(RegionSize,ref borderColors);
-                foreach(var city in Cities)city.Upload();
                 static Texture2D Texture(int size,ref Color32[] pixels)
                 {
                     var texture=new Texture2D(size,size,TextureFormat.RGBA32,true)
@@ -303,6 +306,9 @@ namespace ProjectCounty.Foundation
         {
             public readonly JurisdictionMap.Area Area;
             public readonly Vector2 Center;
+            public readonly int Priority;
+            public float Radius=>Priority switch {0=>7,1=>6,2=>5,3=>4,4=>3,_=>2.5f};
+            public bool VisibleAt(float zoom)=>Priority switch {5=>zoom>=4,4=>zoom>=2,_=>true};
             public Texture2D Texture;
             const double PixelsPerWorld=16*WorldPreview.RegionSize;
             readonly double west,north;
@@ -312,6 +318,10 @@ namespace ProjectCounty.Foundation
             public CityPreview(JurisdictionMap.Area city)
             {
                 Area=city;
+                Priority=city.IsCountySeat?0:city.SettlementType switch
+                {
+                    "Regional city"=>1,"Small city"=>2,"Town"=>3,"Village"=>4,"Hamlet"=>5,_=>1
+                };
                 Center=new Vector2((float)(city.Label.X/TerrainMap.Extent),(float)(city.Label.Z/TerrainMap.Extent));
                 const double scale=PixelsPerWorld/TerrainMap.Extent;
                 west=city.minX*scale-3;
@@ -326,13 +336,19 @@ namespace ProjectCounty.Foundation
                         path[i].X*scale-west,path[i].Z*scale-south);
             }
 
-            public void Upload()
+            // A world can contain many tiny sites. Upload limits only when a
+            // zoomed slice actually needs the outline, once per visible city.
+            public void DrawOutline(Rect clip,Rect uv)
             {
-                Texture=new Texture2D(width,height,TextureFormat.RGBA32,true)
-                    {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
-                Texture.SetPixels32(pixels);
-                Texture.Apply(true,true);
-                pixels=null;
+                if(!Texture)
+                {
+                    Texture=new Texture2D(width,height,TextureFormat.RGBA32,true)
+                        {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear};
+                    Texture.SetPixels32(pixels);
+                    Texture.Apply(true,true);
+                    pixels=null;
+                }
+                GUI.DrawTextureWithTexCoords(clip,Texture,uv,true);
             }
 
             public Rect Bounds(Rect chart,Vector2 center,float zoom)
@@ -359,6 +375,9 @@ namespace ProjectCounty.Foundation
         float buildAfter,copyUntil,previewZoom,previewSplit;
         Vector2 previewCenter,previewPress;
         readonly List<Rect> previewLabels=new();
+        readonly List<(CityPreview city,Vector2 point)> previewMarkers=new();
+        JurisdictionMap.Area previewStart;
+        (GeneratedWorld world,MapPoint point)? pendingPreviewStart;
         bool showSoil,showBorders,showCities,confirmWorld,dragDivider;
         bool WorldSetupOpen=>draft!=null;
         string SeedDigits=>draft.seed.ToString("D6",CultureInfo.InvariantCulture);
@@ -379,6 +398,8 @@ namespace ProjectCounty.Foundation
 
         void DisposeWorldSetup()
         {
+            previewStart=null;
+            previewMarkers.Clear();
             if(reference!=preview)reference?.Release();
             preview?.Release();
             reference=preview=null;
@@ -392,6 +413,7 @@ namespace ProjectCounty.Foundation
 
         void RequestPreview(bool immediate=false)
         {
+            if(!PreviewCurrent){previewStart=null;previewMarkers.Clear();}
             copyUntil=0;
             previewError=seedError=null;
             seedEntry=SeedDigits;
@@ -485,7 +507,7 @@ namespace ProjectCounty.Foundation
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
                 draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties,conversion=draft.conversion};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
-            else {seedError="Enter six digits or a PCW1–PCW5 code.";return;}
+            else {seedError="Enter six digits or a PCW1–PCW6 code.";return;}
             GUI.FocusControl(null);
             RequestPreview(true);
         }
@@ -543,10 +565,25 @@ namespace ProjectCounty.Foundation
             if(createNow||close)
             {
                 GUI.FocusControl(null);
-                var world=preview?.World;
-                DisposeWorldSetup();
-                if(createNow)StartGeneratedWorld(world);
+                if(createNow)AcceptWorldPreview();
+                else DisposeWorldSetup();
             }
+        }
+
+        // The camera choice belongs to this launch, never to the world seed.
+        void AcceptWorldPreview()
+        {
+            var world=preview.World;
+            pendingPreviewStart=previewStart==null?null:(world,previewStart.Label);
+            DisposeWorldSetup();
+            StartGeneratedWorld(world);
+        }
+
+        MapPoint TakePreviewStart()
+        {
+            var chosen=pendingPreviewStart;
+            pendingPreviewStart=null;
+            return chosen.HasValue&&chosen.Value.world==map.World?chosen.Value.point:map.StartingPoint;
         }
 
         void DrawWorldControls(float x,float top,float side)
@@ -601,7 +638,7 @@ namespace ProjectCounty.Foundation
                 GUIUtility.systemCopyBuffer=draft.Code;
                 copyUntil=Time.unscaledTime+1.25f;
             }
-            Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a complete world code.":draft.Code),
+            Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a PCW1–PCW6 code.":draft.Code),
                 14,seedError==null?Muted:Warm);
             y+=70+gap;
             Fill(new Rect(x,y-11,336,1),Line);
@@ -645,7 +682,7 @@ namespace ProjectCounty.Foundation
                 "Soil quality has little effect on urban growth.",14,Muted);
             if(draft.version<WorldRecipe.CurrentVersion)
             {
-                const string upgrade="Use terrain borders and cities (PCW5)";
+                const string upgrade="Use surveyed settlements (PCW6)";
                 if(SetupButton(new Rect(x,top+side-90,336,30),upgrade,false,!SeedPending))
                 {
                     draft.version=WorldRecipe.CurrentVersion;
@@ -653,7 +690,9 @@ namespace ProjectCounty.Foundation
                     RequestPreview(true);
                 }
             }
-            else Text(new Rect(x,top+side-86,336,24),"Each county has one city boundary.",15,Muted);
+            else if(PreviewCurrent)
+                Text(new Rect(x,top+side-86,336,24),
+                    $"{preview.Cities.Count} settlements  ·  {draft.counties} county seats",15,Muted);
 
             void Tune(string label,string icon,ref int amount,bool available=true)
             {
@@ -691,13 +730,22 @@ namespace ProjectCounty.Foundation
             Layer("Fertility","farms",ref showSoil);
             Layer("County lines","boundaries",ref showBorders);
             bool cities=draft.version>=5||reference?.Cities.Count>0;
-            if(cities)Layer("City limits","cities",ref showCities);
+            bool surveyed=draft.version>=6||reference?.World.Recipe.version>=6;
+            if(cities)Layer(surveyed?"Settlements":"City limits","cities",ref showCities);
             if(showSoil)
             {
                 for(int i=0;i<56;i++)
                     Fill(new Rect(x+i*4,y+6,4,9),WorldPreview.SoilColor(i*100/55));
                 Text(new Rect(x,y+18,110,21),"0  Low",13,Muted);
                 Text(new Rect(x+110,y+18,114,21),"Rich  100",13,Muted,TextAnchor.MiddleRight);
+            }
+            else if(surveyed&&showCities)
+            {
+                SiteSymbol(new Vector2(x+9,y+13),7,true);
+                Text(new Rect(x+24,y+1,95,24),"County seat",14,Paper);
+                SiteSymbol(new Vector2(x+128,y+13),4,false);
+                Text(new Rect(x+141,y+1,83,24),"Other sites",14,Paper);
+                Text(new Rect(x,y+21,width,19),"Zoom in for villages and hamlets.",14,Muted);
             }
             else if(cities&&showCities)
             {
@@ -766,7 +814,13 @@ namespace ProjectCounty.Foundation
             if(SetupButton(new Rect(x+151,y,73,36),"Fit")){previewZoom=1;previewCenter=new Vector2(.5f,.5f);}
             y+=45;
             Text(new Rect(x,y,width,23),"Scroll to zoom  ·  Drag to pan",14,Muted);
-            Text(new Rect(x,y+23,width,23),"Hover for local details.",14,Muted);
+            if(previewStart!=null)
+            {
+                Text(new Rect(x,y+26,162,28),previewStart.Name,15,Warm,bold:true);
+                if(SetupButton(new Rect(x+164,y+26,60,28),"Reset"))previewStart=null;
+            }
+            else Text(new Rect(x,y+23,width,23),draft.version>=6&&showCities?
+                "Click a site to start there.":"Hover for local details.",14,Muted);
             if(preview!=null)
             {
                 Rect start=new(x,top+side-48,width,46);
@@ -795,8 +849,19 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static Vector2 StartLocation(WorldPreview view)=>new(
-            (float)(view.World.Start.X/TerrainMap.Extent),(float)(view.World.Start.Z/TerrainMap.Extent));
+        Vector2 StartLocation(WorldPreview view,bool current=true)
+        {
+            var point=current&&previewStart!=null?previewStart.Label:view.World.Start;
+            return new Vector2((float)(point.X/TerrainMap.Extent),(float)(point.Z/TerrainMap.Extent));
+        }
+
+        static void SiteSymbol(Vector2 point,float radius,bool seat)
+        {
+            float x=point.x,y=point.y,r=radius;
+            Fill(new Rect(x-r-2,y-r-2,2*r+4,2*r+4),Ink,seat?4:r+2);
+            Fill(new Rect(x-r,y-r,2*r,2*r),Mint,seat?2:r);
+            if(seat)Fill(new Rect(x-3,y-3,6,6),Ink,3);
+        }
         void ClampPreview()
         {
             float half=.5f/previewZoom;
@@ -823,14 +888,10 @@ namespace ProjectCounty.Foundation
             float split=reference==null?0:previewSplit;
             var inspected=uv.x<split?reference:preview;
             CityPreview marker=null;
-            if(inside&&showCities&&inspected!=null)
+            if(inside&&showCities&&inspected!=null&&e.type==EventType.MouseUp)
             {
-                float nearest=12*12;
-                foreach(var city in inspected.Cities)
-                {
-                    float d=(cursor-At(city.Center)).sqrMagnitude;
-                    if(d<nearest){nearest=d;marker=city;}
-                }
+                bool current=uv.x>=split;
+                GatherMarkers(inspected,current?SliceBounds(split,1):SliceBounds(0,split),current);
             }
             int id=GUIUtility.GetControlID(FocusType.Passive);
             if(GUI.enabled)
@@ -863,6 +924,7 @@ namespace ProjectCounty.Foundation
                     GUIUtility.hotControl=0;
                     if(!dragDivider&&marker!=null&&(previewPress-cursor).sqrMagnitude<16)
                     {
+                        if(uv.x>=split&&PreviewCurrent&&draft.version>=6)previewStart=marker.Area;
                         previewZoom=16;
                         previewCenter=marker.Center;
                         if(reference!=null)previewSplit=uv.x<split?.85f:.15f;
@@ -897,7 +959,21 @@ namespace ProjectCounty.Foundation
                         regionFailed?"Overview":"Refining…";
                     Text(badge,status,14,HasRegion?Accent:Paper,TextAnchor.MiddleCenter,true);
                 }
-                if(inside)
+                if(inside&&marker!=null&&inspected.World.Recipe.version>=6)
+                {
+                    var site=marker.Area;
+                    var county=inspected.World.Counties.Find(site.CountyId);
+                    var card=new Rect(chart.center.x-224,cursor.y<chart.center.y?chart.yMax-141:chart.y+56,448,85);
+                    Fill(card,Surface,8);
+                    var title=site.Name+"  ·  "+site.SettlementType+(site.IsCountySeat?"  ·  County seat":"");
+                    Text(new Rect(card.x+8,card.y+4,432,25),title,16,Mint,TextAnchor.MiddleCenter,true);
+                    string action=uv.x<split?"Pinned map":site==previewStart?"Opening view":"Click to start here";
+                    Text(new Rect(card.x+8,card.y+28,432,20),county?.Name+"  ·  "+action,14,Paper,TextAnchor.MiddleCenter);
+                    hudText.wordWrap=true;
+                    Text(new Rect(card.x+12,card.y+47,424,34),site.SiteReason,14,Muted,TextAnchor.MiddleCenter);
+                    hudText.wordWrap=false;
+                }
+                else if(inside)
                 {
                     var world=inspected.World;
                     var p=previewCenter+(uv-new Vector2(.5f,.5f))/previewZoom;
@@ -905,8 +981,8 @@ namespace ProjectCounty.Foundation
                     int i=Mathf.Clamp((int)(p.x*n),0,n-1)+n*Mathf.Clamp((int)(p.y*n),0,n-1);
                     double east=p.x*TerrainMap.Extent,north=p.y*TerrainMap.Extent;
                     var location=new MapPoint(east,north);
-                    string county=world.Counties.CountyAt(location)?.Name;
-                    var city=world.Counties.CityAt(location);
+                    var countyArea=world.Counties.CountyAt(location);
+                    var city=showCities?world.Counties.CityAt(location):null;
                     bool detailed=HasRegion||world.Shores!=null;
                     byte wet=detailed?world.WaterAt(east,north,out _):world.Atlas.Water[i];
                     double height=detailed?world.Height(east,north):world.Atlas.Ground[i];
@@ -914,17 +990,20 @@ namespace ProjectCounty.Foundation
                     string info=wet switch
                     {
                         1=>"Ocean",2=>"Lake",3=>"River",
-                        _=>(county??"Land")+"   ·   "+Math.Round(height)+
+                        _=>(countyArea?.Name??"Land")+"   ·   "+Math.Round(height)+
                             " m   ·   Fertility "+Math.Round(fertility)+"/100"
                     };
                     Rect inspectorBox=new(chart.center.x-193,chart.yMax-49,386,37);
                     Fill(inspectorBox,Surface,8);
                     Text(inspectorBox,info,15,Paper,TextAnchor.MiddleCenter,true);
-                    if(city!=null)
+                    var seat=showCities&&showBorders&&wet==0?world.Counties.SeatOf(countyArea):null;
+                    if(city!=null||seat!=null)
                     {
                         var nameBox=new Rect(inspectorBox.x,inspectorBox.y-24,386,28);
                         Fill(nameBox,Surface,8);
-                        Text(nameBox,city.Name+"  ·  City limits",14,Mint,TextAnchor.MiddleCenter,true);
+                        string name=city!=null?city.Name+"  ·  "+(city.SettlementType??"City limits"):
+                            "County seat  ·  "+seat.Name;
+                        Text(nameBox,name,14,Mint,TextAnchor.MiddleCenter,true);
                     }
                 }
             }
@@ -943,46 +1022,75 @@ namespace ProjectCounty.Foundation
                 }
             }
 
+            Rect SliceBounds(float left,float right)=>new(chart.x+left*chart.width,chart.y,
+                (right-left)*chart.width,chart.height);
+
+            // Hit testing and painting share the same collision decisions,
+            // including at the divider of two differently surveyed maps.
+            void GatherMarkers(WorldPreview item,Rect bounds,bool current)
+            {
+                previewMarkers.Clear();
+                float nearest=12*12;
+                bool hover=bounds.Contains(cursor);
+                foreach(var city in item.Cities)
+                {
+                    bool selected=current&&city.Area==previewStart;
+                    if(!selected&&!city.VisibleAt(previewZoom))continue;
+                    var point=At(city.Center);
+                    if(!bounds.Contains(point))continue;
+                    point.x=Mathf.Clamp(point.x,bounds.x+10,bounds.xMax-10);
+                    point.y=Mathf.Clamp(point.y,bounds.y+10,bounds.yMax-10);
+                    bool hidden=false;
+                    foreach(var other in previewMarkers)
+                    {
+                        float gap=city.Radius+other.city.Radius+6;
+                        if((other.point-point).sqrMagnitude<gap*gap){hidden=true;break;}
+                    }
+                    if(hidden&&!selected)continue;
+                    previewMarkers.Add((city,point));
+                    if(!hover)continue;
+                    float distance=(point-cursor).sqrMagnitude;
+                    if(distance<nearest){nearest=distance;marker=city;}
+                }
+            }
+
             void DrawSlice(WorldPreview item,float left,float right)
             {
-                var bounds=new Rect(chart.x+left*chart.width,chart.y,(right-left)*chart.width,chart.height);
+                var bounds=SliceBounds(left,right);
                 var area=new Rect(previewCenter.x+(left-.5f)/previewZoom,previewCenter.y-.5f/previewZoom,
                     (right-left)/previewZoom,1/previewZoom);
-                var cities=item.Cities;
-                if(HasRegion){item=region;area=new Rect(0,0,1,1);}
-                GUI.DrawTextureWithTexCoords(bounds,showSoil?item.Soil:item.Terrain,area,false);
-                if(showBorders)GUI.DrawTextureWithTexCoords(bounds,item.Borders,area,true);
-                var start=At(StartLocation(item));
+                var raster=HasRegion?region:item;
+                if(raster!=item)area=new Rect(0,0,1,1);
+                GUI.DrawTextureWithTexCoords(bounds,showSoil?raster.Soil:raster.Terrain,area,false);
+                if(showBorders)GUI.DrawTextureWithTexCoords(bounds,raster.Borders,area,true);
+                var start=At(StartLocation(item,right==1));
                 previewLabels.Clear();
                 previewLabels.Add(new Rect(start.x-12,start.y-12,24,24));
                 if(showCities)
                 {
-                    foreach(var city in cities)
+                    foreach(var city in item.Cities)
                     {
-                        var point=At(city.Center);
                         var box=city.Bounds(chart,previewCenter,previewZoom);
-                        bool small=Math.Max(box.width,box.height)<16;
-                        if(small)
-                        {
-                            if(!bounds.Contains(point))continue;
-                            point.x=Mathf.Clamp(point.x,bounds.x+8,bounds.xMax-8);
-                            point.y=Mathf.Clamp(point.y,bounds.y+8,bounds.yMax-8);
-                            Fill(new Rect(point.x-8,point.y-8,16,16),Ink,5);
-                            Fill(new Rect(point.x-5,point.y-5,10,10),Mint,3);
-                            box=new Rect(point.x-10,point.y-10,20,20);
-                        }
-                        else
-                        {
-                            if(!box.Overlaps(bounds))continue;
-                            // A city may straddle the divider or run off the edge when panning.
-                            var clip=Rect.MinMaxRect(Math.Max(box.x,bounds.x),Math.Max(box.y,bounds.y),
-                                Math.Min(box.xMax,bounds.xMax),Math.Min(box.yMax,bounds.yMax));
-                            var uvRect=new Rect((clip.x-box.x)/box.width,(box.yMax-clip.yMax)/box.height,
-                                clip.width/box.width,clip.height/box.height);
-                            GUI.DrawTextureWithTexCoords(clip,city.Texture,uvRect,true);
-                        }
+                        if(Math.Max(box.width,box.height)<16||!box.Overlaps(bounds))continue;
+                        var clip=Rect.MinMaxRect(Math.Max(box.x,bounds.x),Math.Max(box.y,bounds.y),
+                            Math.Min(box.xMax,bounds.xMax),Math.Min(box.yMax,bounds.yMax));
+                        var uvRect=new Rect((clip.x-box.x)/box.width,(box.yMax-clip.yMax)/box.height,
+                            clip.width/box.width,clip.height/box.height);
+                        city.DrawOutline(clip,uvRect);
                         previewLabels.Add(box);
-                        if(!small||marker==city)Tag(city.Area.Name,new Vector2(point.x,box.y-16),Mint);
+                    }
+                    GatherMarkers(item,bounds,right==1);
+                    foreach(var (city,point) in previewMarkers)
+                    {
+                        SiteSymbol(point,city.Radius,city.Area.IsCountySeat);
+                        previewLabels.Add(new Rect(point.x-10,point.y-10,20,20));
+                    }
+                    foreach(var (city,point) in previewMarkers)
+                    {
+                        if(marker!=city&&!(right==1&&previewStart==city.Area)&&
+                            previewZoom<(city.Priority==0?2:city.Priority<=2?4:8))continue;
+                        float top=Mathf.Min(point.y-12,city.Bounds(chart,previewCenter,previewZoom).y);
+                        Tag(city.Area.Name,new Vector2(point.x,top-15),Mint);
                     }
                 }
                 if(showBorders)
@@ -999,7 +1107,8 @@ namespace ProjectCounty.Foundation
                 bool Tag(string name,Vector2 point,Color color)
                 {
                     if(bounds.width<140||!bounds.Contains(point)||point.y<chart.y+64||point.y>chart.yMax-70)return false;
-                    var tag=new Rect(Mathf.Clamp(point.x-68,bounds.x+2,bounds.xMax-138),point.y-12,136,24);
+                    float width=Math.Min(bounds.width-4,TextWidth(name,13,true)+18);
+                    var tag=new Rect(Mathf.Clamp(point.x-width*.5f,bounds.x+2,bounds.xMax-width-2),point.y-12,width,24);
                     foreach(var used in previewLabels)if(tag.Overlaps(used))return false;
                     previewLabels.Add(tag);
                     Fill(tag,new Color(.03f,.09f,.11f,.8f),6);

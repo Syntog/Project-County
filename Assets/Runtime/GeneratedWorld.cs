@@ -34,7 +34,7 @@ namespace ProjectCounty.Foundation
             var reference=WorldAtlas.Generate(original);
             Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
             Survey=new RegionalSurvey(Atlas);
-            Counties=r.version>=5?TerrainSurvey.Build(reference,Atlas,r,out locations):
+            Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations):
                 WorldCounties.Survey(reference,r,out locations);
             Start=ChooseStart();
         }

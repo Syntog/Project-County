@@ -28,15 +28,15 @@ namespace ProjectCounty.Foundation
             this.basis=basis;this.atlas=atlas;this.recipe=recipe;
         }
 
-        public static JurisdictionMap Build(WorldAtlas basis,WorldAtlas atlas,WorldRecipe recipe,out byte[] pixels)
+        public static JurisdictionMap Build(WorldAtlas basis,GeneratedWorld world,out byte[] pixels)
         {
-            var survey=new TerrainSurvey(basis,atlas,recipe);
+            var survey=new TerrainSurvey(basis,world.Atlas,world.Recipe);
             var rim=new Ring{new(0,0),new(N,0),new(N,N),new(0,N)};
             survey.polygons.Add(rim);
             survey.junctions.UnionWith(rim);
-            survey.Divide(rim,recipe.counties);
+            survey.Divide(rim,world.Recipe.counties);
             pixels=new byte[N*N];
-            return survey.Publish(pixels);
+            return survey.Publish(pixels,world);
         }
 
         static int Index(int x,int z)=>Math.Clamp(z,0,N-1)*N+Math.Clamp(x,0,N-1);
@@ -346,7 +346,7 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        JurisdictionMap Publish(byte[] pixels)
+        JurisdictionMap Publish(byte[] pixels,GeneratedWorld world)
         {
             // Split once at each junction, not once per atlas cell.
             var shared=new Dictionary<(Point,Point),int>();
@@ -374,13 +374,18 @@ namespace ProjectCounty.Foundation
                 }
                 Rows(polygon,1,(z,x,until)=>Array.Fill(pixels,(byte)id,z*N+x,until-x));
                 var sites=Land(polygon);
-                var city=City(polygon,sites,id,out var label);
+                Point label;
+                Area city=null;
+                if(recipe.version>=6)label=CountyLabel(sites);
+                else city=City(polygon,sites,id,out label);
                 areas.Add(new Area{id="county-"+id,name=WorldCounties.CountyName(recipe.seed,id),
                     label=Metres(label),ring=ring.ToArray()});
-                areas.Add(city);
+                if(city!=null)areas.Add(city);
             }
-            return new JurisdictionMap(new JurisdictionMap.Definition{mapId=recipe.Code,zoomScale=1,
-                borders=borders.ToArray(),areas=areas.ToArray()});
+            JurisdictionMap Catalog()=>new(new JurisdictionMap.Definition{mapId=recipe.Code,zoomScale=1,
+                borders=borders.ToArray(),areas=areas.ToArray()},derived:true);
+            if(recipe.version>=6)Distribute(world,Catalog(),pixels);
+            return Catalog();
         }
     }
 }

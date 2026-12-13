@@ -45,7 +45,6 @@ namespace ProjectCounty.Foundation
         const float LocalGrowthRadius=1100;
         internal const int MaximumHomes=2048;
         internal const int FrameSteps=96;
-        const int MaximumTowns=256;
         const int MinimumDensity=6;
         static readonly float[] Headings={0,-16,18,-30,32,45};
         readonly TerrainMap map;
@@ -202,7 +201,7 @@ namespace ProjectCounty.Foundation
             town=null;
             var rules=TownGrowthRules.Current;
             if(rules==null){error="City placement is disabled because the growth rules could not be loaded.";return false;}
-            if(towns.Count>=MaximumTowns||nextId==int.MaxValue){error="This map has reached its town limit.";return false;}
+            if(nextId==int.MaxValue){error="No settlement identifiers remain.";return false;}
             if(!Dry(site,wet)){error="Choose dry land for the town.";return false;}
             var limits=map.BaseJurisdictions.TownLimits(nextId,site);
             if(InArea(limits.Id)!=null){error="This city is already growing.";return false;}
@@ -621,7 +620,6 @@ namespace ProjectCounty.Foundation
         internal static bool ValidSnapshot(TownRecord[] records)
         {
             if(records==null)return true;
-            if(records.Length>MaximumTowns)return false;
             var seen=new HashSet<int>();
             foreach(var record in records)if(!Valid(record)||!seen.Add(record.id))return false;
             return true;
@@ -629,7 +627,7 @@ namespace ProjectCounty.Foundation
 
         internal void Receive(TownRecord record)
         {
-            if(!Valid(record)||towns.Count>=MaximumTowns&&!towns.ContainsKey(record.id))
+            if(!Valid(record))
                 throw new ArgumentException("Invalid town update.");
             var town=Read(record);
             if(towns.TryGetValue(town.Id,out var previous))

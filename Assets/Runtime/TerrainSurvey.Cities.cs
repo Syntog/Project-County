@@ -89,7 +89,7 @@ namespace ProjectCounty.Foundation
         // Route a closed succession of cross-sections around the chosen site.
         // Penalise changes in radius and crossing water. Favour the near bank
         // of a channel or lake, and actual crests over uniform high ground.
-        Vertex[] TraceCity(Point center)
+        Vertex[] TraceCity(Point center,double scale=1)
         {
             // Align the longest dimension with the local contour. On open
             // land the survey closes with straighter sections. Rough ground
@@ -102,7 +102,7 @@ namespace ProjectCounty.Foundation
             else {dx/=length;dz/=length;}
             var directions=new Point[Rays];
             var cost=new double[Rays,Steps];
-            Point Position(int k,int j)=>new(center.X+directions[k].X*Radius(j),center.Z+directions[k].Z*Radius(j));
+            Point Position(int k,int j)=>new(center.X+directions[k].X*Radius(j)*scale,center.Z+directions[k].Z*Radius(j)*scale);
             int anchor=0,seedRadius=0;
             double best=double.PositiveInfinity;
             for(int k=0;k<Rays;k++)
