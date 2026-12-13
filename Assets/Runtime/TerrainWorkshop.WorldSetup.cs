@@ -492,7 +492,7 @@ namespace ProjectCounty.Foundation
 
         bool SetupButton(Rect r,string label,bool active=false,bool available=true)
         {
-            Fill(r,active?Mint:Well,8);
+            Fill(r,active?Accent:Well);
             bool on=GUI.enabled;
             GUI.enabled=on&&available;
             bool click=Hit(r);
@@ -518,7 +518,7 @@ namespace ProjectCounty.Foundation
             bool enabled=GUI.enabled;
             GUI.enabled=enabled&&!confirmWorld;
             Fill(new Rect(0,0,w,h),new Color(.015f,.045f,.065f,.86f));
-            Frame(sheet,18);
+            Frame(sheet);
             DrawWorldControls(sheet.x+26,chart.y,side);
             DrawWorldMap(chart);
             DrawWorldSummary(chart.xMax+24,chart.y,side);
@@ -552,9 +552,9 @@ namespace ProjectCounty.Foundation
         void DrawWorldControls(float x,float top,float side)
         {
             float gap=(side-726)/5;
-            Glyph(new Rect(x,top+7,46,46),"mark",Color.white);
+            Glyph(new Rect(x,top+7,46,46),"crest",Accent);
             Text(new Rect(x+59,top+1,270,32),"New world",26,Paper,bold:true);
-            Text(new Rect(x+60,top+33,264,24),"1,000 × 1,000 miles",15,Mint);
+            Text(new Rect(x+60,top+33,264,24),"1,000 × 1,000 miles",15,Accent);
             float y=top+71+gap;
             Text(new Rect(x,y,235,21),"LANDSCAPE",13,Muted,bold:true);
             y+=28;
@@ -563,13 +563,13 @@ namespace ProjectCounty.Foundation
                 string type=WorldTypes[i];
                 var tile=new Rect(x+(i%2)*172,y+(i/2)*42,164,36);
                 bool chosen=draft.type==type;
-                Fill(tile,chosen?Mint:Well,8);
+                Fill(tile,chosen?Accent:Well);
                 if(Hit(tile)&&!chosen)
                 {
                     draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties};
                     RequestPreview(true);
                 }
-                Glyph(new Rect(tile.x+10,tile.y+8,20,20),WorldIcons[i],chosen?Ink:Mint);
+                Glyph(new Rect(tile.x+10,tile.y+8,20,20),WorldIcons[i],chosen?Ink:Accent);
                 Text(new Rect(tile.x+39,tile.y,123,36),new WorldRecipe{type=type}.TypeName,
                     15,chosen?Ink:Paper,bold:chosen);
             }
@@ -618,7 +618,7 @@ namespace ProjectCounty.Foundation
             Tune("Ocean","water",ref draft.ocean,draft.HasOcean);
             y+=12+gap;
             Fill(new Rect(x,y-6,336,1),Line);
-            Glyph(new Rect(x,y+14,20,20),"boundaries",Mint);
+            Glyph(new Rect(x,y+14,20,20),"boundaries",Accent);
             Text(new Rect(x+29,y,150,48),"Counties",16,Paper);
             int change=0;
             if(SetupButton(new Rect(x+199,y+6,40,36),"−",false,draft.counties>4))change=-1;
@@ -644,7 +644,7 @@ namespace ProjectCounty.Foundation
 
             void Tune(string label,string icon,ref int amount,bool available=true)
             {
-                Glyph(new Rect(x,y+10,19,19),icon,available?Mint:Muted);
+                Glyph(new Rect(x,y+10,19,19),icon,available?Accent:Muted);
                 Text(new Rect(x+29,y,72,39),label,16,available?Paper:Muted);
                 float left=x+100;
                 if(available)
@@ -658,10 +658,10 @@ namespace ProjectCounty.Foundation
                     if(amount!=rounded){amount=rounded;RequestPreview();}
                     float fill=195*amount/100f;
                     Fill(new Rect(left,y+17,195,5),Well,3);
-                    Fill(new Rect(left,y+17,fill,5),Mint,3);
+                    Fill(new Rect(left,y+17,fill,5),Accent,3);
                     Fill(new Rect(left+97,y+14,1,11),Line);
                     Fill(new Rect(left+fill-7,y+12,15,15),Paper,8);
-                    Text(new Rect(x+299,y,37,39),amount.ToString(),15,Mint,TextAnchor.MiddleRight,true);
+                    Text(new Rect(x+299,y,37,39),amount.ToString(),15,Accent,TextAnchor.MiddleRight,true);
                 }
                 else Text(new Rect(left,y,236,39),"Inland landscape",14,Muted,TextAnchor.MiddleRight);
                 y+=39;
@@ -673,7 +673,7 @@ namespace ProjectCounty.Foundation
             const int width=224;
             float gap=(side-726)/4;
             Text(new Rect(x,top,188,34),"Preview",21,Paper,bold:true);
-            Glyph(new Rect(x+201,top+5,23,23),"layers",Mint);
+            Glyph(new Rect(x+201,top+5,23,23),"layers",Accent);
             float y=top+43;
             Layer("Fertility","farms",ref showSoil);
             Layer("County lines","boundaries",ref showBorders);
@@ -769,8 +769,8 @@ namespace ProjectCounty.Foundation
             {
                 var row=new Rect(x,y,width,35);
                 if(Hit(row))active=!active;
-                Glyph(new Rect(x+4,y+7,21,21),glyph,active?Mint:Muted);
-                Text(new Rect(x+36,y,width-83,35),name,16,active?Mint:Paper);
+                Glyph(new Rect(x+4,y+7,21,21),glyph,active?Accent:Muted);
+                Text(new Rect(x+36,y,width-83,35),name,16,active?Accent:Paper);
                 Switch(new Rect(x+width-39,y+7,36,21),active);
                 y+=35;
             }
@@ -874,7 +874,7 @@ namespace ProjectCounty.Foundation
                 int scale=miles>=750?100:miles>=300?50:miles>=140?20:10;
                 float extent=chart.width*scale/miles;
                 Fill(new Rect(chart.x+12,chart.yMax-50,extent+20,38),Surface,7);
-                Fill(new Rect(chart.x+22,chart.yMax-23,extent,2),Mint);
+                Fill(new Rect(chart.x+22,chart.yMax-23,extent,2),Accent);
                 Text(new Rect(chart.x+22,chart.yMax-49,extent,23),scale+" mi",13,Paper,TextAnchor.MiddleCenter,true);
                 if(previewZoom>=4&&reference==null&&PreviewCurrent)
                 {
@@ -882,7 +882,7 @@ namespace ProjectCounty.Foundation
                     Fill(badge,Surface,8);
                     string status=HasRegion?$"{TerrainMap.Extent/previewZoom/WorldPreview.RegionSize:0} m detail":
                         regionFailed?"Overview":"Refining…";
-                    Text(badge,status,14,HasRegion?Mint:Paper,TextAnchor.MiddleCenter,true);
+                    Text(badge,status,14,HasRegion?Accent:Paper,TextAnchor.MiddleCenter,true);
                 }
                 if(inside)
                 {
@@ -926,7 +926,7 @@ namespace ProjectCounty.Foundation
                 else
                 {
                     Text(badge,preview==null?"Generating world…":"Updating preview…",17,Paper,TextAnchor.MiddleCenter,true);
-                    Fill(new Rect(badge.x+12+240*Mathf.PingPong(Time.unscaledTime*.85f,1),badge.yMax-6,100,3),Mint,2);
+                    Fill(new Rect(badge.x+12+240*Mathf.PingPong(Time.unscaledTime*.85f,1),badge.yMax-6,100,3),Accent,2);
                 }
             }
 

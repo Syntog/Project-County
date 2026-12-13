@@ -53,7 +53,7 @@ At 16× the preview samples the terrain at about 98 m intervals.
 loads finer terrain as you explore, down to about 12.3 m between elevation
 samples. Start with your own roads and settlements. Higher fertility gives
 established farms a better chance to expand where the ground is suitable.
-To see the soil score at the pointer, open **Overlays → Map → Fertility**.
+To see the soil score at the pointer, open **Overlays → Terrain → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
@@ -113,17 +113,21 @@ The `.county.bak` files are the previous copies.
 
 ## Controls
 
-### Coastline interface
+### Signal interface
 
 - The bottom toolbar has **Terrain**, **Roads**, **Water**, **Cities** and **Farms**
-  tabs. Click the selected tab or its chevron to collapse or expand the tray.
+  tabs. Click the selected tab again to close its tray and stop using the tool.
   Press Esc to dismiss an open panel or cancel a tool.
-- **Overlays** (O) toggles the map layer panel. Its badge counts visible layers.
-  Choose boundaries, roads, farms, city phases and contours independently.
-  **Clear all** affects only visibility. **Farms → Automatic farms** controls growth.
+- **Overlays** (O) opens a horizontal category bar. Choose a category to
+  toggle individual layers in the panel on the right. Dots mark categories
+  with visible layers. The number beside **Overlays** counts active layers.
+  **Clear all overlays** affects only visibility. **Farms → Automatic farms**
+  controls growth.
+- **Overlays → Water** highlights shorelines and colors local water from
+  shallow to deep. Zoom in on generated worlds to see the depth colors.
 - **Space** or the pause button stops water flow and automatic growth.
-  Resume at the previous speed, or choose 1×, 3×, 5× or 10×. The clock shows
-  elapsed simulated session time. Everyone in multiplayer needs the same game version.
+  Resume at the previous speed, or choose 1×, 3×, 5× or 10×. Hover over a
+  speed to see elapsed simulation time. Everyone in multiplayer needs the same game version.
   Only the host controls speed, pause, farm automation and saves.
 - Workshop construction is free, so the treasury reads **Unlimited**.
   The population estimate uses 3 residents per house or farmhouse, 6 per duplex,
@@ -134,9 +138,9 @@ The `.county.bak` files are the previous copies.
 - On the minimap, click to jump, use + and − to zoom, or expand the map
   from its upper right. The target returns to the starting point. Click N or press Home
   to fit the full region.
-- **Cedar Coast** opens the expanded classic map with 10 counties
-  and 35 named city areas. Click a name to open its area panel. **Boundaries**
-  toggles the map overlay.
+- The classic **Cedar Coast** map has 10 counties and 35 named city areas.
+  Click a county or city name in the top bar to open its details.
+  **Overlays → Boundaries** toggles map boundaries.
 - At local zoom, choose **Raise**, **Lower**, **Smooth**, or **Flatten** and
   drag over the ground. Set the radius and strength in the brush panel.
   Hold Shift to reverse raise or lower. The **Sample** button in Flatten
@@ -155,10 +159,11 @@ The `.county.bak` files are the previous copies.
 - Choose **Water**, aim the floating source ball at a depression, and hold
   the left mouse button to pour. Releasing stops the source and lets the water
   settle or spill downhill. Cut a channel below sea level to connect a dry
-  basin to the ocean. **Test boat wake** opens a local ocean demo.
-- Choose **Roads** and select an Interstate, Regional Highway, City Arterial,
-  Collector, Rural Gravel, Local Street, or Narrow Lane. **Straight** uses two
-  clicks. **Curved** uses a start, curve control point and end. **Parallel**
+  basin to the ocean. **Test wake** opens a local ocean demo.
+- Choose **Roads** and click a road image in the palette. Hover over a road
+  to see its full name and width. The buttons above the right end of the
+  palette control the shape. **Straight** uses two clicks. **Curved** uses
+  a start, curve control point and end. **Parallel**
   follows the selected segment's alignment at the centerline spacing set in the panel.
   Move to the desired side and click to build. Snap to the centerline
   anywhere on an existing road. At-grade crossings and branches form
@@ -168,7 +173,12 @@ The `.county.bak` files are the previous copies.
   The blueprint shows pavement, rock cuts in tan, and embankments in green.
   The cursor box shows the grade and total turn with recommendations for the selected road.
   Amber marks an advisory and red marks a blocked placement.
-  **Remove** deletes a segment and releases its terrain grading.
+  The eraser (**Remove road**) deletes a segment and releases its terrain grading.
+- The buttons above the left end of the road palette select **Auto**,
+  **Surface**, **Bridge** or **Tunnel**. Use + and − to change bridge rise
+  or tunnel depth. Page Up and Page Down adjust elevation in 3 m steps.
+  Hold Shift for 1 m steps. **Overlays → Roads → Bridges and tunnels**
+  highlights these structures.
 - Draw a local street on dry, mostly flat ground with room for three houses.
   Choose **Place City** and click beside the street. Towns use existing city limits or
   receive a fixed starter boundary on unincorporated land. They fill
@@ -197,6 +207,9 @@ map coverage, consistent terrain in different traversal orders, saved edits,
 and joining a seeded host. The Windows build runs this check automatically.
 The `-worldSmoke` option in the screenshot test player exercises the preview,
 regional detail, overlay controls, streamed tiles and switching maps.
+Run the test player with `-signalSmoke` to exercise all five tabs, seven road
+types, formation and structure controls, overlays, speed, minimap and menus.
+It writes screenshots to `SignalShots` next to the test player.
 
 Farm parcel clipping uses [Clipper2 2.0.0](https://www.nuget.org/packages/Clipper2/2.0.0)
 under the [Boost Software License](Assets/Plugins/Clipper2/License.txt).

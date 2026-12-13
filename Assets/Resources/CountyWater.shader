@@ -25,6 +25,7 @@ Shader "County/Water"
             #include "../Shaders/SurfaceSampling.cginc"
 
             float _DynamicWater, _CountyWaterMaskEnabled, _CountyWakeEnabled, _CountyDiagnosticMode;
+            float2 _CountyWaterOverlay;
             float _CountySimulationTime, _CountyWaterPresentationTime;
             sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
             sampler2D _ShoreDistance;
@@ -242,6 +243,16 @@ Shader "County/Water"
                     // Match the regional surface before dropping this sheet.
                     float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),smoothstep(0,8,shoreDistance));
                     color=lerp(color,water,smoothstep(6500,11500,distanceToView));
+                }
+                // Both static surfaces and the simulation encode depth as 1 - exp(-metres / 2).
+                if(_CountyWaterOverlay.x>.5)
+                    color=lerp(float3(.502,.906,.933),float3(.067,.255,.569),saturate(depth));
+                if(_CountyWaterOverlay.y>.5)
+                {
+                    float shoreBand=1-smoothstep(0,max(.045,depthPerPixel*2),depth);
+                    if(_SmoothShores>.5&&_DynamicWater<.5)
+                        shoreBand=1-smoothstep(0,max(.1,fwidth(shoreDistance)*2),shoreDistance);
+                    color=lerp(color,float3(.94,1,1),shoreBand);
                 }
                 return float4(color,1);
             }

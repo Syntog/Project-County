@@ -4,15 +4,15 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class TerrainWorkshop
     {
-        static readonly string[] TabNames={"Terrain","Roads","Water","Cities","Farms"};
+        static readonly string[] TabNames={"TERRAIN","ROADS","WATER","CITIES","FARMS"};
         static readonly string[] TabIcons={"terrain","roads","water","cities","farms"};
         static readonly string[] BrushIcons={"raise","lower","smooth","flatten"};
-        static readonly string[] ModeNames={"Straight","Curved","Parallel","Remove"};
-        static readonly string[] ModeIcons={"straight","curved","parallel","remove"};
-        static readonly RoadType[] RoadOrder={RoadType.NarrowLane,RoadType.LocalStreet,RoadType.Collector,
-            RoadType.Arterial,RoadType.RegionalHighway,RoadType.RuralGravel,RoadType.Interstate};
+        static readonly string[] ModeNames={"Straight","Curved","Parallel"};
+        static readonly string[] ModeIcons={"straight","curved","parallel"};
+        static readonly RoadType[] RoadOrder={RoadType.LocalStreet,RoadType.Arterial,RoadType.Collector,
+            RoadType.NarrowLane,RoadType.RuralGravel,RoadType.RegionalHighway,RoadType.Interstate};
         int activeTab;
-        bool collapsed;
+        bool collapsed=true;
 
         void ChooseTab(int index)
         {
@@ -36,200 +36,153 @@ namespace ProjectCounty.Foundation
             session.RecordDebugAction("Brush: "+mode);
         }
 
+        Rect roadPalette,roadFormation,roadStructures,roadRemove,roadOffset,roadSpacingBox;
+        static readonly string[] RoadLabels={"LOCAL STREET","ARTERIAL","COLLECTOR","NARROW LANE",
+            "RURAL GRAVEL","HIGHWAY","INTERSTATE"};
+
+        void CollapseTools()
+        {
+            ChooseTab(0);
+            collapsed=true;
+        }
+
         void DrawTools()
         {
             Frame(toolbar);
-            float x=toolbar.x+12,y=toolbar.y;
             for(int i=0;i<TabNames.Length;i++)
             {
-                var tab=new Rect(x+131*i,y+2,131,52);
-                if(Hit(tab))
-                {
-                    if(activeTab==i)collapsed=!collapsed;
-                    else ChooseTab(i);
-                }
-                bool active=activeTab==i;
-                var color=active?Mint:Muted;
-                if(active)Fill(new Rect(tab.x+16,y,99,3),Mint,2);
-                float left=tab.x+(i==0?23:28);
-                Glyph(new Rect(left,y+17,22,22),TabIcons[i],color);
-                Text(new Rect(left+31,y,76,56),TabNames[i],16,color,bold:true);
+                var r=new Rect(toolbar.x+i*100,toolbar.y,100,toolbar.height);
+                if(!Segment(r,TabNames[i],!collapsed&&activeTab==i,TabIcons[i]))continue;
+                if(!collapsed&&activeTab==i)CollapseTools();
+                else ChooseTab(i);
+                return;
             }
-            if(IconButton(new Rect(toolbar.xMax-45,y+11,33,34),collapsed?"arrowUp":"arrowDown",
-                collapsed?"Expand tools":"Collapse tools"))collapsed=!collapsed;
-            if(!collapsed)
-            {
-                switch(activeTab)
-                {
-                    case 0:TerrainTools();break;
-                    case 1:RoadTools();break;
-                    case 2:WaterTools();break;
-                    case 3:CityTools();break;
-                    case 4:FarmTools();break;
-                }
-            }
-            if(inspector.height<=0)return;
-            Frame(inspector);
-            float ix=inspector.x+15,iy=inspector.y+10,iw=inspector.width-30;
-            if(roadTool)RoadSettings(ix,iy,iw);
-            else if(editing)BrushSettings(ix,iy,iw);
-            else if(waterTool)WaterSettings(ix,iy,iw);
-            else if(activeTab==3)DrawTownInspector(ix,iy,iw);
+            if(collapsed)return;
+            if(activeTab==1)RoadTools();
+            else DrawContextTools();
         }
 
-        Rect Cell(int index,int count)
+        void LayoutRoadTools(float w)
         {
-            float step=(toolbar.width-17)/count;
-            return new Rect(toolbar.x+12+index*step,toolbar.y+56,step-7,94);
-        }
-
-        bool Tile(Rect r,string icon,string name,bool active=false,string tip=null)
-        {
-            Fill(r,active?Mint:Line,10);
-            Fill(new Rect(r.x+1.5f,r.y+1.5f,r.width-3,r.height-3),
-                active?new Color(.15f,.30f,.3f):new Color(.13f,.21f,.23f),9);
-            bool click=Hit(r,tip);
-            bool tight=r.width<100;
-            Glyph(new Rect(r.center.x-36,r.y+(tight?3:8),72,52),icon,Color.white);
-            Text(new Rect(r.x+2,r.y+(tight?54:59),r.width-4,tight?36:29),name,tight?13:14,
-                active?Mint:Paper,TextAnchor.MiddleCenter,true);
-            return click;
-        }
-
-        void TerrainTools()
-        {
-            if(Tile(Cell(0,6),"explore","Explore",!editing,
-                "Right drag to orbit  ·  Middle drag or WASD to pan  ·  Scroll to zoom"))ChooseTab(0);
-            for(int i=0;i<BrushIcons.Length;i++)
+            float cell=Mathf.Clamp(Mathf.Round(w*.071f),104,116);
+            float width=(cell+3)*RoadOrder.Length+7;
+            float height=Mathf.Round(cell/1.55f)+34;
+            roadPalette=new Rect(Mathf.Round((w-width)*.5f),toolbar.y-6-height,width,height);
+            float y=roadPalette.y-40;
+            roadFormation=new Rect(roadPalette.xMax-135,y,135,35);
+            roadRemove=new Rect(roadFormation.x-45,y,40,35);
+            roadStructures=new Rect(roadPalette.x,y,244,35);
+            boundaryReservations.Add(roadPalette);
+            boundaryReservations.Add(roadFormation);
+            boundaryReservations.Add(roadRemove);
+            boundaryReservations.Add(roadStructures);
+            roadOffset=roadSpacingBox=default;
+            if(roadMode==RoadMode.Remove)return;
+            if(roadStructure is RoadStructure.Bridge or RoadStructure.Tunnel)
             {
-                var mode=(BrushMode)i;
-                if(Tile(Cell(i+1,6),BrushIcons[i],mode.ToString(),editing&&brushMode==mode))ChooseBrush(mode);
+                roadOffset=new Rect(roadStructures.xMax+5,y,145,35);
+                boundaryReservations.Add(roadOffset);
             }
-            var box=Cell(5,6);
-            bool enabled=GUI.enabled;
-            for(int i=0;i<2;i++)
+            if(roadMode==RoadMode.Parallel)
             {
-                GUI.enabled=enabled&&!session.IsGuest&&(i==0?map.CanUndo:map.CanRedo);
-                var r=new Rect(box.x,box.y+50*i,box.width,44);
-                Fill(r,Hover,8);
-                if(Hit(r,i==0?"Undo terrain stroke  ·  Ctrl+Z":"Redo terrain stroke  ·  Ctrl+Y"))History(i==1);
-                Glyph(new Rect(r.x+19,r.y+13,18,18),i==0?"undo":"redo",Muted);
-                Text(new Rect(r.x+45,r.y,60,r.height),i==0?"Undo":"Redo",14,Paper,bold:true);
+                roadSpacingBox=new Rect(roadRemove.x-171,y,166,35);
+                boundaryReservations.Add(roadSpacingBox);
             }
-            GUI.enabled=enabled;
         }
 
         void RoadTools()
         {
+            // The road art carries its own alpha. Only the backing plate is translucent.
+            Fill(roadPalette,new Color32(28,31,36,193));
+            Outline(roadPalette,Border);
+            float step=(roadPalette.width-7)/RoadOrder.Length;
             for(int i=0;i<RoadOrder.Length;i++)
             {
                 var type=RoadOrder[i];
+                var r=new Rect(roadPalette.x+5+i*step,roadPalette.y+5,step-3,roadPalette.height-10);
+                var name=new Rect(r.x,r.yMax-24,r.width,24);
+                bool active=roadMode!=RoadMode.Remove&&roadType==type;
+                if(active)Fill(r,new Color(1,.75f,.25f,.10f));
                 var profile=RoadProfile.For(type);
-                string name=type==RoadType.RegionalHighway?"Regional\nHighway":profile.Name;
-                if(!Tile(Cell(i,7),"road"+i,name,roadMode!=RoadMode.Remove&&roadType==type))continue;
-                if(roadMode==RoadMode.Remove)roadMode=RoadMode.Straight;
-                roadType=type;
-                if(roadMode==RoadMode.Parallel)HideRoadPreview();
-                else ResetRoadPlacement();
+                var tip=$"{profile.Name}  ·  {profile.HalfWidth*2:F1} m wide  ·  {profile.HalfWidth*2/.3048f:F0} ft";
+                if(Hit(r,tip))
+                {
+                    if(roadMode==RoadMode.Remove)roadMode=RoadMode.Straight;
+                    roadType=type;
+                    if(roadMode==RoadMode.Parallel)HideRoadPreview();
+                    else ResetRoadPlacement();
+                }
+                Glyph(new Rect(r.x,r.y,r.width,r.height-24),"surface"+i,Color.white);
+                Fill(name,active?Accent:Surface);
+                Text(name,RoadLabels[i],12,active?Ink:Paper,TextAnchor.MiddleCenter,true);
+                Outline(r,active?Accent:Line);
+                if(active)
+                {
+                    Outline(new Rect(r.x-1,r.y-1,r.width+2,r.height+2),Accent);
+                    var tick=new Rect(r.x,r.y,17,17);
+                    Fill(tick,Accent);
+                    Glyph(tick,"check",Ink);
+                }
             }
+            Frame(roadFormation);
             for(int i=0;i<ModeNames.Length;i++)
             {
-                var r=new Rect(toolbar.x+12+i*175,toolbar.y+159,168,38);
-                bool on=(int)roadMode==i;
-                Fill(r,on?Mint:Hover,8);
-                if(Hit(r)){roadMode=(RoadMode)i;ResetRoadPlacement();}
-                Glyph(new Rect(r.x+30,r.y+9,20,20),ModeIcons[i],on?Ink:Paper);
-                Text(new Rect(r.x+60,r.y,90,38),ModeNames[i],14,on?Ink:Paper,bold:true);
+                var r=new Rect(roadFormation.x+45*i,roadFormation.y,45,35);
+                Fill(new Rect(r.x,r.y,1,35),Line);
+                if(IconButton(r,ModeIcons[i],ModeNames[i],(int)roadMode==i))
+                {
+                    roadMode=(RoadMode)i;
+                    ResetRoadPlacement();
+                }
             }
-        }
-
-        void WaterTools()
-        {
-            if(Tile(Cell(0,4),"explore","Explore",!waterTool))
-            {FinishStroke();waterTool=false;}
-            if(Tile(Cell(1,4),"source","Add water",waterTool))ChooseTab(2);
-            if(Tile(Cell(2,4),"lake","Test boat wake"))
-            {waterTool=false;ShowWake();}
-            if(Tile(Cell(3,4),"channel","Contour lines",contours))ToggleLayer(4);
-        }
-
-        void CityTools()
-        {
-            if(Tile(Cell(0,4),"inspect","City directory",!cityTool))cityTool=false;
-            if(Tile(Cell(1,4),"place","Place city",cityTool))cityTool=true;
-            if(Tile(Cell(2,4),"limits","Boundaries",boundaries.Visible))ToggleLayer(0);
-            if(Tile(Cell(3,4),"growth","City phases",cityPhases.enabled))ToggleLayer(3);
-        }
-
-        void FarmTools()
-        {
-            if(Tile(Cell(0,4),"barn","Inspect farms",!farmOverlay,"Hover over a farmhouse or parcel to inspect it."))
-                farmOverlay=false;
-            if(Tile(Cell(1,4),"fields","Farm parcels",farmOverlay))ToggleLayer(2);
-            var r=Cell(2,4);
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled&&!session.IsGuest;
-            bool automatic=session.AutomaticFarmsEnabled;
-            if(Tile(r,"auto","Automatic farms",automatic,"Allow farm growth outside city limits"))
-                session.SetAutomaticFarms(!automatic);
-            Switch(new Rect(r.xMax-42,r.y+6,36,21),automatic);
-            GUI.enabled=enabled;
-            r=Cell(3,4);
-            double acres=0;
-            foreach(var farm in map.Farms.Farms.Values)acres+=farm.Acres;
-            Text(new Rect(r.x,r.y+15,r.width,32),$"{map.Farms.Farms.Count:N0} farms",18,Paper,TextAnchor.MiddleCenter,true);
-            Text(new Rect(r.x,r.y+48,r.width,24),$"{acres:N0} acres",15,Mint,TextAnchor.MiddleCenter);
-        }
-
-        void RoadSettings(float x,float y,float width)
-        {
-            var selected=RoadProfile.For(roadType);
-            Text(new Rect(x,y,width,22),roadMode==RoadMode.Remove?"REMOVE ROAD":selected.Name.ToUpperInvariant(),13,Mint,bold:true);
-            string dimensions=$"{selected.HalfWidth*2:F1} m wide  ·  {selected.HalfWidth*2/.3048f:F0} ft";
-            if(roadPreviewVisible&&roadPreview.Path!=null)dimensions+=$"  ·  {roadPreview.Path.Length:N0} m long";
-            Text(new Rect(x,y+24,width,24),roadMode==RoadMode.Remove?"Click a segment to remove it":dimensions,14,Paper);
-            if(roadMode==RoadMode.Remove)
+            Frame(roadRemove);
+            if(IconButton(roadRemove,"demolish","Remove road",roadMode==RoadMode.Remove))
             {
-                Text(new Rect(x,y+52,width,22),"Terrain grading will be released",13,Muted);
-                return;
+                roadMode=roadMode==RoadMode.Remove?RoadMode.Straight:RoadMode.Remove;
+                ResetRoadPlacement();
             }
+            Frame(roadStructures);
             for(int i=0;i<BuildModes.Length;i++)
             {
                 var mode=BuildModes[i];
-                var r=new Rect(x+i*68,y+53,65,31);
-                bool on=mode==roadStructure;
-                Fill(r,on?Mint:Well,6);
-                if(Hit(r)){roadStructure=mode;HideRoadPreview();}
-                Text(r,mode.ToString(),14,on?Ink:Paper,TextAnchor.MiddleCenter,on);
+                var r=new Rect(roadStructures.x+61*i,roadStructures.y,61,35);
+                if(Segment(r,mode.ToString(),mode==roadStructure&&roadMode!=RoadMode.Remove,tip:StructureHints[i]))
+                {
+                    if(roadMode==RoadMode.Remove)roadMode=RoadMode.Straight;
+                    roadStructure=mode;
+                    HideRoadPreview();
+                }
             }
-            if(roadStructure is RoadStructure.Bridge or RoadStructure.Tunnel)
+            if(roadOffset.width>0)
             {
+                Frame(roadOffset);
                 bool up=roadStructure==RoadStructure.Bridge;
-                float value=up?bridgeRise:tunnelDepth;
-                var minus=new Rect(x,y+92,34,29);var plus=new Rect(x+width-34,y+92,34,29);
-                if(IconButton(minus,"minus","Reduce offset"))AdjustElevation(up?-1:1);
-                if(IconButton(plus,"plus","Increase offset"))AdjustElevation(up?1:-1);
-                Text(new Rect(x+36,y+92,width-72,29),$"{(up?"Deck rise":"Bore depth")}   {value:0} m",15,up?DeckTint:BoreTint,TextAnchor.MiddleCenter,true);
-                Text(new Rect(x,y+124,width,20),"PgUp / PgDn   3 m     Shift   1 m",13,Muted,TextAnchor.MiddleCenter);
+                if(IconButton(new Rect(roadOffset.x,roadOffset.y,29,35),"minus","Reduce offset"))AdjustElevation(up?-1:1);
+                if(IconButton(new Rect(roadOffset.xMax-29,roadOffset.y,29,35),"plus","Increase offset"))AdjustElevation(up?1:-1);
+                string amount=up?$"Rise {bridgeRise:0} m":$"Depth {tunnelDepth:0} m";
+                Text(roadOffset,amount,13,up?DeckTint:BoreTint,TextAnchor.MiddleCenter,true);
             }
-            else
+            if(roadSpacingBox.width>0)
             {
-                Text(new Rect(x,y+92,width,23),roadStructure==RoadStructure.Auto?"Cross water and steep terrain":"Grade the land along the road",14,Paper);
-                Text(new Rect(x,y+116,width,21),"PgUp / PgDn for manual elevation",13,Muted);
+                Frame(roadSpacingBox);
+                var selected=RoadProfile.For(roadType);
+                var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
+                float minimum=RoadNetwork.ParallelMinimum(guide,selected);
+                float current=Mathf.Max(minimum,roadSpacing);
+                float x=roadSpacingBox.x,y=roadSpacingBox.y;
+                Text(new Rect(x+7,y,52,35),"Spacing",12,Paper);
+                float spacing=Mathf.Round(SignalSlider(new Rect(x+59,y+6,53,23),current,minimum,RoadNetwork.MaximumSpacing));
+                Text(new Rect(x+113,y,51,35),$"{current:0} m",12,Accent,TextAnchor.MiddleCenter,true);
+                if(spacing!=Mathf.Round(current)){roadSpacing=spacing;HideRoadPreview();}
             }
-            var design=roadPreviewVisible?roadPreview.Path:null;
-            string label=design==null?"Start and end on dry ground":
-                $"{design.Road.structure}    {design.Length:N0} m    Peak grade {design.GradePercent:F1}%";
-            Text(new Rect(x,y+145,width,22),label,13,Mint,bold:true);
-            if(roadMode!=RoadMode.Parallel)return;
-            var guide=map.Roads.Roads.TryGetValue(parallelRoad,out var source)?source.Profile:selected;
-            float minimum=RoadNetwork.ParallelMinimum(guide,selected);
-            float current=Mathf.Max(minimum,roadSpacing);
-            Text(new Rect(x,y+174,width,24),$"Centerline spacing   {current:0} m",14,Paper);
-            float spacing=Mathf.Round(GUI.HorizontalSlider(new Rect(x,y+208,width,17),current,minimum,RoadNetwork.MaximumSpacing));
-            if(spacing!=current){roadSpacing=spacing;HideRoadPreview();}
         }
 
+        static readonly string[] StructureHints={
+            "Automatically cross water and steep terrain",
+            "Grade the land along the road",
+            "Bridge deck rise  ·  Page Up / Down 3 m  ·  Shift 1 m",
+            "Tunnel bore depth  ·  Page Up / Down 3 m  ·  Shift 1 m"
+        };
         static readonly RoadStructure[] BuildModes={RoadStructure.Auto,RoadStructure.Surface,RoadStructure.Bridge,RoadStructure.Tunnel};
         static readonly Color DeckTint=new(.22f,.89f,1),BoreTint=new(.79f,.59f,1);
         void AdjustElevation(int delta)
@@ -238,41 +191,6 @@ namespace ProjectCounty.Foundation
             else if(roadStructure==RoadStructure.Tunnel)tunnelDepth=Mathf.Clamp(tunnelDepth-delta,8,RoadNetwork.MaxLift);
             else roadStructure=delta>0?RoadStructure.Bridge:RoadStructure.Tunnel;
             HideRoadPreview();
-        }
-
-        void BrushSettings(float x,float y,float width)
-        {
-            Text(new Rect(x,y,width,22),brushMode.ToString().ToUpperInvariant()+"  ·  TERRAIN BRUSH",13,Mint,bold:true);
-            Text(new Rect(x,y+26,width,22),$"Radius   {radius:0} m",15,Paper);
-            radius=GUI.HorizontalSlider(new Rect(x,y+53,width,16),radius,24,1600);
-            Text(new Rect(x,y+72,width,22),$"Strength   {Mathf.RoundToInt(strength*100)}%",15,Paper);
-            strength=GUI.HorizontalSlider(new Rect(x,y+99,width,16),strength,.05f,1);
-            if(brushMode==BrushMode.Flatten)
-            {
-                Text(new Rect(x,y+119,100,26),"Target (m)",14,Paper);
-                GUI.SetNextControlName("height");
-                string value=GUI.TextField(new Rect(x+88,y+119,83,26),targetText,10,field);
-                if(value!=targetText)
-                {
-                    targetText=value;
-                    if(float.TryParse(value,out float entered)&&float.IsFinite(entered))
-                        targetHeight=Mathf.Clamp(entered,TerrainMap.MinHeight,TerrainMap.MaxHeight);
-                }
-                if(GUI.Button(new Rect(x+178,y+119,width-178,26),"Sample",picking?activeAction:action))picking=!picking;
-                y+=39;
-            }
-            Text(new Rect(x,y+116,width,21),$"{map.EditCount:N0} edited elevation samples",13,Muted);
-        }
-
-        void WaterSettings(float x,float y,float width)
-        {
-            Text(new Rect(x,y,width,22),"WATER SOURCE",13,Mint,bold:true);
-            Text(new Rect(x,y+25,width,22),$"Flow rate   {waterRate:N0} m³/s",15,Paper);
-            waterRate=GUI.HorizontalSlider(new Rect(x,y+51,width,16),waterRate,300,15000);
-            string flow=session.IsGuest?"Water simulated by host":water.ActiveCount==0?"Flow solver idle":
-                water.ActiveCount+" active water tiles";
-            Text(new Rect(x,y+72,width,21),flow,14,Muted);
-            Text(new Rect(x,y+94,width,21),$"Surface updates   {waterView.UploadMilliseconds:0.00} ms",13,Muted);
         }
 
         void DrawHudStatus()
@@ -288,9 +206,12 @@ namespace ProjectCounty.Foundation
                 roadTool?RoadHelp():waterTool?Clock.Speed==0?"Resume the simulation to pour water":"Hold left mouse to pour water":
                 editing?picking?"Click the ground to sample elevation":"Drag to sculpt  ·  Shift reverses raise and lower  ·  Ctrl+Z undoes a stroke":
                 activeTab==4?"Hover over a farm to see acreage and field counts":null;
-            if(string.IsNullOrEmpty(message))return;
-            Frame(statusRect,10);
-            Text(new Rect(statusRect.x+12,statusRect.y,statusRect.width-24,statusRect.height),message,14,
+            if(string.IsNullOrEmpty(message)){statusWidth=0;return;}
+            statusWidth=Mathf.Min(MaxStatusWidth,TextWidth(message,13)+28);
+            statusRect.width=statusWidth;
+            statusRect.x=Mathf.Round((banner.width-statusWidth)*.5f);
+            Frame(statusRect);
+            Text(new Rect(statusRect.x+12,statusRect.y,statusRect.width-24,statusRect.height),message,13,
                 message==warning?Warm:Paper,TextAnchor.MiddleCenter);
         }
     }

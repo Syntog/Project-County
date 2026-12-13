@@ -1,0 +1,180 @@
+using UnityEngine;
+
+namespace ProjectCounty.Foundation
+{
+    public sealed partial class TerrainWorkshop
+    {
+        // Category order is independent of the layer indices shared with the building tools.
+        const int RoadGroup=0,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
+        static readonly (string label,string heading,int layer)[] OverlayGroups={
+            ("Roads","ROAD OVERLAYS",1),("Farms","FARM OVERLAYS",2),("Boundaries","BOUNDARIES",0),
+            ("City phases","CITY PHASES",3),("Terrain","TERRAIN OVERLAYS",4),
+            ("Planning","BLOCK PLANNING",-1),("Water","WATER OVERLAYS",-1)
+        };
+        const int OverlayHeader=33,OverlayRow=30,OverlayFooter=32;
+        int overlayCategory=-1;
+        Rect overlayPanel;
+        bool waterDepthOverlay,shorelineOverlay;
+
+        int ActiveLayerCount()
+        {
+            int count=(SoilVisible?1:0)+(structureOverlay?1:0)+(waterDepthOverlay?1:0)+(shorelineOverlay?1:0);
+            for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
+            return count;
+        }
+
+        void ClearOverlays()
+        {
+            waterDepthOverlay=shorelineOverlay=structureOverlay=false;
+            if(SoilVisible)tiles.Fertility=showFertility=false;
+            // Use the normal toggles to release selected blocks and county information.
+            for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
+        }
+
+        bool CategoryActive(int i)=>i switch {
+            PlanningGroup=>planningMask!=0,
+            WaterGroup=>waterDepthOverlay||shorelineOverlay,
+            _=>LayerOn(OverlayGroups[i].layer)||(i==RoadGroup&&structureOverlay)||(i==TerrainGroup&&SoilVisible)
+        };
+
+        Rect OverlayTabRect(int i)
+        {
+            float step=(overlayControls.width-2)/OverlayGroups.Length;
+            return new Rect(overlayControls.x+1+i*step,overlayControls.y+1,step,overlayControls.height-2);
+        }
+
+        void LayoutOverlays(float w,float h)
+        {
+            float width=OverlayGroups.Length*121+2;
+            overlayControls=new Rect(w-Edge-width,TopHeight+8,width,36);
+            boundaryReservations.Add(overlayControls);
+            overlayPanel=default;
+            if(overlayCategory<0)return;
+
+            int rows=overlayCategory switch {
+                PlanningGroup=>PlanningTitles.Length,
+                RoadGroup or WaterGroup=>2,
+                TerrainGroup when map.IsProcedural=>2,
+                _=>1
+            };
+            int legend=overlayCategory switch {
+                PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
+                TerrainGroup when SoilVisible=>31,
+                RoadGroup when structureOverlay=>28,
+                WaterGroup when waterDepthOverlay=>31,
+                _=>0
+            };
+            float panelWidth=overlayCategory==PlanningGroup?312:244;
+            overlayPanel=new Rect(overlayControls.xMax-panelWidth,overlayControls.yMax+6,
+                panelWidth,OverlayHeader+rows*OverlayRow+legend+OverlayFooter);
+            boundaryReservations.Add(overlayPanel);
+        }
+
+        void DrawOverlays()
+        {
+            Frame(overlayControls);
+            for(int i=0;i<OverlayGroups.Length;i++)
+            {
+                var tab=OverlayTabRect(i);
+                var group=OverlayGroups[i];
+                bool active=overlayCategory==i;
+                string icon=i==PlanningGroup?"layers":i==WaterGroup?"water":LayerIcons[group.layer];
+                if(Segment(tab,group.label,active,icon,trailing:10))
+                {
+                    overlayCategory=active?-1:i;
+                    return;
+                }
+                if(CategoryActive(i))Fill(new Rect(tab.xMax-10,tab.center.y-2.5f,5,5),active?Ink:Accent,2.5f);
+            }
+            if(overlayCategory<0||overlayPanel.width<=0)return;
+
+            Frame(overlayPanel);
+            float x=overlayPanel.x,y=overlayPanel.y,width=overlayPanel.width;
+            Fill(new Rect(x+1,y+1,width-2,OverlayHeader-1),Hover);
+            var category=OverlayGroups[overlayCategory];
+            Text(new Rect(x+12,y,width-48,OverlayHeader),category.heading,13,Accent,bold:true);
+            if(IconButton(new Rect(overlayPanel.xMax-30,y+3,26,26),"close","Close options"))
+            {
+                overlayCategory=-1;
+                return;
+            }
+            y+=OverlayHeader;
+
+            if(overlayCategory==PlanningGroup)
+            {
+                for(int i=0;i<PlanningTitles.Length;i++)
+                    if(Option(PlanningTitles[i],PlanningOn(i)))TogglePlanning(i);
+                DrawPlanLegend(x,y);
+            }
+            else if(overlayCategory==WaterGroup)
+            {
+                if(Option("Water depth",waterDepthOverlay))waterDepthOverlay=!waterDepthOverlay;
+                if(Option("Shorelines",shorelineOverlay))shorelineOverlay=!shorelineOverlay;
+                if(waterDepthOverlay)DrawDepthKey(x,y);
+            }
+            else
+            {
+                if(Option(LayerTitles[category.layer],LayerOn(category.layer)))ToggleLayer(category.layer);
+                if(overlayCategory==RoadGroup)
+                {
+                    if(Option("Bridges and tunnels",structureOverlay))structureOverlay=!structureOverlay;
+                    if(structureOverlay)
+                    {
+                        Fill(new Rect(x+13,y+8,10,10),DeckTint);
+                        Text(new Rect(x+29,y,86,26),"Bridges",12,Paper);
+                        Fill(new Rect(x+122,y+8,10,10),BoreTint);
+                        Text(new Rect(x+138,y,86,26),"Tunnels",12,Paper);
+                    }
+                }
+                if(overlayCategory==TerrainGroup&&map.IsProcedural)
+                {
+                    if(Option("Fertility",showFertility))tiles.Fertility=showFertility=!showFertility;
+                    if(showFertility)DrawSoilKey(x,y);
+                }
+            }
+
+            var clear=new Rect(x+1,overlayPanel.yMax-OverlayFooter,width-2,OverlayFooter-1);
+            Fill(new Rect(clear.x,clear.y,clear.width,1),Line);
+            bool available=ActiveLayerCount()!=0;
+            if(available&&Hit(clear))ClearOverlays();
+            Text(clear,"Clear all overlays",12,available?Accent:Muted,TextAnchor.MiddleCenter);
+
+            bool Option(string label,bool on)
+            {
+                var r=new Rect(x+1,y,width-2,OverlayRow);
+                y+=OverlayRow;
+                Fill(new Rect(r.x,r.y,r.width,1),Line);
+                bool clicked=Hit(r);
+                Text(new Rect(r.x+11,r.y,r.width-44,r.height),label,13,Paper);
+                var box=new Rect(r.xMax-26,r.center.y-7,14,14);
+                Fill(box,on?Accent:Muted);
+                if(on)Glyph(box,"check",Ink);
+                else Fill(new Rect(box.x+1,box.y+1,12,12),Surface);
+                return clicked;
+            }
+        }
+
+        void DrawSoilKey(float x,float y)
+        {
+            float score=hoverOnMap?map.Fertility(hoveredPoint):-1;
+            Text(new Rect(x+12,y,67,29),score<0?"Soil":$"{score:0} / 100",12,Muted);
+            Text(new Rect(x+79,y,29,29),"Low",12,Muted);
+            for(int i=0;i<SoilColors.Length;i++)Fill(new Rect(x+107+i*15,y+10,15,9),SoilColors[i]);
+            Text(new Rect(x+204,y,36,29),"High",12,Muted);
+        }
+
+        void DrawDepthKey(float x,float y)
+        {
+            // At regional scale the atlas draws coverage without the local water mesh.
+            if(map.IsProcedural&&range>=12000)
+            {
+                Text(new Rect(x+12,y,220,29),"Zoom in to see water depth",12,Muted);
+                return;
+            }
+            Text(new Rect(x+12,y,56,29),"Shallow",12,Muted);
+            Color shallow=new Color32(128,231,238,255),deep=new Color32(17,65,145,255);
+            for(int i=0;i<16;i++)Fill(new Rect(x+67+i*8,y+10,8,9),Color.Lerp(shallow,deep,i/15f));
+            Text(new Rect(x+202,y,39,29),"Deep",12,Muted);
+        }
+    }
+}

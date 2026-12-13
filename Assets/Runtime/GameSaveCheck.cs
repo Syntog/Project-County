@@ -97,7 +97,8 @@ namespace ProjectCounty.Foundation
             AddCrossing(1,RoadStructure.Bridge,start.Z+250,9);
             AddCrossing(2,RoadStructure.Tunnel,start.Z-250,11);
             var state=new GameState{seconds=123.5,speed=0,resumeSpeed=3,focusX=start.X,focusZ=start.Z,
-                pitch=52,range=960,showFertility=true,structureOverlay=true,planningMask=5,legendIndex=2};
+                pitch=52,range=960,showFertility=true,structureOverlay=true,planningMask=5,legendIndex=2,
+                waterDepthOverlay=true,shorelineOverlay=true};
             var saves=new GameSaves(root);
             saves.Write(map,null,state,"River Valley");
             string legacy=Path.Combine(root,"FoundationMap.json");

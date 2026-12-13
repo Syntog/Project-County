@@ -96,7 +96,7 @@ namespace ProjectCounty.Foundation
                 else StartDebugCapture("",false);
             }
             else if(Input.GetKeyDown(KeyCode.F10))
-                StartCoroutine(capture.TakeSplit(cameraView,clean=>tiles.Contours=!clean&&contours,Notify));
+                StartCoroutine(capture.TakeSplit(cameraView,clean=>{tiles.Contours=!clean&&contours;SetWaterOverlays(!clean);},Notify));
         }
 
         void DrawDebugOptions()
@@ -136,8 +136,9 @@ namespace ProjectCounty.Foundation
             string[] privateValues={address,Application.persistentDataPath,Application.dataPath,
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)};
             var connection=multiplayerOpen?Pixels(networkPanel):default;
+            // Repaint may resize the notice after this capture starts.
             var notification=Time.unscaledTime<noticeUntil&&DebugReportPrivacy.Redact(notice,privateValues)!=notice?
-                Pixels(statusRect):default;
+                Pixels(new Rect((banner.width-MaxStatusWidth)*.5f,statusRect.y,MaxStatusWidth,statusRect.height)):default;
             StartCoroutine(capture.TakeDebug(tool,focus,range,Clock.Speed,connection,notification,
                 (width,height)=>CollectDebugReport(width,height,tool,warning,noteText,includeMap,privateValues),Notify));
 

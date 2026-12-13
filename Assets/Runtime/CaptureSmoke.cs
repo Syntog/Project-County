@@ -19,9 +19,13 @@ namespace ProjectCounty.Foundation
         {
             yield return null;
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
-            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-worldSmoke")>=0)
+            var args=Environment.GetCommandLineArgs();
+            bool world=Array.IndexOf(args,"-worldSmoke")>=0;
+            bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
+            if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
                 Application.runInBackground=true;
+                string suite=world?"World":signal?"Signal":"Coastline";
                 string problem=null;
                 void Log(string message,string trace,LogType kind)
                 {
@@ -30,12 +34,12 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+180;
-                var run=WorldSmoke(workshop);
+                var run=world?WorldSmoke(workshop):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
                     {
-                        if(Time.realtimeSinceStartup>deadline)throw new TimeoutException("World smoke timed out.");
+                        if(Time.realtimeSinceStartup>deadline)throw new TimeoutException(suite+" smoke timed out.");
                         if(!run.MoveNext())break;
                     }
                     catch(Exception error){problem=error.ToString();break;}
@@ -43,8 +47,8 @@ namespace ProjectCounty.Foundation
                 }
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
-                if(problem!=null)Debug.LogError("World smoke failed: "+problem);
-                else Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
+                if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
             }
@@ -52,24 +56,6 @@ namespace ProjectCounty.Foundation
             var workshopType=typeof(TerrainWorkshop);
             workshopType.GetField("openWorkshop",privateInstance).SetValue(workshop,true);
             for(int i=0;i<28;i++)yield return null;
-            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-coastlineSmoke")>=0)
-            {
-                var hud=CoastlineSmoke(workshop);
-                // Catch reflection and render errors so an unattended test player never hangs.
-                while(true)
-                {
-                    try { if(!hud.MoveNext())break; }
-                    catch(Exception error)
-                    {
-                        Debug.LogError("Coastline smoke failed: "+error);
-                        Application.Quit(1);
-                        yield break;
-                    }
-                    yield return hud.Current;
-                }
-                Application.Quit();
-                yield break;
-            }
             var camera=Camera.main;
             var root=Path.Combine(Path.GetTempPath(),"CountyScreenshotSmoke-"+Guid.NewGuid().ToString("N"));
             var map=(TerrainMap)workshopType.GetField("map",privateInstance).GetValue(workshop);
@@ -433,16 +419,14 @@ namespace ProjectCounty.Foundation
 
                 if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
                 PaintHud(workshop,target);
-                void Layer(float y)=>PaintHud(workshop,target,
-                    (Read<Rect>("overlayControls").position+new Vector2(258,y))*Read<float>("uiScale"));
-                if((bool)Call("LayerOn",0))Layer(95);
-                Layer(295);
+                if((bool)Call("LayerOn",0))ClickOverlay(workshop,target,2,0);
+                ClickOverlay(workshop,target,4,1);
                 Check(Read<bool>("showFertility")&&!(bool)Call("LayerOn",0),"Fertility was not independent.");
-                Layer(95);
+                ClickOverlay(workshop,target,2,0);
                 Check(Read<bool>("showFertility")&&(bool)Call("LayerOn",0),"County lines were not enabled.");
                 yield return null;
                 Shot("overlays");
-                Layer(295);
+                ClickOverlay(workshop,target,4,1);
                 Check(!Read<bool>("showFertility")&&(bool)Call("LayerOn",0),"County lines changed with fertility.");
                 Call("CloseMenus");
                 Call("FitWorld");
@@ -680,78 +664,164 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static IEnumerator CoastlineSmoke(TerrainWorkshop workshop)
+        // Exercise both levels with real pointer events. A negative row clicks the clear-all footer.
+        static void ClickOverlay(TerrainWorkshop workshop,RenderTexture target,int category,int row)
         {
-            var hudTarget=new RenderTexture(Screen.width,Screen.height,24);
-            hudTarget.Create();
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            T Read<T>(string name)=>(T)type.GetField(name,flags).GetValue(workshop);
+            object Call(string method,params object[] args)=>type.GetMethod(method,flags).Invoke(workshop,args);
+            void Click(Vector2 point)
+            {
+                if(!(bool)Call("OnFixedInterface",point))throw new InvalidOperationException("Overlay passes clicks to the map: "+point);
+                PaintHud(workshop,target,point*Read<float>("uiScale"));
+                Call("Layout");
+            }
+            Call("Layout");
+            if(Read<int>("overlayCategory")!=category)Click(((Rect)Call("OverlayTabRect",category)).center);
+            if(Read<int>("overlayCategory")!=category)throw new InvalidOperationException("Cannot open overlay category "+category);
+            var panel=Read<Rect>("overlayPanel");
+            Click(new Vector2(panel.center.x,row<0?panel.yMax-16:panel.y+48+row*30));
+        }
+
+        static IEnumerator HudSmoke(TerrainWorkshop workshop,bool signal)
+        {
+            typeof(TerrainWorkshop).GetField("openWorkshop",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(workshop,true);
+            // Allow terrain streaming to settle before the first offscreen render.
+            for(int i=0;i<120;i++)yield return null;
+            var target=RenderTexture.GetTemporary(Screen.width,Screen.height,24);
+            try
+            {
+                var steps=ExerciseHud(workshop,target,signal);
+                while(steps.MoveNext())yield return steps.Current;
+            }
+            finally {RenderTexture.ReleaseTemporary(target);}
+        }
+
+        static IEnumerator ExerciseHud(TerrainWorkshop workshop,RenderTexture hudTarget,bool signal)
+        {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
             T Read<T>(string field)=>(T)type.GetField(field,flags).GetValue(workshop);
             object Call(string method,params object[] args)=>type.GetMethod(method,flags).Invoke(workshop,args);
-            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..","CoastlineShots"));
+            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..",signal?"SignalShots":"CoastlineShots"));
             Directory.CreateDirectory(folder);
             var session=Read<TerrainSession>("session");
-            var end=new WaitForEndOfFrame();
-            // Let terrain tiles settle so the screenshots also exercise the real scene.
-            for(int i=0;i<120;i++)yield return null;
-            Call("ChooseTab",0);
-            if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
-            bool original=Read<bool>("contours");
             // Warm up the styles before sending pointer events in an invisible player.
             PaintHud(workshop,hudTarget);
-            Vector2 contourSwitch=Read<Rect>("overlayControls").position+new Vector2(230,255);
-            Click(contourSwitch);
+            Check(Read<bool>("collapsed")&&!Read<bool>("overlaysOpen"),"HUD did not start compact.");
+            if(signal)Shot("00-workshop");
+            Slot("toolbar",0,5);
+            Click(Read<Rect>("overlayButton").center);
+            bool original=Read<bool>("contours");
+            Layer(4,0);
             Check(Read<bool>("contours")!=original,"Contour switch did not change the map.");
-            Click(contourSwitch);
+            Layer(4,0);
             yield return null;
-            yield return end;
             Check(Read<bool>("overlaysOpen")&&Read<bool>("contours")==original,"Overlay menu failed to open or restore the layer.");
-            Shot("01-terrain","overlayControls");
+            Shot("01-terrain","overlayControls","overlayPanel","contextRow");
 
             Click(Read<Rect>("overlayButton").center);
-            Click(((Rect)Call("Cell",4,6)).center);
-            var speedBar=Read<Rect>("simulationControls");
-            Click(speedBar.position+new Vector2(136,72));
-            Click(speedBar.position+new Vector2(36,72));
+            ClickRow(378); // Flatten
+            Slot("simulationControls",2,5);
+            Slot("simulationControls",0,5);
             double paused=workshop.Clock.Seconds;
             yield return null;
-            yield return end;
             Check(!Read<bool>("overlaysOpen")&&Read<bool>("editing")&&Read<BrushMode>("brushMode")==BrushMode.Flatten,
                 $"Flatten did not activate. overlays: {Read<bool>("overlaysOpen")}, editing: {Read<bool>("editing")}, brush: {Read<BrushMode>("brushMode")}, rate: {session.SimulationSpeed}.");
             Check(session.SimulationSpeed==0&&workshop.Clock.Seconds==paused,"Pause did not freeze the shared clock.");
-            Shot("02-flatten","inspector");
+            Shot("02-flatten","contextRow","contextSettings");
 
-            Click(speedBar.position+new Vector2(36,72));
-            Click(Read<Rect>("toolbar").position+new Vector2(206,28));
+            Slot("simulationControls",0,5);
+            Slot("toolbar",1,5);
             yield return null;
-            yield return end;
             Check(session.SimulationSpeed==3,"Resume did not restore the previous rate.");
             Check(!Read<bool>("editing")&&Read<bool>("roadTool"),"Roads did not replace the terrain brush.");
-            Shot("03-roads");
+            var roads=new[]{RoadType.LocalStreet,RoadType.Arterial,RoadType.Collector,RoadType.NarrowLane,
+                RoadType.RuralGravel,RoadType.RegionalHighway,RoadType.Interstate};
+            var palette=Read<Rect>("roadPalette");
+            var formation=Read<Rect>("roadFormation");
+            Check(formation.yMax<=palette.y&&palette.yMax<=Read<Rect>("toolbar").y&&
+                !palette.Overlaps(Read<Rect>("navigation"))&&!palette.Overlaps(Read<Rect>("zoomBar")),
+                "Road palette overlaps tabs, formation controls, or minimap.");
+            var artwork=Read<Dictionary<string,Texture2D>>("hudArt");
+            for(int i=roads.Length-1;i>=0;i--)
+            {
+                Check(artwork.TryGetValue("surface"+i,out var texture)&&texture,"Missing road preview for "+roads[i]);
+                Slot("roadPalette",i,roads.Length);
+                Check(Read<RoadType>("roadType")==roads[i],"Wrong road selected at slot "+i);
+            }
+            Click(Read<Rect>("roadRemove").center);
+            Check(Read<object>("roadMode").ToString()=="Remove","Removal not selectable.");
+            foreach(int i in new[]{0,2,1})
+            {
+                Slot("roadFormation",i,3);
+                Check(Convert.ToInt32(Read<object>("roadMode"))==i&&Read<RoadType>("roadType")==RoadType.LocalStreet,
+                    "Road formation changed the selection or did not activate.");
+            }
+            Shot("03-roads","roadPalette","roadFormation","roadStructures","roadRemove");
+            Slot("toolbar",1,5);
+            Check(Read<bool>("collapsed")&&!Read<bool>("roadTool")&&!(bool)Call("OnFixedInterface",palette.center),
+                "Collapsing Roads retained an active tool or hidden hit area.");
+            Slot("toolbar",1,5);
 
             float compact=Read<Rect>("navigation").width;
-            Click(Read<Rect>("overviewRect").position+new Vector2(Read<Rect>("overviewRect").width-20,20));
+            var mini=Read<Rect>("overviewRect");
+            Click(new Vector2(mini.xMax-15,mini.y+15));
             yield return null;
-            yield return end;
             Check(Read<Rect>("navigation").width>compact,"Minimap did not expand.");
             Shot("04-minimap");
             Call("CloseMenus");
             for(int tab=2;tab<=4;tab++)
             {
-                Click(Read<Rect>("toolbar").position+new Vector2(77+131*tab,28));
+                Slot("toolbar",tab,5);
                 yield return null;
-                yield return end;
                 Check(Read<int>("activeTab")==tab,"Category click failed.");
-                Shot(new[]{"05-water","06-cities","07-farms"}[tab-2]);
+                Shot(new[]{"05-water","06-cities","07-farms"}[tab-2],"contextRow");
             }
             bool farms=session.AutomaticFarmsEnabled;
-            Click(((Rect)Call("Cell",2,4)).center);
+            ClickRow(308); // Automatic farms
             Check(session.AutomaticFarmsEnabled!=farms,"Farm growth toggle was ignored.");
-            Click(((Rect)Call("Cell",2,4)).center);
+            ClickRow(308);
             Click(Read<Rect>("overlayButton").center);
-            Click(Read<Rect>("overlayControls").position+new Vector2(213,24));
-            for(int i=0;i<5;i++)Check(!(bool)Call("LayerOn",i),"Clear all left an overlay visible.");
+            Layer(0,0);
+            Layer(0,1);
+            Check(Read<bool>("structureOverlay")&&Read<bool>("roadOverlay"),"Road overlay controls are not independent.");
+            Layer(6,0);
+            Layer(6,1);
+            Check(Read<bool>("waterDepthOverlay")&&Read<bool>("shorelineOverlay")&&Read<bool>("roadOverlay"),
+                "Switching overlay categories lost an enabled layer.");
+            yield return null;
+            var waterLayers=Shader.GetGlobalVector("_CountyWaterOverlay");
+            Check(waterLayers.x==1&&waterLayers.y==1,"Water overlays did not reach the renderer.");
+            if(signal)Shot("07-water-overlays","overlayPanel");
+            Layer(6,-1);
+            yield return null;
+            Check(Shader.GetGlobalVector("_CountyWaterOverlay")==Vector4.zero,"Water tint persisted after Clear all.");
+            Check((int)Call("ActiveLayerCount")==0,"Clear all left an overlay visible.");
             Check(session.AutomaticFarmsEnabled==farms,"Clearing overlays changed farm growth.");
+            if(signal)
+            {
+                Slot("toolbar",1,5);
+                Layer(0,1);
+                Slot("roadStructures",2,4);
+                Check(Read<RoadStructure>("roadStructure")==RoadStructure.Bridge,"Bridge tool missing.");
+                Slot("roadFormation",2,3);
+                Check(!Read<Rect>("roadSpacingBox").Overlaps(Read<Rect>("roadOffset")),
+                    "Parallel spacing overlaps bridge elevation.");
+                Shot("08-road-overlays","overlayControls","overlayPanel","roadStructures","roadOffset","roadSpacingBox");
+                Slot("roadStructures",3,4);
+                Check(Read<RoadStructure>("roadStructure")==RoadStructure.Tunnel,"Tunnel tool missing.");
+                Slot("roadFormation",0,3);
+                Click(Read<Rect>("menuButton").center);
+                Check(Read<bool>("menuOpen")&&!Read<bool>("overlaysOpen"),"Workshop menu did not replace overlays.");
+                Shot("09-menu","optionsPanel");
+                Click(Read<Rect>("sessionButton").center);
+                Check(Read<bool>("multiplayerOpen")&&!Read<bool>("menuOpen"),"Multiplayer menu did not replace workshop menu.");
+                Shot("10-multiplayer","networkPanel");
+                Debug.Log("Signal smoke passed: compact HUD, all five tabs, seven road types, formation and structure tools, overlays, pause, minimap and menus. "+folder);
+                yield break;
+            }
             Call("ChooseTab",0);
             session.SetSimulationSpeed(0);
             var map=Read<TerrainMap>("map");
@@ -798,10 +868,7 @@ namespace ProjectCounty.Foundation
             type.GetField("range",flags).SetValue(workshop,555f);
             type.GetField("heading",flags).SetValue(workshop,0f);
             if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
-            var menu=Read<Rect>("overlayControls").position;
-            Click(menu+new Vector2(230,55));
-            Check(Read<bool>("planningTab"),"No planning tab.");
-            void Toggle(int index)=>Click(menu+new Vector2(268,94+index*38));
+            void Toggle(int index)=>Layer(5,index);
             Toggle(0);
             for(int i=0;i<150;i++)yield return null;
             Check(sim.Blocks.TrueForAll(b=>b.Ready&&b.Lots.Count>0&&b.History.Count>=2),"Missing proposals or split history.");
@@ -820,25 +887,22 @@ namespace ProjectCounty.Foundation
             type.GetField("selectedBlockPoint",flags).SetValue(workshop,At(50,30));
             Shot("09-combined","overlayControls");
             Check(((string)Call("BlockReport")).Contains("Road split or merge"),"Replanning history missing from diagnostics.");
-            Click(menu+new Vector2(220,24));
+            Layer(5,-1);
             for(int i=0;i<12;i++)Check(!(bool)Call("LayerOn",i),"Clear all missed a planning layer.");
             Toggle(1);Toggle(2);Toggle(3);
             for(int i=0;i<12;i++)yield return null;
             Shot("10-plans","overlayControls");
             Check(Read<System.Collections.Generic.Dictionary<TownSimulation.Claim,BlockDisplay.Lot>>("roadside").Count>0,"Missing roadside household diagnostics.");
             Debug.Log($"Block survey passed: {count} proposals, {left} after growth, seven planning switches.");
-            Click(menu+new Vector2(220,24));
-            Click(menu+new Vector2(70,55));
-            Click(menu+new Vector2(260,296));
+            Layer(5,-1);
+            Layer(0,1);
             Check(Read<bool>("structureOverlay"),"Structure map toggle failed.");
-            Click(menu+new Vector2(220,24));
+            Layer(0,-1);
             Check(!Read<bool>("structureOverlay"),"Clear all retained structure map.");
             Call("CloseMenus");
             Call("ChooseTab",1);
-            var panel=Read<Rect>("inspector");
             Call("Layout");
-            panel=Read<Rect>("inspector");
-            Click(panel.position+new Vector2(182,77));
+            Slot("roadStructures",2,4);
             Check(Read<RoadStructure>("roadStructure")==RoadStructure.Bridge,"Bridge tool missing.");
             var site=At(0,1900);
             map.BeginStroke();map.Dab(site,990,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
@@ -858,8 +922,8 @@ namespace ProjectCounty.Foundation
             }
             View(Here(0,26),22,25,155);
             for(int i=0;i<85;i++)yield return null;
-            Shot("11-bridge","inspector");
-            Click(panel.position+new Vector2(250,77));
+            Shot("11-bridge","roadStructures");
+            Slot("roadStructures",3,4);
             Check(Read<RoadStructure>("roadStructure")==RoadStructure.Tunnel,"Tunnel tool missing.");
             var bore=RoadRequest.Between(Here(-225,148),Here(225,148),null,type:RoadType.LocalStreet);
             bore.structure=Read<RoadStructure>("roadStructure");
@@ -867,25 +931,40 @@ namespace ProjectCounty.Foundation
             Check(session.BuildRoad(bore,path=>tunnel=path)&&tunnel.Junctions.Count==0,"Tunnel connected to the road above.");
             View(tunnel.At(tunnel.SpanStart-25).Point,17,74,76);
             for(int i=0;i<90;i++)yield return null;
-            Shot("12-tunnel","inspector");
+            Shot("12-tunnel","roadStructures");
             var approach=tunnel.At(tunnel.SpanStart-24);
             Check(map.Height(approach.Point)<approach.Height,"Terrain covered the tunnel entrance.");
             View(tunnel.At(tunnel.SpanStart-20).Point,50,40,130);
             for(int i=0;i<20;i++)yield return null;
-            Shot("13-cut","inspector");
+            Shot("13-cut","roadStructures");
             Debug.Log("Structures smoke passed: HUD, isolated deck and bore, overlay and rendered approaches.");
-            hudTarget.Release();
-            Destroy(hudTarget);
 
             Debug.Log("Coastline smoke passed: overlays, flatten, pause/resume, roads, minimap and pointer hit targets. "+folder);
 
-            void Click(Vector2 point)=>PaintHud(workshop,hudTarget,point*Read<float>("uiScale"));
-            void Shot(string name,string extra=null)
+            void Click(Vector2 point)
+            {
+                Check((bool)Call("OnFixedInterface",point),"Unprotected control at "+point);
+                PaintHud(workshop,hudTarget,point*Read<float>("uiScale"));
+                Call("Layout");
+            }
+            void Layer(int category,int row)=>ClickOverlay(workshop,hudTarget,category,row);
+            void Slot(string field,int index,int total)
+            {
+                var box=Read<Rect>(field);
+                Click(new Vector2(box.x+box.width*(index+.5f)/total,box.center.y));
+            }
+            void ClickRow(float offset)
+            {
+                var box=Read<Rect>("contextRow");
+                Click(new Vector2(box.x+offset,box.center.y));
+            }
+            void Shot(string name,params string[] extras)
             {
                 float scale=Read<float>("uiScale");
-                foreach(string field in new[]{"banner","toolbar","navigation","simulationControls","zoomBar",extra})
+                var fields=new List<string>{"banner","toolbar","navigation","simulationControls","zoomBar"};
+                fields.AddRange(extras);
+                foreach(string field in fields)
                 {
-                    if(field==null)continue;
                     Rect box=Read<Rect>(field);
                     Check(box.width>0&&box.height>0&&box.xMin>=0&&box.yMin>=0&&
                         box.xMax*scale<=Screen.width+1&&box.yMax*scale<=Screen.height+1&&
@@ -903,12 +982,22 @@ namespace ProjectCounty.Foundation
 
                     Check(frame.GetPixel(frame.width/2,frame.height/2).maxColorComponent>.08f,name+" scene unavailable.");
                     Check(Read<GUIStyle>("hudText")!=null,"No HUD repaint.");
-                    foreach(string part in new[]{"banner","toolbar","simulationControls","navigation"})
+                    // Sample across each strip so lettering and the bright active tab cannot mask a missing panel.
+                    foreach(string part in new[]{"banner","toolbar","simulationControls"})
                     {
                         var panel=Read<Rect>(part);
-                        int x=(int)((panel.x+4)*scale),y=Screen.height-1-(int)(panel.center.y*scale);
-                        var pixel=frame.GetPixel(x,y);
-                        Check(pixel.r<.24f&&pixel.g<.32f&&pixel.b>pixel.r,name+" missing panel "+part+" at "+x+", "+y+" "+pixel);
+                        int graphite=0,amber=0;
+                        for(int i=0;i<64;i++)
+                        for(int j=0;j<8;j++)
+                        {
+                            int x=(int)((panel.x+(i+.5f)*panel.width/64)*scale);
+                            int y=Screen.height-1-(int)((panel.y+(j+.5f)*panel.height/8)*scale);
+                            var pixel=frame.GetPixel(x,y);
+                            if(pixel.maxColorComponent<.4f&&pixel.b>=pixel.r)graphite++;
+                            if(pixel.r>.72f&&pixel.g>.36f&&pixel.g<pixel.r&&pixel.b<.48f)amber++;
+                        }
+                        Check(graphite>100,name+" missing graphite panel "+part);
+                        if(part=="simulationControls")Check(amber>8,name+" missing selected speed.");
                     }
                 }
                 finally{RenderTexture.active=previous;Destroy(frame);}

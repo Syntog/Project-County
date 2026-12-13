@@ -40,6 +40,7 @@ Shader "County/Land"
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
             float _SmoothShores, _CountyWaterMaskEnabled;
+            float2 _CountyWaterOverlay;
             float4 _CountyWaterMaskArea;
             sampler2D _ShoreDistance, _WaterCoverage, _CountyWaterMask;
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
@@ -346,6 +347,9 @@ Shader "County/Land"
                             shore=max(shore,creek.x/_CountyStreamLayout.w);
                         }
                         float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),max(remote,smoothstep(0,8,shore)));
+                        // Regional tiles have no local water mesh. Carry the shoreline onto the atlas.
+                        if(_CountyWaterOverlay.y>.5)
+                            water=lerp(float3(.94,1,1),water,smoothstep(0,aa*3,abs(shore)));
                         rgb=lerp(rgb,water,coverage);
                     }
                     else

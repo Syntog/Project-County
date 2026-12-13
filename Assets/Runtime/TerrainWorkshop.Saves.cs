@@ -101,6 +101,7 @@ namespace ProjectCounty.Foundation
                     range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
                     boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
                     cityPhases=cityPhases.enabled,showFertility=SoilVisible,structureOverlay=structureOverlay,
+                    waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
                     planningMask=planningMask,legendIndex=legendIndex};
                 string name=target?.Name??saveName.Trim();
                 if(name.Length==0)name=(map.World?.Recipe.TypeName??"Cedar Coast")+" · "+DateTime.Now.ToString("MMM d, HH:mm:ss");
@@ -142,9 +143,11 @@ namespace ProjectCounty.Foundation
                 cityPhases.enabled=game?.cityPhases??false;
                 tiles.Fertility=showFertility=map.IsProcedural&&game?.showFertility==true;
                 structureOverlay=game?.structureOverlay??false;
+                waterDepthOverlay=game?.waterDepthOverlay??false;
+                shorelineOverlay=game?.shorelineOverlay??false;
                 planningMask=game?.planningMask??0;
                 legendIndex=game?.legendIndex??0;
-                ChooseTab(0);
+                CollapseTools();
                 cancelingRoad=false;
                 CloseMenus();
                 boundaries.Select(null);
@@ -182,7 +185,7 @@ namespace ProjectCounty.Foundation
             saveNote??=new GUIStyle(Skin(13,Muted)){clipping=TextClipping.Clip};
             saveErrorStyle??=new GUIStyle(Skin(13,Warm)){clipping=TextClipping.Clip,richText=false};
             saveStatus??=new GUIStyle(caption){alignment=TextAnchor.MiddleRight};
-            float scale=Mathf.Min(1.4f,Screen.width/820f,Screen.height/590f);
+            float scale=Mathf.Min(Mathf.Max(1,Screen.height/1080f),Screen.width/820f,Screen.height/590f);
             float w=Screen.width/scale,h=Screen.height/scale;
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1))*previous;
@@ -251,7 +254,7 @@ namespace ProjectCounty.Foundation
                     float y=i*stride;
                     if(y+stride<saveScroll.y||y>saveScroll.y+list.height)continue;
                     var row=saveList[i];
-                    Fill(new Rect(0,y,rowWidth,56),Hover,9);
+                    Fill(new Rect(0,y,rowWidth,56),Hover);
                     GUI.Label(new Rect(11,y+5,rowWidth-(row.Backup?226:122),23),row.Name,saveLabel);
                     GUI.Label(new Rect(11,y+30,rowWidth-135,21),row.Unreadable?row.Details:
                         row.Saved.ToLocalTime().ToString("MMM d, yyyy   HH:mm:ss")+"     ·     "+row.Details,saveNote);

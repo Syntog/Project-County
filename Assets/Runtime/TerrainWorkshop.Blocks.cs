@@ -27,7 +27,7 @@ namespace ProjectCounty.Foundation
         };
         const int PropertyLayers=(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5);
         int planningMask,legendIndex,displayCursor;
-        bool planningTab,legendExpanded=true;
+        bool legendExpanded=true;
         MapPoint? selectedBlockPoint;
         readonly Dictionary<Block,BlockDisplay> displays=new();
         RoadBlocks shownNetwork;
@@ -76,7 +76,6 @@ namespace ProjectCounty.Foundation
                 roadside.Add(claim,lot);
             }
         }
-        int PlanMenuHeight=>planningMask==0?386:legendExpanded?411+Keys[legendIndex].Length*20:385;
         bool PlanningOn(int index)=>(planningMask&(1<<index))!=0;
         void TogglePlanning(int index)
         {
@@ -101,8 +100,8 @@ namespace ProjectCounty.Foundation
             }
             var expand=new Rect(x+11,y+4,226,30);
             if(Hit(expand))legendExpanded=!legendExpanded;
-            Glyph(new Rect(x+18,y+12,14,14),legendExpanded?"arrowUp":"arrowDown",Mint);
-            Text(new Rect(x+39,y+4,199,30),PlanningTitles[legendIndex],13,Mint,bold:true);
+            Glyph(new Rect(x+18,y+12,14,14),legendExpanded?"arrowUp":"arrowDown",Accent);
+            Text(new Rect(x+39,y+4,199,30),PlanningTitles[legendIndex],13,Accent,bold:true);
             if((planningMask&(planningMask-1))!=0)
             {
                 var next=new Rect(x+242,y+4,57,30);
@@ -137,7 +136,7 @@ namespace ProjectCounty.Foundation
             float x=areaPanel.x+15,y=areaPanel.y+9;
             var close=new Rect(x+239,y,36,30);
             if(IconButton(close,"close","Close block details"))selectedBlockPoint=null;
-            Text(new Rect(x,y,142,29),$"Block {b.Face.Key:X8}",15,Mint,bold:true);
+            Text(new Rect(x,y,142,29),$"Block {b.Face.Key:X8}",15,Accent,bold:true);
             Text(new Rect(x+142,y,94,29),$"{b.Face.Area:F2} ac",14,Paper,TextAnchor.MiddleRight);
             y+=33;
             if(b.Face.Area>TownSimulation.MaximumPlannedAcres)Row("Above the automatic planning limit");

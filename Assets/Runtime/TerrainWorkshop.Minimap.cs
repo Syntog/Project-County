@@ -11,15 +11,15 @@ namespace ProjectCounty.Foundation
         void DrawNavigation()
         {
             Frame(navigation);
-            GUI.DrawTexture(overviewRect,overview,ScaleMode.StretchToFill,true,0,Color.white,0,9);
+            GUI.DrawTexture(overviewRect,overview,ScaleMode.StretchToFill,true,0,Color.white,0,0);
             if(overviewRoads)
-                GUI.DrawTexture(overviewRect,overviewRoads,ScaleMode.StretchToFill,true,0,Color.white,0,9);
+                GUI.DrawTexture(overviewRect,overviewRoads,ScaleMode.StretchToFill,true,0,Color.white,0,0);
             if(Event.current.type==EventType.Repaint)DrawCameraFootprint();
 
             // Register the overlaid controls before the map so a click has a single owner.
-            Rect expand=new(overviewRect.xMax-34,overviewRect.y+6,28,28);
+            Rect expand=new(overviewRect.xMax-26,overviewRect.y+3,23,23);
             Rect north=new(overviewRect.x+5,overviewRect.y+4,28,40);
-            Fill(expand,new Color(.055f,.14f,.16f,.82f),6);
+            Fill(expand,Surface);
             if(IconButton(expand,miniExpanded?"close":"expand",miniExpanded?"Restore minimap":"Expand minimap"))
             {
                 if(miniExpanded)miniExpanded=false;
@@ -51,7 +51,7 @@ namespace ProjectCounty.Foundation
                 pitch=57;
             }
 
-            Frame(zoomBar,12);
+            Frame(zoomBar);
             float step=(zoomBar.height-6)/3;
             Rect key=new(zoomBar.x+3,zoomBar.y+3,zoomBar.width-6,step);
             bool enabled=GUI.enabled;
@@ -106,7 +106,7 @@ namespace ProjectCounty.Foundation
             box=Rect.MinMaxRect(box.x+1,box.y+1,box.xMax-1,box.yMax-1);
             GUI.DrawTexture(box,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,Color.white,1.5f,2);
             Fill(new Rect(center.x-5,center.y-5,10,10),Ink,5);
-            Fill(new Rect(center.x-3,center.y-3,6,6),new Color(1,.97f,.80f),3);
+            Fill(new Rect(center.x-3,center.y-3,6,6),Accent,3);
 
             Vector2 Project(double x,double z)=>new(
                 overviewRect.x+(float)(x/TerrainMap.Extent)*overviewRect.width,
