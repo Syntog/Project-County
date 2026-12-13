@@ -61,6 +61,31 @@ namespace ProjectCounty.Foundation
         {
             internal LotSite? Site;
             internal TownHome Home;
+            internal double Cost=double.PositiveInfinity;
+        }
+
+        // Shortlist nearby, vacant lots first. Re-score only after checking the
+        // live footprint. The cached geometry on the survey workers stays valid
+        // if a distant road opens or demand grows between two reviews.
+        const int HousingShortlist=8;
+        bool ConsiderHousing(FrontageChoice choice,LotSite site,TownHome home,int households)
+        {
+            double cost=site.Score;
+            if(map.IsProcedural)
+            {
+                var survey=map.Suitability.At(home.x,home.z);
+                if(!survey.Buildable)return false;
+                // Automatic sites carry a signed job-access rank (1,000 units per
+                // point of pull). Only manual sites use squared distance in metres.
+                float demand=site.Demand>0?site.Demand*.01f:households/(households+64f);
+                double travel=site.Demand>0?site.Score*(3.0/1000):Math.Sqrt(site.Score);
+                cost=travel+3*(100-survey.HousingPriority(map.ConversionPolicy,demand));
+            }
+            if(cost<choice.Cost)
+            {
+                choice.Cost=cost;choice.Site=site;choice.Home=home;
+            }
+            return true;
         }
 
         internal sealed class FrontageInventory
@@ -236,7 +261,7 @@ namespace ProjectCounty.Foundation
             var lists=streets.ConvertAll(path=>inventory.Streets[path]);
             int[] cursors=lists.ConvertAll(list=>list.Open(0)).ToArray();
             var visited=new HashSet<(int,float,int)>();
-            var batch=new List<LotSite>(8);
+            var batch=new List<LotSite>(HousingShortlist);
             float reach=SurveyReach();
             int scanned=0;
             while(true)
@@ -258,7 +283,7 @@ namespace ProjectCounty.Foundation
                 // A fully sized lot anywhere in the window wins. Only keep a
                 // modestly smaller alternative in the initial search distance.
                 var fallback=new FrontageChoice();
-                foreach(int neighbor in map.ManualRoadsOnly?street.Around(anchor.Travel,range.y):new[]{index})
+                foreach(int neighbor in map.ManualRoadsOnly||map.IsProcedural?street.Around(anchor.Travel,range.y):new[]{index})
                 {
                     var site=street.Sites[neighbor];
                     if(++scanned%24==0)yield return 0;
@@ -266,7 +291,7 @@ namespace ProjectCounty.Foundation
                     if(street.Open(neighbor)!=neighbor||Unbuildable(site))continue;
                     if(BlockedDriveway(site)){street.Occupy(neighbor);inventory.Ready.Remove(Key(site));continue;}
                     batch.Add(site);
-                    if(batch.Count<8)continue;
+                    if(batch.Count<HousingShortlist)continue;
                     foreach(byte step in EvaluateBatch())yield return step;
                     if(choice.Site.HasValue)yield break;
                 }
@@ -322,9 +347,13 @@ namespace ProjectCounty.Foundation
                                 !FitHome(site,town.Limits,wet,null,out home,out preferred))continue;
                         }
                         else if(!FitHome(site,town.Limits,wet,null,out home,out preferred))continue;
-                        if(preferred){choice.Site=site;choice.Home=home;yield break;}
-                        if(!fallback.Site.HasValue&&Mathf.Abs(site.Travel-anchor.Travel)<=range.x)
-                        {fallback.Site=site;fallback.Home=home;}
+                        if(preferred)
+                        {
+                            ConsiderHousing(choice,site,home,town.Homes.Count);
+                            if(!map.IsProcedural)yield break;
+                        }
+                        else if(Mathf.Abs(site.Travel-anchor.Travel)<=range.x&&(!fallback.Site.HasValue||map.IsProcedural))
+                            ConsiderHousing(fallback,site,home,town.Homes.Count);
                     }
                     batch.Clear();
                 }
@@ -351,12 +380,18 @@ namespace ProjectCounty.Foundation
             return new Vector2(Mathf.Lerp(25,1000,blend),Mathf.Lerp(100,2000,blend))*.3048f;
         }
 
+        bool DryHome(MapPoint place,RoadNetwork.Station entry,float halfRoad,float width,float depth,Func<MapPoint,bool> wet)=>
+            map.Suitability.CanBuild(place,entry.Direction,width,depth,wet)&&
+            LandAccess.ClearDriveway(map,place,entry.Point,halfRoad,wet);
+
         bool ValidatePrepared(LotSite site,TownHome home,Func<MapPoint,bool> wet)
         {
             var ground=map.GroundHeight(home.Point);
             if(!Dry(home.Point,wet))return false;
-            var axis=site.Road.At(site.Travel).Direction;
-            foreach(var corner in BuildingCorners(home.Point,axis,home.parcel.buildingWidth,home.parcel.buildingDepth))
+            var entry=site.Road.At(site.Travel);
+            if(map.IsProcedural&&!DryHome(home.Point,entry,site.Road.Profile.HalfWidth,
+                home.parcel.buildingWidth,home.parcel.buildingDepth,wet))return false;
+            foreach(var corner in BuildingCorners(home.Point,entry.Direction,home.parcel.buildingWidth,home.parcel.buildingDepth))
                 if(!Dry(corner.Point,wet)||Mathf.Abs(map.GroundHeight(corner.Point)-ground)>3)return false;
             var shape=FarmPlotGeometry.Paths(home.parcel.boundary);
             return !OverlapsProperty(shape)&&DryParcel(shape,ground,wet);
@@ -782,6 +817,10 @@ namespace ProjectCounty.Foundation
                     Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5)continue;
                 float width=dynamic?FrontageLength(site,frontage,piece):frontage;
                 if(width<frontage*minFront-.03f)continue;
+                // Workers fit geometry only. ValidatePrepared checks the full
+                // foundation and approach against live water on the main thread.
+                if(survey==null&&map.IsProcedural&&
+                    !DryHome(place,at,road.Profile.HalfWidth,buildingWidth,buildingDepth,wet))return false;
                 home=new TownHome{x=place.X,z=place.Z,heading=Mathf.Atan2(look.x,look.y)*Mathf.Rad2Deg,
                     parcel=new TownParcel{roadId=road.Road.id,boundary=FarmPlotGeometry.Rings(piece),template=template,
                         accessX=at.Point.X,accessZ=at.Point.Z,frontage=width,stories=stories,

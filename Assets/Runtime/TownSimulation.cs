@@ -248,7 +248,7 @@ namespace ProjectCounty.Foundation
 
             List<TownHome> StarterHomes(RoadNetwork.Path road)
             {
-                if(!map.ManualRoadsOnly)
+                if(!map.ManualRoadsOnly&&!map.IsProcedural)
                 {
                     var sites=new List<LotSite>(LotSites(road,limits,site,seed,180));
                     sites.RemoveAll(candidate=>candidate.Score>=170*170);
@@ -262,21 +262,29 @@ namespace ProjectCounty.Foundation
                     return homes;
                 }
                 float origin=road.Nearest(site).Distance;
-                var range=DrivewayRange(limits.SettlementPhase(site));
+                var range=map.ManualRoadsOnly?DrivewayRange(limits.SettlementPhase(site)):new Vector2(170,170);
                 // The along-road distance starts at the clicked point's projection.
                 var frontage=new StreetFrontage(new List<LotSite>(LotSites(road,limits,site,seed,range.y+135)));
                 var result=new List<TownHome>(3);
                 while(result.Count<3)
                 {
-                    TownHome fallback=default,selected=default;
+                    var preferredLot=new FrontageChoice();
+                    var fallback=new FrontageChoice();
+                    int compared=0;
                     foreach(int index in frontage.Around(origin,range.y))
                     {
                         var candidate=frontage.Sites[index];
+                        if(!map.ManualRoadsOnly&&candidate.Score>=170*170)continue;
                         if(!FitHome(candidate,limits,wet,result,out var lot,out bool preferred))continue;
-                        if(preferred){selected=lot;break;}
-                        if(fallback.parcel==null&&Mathf.Abs(candidate.Travel-origin)<=range.x)fallback=lot;
+                        if(preferred)
+                        {
+                            if(!ConsiderHousing(preferredLot,candidate,lot,result.Count))continue;
+                            if(!map.IsProcedural||++compared>=HousingShortlist)break;
+                        }
+                        else if(Mathf.Abs(candidate.Travel-origin)<=range.x&&(!fallback.Site.HasValue||map.IsProcedural))
+                            ConsiderHousing(fallback,candidate,lot,result.Count);
                     }
-                    if(selected.parcel==null)selected=fallback;
+                    var selected=preferredLot.Site.HasValue?preferredLot.Home:fallback.Home;
                     if(selected.parcel==null)break;
                     result.Add(selected);
                 }
@@ -436,7 +444,10 @@ namespace ProjectCounty.Foundation
             if(frontage.Site is LotSite site)
             {
                 var home=frontage.Home;
-                if(!planned||FitHome(site,town.Limits,wet,null,out home))
+                // Comparing sites can span frames. Recheck water and ownership
+                // before publishing the winner in case the surroundings changed.
+                if(planned?FitHome(site,town.Limits,wet,null,out home):
+                    !map.IsProcedural||ValidatePrepared(site,home,wet))
                 {
                     town.Add(home);
                     IndexHome(town,home);
@@ -474,6 +485,10 @@ namespace ProjectCounty.Foundation
                     if(distance>=best)continue;
                 }
                 else if(home.type>lowest||home.type==lowest&&distance>=best)continue;
+                if(map.IsProcedural&&home.parcel?.boundary is {Length:>0}&&
+                    (!map.Roads.Roads.TryGetValue(home.parcel.roadId,out var road)||!HasFrontage(road)||
+                     !DryHome(home.Point,road.Nearest(home.parcel.Access),road.Profile.HalfWidth,
+                         home.parcel.buildingWidth,home.parcel.buildingDepth,wet)))continue;
                 index=i;lowest=home.type;best=distance;
             }
             if(index<0||eligible<MinimumDensity)return false;

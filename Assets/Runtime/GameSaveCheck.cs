@@ -126,11 +126,11 @@ namespace ProjectCounty.Foundation
 
         static void VerifyGeneratedWorld(string root,GameSaves.Entry classicEntry)
         {
-            const string code="PCW5-RV-004812-84-36-67-50-11";
+            const string code="PCW5-RV-004812-84-36-67-50-11-U";
             Require(WorldRecipe.TryParse(code,out var recipe),"Could not parse the test world's recipe.");
             var map=new TerrainMap(manualRoadsOnly:true,world:GeneratedWorld.Generate(recipe));
-            using var session=new TerrainSession(map);
             var start=map.StartingPoint;
+            var pristine=map.Suitability.At(start.X,start.Z);
             var untouched=new MapPoint(start.X+700,start.Z+500);
             float original=map.Height(start),natural=map.Height(untouched),soil=map.Fertility(start);
             string boundaries=map.Jurisdictions.ToJson();
@@ -142,10 +142,37 @@ namespace ProjectCounty.Foundation
             var state=new GameState{seconds=123.5,speed=0,resumeSpeed=3,focusX=start.X,focusZ=start.Z,
                 pitch=52,range=960,showFertility=true,structureOverlay=true,planningMask=5,legendIndex=2,
                 waterDepthOverlay=true,shorelineOverlay=true};
+
+            // Give the route survey a live destination. Empty maps could pass a
+            // round-trip check with an incorrectly disconnected street network.
+            var town=map.World.Counties.Find("city-0").Label;
+            map.BeginStroke();map.Dab(town,750,1,12,BrushMode.Flatten,100);map.EndStroke();
+            using var water=new WaterWorld(map);
+            using var session=new TerrainSession(map,water);
+            session.SetSimulationSpeed(0);
+            session.Clock.Restore(state.seconds);
+            Require(session.BuildRoad(RoadRequest.Between(new MapPoint(town.X-250,town.Z),
+                new MapPoint(town.X+250,town.Z),null,type:RoadType.LocalStreet))&&session.PlaceTown(town),
+                "Could not establish the save test town.");
+            var street=map.Suitability.At(town.X,town.Z);
+            var dry=map.Suitability.At(start.X,start.Z);
+            Require(street.Access.Jobs>0&&street.Access.Road>0&&!dry.Wet,"Invalid pre-save land survey.");
             var saves=new GameSaves(root);
-            saves.Write(map,null,state,"River Valley");
+            saves.Write(map,water.CaptureSave(),state,"River Valley");
             string legacy=Path.Combine(root,"FoundationMap.json");
             map.Save(legacy);
+
+            // The quicksave records a later paused tick and a flooded site.
+            // Materialize the same surface the player sees after a pending pour.
+            session.Clock.Restore(state.seconds+15);
+            water.Pour(start.X,start.Z,2800);
+            var frames=water.CaptureSave();
+            water.Replace(frames);
+            var flooded=map.Suitability.At(start.X,start.Z);
+            Require(flooded.Wet&&!flooded.Buildable,"The poured water did not reach the survey.");
+            var quickState=JsonUtility.FromJson<GameState>(JsonUtility.ToJson(state));
+            quickState.seconds=session.Clock.Seconds;
+            saves.Write(map,frames,quickState,null,quick:true);
 
             var reopened=new GameSaves(root);
             var classic=reopened.Read(classicEntry);
@@ -161,7 +188,9 @@ namespace ProjectCounty.Foundation
                 "A version 8 Cedar Coast game was mistaken for the economy preview.");
             session.LoadSave(classic);
             float coastHeight=map.Height(untouched);
-            Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length,
+            Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length&&
+                map.ConversionPolicy==LandConversion.Organic&&water.Surfaces.Count==0&&
+                map.Suitability.At(town.X,town.Z).Access.Jobs==0,
                 "A classic save retained the previous generated map.");
             var restored=reopened.Read(reopened.List().Single(e=>e.Name=="River Valley"));
             Require(restored.version==9&&restored.generator==2&&restored.worldCode==code&&
@@ -169,7 +198,14 @@ namespace ProjectCounty.Foundation
                 "A generated game lost its recipe, overlays or camera.");
             session.LoadSave(restored);
             CheckWorld();
-            Require(session.SimulationSpeed==0&&session.Clock.Seconds==state.seconds,"The game resumed while paused.");
+            Require(session.SimulationSpeed==0&&session.Clock.Seconds==state.seconds&&
+                map.Suitability.At(start.X,start.Z).Equals(dry),"The named save lost its paused tick or dry site.");
+            var quick=reopened.Read(reopened.List().Single(e=>e.Quick),map);
+            Require(quick.version==9&&quick.worldCode==code,"The generated quicksave lost its recipe.");
+            session.LoadSave(quick);
+            CheckWorld();
+            Require(session.SimulationSpeed==0&&session.Clock.Seconds==quickState.seconds&&
+                map.Suitability.At(start.X,start.Z).Equals(flooded),"The quicksave lost its paused tick or flooded site.");
             var old=reopened.Read(reopened.List().Single(e=>e.Path==legacy),map);
             Require(old.version==7&&old.generator==2&&old.worldCode==code&&old.game==null,
                 "The legacy seeded map was mistaken for a full game.");
@@ -178,6 +214,13 @@ namespace ProjectCounty.Foundation
                 "Returning to Cedar Coast retained generated heights or structures.");
             session.LoadSave(old);
             CheckWorld();
+            Require(map.Suitability.At(start.X,start.Z).Equals(dry),"The map-only load retained a previous flood.");
+            var fresh=new TerrainMap(manualRoadsOnly:true,world:map.World);
+            var empty=fresh.Suitability.At(town.X,town.Z);
+            Require(empty.Access.Road==0&&empty.Access.Jobs==0&&empty.Commerce==0&&
+                fresh.Suitability.At(start.X,start.Z).Equals(pristine),
+                "A new session inherited a previous map's routes or flooding.");
+            Debug.Log("System 01 saves passed: v9 named and quick saves, unrestricted policy, water, clock and live road access.");
             Debug.Log("Generated saves passed: world switching, terrain edits, bridge and tunnel spans, overlays and v7 maps.");
 
             void AddCrossing(int id,RoadStructure kind,double z,float lift)
@@ -192,10 +235,12 @@ namespace ProjectCounty.Foundation
                 Require(map.World?.Recipe.Code==code&&map.Height(start)==edited&&map.Height(untouched)==natural&&
                     map.Fertility(start)==soil&&map.Jurisdictions.ToJson()==boundaries,
                     "The world, terrain edits, soil or county survey changed on reload.");
-                Require(map.Roads.Roads.Count==2,"A crossing disappeared on reload.");
-                foreach(var path in map.Roads.Roads.Values)
+                Require(map.Roads.Roads.Count==3&&map.ConversionPolicy==LandConversion.Unrestricted&&
+                    map.Suitability.At(town.X,town.Z).Equals(street),"The street, route survey or policy changed on reload.");
+                for(int id=1;id<=2;id++)
                 {
-                    bool bridge=path.Road.id==1;
+                    var path=map.Roads.Roads[id];
+                    bool bridge=id==1;
                     Require(path.Road.structure==(bridge?RoadStructure.Bridge:RoadStructure.Tunnel)&&
                         path.Road.lift==(bridge?9:11)&&path.Road.spanStart==.25f&&path.Road.spanEnd==.75f&&
                         path.OnSpan(path.Length*.5f),"A structure or its span changed on reload.");

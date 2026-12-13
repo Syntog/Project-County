@@ -79,6 +79,13 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(navigation);
             boundaryReservations.Add(zoomBar);
             if(overlaysOpen)LayoutOverlays(w,h);
+            if(surveyOpen)
+            {
+                surveyPanel=new Rect(Edge,overlaysOpen?overlayControls.yMax+8:TopHeight+Edge,298,455);
+                boundaryReservations.Add(surveyPanel);
+                // The hint vanishes off the row, so the map below it stays interactive.
+                surveyHint=new Rect(surveyPanel.x,surveyPanel.yMax+6,surveyPanel.width,28);
+            }
             if(menuOpen)boundaryReservations.Add(optionsPanel);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
             if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
@@ -259,7 +266,9 @@ namespace ProjectCounty.Foundation
         }
 
         static readonly string[] LayerTitles={"Boundaries","Road network","Farm parcels","City phases","Contour lines"};
-        bool SoilVisible=>map.IsProcedural&&showFertility;
+        // Keep the player's soil preference while the survey temporarily
+        // takes over the terrain colours.
+        bool SoilVisible=>map.IsProcedural&&showFertility&&!(surveyOpen&&surveyTint);
         static readonly string[] LayerIcons={"boundaries","roads","farms","cities","terrain"};
         bool LayerOn(int i)=>i switch {
             0=>boundaries.Visible,1=>roadOverlay,2=>farmOverlay,3=>cityPhases.enabled,4=>contours,_=>PlanningOn(i-5)};

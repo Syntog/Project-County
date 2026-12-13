@@ -31,13 +31,27 @@ namespace ProjectCounty.Foundation
 
         bool StartRemoteSurvey(Func<MapPoint,bool> wet)
         {
+            var candidates=map.IsProcedural?new List<(int score,MapPoint home)>(3):null;
             for(int attempt=0;attempt<3;attempt++)
             {
                 uint seed=unchecked((uint)++regionSite*2654435761u+(uint)nextId*2246822519u);
                 var home=SampleFarmSite(seed,out double spacing,out int nearbyLimit);
                 if(!RoomForFarmGroup(home,spacing,nearbyLimit))continue;
-                if(QueueRemoteSurvey(home,wet))return true;
+                if(candidates==null)
+                {
+                    if(QueueRemoteSurvey(home,wet))return true;
+                }
+                else if(CanFoundAt(home,wet))
+                {
+                    int score=map.Suitability.At(home.X,home.Z).Agriculture;
+                    int index=0;
+                    while(index<candidates.Count&&candidates[index].score>=score)index++;
+                    candidates.Insert(index,(score,home));
+                }
             }
+            if(candidates!=null)
+                foreach(var candidate in candidates)
+                    if(QueueRemoteSurvey(candidate.home,wet))return true;
             return false;
         }
 

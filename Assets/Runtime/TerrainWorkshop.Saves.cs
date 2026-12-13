@@ -100,7 +100,7 @@ namespace ProjectCounty.Foundation
                     focusX=focus.X,focusZ=focus.Z,
                     range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
                     boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
-                    cityPhases=cityPhases.enabled,showFertility=SoilVisible,structureOverlay=structureOverlay,
+                    cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
                     waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
                     planningMask=planningMask,legendIndex=legendIndex};
                 string name=target?.Name??saveName.Trim();

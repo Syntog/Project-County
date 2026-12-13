@@ -186,6 +186,7 @@ namespace ProjectCounty.Foundation
         {
             this.map=map;this.water=water;
             map.Roads.WaterSurface=WaterSurfaceAt;
+            if(water!=null)map.Suitability.SurfaceWater=Flooded;
             generatedRoads=new GeneratedRoads(map);
             generatedRoads.Completed+=PublishGeneratedRoads;
             Clock=water?.Clock??new SimulationClock();
@@ -771,7 +772,10 @@ namespace ProjectCounty.Foundation
         }
 
         internal bool WaterCover(MapPoint point)=>float.IsFinite(WaterSurfaceAt(point));
-        float WaterSurfaceAt(MapPoint point)
+        float WaterSurfaceAt(MapPoint point)=>WaterSurfaceAt(point,true);
+        // Site surveys already check natural rivers. Only sample simulated water here.
+        bool Flooded(MapPoint point)=>float.IsFinite(WaterSurfaceAt(point,false));
+        float WaterSurfaceAt(MapPoint point,bool includeNatural)
         {
             var key=WaterWorld.TileAt(point.X,point.Z);
             if(water!=null&&water.Surfaces.TryGetValue(key,out var surface))
@@ -785,6 +789,7 @@ namespace ProjectCounty.Foundation
                     return surface.Depth[i]>.10f&&top>map.GroundHeight(point)+.05f?top:float.NaN;
                 }
             }
+            if(!includeNatural)return float.NaN;
             int source=map.WaterAt(point.X,point.Z,out float level);
             return source!=0&&map.GroundHeight(point)<level-.05f?level:float.NaN;
         }
@@ -1146,6 +1151,7 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             if(map.Roads.WaterSurface==WaterSurfaceAt)map.Roads.WaterSurface=null;
+            if(map.Suitability.SurfaceWater==Flooded)map.Suitability.SurfaceWater=null;
             Stop();map.Committed-=Publish;map.Reloaded-=PublishSnapshot;
             generatedRoads.Cancel();
             generatedRoads.Completed-=PublishGeneratedRoads;

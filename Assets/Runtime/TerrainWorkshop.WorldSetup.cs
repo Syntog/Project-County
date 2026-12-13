@@ -483,7 +483,7 @@ namespace ProjectCounty.Foundation
         {
             string text=seedEntry.Trim();
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
-                draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties};
+                draft=new WorldRecipe{seed=number,type=draft.type,counties=draft.counties,conversion=draft.conversion};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
             else {seedError="Enter six digits or a PCW1–PCW5 code.";return;}
             GUI.FocusControl(null);
@@ -555,36 +555,36 @@ namespace ProjectCounty.Foundation
             Glyph(new Rect(x,top+7,46,46),"crest",Accent);
             Text(new Rect(x+59,top+1,270,32),"New world",26,Paper,bold:true);
             Text(new Rect(x+60,top+33,264,24),"1,000 × 1,000 miles",15,Accent);
-            float y=top+71+gap;
+            float y=top+61+gap;
             Text(new Rect(x,y,235,21),"LANDSCAPE",13,Muted,bold:true);
-            y+=28;
+            y+=25;
             for(int i=0;i<WorldTypes.Length;i++)
             {
                 string type=WorldTypes[i];
-                var tile=new Rect(x+(i%2)*172,y+(i/2)*42,164,36);
+                var tile=new Rect(x+(i%2)*172,y+(i/2)*37,164,33);
                 bool chosen=draft.type==type;
                 Fill(tile,chosen?Accent:Well);
                 if(Hit(tile)&&!chosen)
                 {
-                    draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties};
+                    draft=new WorldRecipe{seed=draft.seed,type=type,counties=draft.counties,conversion=draft.conversion};
                     RequestPreview(true);
                 }
-                Glyph(new Rect(tile.x+10,tile.y+8,20,20),WorldIcons[i],chosen?Ink:Accent);
-                Text(new Rect(tile.x+39,tile.y,123,36),new WorldRecipe{type=type}.TypeName,
+                Glyph(new Rect(tile.x+10,tile.y+7,20,20),WorldIcons[i],chosen?Ink:Accent);
+                Text(new Rect(tile.x+39,tile.y,123,33),new WorldRecipe{type=type}.TypeName,
                     15,chosen?Ink:Paper,bold:chosen);
             }
-            y+=178+gap;
+            y+=155+gap;
             Text(new Rect(x,y,217,26),"SEED OR WORLD CODE",13,Muted,bold:true);
             if(SetupButton(new Rect(x+224,y-3,112,31),"New seed"))
             {
                 int old=draft.seed;
                 var random=new System.Random(Guid.NewGuid().GetHashCode());
                 int next=random.Next(999999);
-                draft=new WorldRecipe{type=draft.type,counties=draft.counties,seed=next>=old?next+1:next};
+                draft=new WorldRecipe{type=draft.type,counties=draft.counties,seed=next>=old?next+1:next,conversion=draft.conversion};
                 GUI.FocusControl(null);
                 RequestPreview(true);
             }
-            y+=36;
+            y+=34;
             var evt=Event.current;
             bool enter=evt.type==EventType.KeyDown&&GUI.GetNameOfFocusedControl()=="world-seed"&&
                 (evt.keyCode==KeyCode.Return||evt.keyCode==KeyCode.KeypadEnter);
@@ -603,7 +603,7 @@ namespace ProjectCounty.Foundation
             }
             Text(new Rect(x,y+37,336,22),seedError??(SeedPending?"Apply six digits or a complete world code.":draft.Code),
                 14,seedError==null?Muted:Warm);
-            y+=77+gap;
+            y+=70+gap;
             Fill(new Rect(x,y-11,336,1),Line);
             Text(new Rect(x,y,180,28),"TERRAIN",13,Muted,bold:true);
             if(SetupButton(new Rect(x+264,y-3,72,31),"Reset"))
@@ -611,7 +611,7 @@ namespace ProjectCounty.Foundation
                 draft.rivers=draft.lakes=draft.hills=draft.ocean=50;
                 RequestPreview();
             }
-            y+=37;
+            y+=34;
             Tune("Rivers","channel",ref draft.rivers);
             Tune("Lakes","lake",ref draft.lakes);
             Tune("Hills","contours",ref draft.hills);
@@ -630,6 +630,19 @@ namespace ProjectCounty.Foundation
                 showBorders=true;
                 RequestPreview();
             }
+            y+=47;
+            Text(new Rect(x,y,108,32),"FARMLAND",13,Muted,bold:true);
+            bool organic=draft.conversion==LandConversion.Organic;
+            bool prefer=SetupButton(new Rect(x+108,y,96,32),"Organic",organic,!SeedPending);
+            bool allow=SetupButton(new Rect(x+210,y,126,32),"Unrestricted",!organic,!SeedPending);
+            if((prefer&&!organic)||(allow&&organic))
+            {
+                draft.conversion=prefer?LandConversion.Organic:LandConversion.Unrestricted;
+                RequestPreview(true);
+            }
+            Text(new Rect(x,y+34,336,21),draft.conversion==LandConversion.Organic?
+                "Growth favors vacant lots and less fertile fields.":
+                "Soil quality has little effect on urban growth.",14,Muted);
             if(draft.version<WorldRecipe.CurrentVersion)
             {
                 const string upgrade="Use terrain borders and cities (PCW5)";
@@ -644,27 +657,27 @@ namespace ProjectCounty.Foundation
 
             void Tune(string label,string icon,ref int amount,bool available=true)
             {
-                Glyph(new Rect(x,y+10,19,19),icon,available?Accent:Muted);
-                Text(new Rect(x+29,y,72,39),label,16,available?Paper:Muted);
+                Glyph(new Rect(x,y+8,19,19),icon,available?Accent:Muted);
+                Text(new Rect(x+29,y,72,34),label,16,available?Paper:Muted);
                 float left=x+100;
                 if(available)
                 {
                     // Keep the standard IMGUI slider's focus and drag capture.
                     Color prior=GUI.color;
                     GUI.color=Color.clear;
-                    float result=GUI.HorizontalSlider(new Rect(left-6,y+11,207,19),amount,0,100);
+                    float result=GUI.HorizontalSlider(new Rect(left-6,y+9,207,19),amount,0,100);
                     GUI.color=prior;
                     int rounded=Mathf.RoundToInt(result);
                     if(amount!=rounded){amount=rounded;RequestPreview();}
                     float fill=195*amount/100f;
-                    Fill(new Rect(left,y+17,195,5),Well,3);
-                    Fill(new Rect(left,y+17,fill,5),Accent,3);
-                    Fill(new Rect(left+97,y+14,1,11),Line);
-                    Fill(new Rect(left+fill-7,y+12,15,15),Paper,8);
-                    Text(new Rect(x+299,y,37,39),amount.ToString(),15,Accent,TextAnchor.MiddleRight,true);
+                    Fill(new Rect(left,y+15,195,5),Well,3);
+                    Fill(new Rect(left,y+15,fill,5),Accent,3);
+                    Fill(new Rect(left+97,y+12,1,11),Line);
+                    Fill(new Rect(left+fill-7,y+10,15,15),Paper,8);
+                    Text(new Rect(x+299,y,37,34),amount.ToString(),15,Accent,TextAnchor.MiddleRight,true);
                 }
-                else Text(new Rect(left,y,236,39),"Inland landscape",14,Muted,TextAnchor.MiddleRight);
-                y+=39;
+                else Text(new Rect(left,y,236,34),"Inland landscape",14,Muted,TextAnchor.MiddleRight);
+                y+=34;
             }
         }
 

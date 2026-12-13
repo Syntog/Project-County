@@ -246,8 +246,28 @@ namespace ProjectCounty.Foundation
         {
             var entry=road.At(station);
             if(!OpenFarmEntrance(road,entry)||!CanReachNetwork(road))return false;
-            MapPoint home=entry.Offset(side*(map.ManualRoadsOnly?35:55));
-            if(!CanFoundAt(home,wet))return false;
+            float setback=map.ManualRoadsOnly?35:55;
+            MapPoint home=entry.Offset(side*setback);
+            bool OpenYard(MapPoint yard)=>CanFoundAt(yard,wet)&&
+                (!map.IsProcedural||LandAccess.ClearDriveway(map,yard,entry.Point,road.Profile.HalfWidth,wet));
+            bool available=OpenYard(home);
+            var other=entry.Offset(-side*setback);
+            if(!map.IsProcedural||!OpenYard(other))return available&&FoundRoadside(road,entry,side,home,wet);
+            if(!available)return FoundRoadside(road,entry,-side,other,wet);
+
+            // Keep the seeded side on a tie. A better yard may lack space for
+            // two fields, so retain the second site until the full farm fits.
+            if(map.Suitability.At(other.X,other.Z).Agriculture>map.Suitability.At(home.X,home.Z).Agriculture)
+            {
+                (home,other)=(other,home);
+                side=-side;
+            }
+            return FoundRoadside(road,entry,side,home,wet)||FoundRoadside(road,entry,-side,other,wet);
+        }
+
+        bool FoundRoadside(RoadNetwork.Path road,RoadNetwork.Station entry,int side,MapPoint home,Func<MapPoint,bool> wet)
+        {
+            float station=entry.Distance;
             float variation=FarmPlotGeometry.Roll((uint)(road.Road.id*9841+(int)station));
             float firstLength=160+variation*128,secondLength=190+(1-variation)*90;
             double depth=255+variation*140;
@@ -359,11 +379,16 @@ namespace ProjectCounty.Foundation
             if(farm.fields.Count==0)return;
             uint seed=unchecked((uint)farm.Id*65537u+(uint)farm.Review);
             double chance=ExpansionChance(farm.Acres);
-            // Soil affects how often an established farm expands. Dryness, grade,
-            // ownership and road access are still checked independently.
-            if(map.IsProcedural)chance*=.72+.0056*Math.Max(0,map.Fertility(farm.Home));
             if(FarmPlotGeometry.Roll((uint)farm.Id)<.6&&farm.Acres>=58+20*FarmPlotGeometry.Roll((uint)farm.Id+921))chance*=.13;
-            if(FarmPlotGeometry.Roll(seed)>=chance||!HasAccess(farm))return;
+            double roll=FarmPlotGeometry.Roll(seed);
+            if(map.IsProcedural)
+            {
+                // No score can raise the multiplier above 1.28. Skip the survey
+                // when this review cannot result in a new field.
+                if(roll>=chance*1.28)return;
+                chance*=.72+.0056*map.Suitability.At(farm.Home.X,farm.Home.Z).Agriculture;
+            }
+            if(roll>=chance||!HasAccess(farm))return;
             var land=WorkableLand(wet);
             var infill=FindInfill(farm,land);
             if(infill!=null)
@@ -662,7 +687,8 @@ namespace ProjectCounty.Foundation
                 if(!Dry(p,wet)||map.Jurisdictions.CityAt(p)!=null||At(p)!=null||
                     map.Roads.CoversPavement(p)||Math.Abs(map.GroundHeight(p)-height)>4)return false;
             }
-            return true;
+            const float yardWidth=(float)(2*YardHalf);
+            return !map.IsProcedural||map.Suitability.CanBuild(home,Vector2.right,yardWidth,yardWidth,wet);
         }
 
         bool Dry(MapPoint p,Func<MapPoint,bool> wet)=>p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent&&

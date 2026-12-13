@@ -99,11 +99,13 @@ namespace ProjectCounty.Foundation
         public int LastMeshBuildCount {get;private set;}
         public bool Contours { set => ground.SetFloat("_Contours",value?1:0); }
         public bool Fertility { set => ground.SetFloat("_Fertility",value?1:0); }
+        internal readonly SuitabilityOverlay SurveyOverlay;
 
         public TerrainTiles(Transform root,TerrainMap map)
         {
             this.root=root;this.map=map;
             ground=new Material(Resources.Load<Shader>("CountyLand"));
+            SurveyOverlay=new SuitabilityOverlay(map,ground);
             surfaceDetail=MakeSurfaceDetail();
             ground.SetTexture("_Detail",surfaceDetail);
             ground.SetFloat("_SeaLevel",WaterFlow.SeaLevel);
@@ -1055,6 +1057,7 @@ namespace ProjectCounty.Foundation
 
         public void Dispose()
         {
+            SurveyOverlay.Dispose();
             map.WorldChanged-=ResetWorld;
             map.Changed-=Invalidate;
             map.Roads.Changed-=RoadChanged;

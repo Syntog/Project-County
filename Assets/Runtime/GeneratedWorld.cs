@@ -8,6 +8,7 @@ namespace ProjectCounty.Foundation
     {
         public readonly WorldRecipe Recipe;
         public readonly WorldAtlas Atlas;
+        public readonly RegionalSurvey Survey;
         public WorldShorelines Shores=>Atlas.Shores;
         public readonly JurisdictionMap Counties;
         public readonly MapPoint Start;
@@ -29,9 +30,10 @@ namespace ProjectCounty.Foundation
             key=DetailSeed(r.seed);
             // Anchor the survey to the unamplified watershed so small changes
             // to terrain settings do not reshuffle entire counties.
-            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties};
+            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties,conversion=r.conversion};
             var reference=WorldAtlas.Generate(original);
             Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
+            Survey=new RegionalSurvey(Atlas);
             Counties=r.version>=5?TerrainSurvey.Build(reference,Atlas,r,out locations):
                 WorldCounties.Survey(reference,r,out locations);
             Start=ChooseStart();

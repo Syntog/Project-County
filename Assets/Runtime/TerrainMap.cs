@@ -95,6 +95,8 @@ namespace ProjectCounty.Foundation
         public RoadNetwork Roads {get;}=new();
         public TownSimulation Towns {get;}
         public FarmSimulation Farms {get;}
+        public LandSuitability Suitability {get;}
+        public LandConversion ConversionPolicy=>World?.Recipe.conversion??LandConversion.Organic;
         public bool AutomaticFarmsEnabled {get;internal set;}=true;
         internal bool ManualRoadsOnly {get;set;}
         internal bool StarterRoadsInitialized {get;set;}
@@ -156,6 +158,7 @@ namespace ProjectCounty.Foundation
             Jurisdictions=BaseJurisdictions=jurisdictions??world?.Counties??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);
+            Suitability=new LandSuitability(this);
             if(manualRoadsOnly)Towns.WatchBlocks();
             Farms.LandChanged+=Towns.InvalidateReview;
             Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};

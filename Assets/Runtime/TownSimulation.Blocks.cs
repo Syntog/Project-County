@@ -182,6 +182,7 @@ namespace ProjectCounty.Foundation
         {
             while(!StepNetwork())yield return 0;
             var revision=tracedRevision;
+            var nearby=map.IsProcedural?new List<(LotSite site,TownHome home)>(HousingShortlist):null;
             // Other cities can finish rebuilding the graph while this review yields.
             foreach(var b in Blocks.ToArray())
             {
@@ -194,23 +195,47 @@ namespace ProjectCounty.Foundation
                     yield return 0;
                     if(revision!=map.Roads.Revision){choice.Site=null;yield break;}
                 }
-                foreach(var lot in b.Lots)
+                int plan=b.Revision;
+                for(int i=0;i<b.Lots.Count;i++)
                 {
-                    var site=lot.site;
+                    var lot=b.Lots[i];
                     if(!town.Limits.Contains(lot.home.Point))continue;
-                    // A block can be inside the same limits but across a river
-                    // with no road to the employer that attracted this household.
+                    // A planned block can lie inside the limits yet have no route
+                    // to the employer. Rank a local copy, leaving the plan reusable.
                     if(town.Automatic)
                     {
+                        var site=lot.site;
                         double pull=Appeal(town.Employers,site.Edge,site.Road.Road.id);
                         if(pull<1)continue;
-                        site=new LotSite(site.Road,site.Travel,site.Side,site.Edge,
+                        lot.site=new LotSite(site.Road,site.Travel,site.Side,site.Edge,
                             DistanceSquared(town.Center,site.Edge)*.001-pull*1000,(float)pull);
                     }
-                    if(choice.Site.HasValue&&choice.Site.Value.Score<=site.Score)continue;
-                    if(!ValidatePrepared(site,lot.home,wet))continue;
-                    choice.Site=site;choice.Home=lot.home;
+                    if(choice.Site.HasValue&&choice.Site.Value.Score<=lot.site.Score)continue;
+                    if(nearby!=null)
+                    {
+                        // Retain the highest-ranked viable lots. Keep the expensive
+                        // checks within the same frame budget as road frontage.
+                        if(nearby.Count==HousingShortlist&&CompareSites(lot.site,nearby[^1].site)>=0)continue;
+                        yield return 0;
+                        if(revision!=map.Roads.Revision)yield break;
+                        if(plan!=b.Revision)break;
+                        if(!ValidatePrepared(lot.site,lot.home,wet))continue;
+                        int rank=0;
+                        while(rank<nearby.Count&&CompareSites(nearby[rank].site,lot.site)<=0)rank++;
+                        if(nearby.Count==HousingShortlist)nearby.RemoveAt(HousingShortlist-1);
+                        nearby.Insert(rank,lot);
+                        continue;
+                    }
+                    if(!ValidatePrepared(lot.site,lot.home,wet))continue;
+                    choice.Site=lot.site;choice.Home=lot.home;
                 }
+            }
+            if(nearby==null)yield break;
+            foreach(var lot in nearby)
+            {
+                yield return 0;
+                if(revision!=map.Roads.Revision){choice.Site=null;yield break;}
+                ConsiderHousing(choice,lot.site,lot.home,town.Homes.Count);
             }
         }
     }

@@ -28,6 +28,7 @@ public static class FoundationBuild
     {
         Verify();
         WorldGenerationCheck.Verify();
+        LandSuitabilityCheck.Verify();
         VerifySaveGames();
         VerifyMultiplayer();
         VerifyWater();

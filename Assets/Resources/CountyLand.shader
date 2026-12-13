@@ -11,6 +11,10 @@ Shader "County/Land"
         _HighPeaks("Extended mountain relief", Float) = 0
         _Alpine("Slope-based mountain materials", Float) = 0
         _Fertility("Soil fertility", Float) = 0
+        [HideInInspector] _Survey("Land suitability", Float) = 0
+        [HideInInspector] _SurveyAtlas("Regional suitability", 2D) = "black" {}
+        [HideInInspector] _SurveyDetail("Local suitability", 2D) = "black" {}
+        [HideInInspector] _SurveyPrevious("Previous local suitability", 2D) = "black" {}
         _WorldCover("Water, soil, altitude and relief", 2D) = "black" {}
         _SmoothShores("Use signed shorelines", Float) = 0
         _ShoreDistance("Shore distance", 2D) = "black" {}
@@ -43,6 +47,24 @@ Shader "County/Land"
             float2 _CountyWaterOverlay;
             float4 _CountyWaterMaskArea;
             sampler2D _ShoreDistance, _WaterCoverage, _CountyWaterMask;
+            sampler2D _SurveyAtlas, _SurveyDetail, _SurveyPrevious;
+            float _Survey, _SurveyBlend, _SurveyLocal;
+            float4 _SurveyWindow, _SurveyOldWindow, _SurveyStop0, _SurveyStop1, _SurveyStop2, _SurveyStop3, _SurveyStop4;
+            float LocalSurvey(sampler2D field,float4 window,float2 p,float regional)
+            {
+                float2 delta=(p-window.xy)*window.z;
+                float weight=window.w*(1-smoothstep(.39,.49,max(abs(delta.x),abs(delta.y))));
+                float2 sampleRG=tex2Dlod(field,float4(delta+.5,0,0)).rg;
+                return regional*(1-weight*sampleRG.g)+weight*sampleRG.r;
+            }
+            float3 SurveyTint(float score)
+            {
+                float s=saturate(score)*4;
+                float3 tint=lerp(_SurveyStop0.rgb,_SurveyStop1.rgb,saturate(s));
+                tint=lerp(tint,_SurveyStop2.rgb,saturate(s-1));
+                tint=lerp(tint,_SurveyStop3.rgb,saturate(s-2));
+                return lerp(tint,_SurveyStop4.rgb,saturate(s-3));
+            }
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -306,7 +328,25 @@ Shader "County/Land"
                     // the horizon. Coarse tiles still need water and survey data.
                     rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),input.color.g*meadow);
                     rgb=lerp(rgb,relief,_MapView*.78);
-                    if(_Fertility>.5)
+                    UNITY_BRANCH
+                    if(_Survey>.5)
+                    {
+                        float score=tex2D(_SurveyAtlas,p/1609344.0).r/landFraction;
+                        UNITY_BRANCH
+                        if(_SurveyLocal>0)
+                        {
+                            float local=LocalSurvey(_SurveyDetail,_SurveyWindow,p,score);
+                            // Each finished texture has its own fixed world bounds.
+                            // Blend the scores before applying the 50% tint once.
+                            UNITY_BRANCH
+                            if(_SurveyBlend<1)
+                                local=lerp(LocalSurvey(_SurveyPrevious,_SurveyOldWindow,p,score),
+                                    local,smoothstep(0,1,_SurveyBlend));
+                            score=lerp(score,local,_SurveyLocal);
+                        }
+                        rgb=lerp(rgb,SurveyTint(score),.5);
+                    }
+                    else if(_Fertility>.5)
                     {
                         float dry=lerp(input.color.a,1-cover.r,distant);
                         float soil=lerp(input.color.r,cover.g,distant)/max(dry,.001);

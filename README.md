@@ -82,6 +82,41 @@ kind of save. Starting another world inside the workshop requires an offline
 session and discards unsaved work after confirmation. Multiplayer guests
 receive the host's world code automatically. Update all players together.
 
+## System 01 · Land suitability
+
+In a generated world, press **L** or open **Overlays → Terrain → Land survey**.
+Point at land to inspect it. Click to pin the reading, click again to move it,
+or choose **Unpin** to follow the pointer. Press **L** again to close the panel.
+**Ctrl+L** still opens Load game.
+
+The survey opens with a **50% transparent** heatmap. Select a score row
+to map agriculture, housing, commerce, industry, settlement or transportation.
+The legend runs from red for low suitability through yellow to turquoise for
+high suitability. Turn off **Suitability heatmap** to inspect the terrain with
+the readings still visible. The separate Fertility layer shows soil quality.
+Only one of these color layers is visible at a time.
+
+At regional zoom, the heatmap combines a 2,048 × 2,048 terrain survey with
+the best sampled road access in each cell. Zoom closer to see local variation.
+The current layer stays aligned with the land while finer detail loads.
+Hover over a score to see its hint directly below the survey panel.
+The pinned reading checks the exact site. Connected acreage measures the
+reachable part of a 7.3-acre sample around that site. Steep edges and streams
+can leave a flat plot isolated. A high score still requires a dry building
+footprint, a clear driveway and available land.
+
+On **New world**, Organic growth gives less fertile vacant land priority for
+housing. Greater demand relaxes this preference. Unrestricted gives soil
+quality little weight. Existing properties stay protected in either mode.
+Old world codes use Organic. Add `-U` to the example code above for the
+same terrain under Unrestricted. The world code carries the setting into
+named saves, quicksaves and multiplayer.
+
+For automatic settlements, nearby employers set the housing target. Roads
+and connected towns, farms and factories supply the estimates for jobs, traffic, customers
+and goods. Bridges and tunnels can shorten trips. A road passing above or
+below another street gives no automatic connection or driveway access.
+
 ## Save and load games
 
 Choose **Save game** in the upper-right workshop menu or press **Ctrl+S**. Give the
@@ -220,6 +255,12 @@ add nearby jobs. Settlements become towns at 10 households and cities at
 80. High demand can also support duplexes, apartments and towers.
 
 ## Extending the map
+
+**Project County → Verify Land Suitability** checks seed replay, slope, soil,
+water, connected ground, road access, growth policies and saved property use.
+Run the screenshot test player with `-landSurveySmoke` to exercise the Signal
+controls, verify the 50% tint against a reference pixel, switch all six
+layers, and check regional road updates. It writes four views to `Build`.
 
 Run **Project County → Verify Generated Worlds** to check seed compatibility,
 map coverage, consistent terrain in different traversal orders, saved edits,

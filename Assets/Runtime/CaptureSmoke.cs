@@ -20,7 +20,8 @@ namespace ProjectCounty.Foundation
             yield return null;
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
             var args=Environment.GetCommandLineArgs();
-            bool world=Array.IndexOf(args,"-worldSmoke")>=0;
+            bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
+            bool world=survey||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -34,7 +35,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+180;
-                var run=world?WorldSmoke(workshop):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -48,6 +49,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -317,7 +319,7 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop)
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -329,7 +331,7 @@ namespace ProjectCounty.Foundation
             var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..",".."));
             var target=RenderTexture.GetTemporary(Screen.width,Screen.height,24);
             var frame=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
-            void Shot(string name,bool terrainOnly=false)
+            void Shot(string name,bool terrainOnly=false,Vector2? hover=null)
             {
                 var previous=RenderTexture.active;
                 try
@@ -342,7 +344,7 @@ namespace ProjectCounty.Foundation
                         try {camera.Render();}
                         finally {camera.targetTexture=old;}
                     }
-                    else PaintHud(workshop,target);
+                    else PaintHud(workshop,target,hover:hover);
                     RenderTexture.active=target;
                     frame.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                     frame.Apply();
@@ -381,6 +383,151 @@ namespace ProjectCounty.Foundation
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
                 Call("OpenWorldSetup");
+                if(survey)
+                {
+                    const string code="PCW5-RV-004812-84-36-67-50-11-U";
+                    Write("seedEntry",code);
+                    Call("LoadSeedEntry");
+                    Check(Read<WorldRecipe>("draft").Code==code,"Unrestricted valley code was not accepted.");
+                    while(!Ready())yield return null;
+                    Shot("land-setup");
+                    var surveyWorld=Accept();
+                    yield return null;
+                    while(!Visible(TerrainMap.Depth-2))yield return null;
+                    var live=Read<TerrainMap>("map");
+                    Check(live.World==surveyWorld&&live.ConversionPolicy==LandConversion.Unrestricted,
+                        "The preview policy changed when entering the world.");
+                    int edits=live.EditCount;
+                    Call("ChooseBrush",BrushMode.Raise);
+                    if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+                    PaintHud(workshop,target);
+                    ClickOverlay(workshop,target,4,2);
+                    Check(Read<bool>("surveyOpen")&&!Read<bool>("editing")&&Read<bool>("surveyTint")&&
+                        Read<LandUse>("surveyUse")==LandUse.Agriculture,"Land survey failed to replace the terrain tool.");
+                    Call("PinSurvey",surveyWorld.Start);
+                    var heatmap=Read<TerrainTiles>("tiles").SurveyOverlay;
+                    yield return null;
+                    while(!heatmap.Ready)yield return null;
+                    for(int i=0;i<24;i++)yield return null;
+                    var actual=Read<SiteSurvey>("surveyReading");
+                    var expected=live.Suitability.At(surveyWorld.Start.X,surveyWorld.Start.Z);
+                    Check(Read<bool>("hasSurvey")&&Read<MapPoint?>("surveyPin").HasValue&&actual.Equals(expected)&&!actual.Wet,
+                        "The pinned site does not match its terrain survey.");
+                    Shot("land-survey");
+                    // Probe dry land just outside the pin. Compare the same
+                    // pixel with and without the overlay on a stationary camera.
+                    Color Probe()=>frame.GetPixel(frame.width/2+15,frame.height/2-5);
+                    var tinted=Probe();
+                    var panel=Read<Rect>("surveyPanel");
+                    var hint=Read<Rect>("surveyHint");
+                    Check(hint.x==panel.x&&hint.width==panel.width&&hint.y>panel.yMax&&
+                        hint.yMax*Read<float>("uiScale")<=Screen.height&&!(bool)Call("OnFixedInterface",hint.center),
+                        "The survey hint overlaps the menu, leaves the viewport or blocks map input.");
+                    Shot("land-hint",hover:(panel.position+new Vector2(132,361))*Read<float>("uiScale"));
+                    void ClickSurvey(float top)
+                    {
+                        var point=Read<Rect>("surveyPanel").position+new Vector2(132,top);
+                        Check((bool)Call("OnFixedInterface",point),"Survey control passes clicks to the map.");
+                        PaintHud(workshop,target,point*Read<float>("uiScale"));
+                    }
+                    ClickSurvey(186);
+                    for(int i=0;i<8;i++)yield return null;
+                    Check(!Read<bool>("surveyTint")&&Read<bool>("surveyOpen"),"Heatmap toggle closed the survey.");
+                    Shot("land-off");
+                    var plain=Probe();
+                    var tint=SuitabilityOverlay.ColorFor(expected.Agriculture);
+                    var half=Color.Lerp(plain,tint,.5f);
+                    Check(Mathf.Abs(plain.g-tinted.g)>.08f&&Mathf.Abs(half.g-tinted.g)<.055f,
+                        "The tint did not blend halfway with the terrain.");
+                    Debug.Log($"Land survey blend verified. Green channel before {plain.g:F3}, tinted {tinted.g:F3}, expected {half.g:F3}.");
+                    ClickOverlay(workshop,target,4,1);
+                    Check((bool)type.GetProperty("SoilVisible",flags).GetValue(workshop),
+                        "The fertility layer is unavailable while the heatmap is off.");
+                    foreach(var use in new[]{LandUse.Agriculture,LandUse.Housing,LandUse.Commerce,
+                        LandUse.Industry,LandUse.Transportation,LandUse.Settlement})
+                    {
+                        ClickSurvey(216+29*(int)use);
+                        Check(Read<bool>("surveyTint")&&Read<LandUse>("surveyUse")==use,"Cannot inspect "+use);
+                        yield return null;
+                        while(!heatmap.Ready)yield return null;
+                    }
+                    Check(!(bool)type.GetProperty("SoilVisible",flags).GetValue(workshop),
+                        "Fertility and the heatmap are both active.");
+                    Call("FitWorld");
+                    yield return null;
+                    Check(Read<bool>("surveyOpen"),"Fitting the world closed the active survey.");
+                    while(!heatmap.Ready)yield return null;
+                    for(int i=0;i<48;i++)yield return null;
+                    Check(Visible(0)&&Read<bool>("framingRegion")&&Read<SiteSurvey>("surveyReading").Equals(expected),
+                        "Regional zoom lost the pinned site.");
+                    Shot("land-overview");
+                    Check(live.EditCount==edits,"Surveying changed the terrain.");
+                    // A regional commerce map must react even when a new
+                    // street is much narrower than a single displayed pixel.
+                    ClickSurvey(216+29*(int)LandUse.Commerce);
+                    yield return null;
+                    while(!heatmap.Ready)yield return null;
+                    Check(heatmap.ActiveCells==0,"A new map already has commerce.");
+                    var startPoint=surveyWorld.Start;
+                    var liveSession=Read<TerrainSession>("session");
+                    // Keep this street vacant so new farms and homes cannot
+                    // claim its frontage while we exercise the camera.
+                    liveSession.SetSimulationSpeed(0);
+                    int id=0;
+                    Check(liveSession.BuildRoad(RoadRequest.Between(
+                        new MapPoint(startPoint.X-100,startPoint.Z),new MapPoint(startPoint.X+100,startPoint.Z),
+                        null,type:RoadType.LocalStreet),path=>id=path.Road.id),"Survey test street failed.");
+                    for(int i=0;i<16;i++)yield return null;
+                    Check(heatmap.ActiveCells>0,"New frontage did not reach the regional overlay.");
+                    // Force the same rapid zoom that used to erase all local
+                    // cells. The shader must retain the old world bounds until
+                    // it can transition to another *complete* window.
+                    Call("SetFocus",startPoint.X,startPoint.Z);
+                    Write("range",880f);
+                    Write("pitch",90f);
+                    Write("heading",0f);
+                    ClickSurvey(216+29*(int)LandUse.Settlement);
+                    yield return null;
+                    while(!heatmap.Ready||!heatmap.LocalReady||heatmap.DetailBlend<1)yield return null;
+                    var beforeZoom=heatmap.DisplayedWindow;
+                    Shot("land-before-zoom");
+                    foreach(float zoom in new[]{650f,470f,315f,225f})
+                    {
+                        Write("range",zoom);
+                        yield return null;
+                        Check(heatmap.DisplayedWindow==beforeZoom||heatmap.PreviousWindow==beforeZoom,
+                            "Zoom dropped the previous layer while recomputing.");
+                    }
+                    Shot("land-during-zoom");
+                    while(!heatmap.LocalReady)
+                    {
+                        Check(heatmap.DisplayedWindow==beforeZoom,"An incomplete window was published.");
+                        yield return null;
+                    }
+                    Check(heatmap.PreviousWindow==beforeZoom&&heatmap.DisplayedWindow.z>beforeZoom.z&&
+                        heatmap.DetailBlend<1&&heatmap.ReusedSites>0,"Missing zoom transition or cache reuse.");
+                    Check(heatmap.MatchesLiveSurvey(),"Cached zoom detail disagrees with the live site survey.");
+                    Debug.Log($"Survey zoom retained the old layer, reused {heatmap.ReusedSites} sites and matched 81 live survey readings.");
+                    while(heatmap.DetailBlend<1)yield return null;
+                    Shot("land-after-zoom");
+                    Write("range",880f);
+                    yield return null;
+                    while(!heatmap.LocalReady||heatmap.DetailBlend<1)yield return null;
+                    Check(heatmap.DisplayedWindow==beforeZoom&&heatmap.ReusedSites>0,
+                        "Returning to the previous zoom failed to reuse the same terrain samples.");
+                    ClickSurvey(216+29*(int)LandUse.Commerce);
+                    yield return null;
+                    while(!heatmap.Ready||heatmap.ActiveCells==0)yield return null;
+                    liveSession.RemoveRoad(id);
+                    Check(!live.Roads.Roads.ContainsKey(id),"The survey test road could not be removed.");
+                    for(int i=0;i<16;i++)yield return null;
+                    Check(heatmap.ActiveCells==0,"Removed road left residual regional activity.");
+                    Call("ChooseBrush",BrushMode.Lower);
+                    Check(!Read<bool>("surveyOpen")&&Read<bool>("editing"),"Switching tools did not close the survey.");
+                    Check((bool)type.GetProperty("SoilVisible",flags).GetValue(workshop),
+                        "Exiting survey mode did not restore the prior fertility overlay.");
+                    yield break;
+                }
                 while(!Ready())yield return null;
                 Shot("preview");
                 Write("showSoil",true);
@@ -605,7 +752,7 @@ namespace ProjectCounty.Foundation
 
         // Hidden Windows players can skip back-buffer and IMGUI repaints.
         // Give the real workshop GUI its own offscreen paint event in this test player.
-        static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null)
+        static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null,Vector2? hover=null)
         {
             const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
             var utility=typeof(GUIUtility);
@@ -639,7 +786,7 @@ namespace ProjectCounty.Foundation
                         Event.current=new Event{type=kind,button=0,mousePosition=click??new Vector2(-1,-1)};
                         utility.GetMethod("BeginGUI",flags).Invoke(null,new object[]{0,workshop.GetInstanceID(),0});
                         const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
-                        if(click.HasValue)
+                        if(click.HasValue||hover.HasValue)
                         {
                             // Applying GUI.matrix restores the native pointer. Inject at the
                             // same logical coordinates used by the already scaled HUD.
@@ -647,7 +794,7 @@ namespace ProjectCounty.Foundation
                             float scale=(float)typeof(TerrainWorkshop).GetField("uiScale",instance).GetValue(workshop);
                             var previousMatrix=GUI.matrix;
                             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
-                            Event.current.mousePosition=click.Value/scale;
+                            Event.current.mousePosition=(click??hover.Value)/scale;
                             try { typeof(TerrainWorkshop).GetMethod("DrawHud",instance).Invoke(workshop,null); }
                             finally { GUI.matrix=previousMatrix; }
                         }

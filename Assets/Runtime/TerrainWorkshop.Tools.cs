@@ -17,6 +17,7 @@ namespace ProjectCounty.Foundation
         void ChooseTab(int index)
         {
             FinishStroke();
+            surveyOpen=false;
             ResetRoadPlacement();
             if(Event.current!=null)GUI.FocusControl(null);
             activeTab=index;

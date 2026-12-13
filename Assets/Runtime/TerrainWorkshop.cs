@@ -157,6 +157,7 @@ namespace ProjectCounty.Foundation
         void RefreshRegion()
         {
             boundaries.Select(null);
+            surveyOpen=false;
             showFertility=waterDepthOverlay=shorelineOverlay=false;
             tiles.Fertility=false;
             selectedBlockPoint=null;
@@ -366,9 +367,12 @@ namespace ProjectCounty.Foundation
             roadView.UpdatePending(focus,range);
             RefreshOverviewRoads();
             UpdateCurrentAreas();
+            if(surveyOpen)UpdateLandSurvey();
             long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
             SetWaterOverlays();
             tiles.Contours=contours;
+            tiles.Fertility=SoilVisible;
+            tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range);
             tiles.Update(focus,origin,range,pitch);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             water.Update();
@@ -389,6 +393,7 @@ namespace ProjectCounty.Foundation
 
         string CaptureTool()
         {
+            if(surveyOpen)return "Land survey";
             if(roadTool)return "Roads / "+roadMode;
             if(PlacingCityItem)return cityTool switch {
                 CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
@@ -417,6 +422,7 @@ namespace ProjectCounty.Foundation
                     else CollapseTools();
                 }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
+                if(!ctrl&&map.IsProcedural&&Input.GetKeyDown(KeyCode.L))ToggleLandSurvey();
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
                 if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
             }
@@ -477,6 +483,15 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
+            if(surveyOpen)
+            {
+                if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
+                {
+                    UpdateCurrentAreas();
+                    if(hoverOnMap)PinSurvey(hoveredPoint);
+                }
+                return;
+            }
             if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!PlacingCityItem&&Input.GetMouseButtonDown(0))
             {
                 selectedBlockPoint=PickGround(out var hit)&&BlockAt(hit)!=null?hit:null;
@@ -815,7 +830,7 @@ namespace ProjectCounty.Foundation
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
         {
-            CollapseTools();
+            if(!surveyOpen)CollapseTools();
             FrameRegion();
             Notify("Full region");
         }
@@ -907,13 +922,16 @@ namespace ProjectCounty.Foundation
         {
             bool previousEnabled=GUI.enabled;
             if(debugOptions)GUI.enabled=false;
+            if(surveyOpen&&surveyPin.HasValue)DrawSurveyPin(surveyPin.Value);
             DrawBoundaryLabels();
             DrawDashboard();
             DrawTools();
             DrawNavigation();
             DrawSimulationSpeed();
             DrawUtilities();
-            if(ShowBlockDetails)DrawBlockDetails();else DrawAreaPanel();
+            if(surveyOpen)DrawLandSurvey();
+            else if(ShowBlockDetails)DrawBlockDetails();
+            else DrawAreaPanel();
             DrawRoadMeasurements();
             DrawHudStatus();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
@@ -1062,7 +1080,7 @@ namespace ProjectCounty.Foundation
 
         void SelectArea(string id)
         {
-            if(id!=null)selectedBlockPoint=null;
+            if(id!=null){selectedBlockPoint=null;surveyOpen=false;}
             var town=map.Towns.InArea(id);
             if(town!=null)
             {
@@ -1079,6 +1097,7 @@ namespace ProjectCounty.Foundation
         void SelectTown(int id)
         {
             FinishStroke();
+            surveyOpen=false;
             if(map.Towns.Towns.TryGetValue(id,out var town))
             {
                 boundaries.Visible=true;

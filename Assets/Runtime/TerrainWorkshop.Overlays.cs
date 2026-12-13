@@ -19,6 +19,7 @@ namespace ProjectCounty.Foundation
         int ActiveLayerCount()
         {
             int count=(SoilVisible?1:0)+(structureOverlay?1:0)+(waterDepthOverlay?1:0)+(shorelineOverlay?1:0);
+            if(surveyOpen)count++;
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
             return count;
         }
@@ -26,7 +27,8 @@ namespace ProjectCounty.Foundation
         void ClearOverlays()
         {
             waterDepthOverlay=shorelineOverlay=structureOverlay=false;
-            if(SoilVisible)tiles.Fertility=showFertility=false;
+            surveyOpen=false;
+            tiles.Fertility=showFertility=false;
             // Use the normal toggles to release selected blocks and county information.
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
         }
@@ -34,7 +36,7 @@ namespace ProjectCounty.Foundation
         bool CategoryActive(int i)=>i switch {
             PlanningGroup=>planningMask!=0,
             WaterGroup=>waterDepthOverlay||shorelineOverlay,
-            _=>LayerOn(OverlayGroups[i].layer)||(i==RoadGroup&&structureOverlay)||(i==TerrainGroup&&SoilVisible)
+            _=>LayerOn(OverlayGroups[i].layer)||(i==RoadGroup&&structureOverlay)||(i==TerrainGroup&&(SoilVisible||surveyOpen))
         };
 
         Rect OverlayTabRect(int i)
@@ -54,7 +56,7 @@ namespace ProjectCounty.Foundation
             int rows=overlayCategory switch {
                 PlanningGroup=>PlanningTitles.Length,
                 RoadGroup or WaterGroup=>2,
-                TerrainGroup when map.IsProcedural=>2,
+                TerrainGroup when map.IsProcedural=>3,
                 _=>1
             };
             int legend=overlayCategory switch {
@@ -128,8 +130,13 @@ namespace ProjectCounty.Foundation
                 }
                 if(overlayCategory==TerrainGroup&&map.IsProcedural)
                 {
-                    if(Option("Fertility",showFertility))tiles.Fertility=showFertility=!showFertility;
-                    if(showFertility)DrawSoilKey(x,y);
+                    if(Option("Fertility",SoilVisible))
+                    {
+                        showFertility=!SoilVisible;
+                        if(showFertility&&surveyOpen)surveyTint=false;
+                    }
+                    if(Option("Land survey  ·  L",surveyOpen))ToggleLandSurvey();
+                    if(SoilVisible)DrawSoilKey(x,y);
                 }
             }
 
@@ -156,7 +163,8 @@ namespace ProjectCounty.Foundation
 
         void DrawSoilKey(float x,float y)
         {
-            float score=hoverOnMap?map.Fertility(hoveredPoint):-1;
+            float score=surveyOpen&&hasSurvey?(surveyReading.Wet?-1:surveyReading.Fertility):
+                hoverOnMap?map.Fertility(hoveredPoint):-1;
             Text(new Rect(x+12,y,67,29),score<0?"Soil":$"{score:0} / 100",12,Muted);
             Text(new Rect(x+79,y,29,29),"Low",12,Muted);
             for(int i=0;i<SoilColors.Length;i++)Fill(new Rect(x+107+i*15,y+10,15,9),SoilColors[i]);
