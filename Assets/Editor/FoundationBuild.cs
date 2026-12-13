@@ -37,6 +37,7 @@ public static class FoundationBuild
         VerifyRoadJunctions();
         VerifyStructures();
         RegionalRoadCheck.Verify();
+        RegionalRoadCheck.VerifyMountainCapture();
         VerifyTownGrowth();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();

@@ -37,7 +37,7 @@ namespace ProjectCounty.Foundation
         // Search the regional watershed first. Steep climbs, repeated changes
         // of direction and wide crossings compete with taking a longer pass.
         // A blocked island should only consume a bounded amount of search.
-        List<MapPoint> Survey(MapPoint from,MapPoint to,MapPoint? avoid)
+        List<MapPoint> Survey(MapPoint from,MapPoint to,MapPoint? avoid,bool gravel=false)
         {
             int start=CellAt(from),end=CellAt(to);
             var level=world.Atlas.Surface;
@@ -48,7 +48,7 @@ namespace ProjectCounty.Foundation
                 return Math.Sqrt(x*x+z*z);
             }
             costs.Clear();previous.Clear();closed.Clear();open.Clear();
-            int limit=Math.Clamp((int)(Length(start,end)*135),1800,24000);
+            int limit=gravel?115000:Math.Clamp((int)(Length(start,end)*135),1800,24000);
             costs[start]=0;
             open.Add((0,start));
             while(open.Count>0&&closed.Count<limit)
@@ -81,19 +81,21 @@ namespace ProjectCounty.Foundation
                     if(closed.Contains(j)||water[j]==1)continue;
                     double step=dx==0||dz==0?1:1.41421356237;
                     double climb=Math.Abs(level[j]-level[i])/(Cell*step);
-                    if(climb>.145)continue;
-                    double cost=costs[i]+step*(1+210*climb*climb);
-                    if(water[j]!=0)cost+=step*(water[j]==3?2.2:5.5);
+                    if(climb>(gravel?.18:.145))continue;
+                    double cost=costs[i]+step*(1+(gravel?105:210)*climb*climb);
+                    if(water[j]!=0)cost+=step*(water[j]==3?2.2:gravel?16:5.5);
                     if(previous.TryGetValue(i,out int parent)&&i-parent!=j-i)cost+=.16;
                     if(avoid.HasValue&&Distance(Center(j),avoid.Value)<Cell*2)cost+=12;
                     if(costs.TryGetValue(j,out double known)&&known<=cost)continue;
                     costs[j]=cost;
                     previous[j]=i;
-                    open.Add((cost+1.035*Length(j,end),j));
+                    open.Add((cost+(gravel?1.27:1.035)*Length(j,end),j));
                 }
             }
             return null;
         }
+
+        public List<RoadRecord> Gravel(MapPoint from,MapPoint to)=>Route(from,to,RoadType.RuralGravel);
 
         public List<RoadRecord> Route(MapPoint from,MapPoint to,RoadType type)
         {
@@ -103,7 +105,7 @@ namespace ProjectCounty.Foundation
             MapPoint? avoid=null;
             for(int pass=0;pass<2;pass++)
             {
-                var chain=Survey(from,to,avoid);
+                var chain=Survey(from,to,avoid,type==RoadType.RuralGravel);
                 if(chain==null)break;
                 var result=new List<RoadRecord>();
                 for(int i=0;i<chain.Count-1;)
@@ -129,6 +131,8 @@ namespace ProjectCounty.Foundation
                         legs=Straight(a,b,type);
                         if(legs!=null)break;
                     }
+                    if(legs==null&&type==RoadType.RuralGravel)legs=Detour(chain,i,out end);
+                    if(legs==null&&type==RoadType.RuralGravel)legs=Switchbacks(chain,i,out end);
                     if(legs==null)
                     {
                         avoid=Mix(chain[i],chain[i+1],.5);
@@ -140,6 +144,126 @@ namespace ProjectCounty.Foundation
                 if(result.Count>0)return RoundCorners(result);
             }
             return Distance(from,to)<=12000?Straight(from,to,type):null;
+        }
+
+        // One ravine or steep cell must not discard a whole regional route.
+        // Look for a short turnout on either slope and rejoin the surveyed
+        // valley beyond the blockage. Every leg gets the normal bank checks.
+        List<RoadRecord> Detour(List<MapPoint> chain,int i,out int end)
+        {
+            var a=chain[i];
+            double h0=terrain.GroundHeight(a);
+            for(int advance=1;advance<=5&&i+advance<chain.Count;advance++)
+            {
+                end=i+advance;
+                var b=chain[end];
+                double h1=terrain.GroundHeight(b);
+                double len=Distance(a,b);
+                if(len<1)continue;
+                double nx=(b.Z-a.Z)/len,nz=(a.X-b.X)/len;
+                double offset=Math.Sqrt(Math.Max(0,Math.Pow((h1-h0)/.226,2)-len*len*.25));
+                for(double r=Math.Max(180,offset);r<Math.Max(3000,len*1.4);r*=1.42)
+                for(int side=-1;side<=1;side+=2)
+                for(int j=0;j<3;j++)
+                {
+                    var m=Mix(a,b,j==0?.5:j==1?.25:.75);
+                    var p=new MapPoint(m.X+nx*r*side,m.Z+nz*r*side);
+                    if(!Inside(p,20)||DryDistance(p)<36)continue;
+                    double h=terrain.GroundHeight(p);
+                    if(Math.Abs(h-h0)>Distance(a,p)*.119||Math.Abs(h1-h)>Distance(p,b)*.119)continue;
+                    var first=Straight(a,p,RoadType.RuralGravel);
+                    if(first==null)continue;
+                    var last=Straight(p,b,RoadType.RuralGravel);
+                    if(last==null)continue;
+                    first.AddRange(last);
+                    return first;
+                }
+            }
+            end=i;
+            return null;
+        }
+
+        // Above the foothills a direct grade may be impossible in either
+        // direction. Search a finer grid for switchbacks across the contours.
+        // Validate each step against the same terrain and bridge rules before
+        // expanding it. Rejoin the coarse route as soon as the pass clears.
+        List<RoadRecord> Switchbacks(List<MapPoint> chain,int first,out int end)
+        {
+            const double step=195;
+            var start=chain[first];
+            end=first;
+            var goal=chain[Math.Min(first+2,chain.Count-1)];
+            var pending=new SortedSet<(double score,int x,int z)>();
+            var best=new Dictionary<(int,int),double>();
+            var via=new Dictionary<(int,int),List<RoadRecord>>();
+            var parent=new Dictionary<(int,int),(int,int)>();
+            var explored=new HashSet<(int,int)>();
+            var samples=new Dictionary<(int,int),double>();
+            best[(0,0)]=0;
+            pending.Add((0,0,0));
+            MapPoint Point(int x,int z)=>new(start.X+x*step,start.Z+z*step);
+            double Height(int x,int z)
+            {
+                if(samples.TryGetValue((x,z),out double value))return value;
+                var p=Point(x,z);
+                return samples[(x,z)]=!Inside(p,20)||DryDistance(p)<35?double.NaN:terrain.GroundHeight(p);
+            }
+            while(pending.Count>0&&explored.Count<520)
+            {
+                var item=pending.Min;
+                pending.Remove(item);
+                var key=(item.x,item.z);
+                if(!explored.Add(key))continue;
+                cancel.ThrowIfCancellationRequested();
+                var p=Point(item.x,item.z);
+                double h=Height(item.x,item.z);
+                if(double.IsNaN(h))continue;
+                if(key!=(0,0))
+                {
+                    for(int j=first+1;j<chain.Count&&j<=first+4;j++)
+                    {
+                        var q=chain[j];
+                        double len=Distance(p,q);
+                        if(len>3600||Math.Abs(terrain.GroundHeight(q)-h)>.119*len)continue;
+                        var last=Straight(p,q,RoadType.RuralGravel);
+                        if(last==null)continue;
+                        var result=new List<RoadRecord>();
+                        var path=new Stack<List<RoadRecord>>();
+                        for(var at=key;at!=(0,0);at=parent[at])path.Push(via[at]);
+                        foreach(var leg in path)result.AddRange(leg);
+                        result.AddRange(last);
+                        end=j;
+                        return result;
+                    }
+                }
+                for(int dx=-2;dx<=2;dx++)
+                for(int dz=-2;dz<=2;dz++)
+                {
+                    if(dx==0&&dz==0)continue;
+                    int x=item.x+dx,z=item.z+dz;
+                    if(explored.Contains((x,z)))continue;
+                    var q=Point(x,z);
+                    double d=Distance(p,q);
+                    double cost=best[key]+d;
+                    if(parent.TryGetValue(key,out var prior))
+                    {
+                        var before=Point(prior.Item1,prior.Item2);
+                        double dot=((p.X-before.X)*(q.X-p.X)+(p.Z-before.Z)*(q.Z-p.Z))/(Distance(p,before)*d);
+                        cost+=170*(1-dot);
+                    }
+                    if(best.TryGetValue((x,z),out double old)&&old<=cost)continue;
+                    double height=Height(x,z);
+                    if(double.IsNaN(height)||Math.Abs(height-h)>.119*d)continue;
+                    var leg=Straight(p,q,RoadType.RuralGravel);
+                    if(leg==null)continue;
+                    best[(x,z)]=cost;
+                    parent[(x,z)]=key;
+                    via[(x,z)]=leg;
+                    double remaining=Math.Max(Distance(q,goal),Math.Abs(height-terrain.GroundHeight(goal))/.119);
+                    pending.Add((cost+1.3*remaining,x,z));
+                }
+            }
+            return null;
         }
 
         double DryDistance(MapPoint p)
@@ -249,7 +373,9 @@ namespace ProjectCounty.Foundation
             var at=from;
             foreach(var span in water)
             {
-                if(span.end-span.start>5200)return null;
+                // An island in a large inland lake can need a longer span.
+                // Keep the full deck and both approaches within one record.
+                if(span.end-span.start>(type==RoadType.RuralGravel?11500:5200))return null;
                 var west=span.start<225?from:Mix(from,to,(span.start-175)/length);
                 var east=length-span.end<225?to:Mix(from,to,(span.end+175)/length);
                 if(!Surface(at,west)||!Bridge(west,east,type,span.start-Distance(from,west),
@@ -289,7 +415,7 @@ namespace ProjectCounty.Foundation
                 double low=Math.Max(heights[i-1]-step,road.y1-(n-i)*step);
                 double high=Math.Min(heights[i-1]+step,road.y1+(n-i)*step);
                 heights[i]=(float)Math.Max(low,Math.Min(high,ground));
-                if(Math.Abs(heights[i]-ground)>10)return false;
+                if(Math.Abs(heights[i]-ground)>(type==RoadType.RuralGravel?24:10))return false;
             }
             road.groundProfile=heights;
             return true;

@@ -33,8 +33,18 @@ namespace ProjectCounty.Foundation
                 edited.conversion==LandConversion.Unrestricted&&edited.Code==unrestricted.Code,
                 "the farmland setting displaced the road layer");
             AccessAndOverpass();
+            SeparateTownNetworks();
             Check(recipe,save:true,liveCities:true,surfaceStep:0);
             Debug.Log("System 04 passed. Regional travel, road types, water crossings, farm access, grade separation and saved street edits.");
+        }
+
+        const string MountainCapture="PCW6-MT-255011-50-50-73-50-08-R";
+
+        [MenuItem("Project County/Verify Mountain Road Capture")]
+        public static void VerifyMountainCapture()
+        {
+            Require(WorldRecipe.TryParse(MountainCapture,out var recipe),"invalid mountain capture code");
+            Check(recipe);
         }
 
         [MenuItem("Project County/Verify Regional Road Landscapes")]
@@ -125,6 +135,7 @@ namespace ProjectCounty.Foundation
             // Count actual streets at the town labels, excluding highways and
             // structures that pass overhead. Only live junctions carry a trip.
             var served=new Dictionary<int,int>();
+            var places=new List<(int component,JurisdictionMap.Area city)>();
             int sites=0;
             foreach(var area in world.Counties.Areas)
             {
@@ -137,10 +148,23 @@ namespace ProjectCounty.Foundation
                     .OrderBy(p=>Distance(area.Label,p.point)).FirstOrDefault();
                 Require(nearest.id!=0,$"{area.Name} has no usable street at its center on {recipe.Code}");
                 int key=component[nearest.id];
+                places.Add((key,area));
                 served.TryGetValue(key,out int previous);
                 served[key]=previous+1;
             }
             var largest=served.Values.DefaultIfEmpty().Max();
+            var regional=roads.Roads.Values.Where(p=>p.Road.type is RoadType.RegionalHighway or RoadType.PavedCounty or RoadType.RuralGravel)
+                .Select(p=>component[p.Road.id]).ToHashSet();
+            foreach(var place in places)
+                Require(regional.Contains(place.component),$"{place.city.Name} has no route beyond its streets in {recipe.Code}");
+            if(largest<sites)
+            {
+                int main=served.OrderByDescending(k=>k.Value).First().Key;
+                var samples=places.Where(p=>p.component!=main).OrderBy(p=>served[p.component]).ThenBy(p=>p.component)
+                    .GroupBy(p=>p.component).Take(20).Select(group=>group.First())
+                    .Select(p=>$"{p.component}/{served[p.component]} {p.city.SettlementType} {p.city.Name} ({p.city.Label.X:F0},{p.city.Label.Z:F0})");
+                Debug.Log($"{recipe.Code} has {sites} centers, {served.Count} networks, main {main}/{largest}. Other networks (root/size) "+string.Join(" | ",samples));
+            }
             var laneNetworks=new HashSet<int>();
             foreach(var lane in CheckedLanes(roads))
             {
@@ -148,21 +172,21 @@ namespace ProjectCounty.Foundation
                 Require(served.ContainsKey(key),$"lane {lane.Road.id} cannot reach any town center in {recipe.Code}");
                 laneNetworks.Add(key);
             }
-            if(liveCities||recipe.type=="AR")
-                Require(laneNetworks.Count>1,"the farm access check did not exercise smaller road networks");
             var bridge=wetBridges.FirstOrDefault(b=>served.TryGetValue(component[b.Road.id],out int n)&&n>=2);
             var signature=Signature(roads);
             Debug.Log($"System 04 {recipe.Code} built {roads.Roads.Count} roads ({distance/1609.344:N0} mi) in {clock.Elapsed.TotalSeconds:F2}s. "+
-                $"Served {sites} centers in {served.Count} networks, largest {largest}. {wetBridges.Count} crossings, "+
-                $"{lanes} dead-end lanes across {laneNetworks.Count} networks, {grids} grid roads, {bends} bends, peak grade {steepest:F1}%. "+
+                $"Served {sites} centers. Networks {served.Count}, largest {largest}. {wetBridges.Count} crossings, "+
+                $"{lanes} dead-end lanes, farm networks {laneNetworks.Count}, {grids} grid roads, {bends} bends, peak grade {steepest:F1}%. "+
                 $"Signature {signature:X16}. "+string.Join(", ",kinds));
             Require(largest>=2&&bends>0,"no two centers share a travel network with turns");
+            if(recipe.Code==MountainCapture)CheckBranches(roads);
+            if(!recipe.HasOcean)
+                Require(largest==sites,$"only {largest}/{sites} centers reach the main road network in {recipe.Code}");
             Require(divided<roads.Roads.Count/10.0,"divided highways dominate the initial network");
             Require(kinds.Contains(RoadType.PavedCounty)&&kinds.Contains(RoadType.RuralGravel)&&
                 (kinds.Contains(RoadType.LocalStreet)||kinds.Contains(RoadType.Collector))&&lanes>0,
                 "starting roads lack the rural-to-town hierarchy");
             if(recipe.type=="PL")Require(grids>0,"the plains lack straight survey roads");
-            if(recipe.type=="AR")Require(served.Count>1,"islands unexpectedly share one road network");
             if(recipe.type=="RV")Require(bridge!=null,"no usable crossing joins river valley towns");
             if(save)RoundTrip(map,bridge??roads.Roads.Values.First(),liveCities?component:null);
             return signature;
@@ -181,6 +205,53 @@ namespace ProjectCounty.Foundation
                 }
                 return wet;
             }
+        }
+
+        static void CheckBranches(RoadNetwork roads)
+        {
+            // Count real side joins where an approach terminates on a through
+            // road. End-to-end segments, bypasses and crossing lines do not count.
+            static bool Through(RoadNetwork.Path path)=>!path.Structured&&
+                path.Road.type is RoadType.PavedCounty or RoadType.RegionalHighway;
+            int forks=0;
+            foreach(var path in roads.Roads.Values.Where(Through))
+            foreach(var junction in path.Junctions)
+            {
+                float station=junction.Roads[path];
+                int other=station<2?path.Road.startRoadId:station>path.Length-2?path.Road.endRoadId:0;
+                if(other==0||!roads.Roads.TryGetValue(other,out var trunk)||!Through(trunk))continue;
+                if(junction.Roads.TryGetValue(trunk,out float at)&&at>100&&at<trunk.Length-100)forks++;
+            }
+
+            // Explore each rural branch up to its paved road. Rotation and
+            // scaling alone must not turn one repeated layout into many.
+            var seen=new HashSet<RoadNetwork.Path>();
+            var shapes=new HashSet<(int gravel,int lanes,int branches)>();
+            var lengths=new HashSet<int>();
+            var pending=new Stack<RoadNetwork.Path>();
+            foreach(var lane in roads.Roads.Values.Where(p=>p.Road.type==RoadType.NarrowLane))
+            {
+                if(!seen.Add(lane))continue;
+                int gravel=0,lanes=0;
+                var branches=new HashSet<RoadNetwork.Junction>();
+                pending.Push(lane);
+                while(pending.Count>0)
+                {
+                    var path=pending.Pop();
+                    if(path.Road.type==RoadType.NarrowLane){lanes++;lengths.Add(Mathf.RoundToInt(path.Length/10));}
+                    else gravel++;
+                    foreach(var j in path.Junctions)
+                    {
+                        if(j.Arms.Length>=3)branches.Add(j);
+                        foreach(var next in j.Roads.Keys)
+                            if(next.Road.type is (RoadType.RuralGravel or RoadType.NarrowLane)&&seen.Add(next))pending.Push(next);
+                    }
+                }
+                shapes.Add((gravel,lanes,branches.Count));
+            }
+            Debug.Log($"Mountain capture found {forks} shared approaches, {shapes.Count} rural branch shapes, {lengths.Count} lane lengths rounded to 10 m.");
+            Require(forks>0,"no intercity routes share a junction before town");
+            Require(shapes.Count>=4&&lengths.Count>=8,"rural branches repeat one layout or length");
         }
 
         static double Distance(MapPoint a,MapPoint b)
@@ -325,6 +396,29 @@ namespace ProjectCounty.Foundation
                         $"a home in city {seat.id} lost its route to the other player cities");
                 }
             }
+        }
+
+        // A particular island seed might have navigable bridges. Use two
+        // independent local networks to test access without requiring a gap.
+        static void SeparateTownNetworks()
+        {
+            var roads=new RoadNetwork{RegionalAccess=true};
+            RoadRecord Road(int id,RoadType type,double x,double z,double dx,double dz)=>new()
+            {
+                id=id,type=type,generated=true,x0=x,z0=z,x1=x+dx,z1=z+dz,y0=100,y1=100
+            };
+            roads.Replace(new[]{
+                Road(1,RoadType.Collector,1000,1000,500,0),
+                Road(2,RoadType.NarrowLane,1200,1000,0,175),
+                Road(3,RoadType.NarrowLane,1400,1000,0,140),
+                Road(4,RoadType.LocalStreet,4000,1000,500,0),
+                Road(5,RoadType.NarrowLane,4200,1000,0,190)
+            });
+            Require(CheckedLanes(roads).Count==3&&!RoadNetwork.ConnectedTo(roads.Roads[1]).Contains(5),
+                "two separate towns could not serve their own farms");
+            roads.Remove(4);
+            Require(!roads.HasNetworkAccess(roads.Roads[5])&&roads.HasNetworkAccess(roads.Roads[2]),
+                "cutting one island's access affected another island");
         }
 
         static void AccessAndOverpass()

@@ -193,13 +193,15 @@ fresh maps. Pick a settlement marker to choose your opening view or start
 at the county seat closest to the original starting point. **Create world**
 surveys the whole network before play. **Back to setup** cancels the survey.
 
-- Follow a paved county road or a regional highway into town. Approaches
-  meet local streets, collectors and arterials. A few larger towns can have
-  a divided bypass. Players build the first interstates.
-- Routes favor easier grades and practical river crossings. A bridge passing
-  over another road provides no turn between them. Islands and steep valleys
-  can have separate networks. Farms can use the local town on each network.
-- Gravel roads and short dead-end lanes reach farmland. A road by itself
+- Approaches from similar directions can share the last stretch into town.
+  A route from another direction can still meet Main Street separately.
+  A few larger towns have a divided bypass. Players build the first interstates.
+- The survey traces actual junctions and tries gravel links, switchbacks and
+  alternate river crossings to connect isolated towns. A bridge passing
+  over another road provides no turn between them. Where crossings are
+  impractical, islands can have their own network serving local farms.
+- Field roads follow the local terrain and soil. They can branch, turn
+  along a field edge or end at a single holding. A road by itself
   leaves room for open country. Use **Cities → Place city** to start homes
   and growth on suitable frontage at a surveyed site or elsewhere.
 - Open **Overlays → Roads → Road network** for the road colors. Turn on
@@ -209,13 +211,18 @@ surveys the whole network before play. **Back to setup** cancels the survey.
 The final `-R` in a PCW6 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
-Saves and multiplayer sessions preserve road edits, including removed segments.
+Loading a save preserves the exact road layout, including removed segments.
+To apply the new routing to an older regional map, create a fresh world
+with its full code. Save the new game separately to keep both layouts.
 
 Run **Project County → Verify Regional Roads** in Unity to check access,
 player-founded cities, bridges, saving and multiplayer. **Verify Regional
 Road Landscapes** and **Verify Regional Road Water Clearance** cover additional
 seeds and terrain settings. Use `-regionalSmoke` in the screenshot test
-player to check setup, cancellation, map views and overlays.
+player to check setup, cancellation, map views and overlays. **Verify Mountain
+Road Capture** checks connectivity and branch variety on
+`PCW6-MT-255011-50-50-73-50-08-R`. Use `-mountainRoadSmoke` to inspect the
+Coldfield, Hazelford and Larkton approaches on that map.
 
 ## Save and load games
 

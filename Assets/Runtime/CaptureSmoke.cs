@@ -23,7 +23,8 @@ namespace ProjectCounty.Foundation
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
             bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
-            bool regional=Array.IndexOf(args,"-regionalSmoke")>=0;
+            bool mountain=Array.IndexOf(args,"-mountainRoadSmoke")>=0;
+            bool regional=mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool world=survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -38,7 +39,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+(regional?360:180);
-                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -326,7 +327,65 @@ namespace ProjectCounty.Foundation
             void Fail(string message){Debug.LogError(message+" "+root);Application.Quit(1);}
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional)
+        static IEnumerable<(string name,MapPoint focus,float range)> FarmViews(RoadNetwork roads)
+        {
+            // Pick real districts by shape so the same camera check still
+            // works when the route planner moves a particular farm road.
+            var seen=new HashSet<RoadNetwork.Path>();
+            var candidates=new List<(MapPoint center,float zoom,int forks,int turns,int lanes)>();
+            foreach(var lane in roads.Roads.Values)
+            {
+                if(lane.Road.type!=RoadType.NarrowLane||!seen.Add(lane))continue;
+                var district=new List<RoadNetwork.Path>{lane};
+                var nodes=new HashSet<RoadNetwork.Junction>();
+                int forks=0,turns=0,lanes=0;
+                double x0=lane.Road.x0,x1=x0,z0=lane.Road.z0,z1=z0;
+                for(int i=0;i<district.Count;i++)
+                {
+                    var road=district[i];
+                    if(road.Road.type==RoadType.NarrowLane)lanes++;
+                    if(road.Road.curved)turns+=2;
+                    foreach(var s in road.Stations)
+                    {
+                        x0=Math.Min(x0,s.Point.X);x1=Math.Max(x1,s.Point.X);
+                        z0=Math.Min(z0,s.Point.Z);z1=Math.Max(z1,s.Point.Z);
+                    }
+                    foreach(var j in road.Junctions)
+                    {
+                        if(!nodes.Add(j))continue;
+                        int arms=0;
+                        foreach(var arm in j.Arms)
+                        {
+                            if(arm.Road.Road.type is not (RoadType.RuralGravel or RoadType.NarrowLane))continue;
+                            arms++;
+                            if(seen.Add(arm.Road))district.Add(arm.Road);
+                        }
+                        if(arms>=3)forks++;
+                        if(arms==2&&j.Arms.Length==2&&Vector2.Dot(j.Arms[0].Direction,j.Arms[1].Direction) is >-.97f and <-.2f)turns++;
+                    }
+                }
+                double span=Math.Max((x1-x0)*Screen.height/Screen.width,z1-z0);
+                if(span<330||span>2600)continue;
+                candidates.Add((new MapPoint((x0+x1)*.5,(z0+z1)*.5),(float)(span*1.68),forks,turns,lanes));
+            }
+            foreach(bool fork in new[]{true,false})
+            {
+                int best=-1;
+                float score=float.MinValue;
+                for(int i=0;i<candidates.Count;i++)
+                {
+                    var c=candidates[i];
+                    float value=(fork?c.forks:c.turns)*4+c.lanes-c.zoom/4500;
+                    if(value>score){best=i;score=value;}
+                }
+                if(best<0)yield break;
+                var chosen=candidates[best];
+                candidates.RemoveAt(best);
+                yield return (fork?"farm-fork":"farm-bend",chosen.center,chosen.zoom);
+            }
+        }
+
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -398,8 +457,15 @@ namespace ProjectCounty.Foundation
                 if(regional)
                 {
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
+                    if(mountain)
+                    {
+                        Check(WorldRecipe.TryParse("PCW6-MT-255011-50-50-73-50-08-R",out var recipe),"Invalid mountain code.");
+                        Write("draft",recipe);
+                        Call("RequestPreview",true);
+                    }
+                    string prefix=mountain?"mountain-":"regional-";
                     while(!Ready())yield return null;
-                    Shot("regional-setup");
+                    Shot(prefix+"setup");
                     var requested=Accept();
                     Check(Read<object>("roadPlan")!=null,"Create skipped regional generation.");
                     Call("CancelRegionalPlan");
@@ -409,7 +475,7 @@ namespace ProjectCounty.Foundation
                     Write("previewStart",seatStart);
                     float began=Time.realtimeSinceStartup,report=began+5;
                     Accept();
-                    Shot("regional-loading");
+                    Shot(prefix+"loading");
                     bool captured=false;
                     while(Read<object>("roadPlan") is { } task)
                     {
@@ -422,7 +488,7 @@ namespace ProjectCounty.Foundation
                                 Debug.Log($"Regional roads {Time.realtimeSinceStartup-began:F1}s, {fraction:P0}  "+taskType.GetField("Status").GetValue(task));
                                 report=Time.realtimeSinceStartup+5;
                             }
-                            if(!captured&&fraction>.2f){Shot("regional-progress");captured=true;}
+                            if(!captured&&fraction>.2f){Shot(prefix+"progress");captured=true;}
                         }
                         yield return null;
                     }
@@ -448,7 +514,7 @@ namespace ProjectCounty.Foundation
                         "Incorrect mix of starting roads.");
                     Write("pitch",79f);Write("heading",0f);Write("range",1650f);
                     for(int i=0;i<90;i++)yield return null;
-                    Shot("regional-town");
+                    Shot(prefix+"town");
                     Call("ToggleOverlays");
                     Write("overlayCategory",0);
                     Call("Layout");
@@ -462,10 +528,47 @@ namespace ProjectCounty.Foundation
                     Check(Read<bool>("roadOverlay")&&Read<bool>("structureOverlay"),"The road overlays failed to open.");
                     Write("range",6200f);
                     for(int i=0;i<40;i++)yield return null;
-                    Shot("regional-streets");
+                    Shot(prefix+"streets");
                     Call("FitWorld");
+                    if(mountain)
+                    {
+                        Call("ClearOverlays");
+                        Call("ToggleLayer",1);
+                        if(Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+                    }
                     for(int i=0;i<90;i++)yield return null;
-                    Shot("regional-network");
+                    Shot(prefix+"network");
+                    if(mountain)
+                    {
+                        // Match the three marked corridors and hide unrelated
+                        // counties while tracing the complete region above.
+                        Call("ToggleLayer",0);
+                        var centers=new Dictionary<string,MapPoint>();
+                        foreach(var area in requested.Counties.Areas)
+                            if(area.IsCity)centers[area.Name]=area.Label;
+                        foreach(var (capture,fromName,toName) in new[]{
+                            ("coldfield","Coldfield","Dalehurst"),
+                            ("fields","Larkton","Pineton"),
+                            ("hazelford","Hazelford","Pineford")})
+                        {
+                            Check(centers.ContainsKey(fromName)&&centers.ContainsKey(toName),"Missing mountain corridor "+capture);
+                            var left=centers[fromName];var right=centers[toName];
+                            Call("SetFocus",(left.X+right.X)*.5,(left.Z+right.Z)*.5);
+                            double span=Math.Max(Math.Abs(right.X-left.X)*Screen.height/Screen.width,Math.Abs(right.Z-left.Z));
+                            Write("range",(float)(span*1.56));
+                            for(int i=0;i<60;i++)yield return null;
+                            Shot(prefix+capture);
+                        }
+                        Call("ToggleLayer",0);
+                        foreach(var view in FarmViews(built.Roads))
+                        {
+                            Call("SetFocus",view.focus.X,view.focus.Z);
+                            Write("range",view.range);
+                            for(int i=0;i<90;i++)yield return null;
+                            Shot(prefix+view.name);
+                        }
+                        Write("structureOverlay",true);
+                    }
                     if(crossing!=null)
                     {
                         var at=crossing.At(crossing.Length*.5f).Point;
@@ -473,7 +576,7 @@ namespace ProjectCounty.Foundation
                         Write("framingRegion",false);Write("pitch",62f);
                         Write("range",Mathf.Clamp(crossing.Length*1.55f,400,8300));
                         for(int i=0;i<105;i++)yield return null;
-                        Shot("regional-bridge");
+                        Shot(prefix+"bridge");
                     }
                     Call("OpenWorldSetup");
                     var manual=requested.Recipe.Copy();

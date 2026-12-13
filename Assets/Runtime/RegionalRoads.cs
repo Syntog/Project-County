@@ -8,7 +8,7 @@ namespace ProjectCounty.Foundation
 {
     // Build on a worker against the immutable seed. Multiple workers may survey
     // routes, but only the coordinator chooses links, assigns IDs and makes joins.
-    public sealed class RegionalRoads
+    public sealed partial class RegionalRoads
     {
         readonly TerrainMap draft;
         readonly RegionalRouting survey;
@@ -61,7 +61,11 @@ namespace ProjectCounty.Foundation
             }
             internal bool Join(Link e)
             {
-                int a=Root(e.A.Index),b=Root(e.B.Index);
+                return Join(e.A.Index,e.B.Index);
+            }
+            internal bool Join(int first,int second)
+            {
+                int a=Root(first),b=Root(second);
                 if(a==b)return false;
                 owner[b]=a;
                 return true;
@@ -92,7 +96,7 @@ namespace ProjectCounty.Foundation
             Report(.08f,"Comparing valleys, passes and river crossings");
             TradeRoutes();
             var components=new Components(centers.Count);
-            for(int pass=0;pass<6;pass++)
+            for(int pass=0;pass<3;pass++)
             {
                 // The first pass chooses a low-cost forest. If water or a steep
                 // grade rules out a link, retry with a different pair of towns.
@@ -104,8 +108,8 @@ namespace ProjectCounty.Foundation
                     batch.Add(e);
                 }
                 if(batch.Count==0)break;
-                SurveyBatch(batch,components,pass==0?.08f:.57f+(pass-1)*.05f,
-                    pass==0?.49f:.05f);
+                SurveyBatch(batch,components,pass==0?.08f:.51f+(pass-1)*.08f,
+                    pass==0?.43f:.08f);
             }
             // A few later links give freight a second approach to busy centers.
             var relief=new List<Link>();
@@ -117,12 +121,13 @@ namespace ProjectCounty.Foundation
                 relief.Add(e);used.Add(e.A.Index);used.Add(e.B.Index);
                 if(relief.Count>=Math.Max(2,centers.Count/16))break;
             }
-            if(relief.Count!=0)SurveyBatch(relief,components,.82f,.07f);
-            Report(.89f,"Joining local streets to regional approaches");
+            if(relief.Count!=0)SurveyBatch(relief,components,.67f,.05f);
+            ConnectRegions();
+            Report(.93f,"Joining local streets to regional approaches");
             foreach(var center in centers)TownStreets(center);
-            Report(.94f,"Extending gravel roads into farming districts");
+            Report(.96f,"Extending gravel roads into farming districts");
             FieldRoads();
-            Report(1,$"{centers.Count:N0} Main Streets and {linked:N0} regional links surveyed");
+            Report(1,$"{centers.Count:N0} Main Streets, {linked:N0} links and {sharedApproachCount:N0} shared approaches");
             return roads;
         }
 
@@ -222,8 +227,7 @@ namespace ProjectCounty.Foundation
             {
                 token.ThrowIfCancellationRequested();
                 link.Tried=true;
-                if(link.Route is not {Count:>0})continue;
-                if(Install(link))
+                if(!RedundantLink(link)&&(TrySharedApproach(link)||link.Route is {Count:>0}&&Install(link)))
                 {
                     components.Join(link);
                     link.A.Links++;link.B.Links++;linked++;
@@ -266,6 +270,7 @@ namespace ProjectCounty.Foundation
                 var path=roads.Roads[i];
                 if(!path.Structured&&path.Length>=2600)rural.Add(path);
             }
+            RememberApproach(link,initial);
             return true;
 
             bool RollBack()
@@ -311,55 +316,5 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void FieldRoads()
-        {
-            // Sample long existing links. Prefer fertile districts and keep
-            // intervening farmland open rather than lining every road with lots.
-            int made=0;
-            foreach(var road in rural)
-            {
-                token.ThrowIfCancellationRequested();
-                var p=road.At(road.Length*.5f);
-                int cell=(int)(p.Point.X/GeneratedWorld.Cell)+(int)(p.Point.Z/GeneratedWorld.Cell)*WorldAtlas.Size;
-                int soil=world.Atlas.Fertility[cell];
-                if(soil<30||made>0&&(road.Road.id*37L+world.Recipe.seed)%100>soil*.48)continue;
-                if(!FarmDistrict(road,p))continue;
-                if(++made>=centers.Count)break;
-            }
-            // Even a steep, sparsely settled map can have an isolated lane.
-            if(made==0)foreach(var c in centers)
-            {
-                var street=roads.Roads[c.Main];
-                if(FarmDistrict(street,street.At(street.Length*.27f)))break;
-            }
-        }
-
-        bool FarmDistrict(RoadNetwork.Path approach,RoadNetwork.Station entry)
-        {
-            // The survey grid is cardinal. The pre-existing diagonal road stays
-            // in place, with junctions where it crosses the new section lines.
-            bool vertical=Math.Abs(entry.Direction.x)>=Math.Abs(entry.Direction.y);
-            MapPoint At(double across,double along)=>new(entry.Point.X+(vertical?along:across),
-                entry.Point.Z+(vertical?across:along));
-            double unit=world.Recipe.type=="PL"?804.672:510;
-            for(int attempt=0;attempt<3;attempt++,unit*=.55)
-            {
-                if(!Surface(At(-unit,0),At(unit,0),RoadType.RuralGravel,0,0,out int west))continue;
-                int side=approach.Road.id%2==0?1:-1;
-                double outer=unit*side;
-                if(!roads.Roads[west].Junctions.Exists(j=>j.Roads.ContainsKey(approach))||
-                    !Surface(At(unit,0),At(unit,outer),RoadType.RuralGravel,west,0,out int north))
-                {
-                    roads.Remove(west);
-                    continue;
-                }
-                Surface(At(unit,outer),At(-unit,outer),RoadType.RuralGravel,north,0,out int east);
-                if(east!=0)Surface(At(-unit,outer),At(-unit,0),RoadType.RuralGravel,east,west,out _);
-                // Private access ends at the holding, without forcing a loop.
-                Surface(At(unit,outer*.52),At(unit+Math.Min(310,unit*.58),outer*.52),RoadType.NarrowLane,north,0,out _);
-                return true;
-            }
-            return false;
-        }
     }
 }
