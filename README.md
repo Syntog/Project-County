@@ -161,12 +161,19 @@ The city uses suitable nearby frontage or creates a local starter street.
 Let the clock run to watch it fill vacant lots, extend connected streets
 and redevelop properties. Regional roads and farm access keep their own rules.
 
-New detached homes can use ten single-story ranch designs. Each keeps its
-real dimensions. A wide lot can accommodate a larger house, while a narrow
-lot with the same acreage may need a smaller design. The city checks the
-parcel boundary, foundation and garage approach. Smaller lots retain the
-compact houses. Existing saves keep their homes and newly built ranches
-keep their design when you reload or join a multiplayer game.
+New detached homes draw from 42 designs. The ten original ranches are
+joined by eight cottages and bungalows, eight ranches and split-levels,
+eight two-story homes and eight mobile homes. The game keeps each building
+at its modeled size and checks the usable frontage, depth, property
+boundary, grade and driveway access. Wide sites favor broader houses.
+Mobile homes are most common on small lots, with their selection weight
+tapering to zero at 0.4 acres. The three side carports each reserve an
+additional 3.2 metres of frontage.
+
+Existing saves retain the homes already placed. New construction keeps its
+design, dimensions and story count across saves and multiplayer sessions.
+If no catalogue design fits, a compact procedural house can still occupy
+a suitable site.
 
 Zoom in to see the detailed exterior. At neighborhood and city scales the
 game switches to lighter meshes with the same rooflines and textured walls.

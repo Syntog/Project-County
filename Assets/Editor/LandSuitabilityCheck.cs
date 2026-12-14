@@ -223,7 +223,16 @@ public static class LandSuitabilityCheck
                 var restored=copy.Towns.Towns[town.Id].Homes;
                 Require(restored.Count==town.Homes.Count,"home count changed");
                 for(int i=0;i<restored.Count;i++)
-                    Require(JsonUtility.ToJson(restored[i])==JsonUtility.ToJson(town.Homes[i]),"home parcel changed");
+                {
+                    var before=town.Homes[i];
+                    var after=restored[i];
+                    // JsonUtility can round a world coordinate by one double precision
+                    // step. Compare positions within a nanometre and the parcel exactly.
+                    Require(Math.Abs(before.x-after.x)<=1e-9&&Math.Abs(before.z-after.z)<=1e-9,
+                        "home position changed");
+                    Require(before.type==after.type&&before.heading==after.heading&&
+                        JsonUtility.ToJson(before.parcel)==JsonUtility.ToJson(after.parcel),"home parcel changed");
+                }
             }
             foreach(var farm in map.Farms.Farms.Values)
                 Require(copy.Farms.At(farm.Home)?.Acres==farm.Acres,"farm acreage or ownership changed");

@@ -761,17 +761,21 @@ namespace ProjectCounty.Foundation
             var at=road.At(site.Travel);
             float outward=site.Side*FrontOffset(road);
             var look=new Vector2(at.Direction.y*site.Side,-at.Direction.x*site.Side);
-            float buildingWidth=Mathf.Min(frontage-1.5f,Mathf.Sqrt(footprint*1.10f));
+            float buildingWidth=Mathf.Min(frontage-RanchCatalog.SideClearance,Mathf.Sqrt(footprint*1.10f));
             float buildingDepth=footprint/buildingWidth;
-            float setback=Mathf.Min(5,depth*.14f);
+            float setback=RanchCatalog.Setback(depth);
             var place=at.Offset(outward+site.Side*(setback+buildingDepth*.5f));
-            if(limits!=null&&!limits.Contains(place)||survey==null&&!Dry(place,wet))return false;
+            if(!ValidPoint(place))return false;
+            bool detached=Array.IndexOf(ParcelSizes,template)>=0;
+            // The procedural fallback and the selected house need not have
+            // the same footprint. A smaller house may fit a clipped corner.
+            bool fallbackFits=(limits==null||limits.Contains(place))&&(survey!=null||Dry(place,wet));
             var building=BuildingCorners(place,at.Direction,buildingWidth,buildingDepth);
             float ground=survey==null?map.GroundHeight(place):0;
-            if(survey==null)foreach(var p in building)
-                if(!Dry(p.Point,wet)||Mathf.Abs(map.GroundHeight(p.Point)-ground)>3)return false;
+            if(survey==null&&fallbackFits)foreach(var p in building)
+                if(!Dry(p.Point,wet)||Mathf.Abs(map.GroundHeight(p.Point)-ground)>3){fallbackFits=false;break;}
+            if(!detached&&!fallbackFits)return false;
 
-            var plan=new Paths64{FarmPlotGeometry.Path(building)};
             var bounds=new FarmBounds(site.Edge.X,site.Edge.Z,site.Edge.X,site.Edge.Z)
                 .Expanded(frontage*.5+depth+(dynamic?2*MaxAdjustment:0)+3);
             var blockers=new Paths64();
@@ -852,31 +856,37 @@ namespace ProjectCounty.Foundation
                         if(FarmPlotGeometry.Contains(part,door)){piece=part;break;}
                     if(piece==null||Math.Abs(Clipper.Area(piece))<minArea||!DryParcel(piece,ground,wet))continue;
                 }
-                if(piece.Count>12||piece.Exists(path=>path.Count>260)||OverlapsBlocker(piece)||!HasFrontageWidth(piece)||
-                    Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5)continue;
+                if(piece.Count>12||piece.Exists(path=>path.Count>260)||OverlapsBlocker(piece)||!HasFrontageWidth(piece))continue;
                 float width=dynamic?FrontageLength(site,frontage,piece):frontage;
                 if(width<frontage*minFront-.03f)continue;
-                // Select only for detached homes, after cutting the actual parcel.
-                // A blocked driveway, slope or notch leaves the original fit intact.
-                int ranchId=Array.IndexOf(ParcelSizes,template)>0?
-                    RanchCatalog.Select(site.Edge.X,site.Edge.Z,width,depth):0;
-                if(ranchId!=0)
+                // Give an irregular plot one alternate design if the first
+                // has a blocked driveway, steep corner or clipped roofline.
+                int ranchId=0,excluded=0;
+                double lotAcres=FarmPlotGeometry.Acres(piece);
+                for(int attempt=0;detached&&attempt<2;attempt++)
                 {
-                    var ranch=RanchCatalog.Get(ranchId);
+                    int id=RanchCatalog.Select(site.Edge.X,site.Edge.Z,width,depth,excluded,lotAcres);
+                    if(id==0)break;
+                    var ranch=RanchCatalog.Get(id);
                     var center=at.Offset(outward+site.Side*(setback+ranch.Depth*.5f));
-                    if(FitsRanch(piece,center,ranch))
-                    {
-                        place=center;
-                        buildingWidth=ranch.Width;
-                        buildingDepth=ranch.Depth;
-                        stories=1;
-                    }
-                    else ranchId=0;
+                    if(!FitsRanch(piece,center,ranch)){excluded=id;continue;}
+                    ranchId=id;
+                    place=center;
+                    buildingWidth=ranch.Width;
+                    buildingDepth=ranch.Depth;
+                    stories=ranch.Stories;
+                    break;
                 }
                 // Workers fit geometry only. ValidatePrepared checks the full
                 // foundation and approach against live water on the main thread.
-                if(ranchId==0&&survey==null&&map.IsProcedural&&
-                    !DryHome(place,at,road.Profile.HalfWidth,buildingWidth,buildingDepth,wet))return false;
+                if(ranchId==0)
+                {
+                    if(!fallbackFits)continue;
+                    var plan=new Paths64{FarmPlotGeometry.Path(building)};
+                    if(Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5)continue;
+                    if(survey==null&&map.IsProcedural&&
+                        !DryHome(place,at,road.Profile.HalfWidth,buildingWidth,buildingDepth,wet))return false;
+                }
                 home=new TownHome{x=place.X,z=place.Z,heading=Mathf.Atan2(look.x,look.y)*Mathf.Rad2Deg,
                     parcel=new TownParcel{roadId=road.Road.id,boundary=FarmPlotGeometry.Rings(piece),template=template,
                         accessX=at.Point.X,accessZ=at.Point.Z,frontage=width,stories=stories,
@@ -887,10 +897,7 @@ namespace ProjectCounty.Foundation
 
             bool FitsRanch(Paths64 piece,MapPoint center,RanchSpec ranch)
             {
-                // Reserve all eaves and steps, plus the normal 0.75 m each side.
-                var envelope=BuildingCorners(center,at.Direction,ranch.Width+1.5f,ranch.Depth);
-                var required=new Paths64{FarmPlotGeometry.Path(envelope)};
-                if(Math.Abs(Clipper.Area(Clipper.Difference(required,piece,FillRule.NonZero)))>.5||
+                if(!ContainsHouse(piece,center,at.Direction,ranch)||
                     !GarageAccess(site,center,ranch,piece,wet,survey==null))return false;
                 if(survey!=null)return true;
                 if(!Dry(center,wet))return false;
@@ -903,6 +910,15 @@ namespace ProjectCounty.Foundation
 
             bool OverlapsBlocker(Paths64 piece)=>blockers.Count>0&&
                 Math.Abs(Clipper.Area(Clipper.Intersect(piece,blockers,FillRule.NonZero)))>.5;
+        }
+
+        // Check the entire reservation, not just its four corners. A notch
+        // can cross a wall even when all of the vertices lie on the property.
+        internal static bool ContainsHouse(Paths64 piece,MapPoint center,Vector2 axis,RanchSpec ranch)
+        {
+            var envelope=BuildingCorners(center,axis,ranch.Width+RanchCatalog.SideClearance,ranch.Depth);
+            var required=new Paths64{FarmPlotGeometry.Path(envelope)};
+            return Math.Abs(Clipper.Area(Clipper.Difference(required,piece,FillRule.NonZero)))<=.5;
         }
 
         bool DryParcel(Paths64 piece,float ground,Func<MapPoint,bool> wet)
@@ -1013,7 +1029,7 @@ namespace ProjectCounty.Foundation
             if(parcel.ranchId!=0)
             {
                 var ranch=RanchCatalog.Get(parcel.ranchId);
-                if(ranch==null||parcel.stories!=1||Array.IndexOf(ParcelSizes,parcel.template)<=0||
+                if(ranch==null||parcel.stories!=ranch.Stories||Array.IndexOf(ParcelSizes,parcel.template)<0||
                     Mathf.Abs(parcel.buildingWidth-ranch.Width)>.001f||
                     Mathf.Abs(parcel.buildingDepth-ranch.Depth)>.001f)return false;
             }

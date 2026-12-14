@@ -20,6 +20,17 @@ namespace ProjectCounty.Foundation
             yield return null;
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
             var args=Environment.GetCommandLineArgs();
+            if(Array.IndexOf(args,"-housingScaleSmoke")>=0)
+            {
+                try
+                {
+                    HousingScaleSmoke();
+                    Debug.Log("Housing scale smoke passed.");
+                    Application.Quit(0);
+                }
+                catch(Exception error){Debug.LogException(error);Application.Quit(1);}
+                yield break;
+            }
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
             bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
@@ -589,8 +600,7 @@ namespace ProjectCounty.Foundation
                         count++;
                         designs.Add(parcel.ranchId);
                         var spec=RanchCatalog.Get(parcel.ranchId);
-                        Check(parcel.stories==1&&parcel.buildingWidth==spec.Width&&parcel.buildingDepth==spec.Depth,
-                            "Ranch did not retain its full-size reservation.");
+                        HousingCheck.VerifyReservation(homes[i]);
                         if(chosen<0||spec.DriveWidth>RanchCatalog.Get(homes[chosen].parcel.ranchId).DriveWidth)chosen=i;
                     }
                     Check(count>0&&designs.Count>1,"Expected multiple ranches on a suburban street.");
@@ -624,6 +634,36 @@ namespace ProjectCounty.Foundation
                     Check(neighborhood.Homes[chosen].parcel.ranchId==0&&workshop.GetComponentsInChildren<LODGroup>().Length==count-1,
                         "A density upgrade left a duplicate house.");
                     Debug.Log($"Ranch street tested {count} full-size homes and {designs.Count} designs, including {ranch.Name}.");
+
+                    // Replace the random selection with a deterministic survey
+                    // so even rare designs are drawn using the real TownView.
+                    var street=HousingCheck.Street(ranchMap.Roads.Roads[1]);
+                    ranchMap.Towns.Receive(street);
+                    Write("range",44f);Write("pitch",28f);
+                    foreach(var sample in street.homes)
+                    {
+                        string name=RanchCatalog.Get(sample.parcel.ranchId).Name;
+                        if(name is not ("C01" or "R05" or "T04" or "M01"))continue;
+                        Call("SetFocus",sample.x,sample.z);
+                        Write("heading",sample.heading+193f);
+                        for(int i=0;i<60;i++)yield return null;
+                        Shot("ranch-"+name,true);
+                    }
+                    var visible=new HashSet<Mesh>();
+                    foreach(var group in workshop.GetComponentsInChildren<LODGroup>())
+                    {
+                        Check(group.lodCount==3&&group.transform.lossyScale==Vector3.one,"Unexpected housing instance.");
+                        Check(visible.Add(group.GetLODs()[0].renderers[0].GetComponent<MeshFilter>().sharedMesh),
+                            "A duplicate detached home remained after replacing the street.");
+                    }
+                    for(int id=1;id<=RanchCatalog.Count;id++)
+                    {
+                        var expected=HousingCheck.Prefab(id).GetComponent<LODGroup>().GetLODs()[0];
+                        Check(visible.Remove(expected.renderers[0].GetComponent<MeshFilter>().sharedMesh),
+                            "No unique instance of "+RanchCatalog.Get(id).Name);
+                    }
+                    Check(visible.Count==0,"A replaced house remained active.");
+                    Debug.Log($"Verified all {street.homes.Length} designs on their example lots.");
                     yield break;
                 }
                 if(survey&&SurveyReplay.Requested)

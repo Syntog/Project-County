@@ -169,7 +169,37 @@ namespace ProjectCounty.Foundation
             if(ranch.DriveWidth>0)
                 Approach(ranch.DriveX,ranch.DriveZ+.43f,ranch.DriveWidth,.045f,
                     Roll(13)<.5f?Paving*.89f:new Color(.31f,.32f,.32f));
+            else if(road!=null)
+            {
+                // A carport is part of the reserved envelope. For these open
+                // driveways add paving only when the clipped side yard fits it.
+                int parkingSide=ranch.Name switch
+                {
+                    "C01" or "C03" or "C04" or "C07" or "M08"=>1,
+                    "C02" or "C05" or "C06" or "C08" or "R04" or "T01" or "M01" or "M06" or "M07"=>-1,
+                    _=>0
+                };
+                if(parkingSide!=0)OptionalSideDrive(parkingSide);
+            }
             Plantings(false,true);
+
+            void OptionalSideDrive(int direction)
+            {
+                const float span=2.65f;
+                float x=direction*(width+.23f+span*.5f),start=depth-4.9f;
+                float left=x-span*.5f,right=x+span*.5f;
+                if(Mathf.Max(Mathf.Abs(left),Mathf.Abs(right))>parcel.frontage*.49f)return;
+                var pad=new Rect(left,start,span,depth-start+1.2f);
+                if(!Free(pad))return;
+                float baseLevel=Ground(x,start);
+                for(int i=0;i<2;i++)
+                {
+                    float px=i==0?left:right;
+                    if(Mathf.Abs(Ground(px,start)-baseLevel)>.28f||
+                        Mathf.Abs(Ground(px,depth)-baseLevel)>.55f||Curb(px).z<=depth+.8f)return;
+                }
+                Approach(x,start,span,baseLevel+.105f,Paving*.89f);
+            }
 
             Vector3 Curb(float x)
             {
@@ -265,6 +295,8 @@ namespace ProjectCounty.Foundation
                 case "Juniper": Porch(-1.912f,3.528f,3.18f,4.865f,2.476f);break;
                 case "Cottonwood": Porch(-4.245f,4.245f,3.378f,5.448f,2.82f);rearWidth=2.92f;break;
                 case "Foxglove": Porch(-3.468f,3.164f,3.651f,5.393f,2.28f);rearWidth=2.92f;break;
+                // New house outlines already include all slabs, porches and steps.
+                default: return;
             }
             float rear=ranch.Walls[0].y;
             foreach(var point in ranch.Walls)rear=Mathf.Min(rear,point.y);

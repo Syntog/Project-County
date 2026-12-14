@@ -126,7 +126,7 @@ namespace ProjectCounty.Foundation
                     var ranch=RanchCatalog.Get(ranchId);
                     if(ranch==null)return false;
                     var parcel=new TownParcel{roadId=road.Road.id,boundary=rings,template="country_home",ranchId=ranchId,
-                        accessX=entrance.Point.X,accessZ=entrance.Point.Z,frontage=2*neck,stories=1,
+                        accessX=entrance.Point.X,accessZ=entrance.Point.Z,frontage=2*neck,stories=ranch.Stories,
                         buildingWidth=ranch.Width,buildingDepth=ranch.Depth};
                     uint salt=(uint)(index*25);
                     float fx=Roll(8+salt)>.5f?-1:1;
