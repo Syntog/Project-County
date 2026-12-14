@@ -6,7 +6,7 @@ namespace ProjectCounty.Foundation
 {
     // A surveyor works against the ungraded map. Survey order and the player's
     // opening camera therefore cannot change the route chosen for a given pair.
-    internal sealed class RegionalRouting
+    internal sealed partial class RegionalRouting
     {
         const int N=WorldAtlas.Size;
         const double Cell=GeneratedWorld.Cell;
@@ -66,7 +66,9 @@ namespace ProjectCounty.Foundation
                         i=previous[i];
                         if(i==start||water[i]!=0)continue;
                         var p=Center(i);
-                        if(Distance(from,p)>300&&Distance(to,p)>300&&DryDistance(p)>90)path.Add(p);
+                        // Reserve dry tangents at every intermediate bend.
+                        // Bridge ramps need room before a change in direction.
+                        if(Distance(from,p)>300&&Distance(to,p)>300&&DryDistance(p)>315)path.Add(p);
                     }
                     path.Add(from);
                     path.Reverse();
@@ -89,15 +91,20 @@ namespace ProjectCounty.Foundation
                     if(costs.TryGetValue(j,out double known)&&known<=cost)continue;
                     costs[j]=cost;
                     previous[j]=i;
-                    open.Add((cost+(gravel?1.27:1.035)*Length(j,end),j));
+                    open.Add((cost+(gravel?1.75:1.035)*Length(j,end),j));
                 }
             }
             return null;
         }
 
-        public List<RoadRecord> Gravel(MapPoint from,MapPoint to)=>Route(from,to,RoadType.RuralGravel);
+        int retry;
+        public List<RoadRecord> Gravel(MapPoint from,MapPoint to,int attempt)
+        {
+            retry=attempt;
+            return Route(from,to,RoadType.RuralGravel);
+        }
 
-        public List<RoadRecord> Route(MapPoint from,MapPoint to,RoadType type)
+        public List<RoadRecord> Route(MapPoint from,MapPoint to,RoadType type,bool turnout=false)
         {
             cancel.ThrowIfCancellationRequested();
             if(!Inside(from,16)||!Inside(to,16))return null;
@@ -141,7 +148,10 @@ namespace ProjectCounty.Foundation
                     result.AddRange(legs);
                     i=end;
                 }
-                if(result.Count>0)return RoundCorners(result);
+                if(result.Count==0)continue;
+                if(turnout)return result;
+                var rounded=RoundCorners(result,out avoid);
+                if(rounded!=null)return rounded;
             }
             return Distance(from,to)<=12000?Straight(from,to,type):null;
         }
@@ -189,7 +199,9 @@ namespace ProjectCounty.Foundation
         // expanding it. Rejoin the coarse route as soon as the pass clears.
         List<RoadRecord> Switchbacks(List<MapPoint> chain,int first,out int end)
         {
-            const double step=195;
+            // Vary the spacing on repeat surveys of the same pass. Otherwise
+            // each attempt can land on exactly the same blocked switchback.
+            double step=(retry%5) switch {1=>167,2=>228,3=>141,4=>265,_=>195};
             var start=chain[first];
             end=first;
             var goal=chain[Math.Min(first+2,chain.Count-1)];
@@ -272,54 +284,6 @@ namespace ProjectCounty.Foundation
             return terrain.WaterKind(p.X,p.Z)==0?30:-1;
         }
 
-        // Bend the alignment around surveyed corners where both tangencies
-        // fit on dry land. Leave a bridge and its approaches exactly as surveyed.
-        List<RoadRecord> RoundCorners(List<RoadRecord> route)
-        {
-            var result=new List<RoadRecord>{route[0]};
-            for(int i=1;i<route.Count;i++)
-            {
-                var next=route[i];
-                var prior=result[^1];
-                if(prior.structure==RoadStructure.Surface&&next.structure==RoadStructure.Surface&&
-                    TryBend(prior.Start,next.Start,next.End,next.type,out var entry,out var bend,out var exit))
-                {
-                    result[^1]=entry;result.Add(bend);result.Add(exit);
-                }
-                else result.Add(next);
-            }
-            return result;
-        }
-
-        bool TryBend(MapPoint a,MapPoint apex,MapPoint b,RoadType type,
-            out RoadRecord entry,out RoadRecord bend,out RoadRecord exit)
-        {
-            entry=bend=exit=default;
-            double first=Distance(a,apex),last=Distance(apex,b);
-            double offset=Math.Min(440,.29*Math.Min(first,last));
-            if(offset<155)return false;
-            double cosine=((apex.X-a.X)*(b.X-apex.X)+(apex.Z-a.Z)*(b.Z-apex.Z))/(first*last);
-            if(cosine>.974||cosine<-.2)return false;
-            var start=Mix(apex,a,offset/first);
-            var end=Mix(apex,b,offset/last);
-            bend=Road(start,end,type);
-            bend.curved=true;bend.bendX=apex.X;bend.bendZ=apex.Z;
-            // Curve stations are not equally spaced in travel metres. Sample
-            // the stored elevation profile by distance, as the road renderer does.
-            var path=new RoadNetwork.Path(bend);
-            int n=path.Stations.Length-1;
-            var profile=bend.groundProfile=new float[n+1];
-            profile[0]=bend.y0;profile[n]=bend.y1;
-            double grade=Math.Min(.119,(path.Profile.RecommendedGrade+2)*.01);
-            for(int j=1;j<=n;j++)
-            {
-                if(!SurveyLine(path.Stations[j-1].Point,path.Stations[j].Point,type,null))return false;
-                if(j<n)profile[j]=terrain.GroundHeight(path.At(path.Length*j/n).Point)+.45f;
-                if(Math.Abs(profile[j]-profile[j-1])>grade*path.Length/n)return false;
-            }
-            return Profile(a,start,type,out entry)&&Profile(end,b,type,out exit);
-        }
-
         // Check the whole road corridor, including narrow tributaries that
         // can slip entirely between adjacent road stations. Take short steps
         // at the banks and skip ahead only on unambiguous dry or open water.
@@ -376,8 +340,13 @@ namespace ProjectCounty.Foundation
                 // An island in a large inland lake can need a longer span.
                 // Keep the full deck and both approaches within one record.
                 if(span.end-span.start>(type==RoadType.RuralGravel?11500:5200))return null;
-                var west=span.start<225?from:Mix(from,to,(span.start-175)/length);
-                var east=length-span.end<225?to:Mix(from,to,(span.end+175)/length);
+                // Keep the span straight. Reserve pavement for a tangent
+                // before each ramp, or seek a different crossing.
+                double Approach(double bank)=>bank>=275?bank-175:Math.Min(100,bank-115);
+                double approach=Approach(span.start),departure=Approach(length-span.end);
+                if(approach<58||departure<58)return null;
+                var west=Mix(from,to,approach/length);
+                var east=Mix(to,from,departure/length);
                 if(!Surface(at,west)||!Bridge(west,east,type,span.start-Distance(from,west),
                     Distance(from,east)-span.end,out var bridge))return null;
                 result.Add(bridge);

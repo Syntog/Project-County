@@ -200,6 +200,10 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   alternate river crossings to connect isolated towns. A bridge passing
   over another road provides no turn between them. Where crossings are
   impractical, islands can have their own network serving local farms.
+- On mountain climbs the planner leaves straight approaches to bridges
+  and rounds changes of direction. Minimum design radii are 18 m on
+  gravel roads, 28 m on paved county roads and 44 m on regional highways.
+  The planner checks the grade again after fitting the curves.
 - Field roads follow the local terrain and soil. They can branch, turn
   along a field edge or end at a single holding. A road by itself
   leaves room for open country. Use **Cities → Place city** to start homes
@@ -223,6 +227,9 @@ player to check setup, cancellation, map views and overlays. **Verify Mountain
 Road Capture** checks connectivity and branch variety on
 `PCW6-MT-255011-50-50-73-50-08-R`. Use `-mountainRoadSmoke` to inspect the
 Coldfield, Hazelford and Larkton approaches on that map.
+**Verify Mountain Switchbacks** measures curve radii and changes of
+direction on `PCW6-MT-180129-50-50-100-50-08-R`. Use `-switchbackSmoke`
+to inspect both the road surface and its overlay.
 
 ## Save and load games
 

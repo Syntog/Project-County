@@ -39,6 +39,14 @@ namespace ProjectCounty.Foundation
         }
 
         const string MountainCapture="PCW6-MT-255011-50-50-73-50-08-R";
+        const string SwitchbackCapture="PCW6-MT-180129-50-50-100-50-08-R";
+
+        [MenuItem("Project County/Verify Mountain Switchbacks")]
+        public static void VerifySwitchbacks()
+        {
+            Require(WorldRecipe.TryParse(SwitchbackCapture,out var recipe),"invalid mountain switchback code");
+            Check(recipe);
+        }
 
         [MenuItem("Project County/Verify Mountain Road Capture")]
         public static void VerifyMountainCapture()
@@ -80,6 +88,7 @@ namespace ProjectCounty.Foundation
             map.InstallRegionalRoads(RegionalRoads.Build(world));
             clock.Stop();
             var roads=map.Roads;
+            if(recipe.Code==SwitchbackCapture)CheckSwitchbacks(roads);
             Require(map.StarterRoadsInitialized&&roads.Roads.Count>0,"the completed map opened without roads");
             var kinds=new HashSet<RoadType>();
             var wetBridges=new List<RoadNetwork.Path>();
@@ -207,6 +216,79 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        static void CheckSwitchbacks(RoadNetwork roads)
+        {
+            var focus=new MapPoint(1364639.53,939061.64);
+            var turns=new List<(int id,MapPoint point,double angle)>();
+            var radii=new Dictionary<RoadType,double>();
+            int curves=0,localCurves=0;
+            double tightest=double.PositiveInfinity,localRadius=double.PositiveInfinity,maxStep=0;
+            int tightId=0;
+            // Only a through route has both ends anchored. Follow each link
+            // from its final record back to its first. An isolated farm spur
+            // can also make a two-arm junction but has no end-road anchor.
+            foreach(var last in roads.Roads.Values)
+            {
+                if(!Through(last)||last.Road.endRoadId==0)continue;
+                var path=last;
+                while(true)
+                {
+                    if(path.Road.curved)
+                    {
+                        curves++;
+                        var stations=path.Stations;
+                        if(Distance(stations[0].Point,focus)<12000)localCurves++;
+                        for(int i=1;i<stations.Length;i++)
+                        {
+                            var a=stations[i-1];var b=stations[i];
+                            double radians=Vector2.Angle(a.Direction,b.Direction)*Math.PI/180;
+                            if(radians<.0001)continue;
+                            double radius=Distance(a.Point,b.Point)/(2*Math.Sin(radians*.5));
+                            if(!radii.TryGetValue(path.Road.type,out double previousRadius)||radius<previousRadius)
+                                radii[path.Road.type]=radius;
+                            if(radius<tightest){tightest=radius;tightId=path.Road.id;}
+                            if(Distance(a.Point,focus)<12000)localRadius=Math.Min(localRadius,radius);
+                            maxStep=Math.Max(maxStep,radians*180/Math.PI);
+                        }
+                    }
+                    if(path.Road.startRoadId!=path.Road.id-1||
+                        !roads.Roads.TryGetValue(path.Road.startRoadId,out var previous)||
+                        !Through(previous)||previous.Road.endRoadId!=0)break;
+                    var join=path.Junctions.Find(j=>j.Roads.ContainsKey(previous)&&j.Roads[path]<1);
+                    if(join?.Arms.Length==2&&join.Roads[previous]>previous.Length-1)
+                        turns.Add((path.Road.id,join.Point,Vector2.Angle(-join.Arms[0].Direction,join.Arms[1].Direction)));
+                    path=previous;
+                }
+            }
+            var local=turns.Where(t=>Distance(t.point,focus)<12000).ToList();
+            Debug.Log($"Switchbacks {curves} curves, tightest radius {tightest:F1}m on {tightId}, max step {maxStep:F1} deg. "+
+                string.Join(", ",radii.Select(p=>$"{p.Key} {p.Value:F1}m"))+
+                $". Within 12 km of capture, {localCurves} curves, minimum {localRadius:F1}m, "+
+                $"max join {local.Select(t=>t.angle).DefaultIfEmpty().Max():F1} deg.");
+            foreach(bool bridge in new[]{false,true})
+            {
+                var joins=turns.Where(t=>(roads.Roads[t.id].Structured||roads.Roads[t.id-1].Structured)==bridge).ToList();
+                if(joins.Count==0)continue;
+                var worst=joins.OrderByDescending(t=>t.angle).First();
+                var a=roads.Roads[worst.id-1];var b=roads.Roads[worst.id];
+                Debug.Log($"Switchbacks {(bridge?"bridge":"surface")} {joins.Count} joins, {joins.Count(t=>t.angle>10)} over 10 deg, "+
+                    $"worst #{worst.id} {b.Road.type} {a.Length:F0}m to {b.Length:F0}m, "+
+                    $"{worst.angle:F1} deg at ({worst.point.X:F0},{worst.point.Z:F0})");
+            }
+            Require(turns.Count>0,"missing through-road junctions");
+            Require(localCurves>0,"no curves remain near the captured climb");
+            Require(maxStep<6,$"bad curve sampling, worst step {maxStep:F1} deg");
+            Require(turns.All(t=>t.angle<=10),"a through-road join exceeds 10 degrees");
+            foreach(var (type,radius) in radii)
+            {
+                double minimum=type switch{RoadType.RegionalHighway=>42,RoadType.PavedCounty=>26,_=>17};
+                Require(radius>=minimum,$"{type} radius {radius:F2}m below {minimum}m");
+            }
+
+            static bool Through(RoadNetwork.Path road)=>road.Road.generated&&
+                road.Road.type is RoadType.RuralGravel or RoadType.RegionalHighway or RoadType.PavedCounty;
+        }
+
         static void CheckBranches(RoadNetwork roads)
         {
             // Count real side joins where an approach terminates on a through
@@ -280,7 +362,10 @@ namespace ProjectCounty.Foundation
         {
             ulong hash=14695981039346656037UL;
             void Mix(long n)=>hash=unchecked((hash^(ulong)n)*1099511628211UL);
-            void Point(MapPoint p){Mix((long)Math.Round(p.X*1000));Mix((long)Math.Round(p.Z*1000));}
+            // Stabilize exact half-millimetre ties after JSON round trips at
+            // million-metre world coordinates. The signature still uses mm.
+            static long Millimeters(double n)=>(long)Math.Round(Math.Round(n,7)*1000);
+            void Point(MapPoint p){Mix(Millimeters(p.X));Mix(Millimeters(p.Z));}
             foreach(var road in roads.Roads.Values.OrderBy(r=>r.Road.id))
             {
                 var r=road.Road;

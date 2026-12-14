@@ -140,7 +140,7 @@ namespace ProjectCounty.Foundation
                 {
                     var from=ClearTurn(a,route[0],true)?a.Point:Turnout(a,b.Point);
                     var to=ClearTurn(b,route[^1],false)?b.Point:Turnout(b,a.Point);
-                    var branch=survey.Route(from,to,type);
+                    var branch=survey.Route(from,to,type,turnout:true);
                     if(branch is not {Count:>0})continue;
                     if(Separation(a.Point,from)>0)
                     {
@@ -152,7 +152,8 @@ namespace ProjectCounty.Foundation
                         if(!survey.TrySurface(to,b.Point,type,out var exit))continue;
                         branch.Add(exit);
                     }
-                    route=branch;
+                    route=survey.RoundCorners(branch,out _);
+                    if(route==null)continue;
                 }
                 if(Recrosses(a,route)||Recrosses(b,route))continue;
                 if(!Install(new Link{A=link.A,B=link.B,From=a.Road,To=b.Road,Route=route}))continue;

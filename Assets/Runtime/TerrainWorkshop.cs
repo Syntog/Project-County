@@ -1382,6 +1382,7 @@ namespace ProjectCounty.Foundation
                     var stations=road.Stations;
                     int step=range>=10000&&!road.Road.curved?stations.Length-1:
                         Math.Clamp((int)(range*.002f*stations.Length/road.Length),1,40);
+                    if(road.Road.generated&&road.Road.cubic)step=Math.Min(step,Math.Max(1,(stations.Length-1)/10));
                     var previous=Project(stations[0].Point,stations[0].Height);
                     for(int i=Math.Min(step,stations.Length-1);;i=Math.Min(i+step,stations.Length-1))
                     {

@@ -141,9 +141,14 @@ namespace ProjectCounty.Foundation
                     if(road.loop)length+=Distance(road.Bend,road.Via)+Distance(road.Via,road.Control);
                     length+=Math.Abs(road.lateralOffset)*Math.PI;
                 }
-                double step=road.generated&&road.structure==RoadStructure.Bridge?14:
+                bool fillet=road.generated&&road.cubic;
+                double step=fillet?10:road.generated&&road.structure==RoadStructure.Bridge?14:
                     road.generated||road.farmConnector?96:Math.Clamp(Profile.HalfWidth,2.5f,9);
                 int segments=Math.Clamp((int)Math.Ceiling(length/step),2,4000);
+                // Preserve old quadratic stations, including restored junctions.
+                // A short new hairpin needs several samples even on a small arc.
+                if(fillet)segments=Math.Max(segments,(int)Math.Ceiling(
+                    Vector2.Angle(Heading(road,0),Heading(road,1))/4.5));
                 Stations=new Station[segments+1];
                 float traveled=0;
                 double minX=road.Start.X,maxX=minX,minZ=road.Start.Z,maxZ=minZ;
@@ -567,6 +572,7 @@ namespace ProjectCounty.Foundation
             float elevation=0;
             RoadProfile profile=null;
             bool underDeck=false,approach=false;
+            float bendCeiling=float.PositiveInfinity;
             foreach(Span span in spans)
             {
                 double d=Project(span,p,out float t);
@@ -581,6 +587,14 @@ namespace ProjectCounty.Foundation
                     if(span.Path.OnSpan(closest.Distance+(float)along))continue;
                 }
                 var candidate=span.Path.Profile;
+                // A terrain triangle can span several metres of a climbing
+                // hairpin. Keep its outer vertices below the lower arm so its
+                // interpolated face cannot poke through the road surface.
+                if(span.Path.Road.generated&&span.Path.Road.cubic&&d<candidate.FoundationHalf*candidate.FoundationHalf)
+                {
+                    float y=Mathf.Lerp(span.Path.Stations[span.Index].Height,span.Path.Stations[span.Index+1].Height,t);
+                    bendCeiling=Math.Min(bendCeiling,y-.32f-.065f*(float)Math.Sqrt(d));
+                }
                 bool deck=d<=candidate.HalfWidth*candidate.HalfWidth;
                 double distanceToEdge=Math.Sqrt(d)-candidate.HalfWidth;
                 if(d>=MaximumFootprint*MaximumFootprint||(underDeck&&!deck)||
@@ -596,7 +610,7 @@ namespace ProjectCounty.Foundation
             float offset=(float)Math.Sqrt(best);
             if(approach)offset=Math.Max(0,offset-(float)TerrainMap.Spacing*.58f);
             float graded=profile==null?ground:GradedHeight(elevation,offset,ground,profile);
-            return underDeck?graded:GradeJunction(p,graded);
+            return Math.Min(bendCeiling,underDeck?graded:GradeJunction(p,graded));
         }
 
         internal bool ClearsTrees(MapPoint point)
@@ -665,6 +679,30 @@ namespace ProjectCounty.Foundation
             if(!ValidRecord(road)||roads.ContainsKey(road.id))return false;
             var path=new Path(road);
             return Register(path,notify);
+        }
+
+        // A switchback may meet the destination network well before the
+        // planned landing. End at that actual surface junction instead of
+        // doubling back over the same pavement. Keep the surveyed grade.
+        internal void ClipToNetwork(ref RoadRecord road,Dictionary<int,int> groups,int destination)
+        {
+            if(road.curved||road.structure!=RoadStructure.Surface)return;
+            var path=new Path(road);
+            float end=path.Length;
+            foreach(var hit in FindContacts(path))
+            {
+                int id=hit.Other.Road.id;
+                if(hit.Other.Structured||hit.Travel<18||hit.Travel>=end||
+                    !groups.TryGetValue(id,out int group)||group!=destination)continue;
+                end=hit.Travel;
+                road.endRoadId=id;
+                road.x1=hit.Point.X;road.z1=hit.Point.Z;
+            }
+            if(end==path.Length)return;
+            int n=Math.Max(2,(int)Math.Ceiling(end/96));
+            var heights=road.groundProfile=new float[n+1];
+            for(int i=0;i<=n;i++)heights[i]=path.BaseElevation(end*i/n);
+            road.y1=heights[n];
         }
 
         // RegionalRouting checks the terrain and pavement edges off-thread.

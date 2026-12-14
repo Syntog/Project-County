@@ -23,7 +23,8 @@ namespace ProjectCounty.Foundation
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
             bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
-            bool mountain=Array.IndexOf(args,"-mountainRoadSmoke")>=0;
+            bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
+            bool mountain=switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
             bool regional=mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool world=survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
@@ -39,7 +40,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+(regional?360:180);
-                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -57,6 +58,7 @@ namespace ProjectCounty.Foundation
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
                 else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
+                else if(switchback)Debug.Log("Switchback smoke passed. Captured the mountain road and its overlay at multiple scales.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
@@ -385,7 +387,46 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain)
+        // Compare the original two-arm corners and their rounded replacements
+        // without depending on road IDs or the number of segments in a bend.
+        static MapPoint MountainTurn(RoadNetwork roads,MapPoint focus,bool alpine=false)
+        {
+            double best=double.NegativeInfinity;
+            var bend=focus;
+            void Consider(MapPoint p,float height,float turn)
+            {
+                double x=p.X-focus.X,z=p.Z-focus.Z;
+                double distance=Math.Sqrt(x*x+z*z);
+                double score=alpine?turn+height*.018:turn-distance*.002;
+                if(score<=best)return;
+                best=score;
+                bend=p;
+            }
+            foreach(var road in roads.Roads.Values)
+            {
+                if(!road.Road.generated||road.Structured||road.Road.type!=RoadType.RuralGravel)continue;
+                foreach(var joint in road.Junctions)
+                {
+                    if(joint.Arms.Length!=2)continue;
+                    var a=joint.Arms[0];var b=joint.Arms[1];
+                    if(a.Road.Road.type!=RoadType.RuralGravel||b.Road.Road.type!=RoadType.RuralGravel)continue;
+                    Consider(joint.Point,joint.Height,Vector2.Angle(-a.Direction,b.Direction));
+                }
+                if(!road.Road.curved)continue;
+                foreach(var station in road.Stations)
+                {
+                    var a=road.At(Math.Max(0,station.Distance-80));
+                    var b=road.At(Math.Min(road.Length,station.Distance+80));
+                    var middle=road.At((a.Distance+b.Distance)*.5f);
+                    Consider(middle.Point,middle.Height,Vector2.Angle(a.Direction,b.Direction));
+                }
+            }
+            if(double.IsNegativeInfinity(best))throw new InvalidOperationException("No gravel bends found.");
+            Debug.Log($"{(alpine?"Alpine":"Mountain")} turn at {bend.X:F1}, {bend.Z:F1}.");
+            return bend;
+        }
+
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain,bool switchback)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -459,11 +500,12 @@ namespace ProjectCounty.Foundation
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
                     if(mountain)
                     {
-                        Check(WorldRecipe.TryParse("PCW6-MT-255011-50-50-73-50-08-R",out var recipe),"Invalid mountain code.");
+                        string code=switchback?"PCW6-MT-180129-50-50-100-50-08-R":"PCW6-MT-255011-50-50-73-50-08-R";
+                        Check(WorldRecipe.TryParse(code,out var recipe),"Invalid mountain code.");
                         Write("draft",recipe);
                         Call("RequestPreview",true);
                     }
-                    string prefix=mountain?"mountain-":"regional-";
+                    string prefix=switchback?"switchback-":mountain?"mountain-":"regional-";
                     while(!Ready())yield return null;
                     Shot(prefix+"setup");
                     var requested=Accept();
@@ -512,6 +554,50 @@ namespace ProjectCounty.Foundation
                     Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
                     Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
                         "Incorrect mix of starting roads.");
+                    if(switchback)
+                    {
+                        var capture=new MapPoint(1364639.52849745,939061.6425853372);
+                        var turn=MountainTurn(built.Roads,capture);
+                        Call("ClearOverlays");
+                        Call("SetFocus",capture.X,capture.Z);
+                        Write("pitch",58.634987f);Write("heading",-219.52954f);Write("range",1216.0767f);
+                        for(int i=0;i<115;i++)yield return null;
+                        Shot(prefix+"capture");
+                        Call("ToggleLayer",1);
+                        Check(Read<bool>("roadOverlay"),"Expected the road layer.");
+                        Write("pitch",85f);Write("heading",0f);
+                        Call("SetFocus",turn.X,turn.Z);
+                        foreach(var (label,zoom) in new[]{("climb",25000f),("slope",4200f),("approach",930f),("overlay",250f)})
+                        {
+                            Write("range",zoom);
+                            for(int i=0;i<85;i++)yield return null;
+                            Shot(prefix+label);
+                        }
+                        Call("ToggleLayer",1);
+                        Check(!Read<bool>("roadOverlay"),"Expected the road surface alone.");
+                        for(int i=0;i<30;i++)yield return null;
+                        Shot(prefix+"surface");
+                        // Keep the pre-fix 134.6 degree apex in view even if
+                        // another turn becomes the tightest on the new route.
+                        Call("SetFocus",1364173.4,943769.5);
+                        Write("range",560f);
+                        for(int i=0;i<85;i++)yield return null;
+                        Shot(prefix+"original-turn");
+                        var alpine=MountainTurn(built.Roads,capture,true);
+                        Call("SetFocus",alpine.X,alpine.Z);
+                        Call("ToggleLayer",1);
+                        Write("range",48000f);
+                        for(int i=0;i<100;i++)yield return null;
+                        Shot(prefix+"ridge");
+                        Write("range",2700f);
+                        for(int i=0;i<85;i++)yield return null;
+                        Shot(prefix+"ridge-approach");
+                        Call("ToggleLayer",1);
+                        Write("range",305f);
+                        for(int i=0;i<90;i++)yield return null;
+                        Shot(prefix+"ridge-surface");
+                        yield break;
+                    }
                     Write("pitch",79f);Write("heading",0f);Write("range",1650f);
                     for(int i=0;i<90;i++)yield return null;
                     Shot(prefix+"town");

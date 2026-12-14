@@ -303,6 +303,7 @@ namespace ProjectCounty.Foundation
             {
                 var stations=path.Stations;
                 int step=Math.Max(1,Math.Min((stations.Length-1)/4,(int)(128*(stations.Length-1)/path.Length)));
+                if(path.Road.generated&&path.Road.cubic)step=Math.Min(step,Math.Max(1,(stations.Length-1)/10));
                 float width=path.Profile.HalfWidth;
                 Color color=path.Profile.Gravel?Gravel:Asphalt;
                 var first=stations[0];

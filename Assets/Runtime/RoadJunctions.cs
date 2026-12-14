@@ -308,6 +308,9 @@ namespace ProjectCounty.Foundation
                 float strongest=0;
                 foreach(var node in path.Junctions)
                 {
+                    // A tangent between arc pieces is not an intersection.
+                    // Flattening it would create a dip on either side of the join.
+                    if(!node.Paved&&path.Road.generated&&path.Road.cubic)continue;
                     float travel=node.Roads[path];
                     var (from,to)=node.Cut(path);
                     float delta=station.Distance-travel;

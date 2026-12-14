@@ -249,7 +249,7 @@ namespace ProjectCounty.Foundation
 
         // No partial routes. Each leg must connect via the actual junction graph
         // including the last approach, with no accidental transfer on a span.
-        bool Install(Link link)
+        bool Install(Link link,Dictionary<int,int> groups=null)
         {
             int initial=roads.NextId,previous=link.From;
             for(int i=0;i<link.Route.Count;i++)
@@ -258,11 +258,13 @@ namespace ProjectCounty.Foundation
                 road.id=roads.NextId;
                 road.startRoadId=previous;
                 road.endRoadId=i+1==link.Route.Count?link.To:0;
+                if(groups!=null)roads.ClipToNetwork(ref road,groups,groups[link.To]);
                 if(!roads.AddSurveyRoad(road))return RollBack();
                 var path=roads.Roads[road.id];
                 if(!path.Junctions.Exists(j=>j.Roads.ContainsKey(roads.Roads[previous]))||
-                    road.endRoadId!=0&&!path.Junctions.Exists(j=>j.Roads.ContainsKey(roads.Roads[link.To])))
+                    road.endRoadId!=0&&!path.Junctions.Exists(j=>j.Roads.ContainsKey(roads.Roads[road.endRoadId])))
                     return RollBack();
+                if(road.endRoadId!=0)break;
                 previous=road.id;
             }
             for(int i=initial;i<roads.NextId;i++)
@@ -270,7 +272,7 @@ namespace ProjectCounty.Foundation
                 var path=roads.Roads[i];
                 if(!path.Structured&&path.Length>=2600)rural.Add(path);
             }
-            RememberApproach(link,initial);
+            if(groups==null)RememberApproach(link,initial);
             return true;
 
             bool RollBack()

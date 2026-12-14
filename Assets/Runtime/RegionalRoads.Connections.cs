@@ -31,7 +31,8 @@ namespace ProjectCounty.Foundation
             int Index(MapPoint p)=>(int)(p.X/cell)+(int)(p.Z/cell)*n;
             int[] land=null;
             var tried=new HashSet<(int,int)>();
-            const int attempts=12;
+            var failed=new List<(MapPoint A,MapPoint B)>();
+            const int attempts=20;
             for(int pass=0;pass<attempts;pass++)
             {
                 token.ThrowIfCancellationRequested();
@@ -92,6 +93,17 @@ namespace ProjectCounty.Foundation
                             last=elevation;
                         }
                         if(score>=limit)continue;
+                        // The next-nearest landing often aims at the very
+                        // same ridge. Prefer an independent pass on retries.
+                        foreach(var previous in failed)
+                        {
+                            double delta=Math.Min(
+                                Separation(a.Point,previous.A)+Separation(b.Point,previous.B),
+                                Separation(a.Point,previous.B)+Separation(b.Point,previous.A));
+                            if(delta<65000)score+=2*(65000-delta);
+                            if(score>=limit)break;
+                        }
+                        if(score>=limit)continue;
                         var gap=new Gap{A=a,B=b,Score=score};
                         if(best[a.Group]==null||best[a.Group].Score>score)best[a.Group]=gap;
                         if(best[b.Group]==null||best[b.Group].Score>score)best[b.Group]=gap;
@@ -119,14 +131,18 @@ namespace ProjectCounty.Foundation
                         var a=gap.A.Toward(gap.B.Point);
                         var b=gap.B.Toward(gap.A.Point);
                         gap.Connection=new Link{A=gap.A.Town,B=gap.B.Town,From=a.id,To=b.id,
-                            Route=router.Gravel(a.point,b.point)};
+                            Route=router.Gravel(a.point,b.point,pass)};
                     }
                 });
                 foreach(var gap in batch)
                 {
                     token.ThrowIfCancellationRequested();
                     var connection=gap.Connection;
-                    if(connection.Route is not {Count:>0}||!Install(connection))continue;
+                    if(connection.Route is not {Count:>0}||!Install(connection,group))
+                    {
+                        failed.Add((gap.A.Point,gap.B.Point));
+                        continue;
+                    }
                     linked++;
                     if(connection.A!=null)connection.A.Links++;
                     if(connection.B!=null)connection.B.Links++;
