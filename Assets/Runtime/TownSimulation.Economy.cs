@@ -46,7 +46,8 @@ namespace ProjectCounty.Foundation
             internal int HalfSize {get;}
             internal Employer[] Employers=Array.Empty<Employer>();
             public int HouseholdTarget {get;internal set;}
-            public int HouseholdCount {get;private set;}
+            internal int StreetHouseholds {get;private set;}
+            public int HouseholdCount=>StreetHouseholds+RuralHouseholds;
             public string Stage=>Classification(Residents);
 
             internal static int Units(HousingType type)=>type switch {
@@ -56,7 +57,7 @@ namespace ProjectCounty.Foundation
             internal void SetType(int index,HousingType type)
             {
                 var home=homes[index];
-                HouseholdCount+=Units(type)-Units(home.type);
+                StreetHouseholds+=Units(type)-Units(home.type);
                 home.type=type;
                 if(type!=HousingType.House&&home.parcel?.ranchId is >0)
                     home.parcel=home.parcel.WithoutRanch();

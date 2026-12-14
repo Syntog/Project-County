@@ -52,13 +52,18 @@ namespace ProjectCounty.Foundation
         {
             internal Shape Plot;
             internal TownHome Home;
+            internal readonly RuralProperty Rural;
+            int connectedLanes;
+            internal bool Connected(int index)=>(connectedLanes&(1<<index))!=0;
             internal bool Proposed,Access,Invalid;
             internal int Compliance;
             internal double Area;
 
-            internal Lot(TerrainMap map,TownHome home,Paths64 paths,bool proposed)
+            internal Lot(TerrainMap map,TownSimulation.Claim claim):this(map,claim.Home,claim.Shape,false,claim.Rural){}
+
+            internal Lot(TerrainMap map,TownHome home,Paths64 paths,bool proposed,RuralProperty rural=null)
             {
-                Proposed=proposed;Home=home;Plot=new Shape(paths);
+                Proposed=proposed;Home=home;Plot=new Shape(paths);Rural=rural;
                 Area=Acres(paths);
                 var parcel=home.parcel;
                 var city=map.Jurisdictions.CityAt(home.Point);
@@ -70,14 +75,35 @@ namespace ProjectCounty.Foundation
                 }
                 Invalid=Area<.02||!Contains(paths,home.Point)||!HasWorkingWidth(paths,3);
                 if(parcel==null||!map.Roads.Roads.TryGetValue(parcel.roadId,out var road))return;
-                var p=road.Nearest(parcel.Access).Point;
-                double dx=p.X-parcel.accessX,dz=p.Z-parcel.accessZ;
-                Access=dx*dx+dz*dz<=1;
-                // Check the driveway up to the right of way, not across the sidewalk.
-                double length=Math.Sqrt(Math.Pow(home.x-p.X,2)+Math.Pow(home.z-p.Z,2));
-                double margin=road.Profile.HalfWidth+(road.Profile.Ditches?2.5:1)+.6;
-                for(double distance=margin;Access&&distance<length;distance+=2)
-                    Access=Contains(paths,new MapPoint(p.X+(home.x-p.X)*distance/length,p.Z+(home.z-p.Z)*distance/length));
+                if(rural!=null)
+                {
+                    // A rear lot can turn after the access strip. Test the surveyed
+                    // width of every drive but count the shared property only once.
+                    Access=true;
+                    for(int i=0;i<rural.homes.Length;i++)
+                    {
+                        var dwelling=rural.homes[i];
+                        var lane=rural.lanes[i];
+                        if(!Contains(paths,dwelling.Point))Invalid=true;
+                        var entry=lane.points[0].Point;
+                        var nearest=road.Nearest(entry).Point;
+                        double dx=nearest.X-entry.X,dz=nearest.Z-entry.Z;
+                        if(dwelling.parcel.roadId==parcel.roadId&&dx*dx+dz*dz<=1&&
+                            TownSimulation.ContainsRuralLane(paths,lane))connectedLanes|=1<<i;
+                        else Access=false;
+                    }
+                }
+                else
+                {
+                    var p=road.Nearest(parcel.Access).Point;
+                    double dx=p.X-parcel.accessX,dz=p.Z-parcel.accessZ;
+                    Access=dx*dx+dz*dz<=1;
+                    // Check the driveway up to the right of way, not across the sidewalk.
+                    double length=Math.Sqrt(Math.Pow(home.x-p.X,2)+Math.Pow(home.z-p.Z,2));
+                    double margin=road.Profile.HalfWidth+(road.Profile.Ditches?2.5:1)+.6;
+                    for(double distance=margin;Access&&distance<length;distance+=2)
+                        Access=Contains(paths,new MapPoint(p.X+(home.x-p.X)*distance/length,p.Z+(home.z-p.Z)*distance/length));
+                }
                 var bounds=Bounds(paths);
                 foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
                     if(Overlaps(paths,Road(street))){Invalid=true;break;}
@@ -104,7 +130,7 @@ namespace ProjectCounty.Foundation
             foreach(var claim in map.Towns.ClaimsIn(face.Box))
             {
                 if(!face.Contains(claim.Home.Point))continue;
-                Add(new Lot(map,claim.Home,claim.Shape,false));Built++;
+                Add(new Lot(map,claim));Built++;
             }
             foreach(var item in block.Lots)
                 Add(new Lot(map,item.home,Paths(item.home.parcel.boundary),true));

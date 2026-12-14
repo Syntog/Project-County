@@ -52,7 +52,16 @@ namespace ProjectCounty.Foundation
             public int Residents {get{CountResidents();return population;}}
             public IReadOnlyDictionary<string,int> ResidentsByCounty {get{CountResidents();return distribution;}}
             readonly Dictionary<string,int> distribution=new();
-            int population,reportedHouseholds=-1,reportedFarms=-1,reportedRural=-1;
+            int population,ruralHouseholds,reportedHouseholds=-1,reportedFarms=-1,reportedRural=-1;
+            internal int RuralHouseholds
+            {
+                get
+                {
+                    if(region.Towns.RuralHomes==0||homes.Count==0)return 0;
+                    CountResidents();
+                    return ruralHouseholds;
+                }
+            }
             JurisdictionMap.Area countedLimits;
 
             // County assignment follows the residence, never the headquarters.
@@ -60,11 +69,12 @@ namespace ProjectCounty.Foundation
             void CountResidents()
             {
                 int farms=region.Farms.Farms.Count;
-                if(countedLimits==Limits&&reportedHouseholds==HouseholdCount&&reportedFarms==farms&&
+                if(countedLimits==Limits&&reportedHouseholds==StreetHouseholds&&reportedFarms==farms&&
                     reportedRural==region.Towns.RuralHomes)return;
                 distribution.Clear();
                 foreach(var county in region.Jurisdictions.RelatedAreas(Limits))distribution[county.Id]=0;
-                population=HouseholdCount*3;
+                population=StreetHouseholds*3;
+                ruralHouseholds=0;
                 if(distribution.Count==1&&region.BaseJurisdictions.CountyAt(Center) is { } only&&
                     distribution.ContainsKey(only.Id))distribution[only.Id]=population;
                 else foreach(var home in homes)AddPeople(home.Point,Units(home.type)*3);
@@ -75,9 +85,9 @@ namespace ProjectCounty.Foundation
                 if(region.Towns.RuralHomes>0)foreach(var claim in region.Towns.ClaimsIn(bounds))
                     if(claim.Rural!=null)foreach(var home in claim.Rural.homes)
                         if(Limits.Contains(home.Point)&&region.Jurisdictions.CityAt(home.Point)?.Id==Limits.Id)
-                        {population+=3;AddPeople(home.Point,3);}
+                        {ruralHouseholds++;population+=3;AddPeople(home.Point,3);}
                 reportedRural=region.Towns.RuralHomes;
-                countedLimits=Limits;reportedHouseholds=HouseholdCount;reportedFarms=farms;
+                countedLimits=Limits;reportedHouseholds=StreetHouseholds;reportedFarms=farms;
 
                 void AddPeople(MapPoint point,int count)
                 {
@@ -128,7 +138,7 @@ namespace ProjectCounty.Foundation
         void ReviewBoundary(Town town,bool grew,Func<MapPoint,bool> wet)
         {
             var policy=town.policy;
-            if(grew&&town.LastDecision.action is "Built home" or "Opened street")
+            if(grew&&town.LastDecision.action is "Built home" or "Built rural property" or "Opened street")
             {
                 policy.awaitingDevelopment=false;
                 policy.pressure=0;

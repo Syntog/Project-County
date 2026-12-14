@@ -120,7 +120,7 @@ namespace ProjectCounty.Foundation
                 foreach(var home in record.homes)Add(home);
             }
 
-            internal void Add(TownHome home){homes.Add(home);HouseholdCount+=Units(home.type);Expand(home.Point);}
+            internal void Add(TownHome home){homes.Add(home);StreetHouseholds+=Units(home.type);Expand(home.Point);}
 
             void Expand(MapPoint point)
             {
@@ -448,6 +448,7 @@ namespace ProjectCounty.Foundation
             }
             if(frontage.Site is LotSite site)
             {
+                if(GrowOutskirts(town,site,wet)){work.Grew=true;yield break;}
                 var home=frontage.Home;
                 // Comparing sites can span frames. Recheck water and ownership
                 // before publishing the winner in case the surroundings changed.
@@ -611,6 +612,7 @@ namespace ProjectCounty.Foundation
                         throw new ArgumentException("Invalid new city street.");
                     town.roads.Add(decision.roadId);
                     break;
+                case "Built rural property": // Property geometry arrives through RuralAdded.
                 case "Waited":
                     break;
                 default:

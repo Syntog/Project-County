@@ -221,7 +221,7 @@ namespace ProjectCounty.Foundation
                 cityTool==CityTool.Rural&&session.IsGuest?"Only the host can place rural properties":
                 cityTool==CityTool.Rural&&session.GeneratingRoads?"Waiting for roads to finish":
                 hoveredRural!=null&&(cityTool==CityTool.Rural||!PlacingCityItem&&!editing&&!roadTool&&!waterTool)?RuralSummary(hoveredRural):
-                cityTool==CityTool.Rural?ring.enabled&&ruralPreview!=null?ruralPreview:"Click beside a local or county road outside city limits":
+                cityTool==CityTool.Rural?ring.enabled&&ruralPreview!=null?ruralPreview:"Click beside a rural road or on the outskirts of town":
                 PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
                 hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.HoldingAcres:N1} acres  ·  {hoveredFarm.Fields.Count:N0} parcels"+
                     (activeTab==4?"  ·  Click to pin":""):

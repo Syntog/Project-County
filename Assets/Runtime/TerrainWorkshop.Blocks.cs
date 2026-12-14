@@ -70,7 +70,7 @@ namespace ProjectCounty.Foundation
             while(roadsideCursor<roadsideQueue.Count&&Timer.GetTimestamp()<until)
             {
                 var claim=roadsideQueue[roadsideCursor++];
-                var lot=new BlockDisplay.Lot(map,claim.Home,claim.Shape,false);
+                var lot=new BlockDisplay.Lot(map,claim);
                 foreach(var neighbor in map.Towns.ClaimsIn(claim.Bounds))
                     if(neighbor!=claim&&FarmPlotGeometry.Overlaps(neighbor.Shape,claim.Shape)){lot.Invalid=true;break;}
                 roadside.Add(claim,lot);
@@ -249,11 +249,28 @@ namespace ProjectCounty.Foundation
             void DrawLot(BlockDisplay.Lot lot)
             {
                 var center=Project(lot.Home.Point);
-                if(center.z<=0||center.x< -400||center.y< -400||center.x>Screen.width+400||center.y>Screen.height+400)return;
+                // A second home or the entrance strip can remain in view when the first house is off screen.
+                if(lot.Rural==null&&(center.z<=0||center.x< -400||center.y< -400||center.x>Screen.width+400||center.y>Screen.height+400))return;
                 if(PlanningOn(2))Paint(lot.Plot,!lot.Access?Bad:lot.Proposed?Large:Good,.58f);
                 if(PlanningOn(5))Paint(lot.Plot,lot.Compliance switch{-1=>Bad,0=>Good,1=>Large,_=>Muted},.66f);
                 if(PlanningOn(1))Outline(lot.Plot,lot.Proposed?Large:Paper,lot.Proposed,1.7f);
-                if(PlanningOn(3))
+                if(PlanningOn(3)&&lot.Rural!=null)
+                {
+                    for(int i=0;i<lot.Rural.lanes.Length;i++)
+                    {
+                        var points=lot.Rural.lanes[i].points;
+                        var c=lot.Connected(i)?Good:Bad;
+                        var previous=Project(points[0].Point);
+                        for(int j=1;j<points.Length;j++)
+                        {
+                            var next=Project(points[j].Point);
+                            Stroke(previous,next,c,2.5f);
+                            previous=next;
+                        }
+                        Dot(previous,c,3.5f);
+                    }
+                }
+                else if(PlanningOn(3))
                 {
                     var p=center;
                     var c=!lot.Access?Bad:lot.Proposed?Large:Good;

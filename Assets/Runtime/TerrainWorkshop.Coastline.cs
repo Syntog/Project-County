@@ -200,7 +200,8 @@ namespace ProjectCounty.Foundation
         {
             if(HasSeatDirectory&&selectedTown==0&&boundaries.Selected?.Id==town.Limits.Id)
                 selectedTown=town.Id;
-            int estimate=town.HouseholdCount*3;
+            // All rural households, including those inside towns, are added once in DrawDashboard.
+            int estimate=town.StreetHouseholds*3;
             townPopulation.TryGetValue(town.Id,out int old);
             residents+=estimate-old;
             townPopulation[town.Id]=estimate;

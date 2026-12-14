@@ -143,7 +143,7 @@ namespace ProjectCounty.Foundation
             Tool(CityTool.Place,"Place city","Choose dry ground. The city can build its own streets and homes.");
             Tool(CityTool.Factory,"Factory","A factory attracts enough households for a town");
             Tool(CityTool.Plaza,"Factory plaza","A factory plaza attracts enough households for a city");
-            Tool(CityTool.Rural,"Rural homes","Place a residential property outside city limits");
+            Tool(CityTool.Rural,"Rural homes","Place a home in the countryside or on the outskirts of town");
             if(cityTool==CityTool.Rural&&contextSettings.height>0)
             {
                 Frame(contextSettings);

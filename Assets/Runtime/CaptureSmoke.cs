@@ -41,7 +41,8 @@ namespace ProjectCounty.Foundation
             bool regional=farmPace||Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
-            bool world=rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool fringe=Array.IndexOf(args,"-fringeSmoke")>=0;
+            bool world=fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -69,6 +70,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(fringe)Debug.Log("Town fringe smoke passed.");
                 else if(rural)Debug.Log("Rural smoke passed. Six properties, seven dwellings and one public road.");
                 else if(ranches)Debug.Log("Ranch smoke passed.");
                 else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
@@ -569,6 +571,12 @@ namespace ProjectCounty.Foundation
             try
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-fringeSmoke")>=0)
+                {
+                    var run=FringeSmoke(workshop,Shot);
+                    while(run.MoveNext())yield return run.Current;
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-ruralSmoke")>=0)
                 {
                     var run=RuralSmoke(workshop,target,Shot);

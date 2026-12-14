@@ -1290,6 +1290,7 @@ namespace ProjectCounty.Foundation
             {
                 Array.Clear(displayedHousing,0,displayedHousing.Length);
                 foreach(var home in town.Homes)displayedHousing[(int)home.type]++;
+                displayedHousing[(int)HousingType.House]+=town.RuralHouseholds;
                 for(int i=0;i<4;i++)
                 {
                     var row=new Rect(x,y+21*i,w,21);

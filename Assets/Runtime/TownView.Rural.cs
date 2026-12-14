@@ -19,10 +19,32 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,RuralView> ruralViews=new();
         readonly List<RuralProperty> nearbyRural=new();
         readonly List<int> distantRural=new();
+        readonly HashSet<int> outlinedRural=new();
         MapPoint ruralFocus;
         double ruralRadius=-1;
 
         void RuralAdded(RuralProperty _)=>ruralRadius=-1;
+
+        // Check the loaded properties on selection and annexation. Newly
+        // streamed homes join the same one-parcel-per-frame outline queue.
+        void IncludeRuralOutlines(JurisdictionMap.Area limits)
+        {
+            outlinedLimits=limits;
+            foreach(var site in ruralViews.Values)IncludeRuralOutline(site);
+        }
+
+        void IncludeRuralOutline(RuralView site)
+        {
+            var property=site.Property;
+            if(outlinedLimits==null||outlinedRural.Contains(property.id))return;
+            foreach(var home in property.homes)
+            {
+                if(!outlinedLimits.Contains(home.Point)||map.Jurisdictions.CityAt(home.Point)?.Id!=outlinedLimits.Id)continue;
+                outlinedRural.Add(property.id);
+                AddOutline(site.Claims[0]);
+                break;
+            }
+        }
 
         double RuralDistance(RuralProperty property)
         {
@@ -79,7 +101,7 @@ namespace ProjectCounty.Foundation
                 site.Claims[i]=new TownSimulation.Claim(property.homes[i],property);
                 QueueHome(-property.id,i);
             }
-
+            IncludeRuralOutline(site);
         }
 
         void ClearRural()

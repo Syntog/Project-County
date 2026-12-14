@@ -24,7 +24,11 @@ public static class FoundationBuild
     }
 
     [MenuItem("Project County/Verify Rural Properties")]
-    public static void VerifyRuralProperties()=>RuralPropertyCheck.Verify();
+    public static void VerifyRuralProperties()
+    {
+        RuralPropertyCheck.Verify();
+        FringeGrowthCheck.Verify();
+    }
 
     [MenuItem("Project County/Build Windows Player")]
     public static void BuildWindows()

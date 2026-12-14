@@ -40,6 +40,10 @@ namespace ProjectCounty.Foundation
         readonly List<int> triangles=new();
         MapPoint origin;
         int outlinedTown;
+        JurisdictionMap.Area outlinedLimits;
+        // Both city lots and rural properties occupy one slot per land claim.
+        // Later construction on either side can append without moving other slots.
+        readonly List<TownSimulation.Claim> outlinedClaims=new();
         const int ParcelsPerMesh=12;
         readonly List<MeshFilter> outlineChunks=new();
         readonly Dictionary<int,Vector3[]> outlineGeometry=new();
@@ -107,9 +111,12 @@ namespace ProjectCounty.Foundation
             {
                 ResetOutlines();
                 outlinedTown=active;
-                if(active<0)QueueOutline(0); // All homes share one property line.
+                if(active<0)AddOutline(ruralViews[active].Claims[0]);
                 else if(map.Towns.Towns.TryGetValue(active,out var newlySelected))
-                    for(int i=0;i<newlySelected.Homes.Count;i++)QueueOutline(i);
+                {
+                    IncludeRuralOutlines(newlySelected.Limits);
+                    foreach(var claim in newlySelected.Claims)AddOutline(claim);
+                }
             }
             parcelLines.gameObject.SetActive(active!=0);
             LastOutlineParcelsBuilt=0;
@@ -117,16 +124,23 @@ namespace ProjectCounty.Foundation
             {
                 var selected=active<0?null:map.Towns.Towns.GetValueOrDefault(active);
                 if(active>0&&selected==null)return;
+                if(selected!=null&&selected.Limits!=outlinedLimits)IncludeRuralOutlines(selected.Limits);
                 MapPoint center=active<0?ruralViews[active].Center:selected.Center;
                 parcelLines.transform.localPosition=center.RelativeTo(origin);
                 if(pendingOutlines.Count>0)
                 {
                     int index=pendingOutlines.Dequeue();
                     queuedOutlines.Remove(index);
-                    BuildParcelLines(center,active<0?ruralViews[active].Property.homes[0]:selected.Homes[index],index);
+                    BuildParcelLines(center,outlinedClaims[index].Home,index);
                     LastOutlineParcelsBuilt=1;
                 }
             }
+        }
+
+        void AddOutline(TownSimulation.Claim claim)
+        {
+            QueueOutline(outlinedClaims.Count);
+            outlinedClaims.Add(claim);
         }
 
         void QueueOutline(int index)
@@ -137,6 +151,7 @@ namespace ProjectCounty.Foundation
         void ResetOutlines()
         {
             pendingOutlines.Clear();queuedOutlines.Clear();outlineGeometry.Clear();
+            outlinedClaims.Clear();outlinedRural.Clear();outlinedLimits=null;
             foreach(var filter in outlineChunks)filter.sharedMesh.Clear();
             outlinedTown=0;
         }
@@ -182,7 +197,7 @@ namespace ProjectCounty.Foundation
             if(town.Id==outlinedTown)
             {
                 if(!same)ResetOutlines();
-                else if(action=="Built home")QueueOutline(town.LastDecision.homeIndex);
+                else if(action=="Built home")AddOutline(town.Claims[town.LastDecision.homeIndex]);
             }
         }
 
@@ -250,10 +265,10 @@ namespace ProjectCounty.Foundation
                 if(area.Overlaps((int)(site.x/TerrainMap.Spacing)-pad,(int)(site.z/TerrainMap.Spacing)-pad,pad*2))
                     SetWorkplaceGrade(site,node);
             }
-            if(map.Towns.Towns.TryGetValue(outlinedTown,out var selected))
-                for(int i=0;i<selected.Claims.Count;i++)
+            if(outlinedTown>0)
+                for(int i=0;i<outlinedClaims.Count;i++)
                 {
-                    var b=selected.Claims[i].Bounds.Samples;
+                    var b=outlinedClaims[i].Bounds.Samples;
                     if(b.MinX<=area.MaxX+1&&b.MaxX>=area.MinX-1&&b.MinZ<=area.MaxZ+1&&b.MaxZ>=area.MinZ-1)
                         QueueOutline(i);
                 }

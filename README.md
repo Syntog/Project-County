@@ -407,15 +407,20 @@ The `.county.bak` files are the previous copies.
   and runs out of room, houses can upgrade to duplexes, apartments, then
   skyscrapers on the same lots. Select the town to see its building counts
   and highlighted boundary.
-- Choose **Cities → Rural homes** and click beside a road outside city
-  limits. The side you click determines which side of the road the house
+- Choose **Cities → Rural homes** and click beside a road in the countryside
+  or on the outskirts of town. The side you click determines which side of the road the house
   occupies. Try **Roadside** for a short driveway, **Deep lot** for a
   house across a meadow or **Rear lot** to leave room for smaller homes
   on either side of its entrance. **Two homes** puts two residences and
   separate drives on one property. Hover over the land to see the shared
   boundary and acreage. Private drives do not create public road frontage.
   **Automatic homes** starts on and operates independently of farms.
-  Switch it off for manual placement only. In multiplayer the host controls
+  Towns also try these layouts on open outer streets. Entrances can be
+  staggered across the road and a home can sit well back from its entrance.
+  Selecting a town outlines each property once. The property access overlay
+  follows the actual drives, including both approaches to a shared lot.
+  Existing homes keep their locations when you load a save.
+  Switch **Automatic homes** off for manual rural placement only. In multiplayer the host controls
   rural growth and placement.
 - Farms can have several fields beside the yard or across a road. Click
   a farmhouse or field with **Farms** open to inspect it. See System 05

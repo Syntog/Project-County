@@ -14,7 +14,7 @@ namespace ProjectCounty.Foundation
             out RuralProperty property,out string error,bool place=false)
         {
             property=null;
-            error="Choose a site beside a local or county road outside city limits.";
+            error="Choose a local or county road in the countryside or on the outskirts of town.";
             if(!ValidPoint(nearRoad))return false;
             RoadNetwork.Path road=null;
             double best=140*140;
@@ -29,16 +29,74 @@ namespace ProjectCounty.Foundation
                 road=path;best=d;station=at.Distance;
             }
             if(road==null||Mathf.Abs(offset)<road.Profile.HalfWidth)return false;
-            if(map.Jurisdictions.CityAt(road.At(station).Point)!=null)return false;
+            var entrance=road.At(station);
+            int side=offset<0?-1:1;
+            var city=map.Jurisdictions.CityAt(entrance.Point);
+            if(city!=null&&!OnOutskirts(city,InArea(city.Id)?.Center??city.Label,
+                entrance.Offset(side*FrontOffset(road))))return false;
             error="Needs clear frontage, dry building sites and room for a driveway. Try farther along the road.";
-            if(!PlanRuralSite(road,station,offset<0?-1:1,layout,wet,out property))return false;
+            if(!PlanRuralSite(road,station,side,layout,wet,out property,city))return false;
             if(place)AddRural(property,true);
             error=null;
             return true;
         }
 
+        // A newly founded town can have a very small boundary. Keep its first
+        // streets compact even where the settlement phase reaches the edge.
+        static bool OnOutskirts(JurisdictionMap.Area limits,MapPoint center,MapPoint entry)
+        {
+            double distance=DistanceSquared(center,entry);
+            if(distance<250*250||!limits.Contains(entry))return false;
+            float phase=limits.SettlementPhase(entry);
+            return phase>=.52f||distance>=550*550&&phase>=.38f;
+        }
+
+        // The winner of the town's normal frontage review establishes demand
+        // and road access. Fit the whole property on the live map, after any
+        // worker surveys and street proposals have finished.
+        bool GrowOutskirts(Town town,LotSite site,Func<MapPoint,bool> wet)
+        {
+            if(!RuralEnabled||town.Homes.Count<3||site.Road.Length<90||site.Demand>55||
+                !OnOutskirts(town.Limits,town.Center,site.Edge))return false;
+            var road=site.Road;
+            uint seed=SiteSeed(site.Edge)^town.LayoutSeed;
+            float style=Land.Roll(seed);
+            bool pair=!town.Automatic||town.HouseholdTarget-town.HouseholdCount>=2;
+            var first=style<.13f&&pair?RuralLayout.Pair:style<.35f?RuralLayout.Rear:
+                style<.90f?RuralLayout.Deep:RuralLayout.Roadside;
+            // Offset entrances independently on the two sides. Leave room
+            // for a yard beside the last claim and avoid mirrored driveways.
+            var at=road.At(site.Travel);
+            float sign=(at.Point.X-town.Center.X)*at.Direction.x+(at.Point.Z-town.Center.Z)*at.Direction.y<0?-1:1;
+            float offset=first==RuralLayout.Pair?105:24+Land.Roll(seed^0xb53fa123u)*54;
+            float next=site.Travel+sign*offset;
+            if(next>32&&next<road.Length-32&&Fit(next,first))return true;
+            if(Fit(site.Travel,first))return true;
+            if(first!=RuralLayout.Deep&&Fit(site.Travel,RuralLayout.Deep))return true;
+            // Narrow strips added during annexation can still hold an inset
+            // house. Keep a compact street lot if even that cannot fit.
+            return Fit(site.Travel,RuralLayout.Deep,true)||
+                first!=RuralLayout.Roadside&&Fit(site.Travel,RuralLayout.Roadside);
+
+            bool Fit(float station,RuralLayout style,bool narrow=false)
+            {
+                var edge=road.At(station).Offset(site.Side*FrontOffset(road));
+                if(station!=site.Travel&&!OnOutskirts(town.Limits,town.Center,edge))return false;
+                if(!PlanRuralSite(road,station,site.Side,style,wet,out var property,town.Limits,narrow))return false;
+                foreach(var home in property.homes)
+                {
+                    if(town.Automatic&&Appeal(town.Employers,home.Point,road.Road.id)<1)return false;
+                    if(map.IsProcedural&&!map.Suitability.At(home.x,home.z).Buildable)return false;
+                }
+                AddRural(property,true);
+                Decide(town,"Built rural property",style==RuralLayout.Pair?
+                    "Two homes share one property":"Settled on the outskirts",road.Road.id);
+                return true;
+            }
+        }
+
         bool PlanRuralSite(RoadNetwork.Path road,float station,int side,RuralLayout layout,
-            Func<MapPoint,bool> wet,out RuralProperty property)
+            Func<MapPoint,bool> wet,out RuralProperty property,JurisdictionMap.Area limits=null,bool narrow=false)
         {
             property=null;
             var at=road.At(station);
@@ -48,11 +106,11 @@ namespace ProjectCounty.Foundation
             uint seed=SiteSeed(road.At(Mathf.Floor(station/80)*80).Point)^(uint)(side+2);
             float Roll(uint salt)=>Land.Roll(unchecked(seed+salt*0x9e3779b9u));
             bool pair=layout==RuralLayout.Pair,flag=layout==RuralLayout.Rear,small=layout==RuralLayout.Roadside;
-            float fullWidth=small?61+Roll(1)*16:flag?206+Roll(1)*32:pair?295+Roll(1)*80:96+Roll(1)*176;
-            float depth=small?70+Roll(2)*12:flag?246+Roll(2)*40:pair?268+Roll(2)*110:180+Roll(2)*165;
+            float fullWidth=narrow?62+Roll(1)*28:small?61+Roll(1)*16:flag?206+Roll(1)*32:pair?295+Roll(1)*80:96+Roll(1)*176;
+            float depth=narrow?104+Roll(2)*46:small?70+Roll(2)*12:flag?246+Roll(2)*40:pair?268+Roll(2)*110:180+Roll(2)*165;
             float available=2*(Mathf.Min(station,road.Length-station)-2);
             float width=Mathf.Min(fullWidth,available);
-            if(width<(small?54:flag?148:pair?200:72))return false;
+            if(width<(small||narrow?54:flag?148:pair?200:72))return false;
             float half=width*.5f,neck=flag?8:half;
             float throat=flag?depth*.37f:0;
             // Some long properties keep the entrance near a side line, leaving
@@ -91,19 +149,25 @@ namespace ProjectCounty.Foundation
             foreach(var point in outline)if(!ValidPoint(point.Point))return false;
             var subject=new Paths64{Land.Path(outline)};
             var bounds=Land.Bounds(subject);
+            double minimumArea=Land.Acres(subject)*.52;
+            if(limits!=null)
+            {
+                subject=Clipper.Intersect(subject,MunicipalShape(limits),FillRule.NonZero);
+                if(subject.Count==0||Land.Acres(subject)<minimumArea)return false;
+            }
             var blockers=new Paths64();
             CollectPropertyBlockers(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+40))
                 blockers.AddRange(Land.Road(street));
             foreach(var city in map.Jurisdictions.Areas)
-                if(city.IsCity&&bounds.Left<city.maxX&&bounds.Right>city.minX&&bounds.Bottom<city.maxZ&&bounds.Top>city.minZ)
+                if(city.IsCity&&city.Id!=limits?.Id&&bounds.Left<city.maxX&&bounds.Right>city.minX&&bounds.Bottom<city.maxZ&&bounds.Top>city.minZ)
                     blockers.AddRange(MunicipalShape(city));
 
             // Retain notches beside earlier homes but never claim disconnected remnants.
             foreach(var shape in Land.Parts(ClipType.Difference,subject,blockers))
             {
-                if(shape.Count>12||shape.Exists(r=>r.Count>260)||Land.Acres(shape)<Land.Acres(subject)*.52||
+                if(shape.Count>12||shape.Exists(r=>r.Count>260)||Land.Acres(shape)<minimumArea||
                     !Land.Contains(shape,at.Offset(side*(front+1)))||
                     Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5)continue;
                 var rings=Land.Rings(shape);
@@ -121,7 +185,7 @@ namespace ProjectCounty.Foundation
                     foreach(var junction in road.Junctions)
                         if(junction.Roads.TryGetValue(road,out float crossing)&&Mathf.Abs(tap-crossing)<14)return false;
                     var entry=entrance.Offset(side*(front+1));
-                    if(!Land.Contains(shape,entry)||!Dry(entry,wet))return false;
+                    if(!Land.Contains(shape,entry)||!Dry(entry,wet)||limits!=null&&!limits.Contains(entrance.Point))return false;
                     int ranchId=RanchCatalog.Select(entry.X,entry.Z,48,40);
                     var ranch=RanchCatalog.Get(ranchId);
                     if(ranch==null)return false;
@@ -143,7 +207,9 @@ namespace ProjectCounty.Foundation
                         var facing=Rotate(-normal,angle);
                         var home=new TownHome{x=center.X,z=center.Z,type=HousingType.House,parcel=parcel,
                             heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg};
-                        if(!YardInside(shape,home)||!RuralGround(home,ranch,wet))continue;
+                        if(!YardInside(shape,home)||!RuralGround(home,ranch,wet)||
+                            map.IsProcedural&&!map.Suitability.CanBuild(center,new Vector2(facing.y,-facing.x),
+                                ranch.Width,ranch.Depth,wet))continue;
                         uint laneSeed=SiteSeed(center)&0x7fffffffu;
                         if(flag||shift!=0)laneSeed|=0x80000000u;
                         if(!TryRuralLane(road,tap,side,home,shape,laneSeed,wet,out var lane))continue;
