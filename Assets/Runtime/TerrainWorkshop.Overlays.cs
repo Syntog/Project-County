@@ -5,7 +5,7 @@ namespace ProjectCounty.Foundation
     public sealed partial class TerrainWorkshop
     {
         // Category order is independent of the layer indices shared with the building tools.
-        const int RoadGroup=0,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
+        const int RoadGroup=0,PhaseGroup=3,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
         static readonly (string label,string heading,int layer)[] OverlayGroups={
             ("Roads","ROAD OVERLAYS",1),("Farms","FARM OVERLAYS",2),("Boundaries","BOUNDARIES",0),
             ("City phases","CITY PHASES",3),("Terrain","TERRAIN OVERLAYS",4),
@@ -62,11 +62,12 @@ namespace ProjectCounty.Foundation
             int legend=overlayCategory switch {
                 PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
                 TerrainGroup when SoilVisible=>31,
+                PhaseGroup when cityPhases.enabled=>172,
                 RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0),
                 WaterGroup when waterDepthOverlay=>31,
                 _=>0
             };
-            float panelWidth=overlayCategory==PlanningGroup?312:244;
+            float panelWidth=overlayCategory==PlanningGroup?312:overlayCategory==PhaseGroup?286:244;
             overlayPanel=new Rect(overlayControls.xMax-panelWidth,overlayControls.yMax+6,
                 panelWidth,OverlayHeader+rows*OverlayRow+legend+OverlayFooter);
             boundaryReservations.Add(overlayPanel);
@@ -117,6 +118,7 @@ namespace ProjectCounty.Foundation
             else
             {
                 if(Option(LayerTitles[category.layer],LayerOn(category.layer)))ToggleLayer(category.layer);
+                if(overlayCategory==PhaseGroup&&cityPhases.enabled)DrawPhaseKey(x,y,width);
                 if(overlayCategory==RoadGroup)
                 {
                     if(Option("Bridges and tunnels",structureOverlay))structureOverlay=!structureOverlay;
@@ -143,6 +145,7 @@ namespace ProjectCounty.Foundation
                     if(Option("Fertility",SoilVisible))
                     {
                         showFertility=!SoilVisible;
+                        if(showFertility)cityPhases.enabled=false;
                         if(showFertility&&surveyOpen)surveyTint=false;
                     }
                     if(Option("Land survey  ·  L",surveyOpen))ToggleLandSurvey();
@@ -175,6 +178,48 @@ namespace ProjectCounty.Foundation
                 float left=x+13+column*109,top=y+2+24*row;
                 Fill(new Rect(left,top+10,12,4),RoadColor(type));
                 Text(new Rect(left+18,top,90,24),label,12,Paper);
+            }
+        }
+
+        void DrawPhaseKey(float x,float y,float width)
+        {
+            if(Event.current.type!=EventType.Repaint)return;
+            x+=13;
+            width-=26;
+            Fill(new Rect(x,y,width,1),Line);
+            var city=hoverOnMap?map.Jurisdictions.CityAt(hoveredPoint):null;
+            float phase=city?.SettlementPhase(hoveredPoint)??0;
+            var lots=TownSimulation.AcreRange(phase);
+            Text(new Rect(x,y+4,width-91,23),city?.Name??"Point inside a city",13,city==null?Muted:Paper,bold:true);
+            Text(new Rect(x+width-93,y+4,93,23),city==null?"50% tint":$"{lots.x:0.#}–{lots.y:0.#} ac",
+                13,city==null?Muted:Accent,TextAnchor.MiddleRight,true);
+            const int steps=65;
+            float step=width/steps;
+            for(int i=0;i<steps;i++)
+                Fill(new Rect(x+step*i,y+34,step,9),SuitabilityOverlay.ColorFor(Mathf.RoundToInt(i*100f/(steps-1))));
+            if(city!=null)
+            {
+                float at=x+Mathf.Clamp(phase*width,1,width-1);
+                Fill(new Rect(at-2,y+30,5,17),Ink);
+                Fill(new Rect(at-1,y+31,3,15),Paper);
+            }
+            Text(new Rect(x,y+48,123,20),"CITY CENTER",11,Muted,bold:true);
+            Text(new Rect(x+width-126,y+48,126,20),"CITY LIMITS",11,Muted,TextAnchor.MiddleRight,true);
+            Fill(new Rect(x,y+72,width,1),Line);
+            Text(new Rect(x,y+76,width,20),"TARGET LOT SIZE",11,Accent,bold:true);
+            Anchor(0,"Dense center");
+            Anchor(1,"Suburban");
+            Anchor(2,"Outer edge");
+            Anchor(3,"Rural fringe");
+
+            void Anchor(int index,string label)
+            {
+                float stop=index/3f;
+                var acres=TownSimulation.AcreRange(stop);
+                float left=x+(index%2)*134,top=y+99+(index/2)*34;
+                Fill(new Rect(left,top+3,3,26),SuitabilityOverlay.ColorFor(Mathf.RoundToInt(100*stop)));
+                Text(new Rect(left+10,top,114,16),label,12,Paper,bold:true);
+                Text(new Rect(left+10,top+15,114,16),$"{acres.x:0.#}–{acres.y:0.#} ac",12,Muted);
             }
         }
 

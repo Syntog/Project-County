@@ -38,7 +38,8 @@ namespace ProjectCounty.Foundation
             bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
             bool mountain=entry||switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
             bool farmPace=Array.IndexOf(args,"-farmPaceSmoke")>=0;
-            bool regional=farmPace||Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
+            bool phaseSmoke=Array.IndexOf(args,"-cityPhaseSmoke")>=0;
+            bool regional=phaseSmoke||farmPace||Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
             bool fringe=Array.IndexOf(args,"-fringeSmoke")>=0;
@@ -80,6 +81,7 @@ namespace ProjectCounty.Foundation
                 else if(entry)Debug.Log("Road entry smoke passed. Captured the city approaches and downhill side of a gravel climb.");
                 else if(switchback)Debug.Log("Switchback smoke passed. Captured the mountain road and its overlay at multiple scales.");
                 else if(farmPace)Debug.Log("Farm pace smoke passed.");
+                else if(phaseSmoke)Debug.Log("City phase smoke passed.");
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -124,67 +126,11 @@ namespace ProjectCounty.Foundation
             workshopType.GetField("pitch",privateInstance).SetValue(workshop,65f);
             phases.enabled=true;
             for(int i=0;i<12;i++)yield return null;
-            var target=RenderTexture.GetTemporary(520,360,24);
-            var previousTarget=camera.targetTexture;
-            var previousActive=RenderTexture.active;
-            var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
-            bool valid=true;
-            try
-            {
-                camera.targetTexture=target;
-                camera.Render();
-                RenderTexture.active=target;
-                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);pixels.Apply();
-                int inner=0,outer=0,exterior=0,misses=0;
-                for(int iz=0;iz<13;iz++)
-                for(int ix=0;ix<13;ix++)
-                {
-                    var p=new MapPoint(city.minX+(city.maxX-city.minX)*(ix-.5)/11,
-                        city.minZ+(city.maxZ-city.minZ)*(iz-.5)/11);
-                    if(city.NearEdge(p,95))continue;
-                    var screen=camera.WorldToViewportPoint(p.RelativeTo(phases.Origin,map.Height(p)));
-                    if(screen.z<=0||screen.x<=.02f||screen.x>=.98f||screen.y<=.02f||screen.y>=.98f)continue;
-                    var c=pixels.GetPixel((int)(screen.x*target.width),(int)(screen.y*target.height));
-                    if(!city.Contains(p))
-                    {
-                        exterior++;
-                        if(Mathf.Abs(c.r-c.b)>.035f)misses++;
-                    }
-                    else
-                    {
-                        double ex=p.X-city.Label.X,ez=p.Z-city.Label.Z;
-                        float cityWidth=(float)Math.Min(city.maxX-city.minX,city.maxZ-city.minZ);
-                        // Compare the actual overlay at this position to the household
-                        // planner's phase sample, independent of the terrain luminance.
-                        float phase=city.SettlementPhase(p);
-                        var core=new Color(.88f,.23f,.23f);
-                        var transition=new Color(.99f,.57f,.28f);
-                        var edge=new Color(1,.89f,.49f);
-                        var tint=Color.Lerp(Color.Lerp(core,transition,phase),Color.Lerp(transition,edge,phase),phase);
-                        if(Mathf.Abs(c.g/Mathf.Max(c.r,.001f)-tint.g/tint.r)>.08f)misses++;
-                        if(ex*ex+ez*ez<cityWidth*cityWidth*.016){inner++;if(c.r-c.g<.20f)misses++;}
-                        if(city.NearEdge(p,cityWidth*.09f)){outer++;if(c.g-c.b<.13f||c.r-c.b<.22f)misses++;}
-                    }
-                }
-                valid=inner>0&&outer>0&&exterior>0&&misses<=2;
-                var coreColor=pixels.GetPixel(target.width/2,target.height/2);
-                phases.enabled=false;
-                camera.Render();
-                RenderTexture.active=target;
-                pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);pixels.Apply();
-                var terrainColor=pixels.GetPixel(target.width/2,target.height/2);
-                valid&=coreColor.r-coreColor.g>terrainColor.r-terrainColor.g+.12f;
-                Debug.Log($"Phase render samples: {inner} inner, {outer} fringe, {exterior} exterior, {misses} mismatches.");
-            }
-            finally
-            {
-                phases.enabled=false;
-                camera.targetTexture=previousTarget;RenderTexture.active=previousActive;
-                RenderTexture.ReleaseTemporary(target);Destroy(pixels);
-                workshopType.GetField("focus",privateInstance).SetValue(workshop,originalFocus);
-                workshopType.GetField("range",privateInstance).SetValue(workshop,originalRange);
-                workshopType.GetField("pitch",privateInstance).SetValue(workshop,originalPitch);
-            }
+            bool valid=PhaseRenderMatches(camera,map,city);
+            phases.enabled=false;
+            workshopType.GetField("focus",privateInstance).SetValue(workshop,originalFocus);
+            workshopType.GetField("range",privateInstance).SetValue(workshop,originalRange);
+            workshopType.GetField("pitch",privateInstance).SetValue(workshop,originalPitch);
             if(!valid){Fail("City phase colors did not match municipal coordinates in the rendered player.");yield break;}
             Directory.CreateDirectory(root);
             string mapPath=Path.Combine(root,"generated-map.json");
@@ -686,9 +632,10 @@ namespace ProjectCounty.Foundation
                 if(regional)
                 {
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
-                    if(mountain||farmPace)
+                    bool phaseSmoke=Array.IndexOf(Environment.GetCommandLineArgs(),"-cityPhaseSmoke")>=0;
+                    if(mountain||farmPace||phaseSmoke)
                     {
-                        string code=farmPace?"PCW6-CO-695549-50-50-50-50-08-R":entry?"PCW6-MT-994664-50-50-100-50-08-R":
+                        string code=farmPace||phaseSmoke?"PCW6-CO-695549-50-50-50-50-08-R":entry?"PCW6-MT-994664-50-50-100-50-08-R":
                             switchback?"PCW6-MT-180129-50-50-100-50-08-R":"PCW6-MT-255011-50-50-73-50-08-R";
                         Check(WorldRecipe.TryParse(code,out var recipe),"Invalid smoke test world code.");
                         Write("draft",recipe);
@@ -743,6 +690,36 @@ namespace ProjectCounty.Foundation
                     Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
                     Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
                         "Incorrect mix of starting roads.");
+                    if(phaseSmoke)
+                    {
+                        var view=Read<Camera>("cameraView");
+                        var layer=Read<CityPhaseOverlay>("cityPhases");
+                        var district=seatStart;
+                        foreach(var area in built.Jurisdictions.Areas)
+                            if(area.IsCity&&area.SquareMiles>district.SquareMiles)district=area;
+                        Call("ClearOverlays");
+                        Call("SetFocus",district.Label.X,district.Label.Z);
+                        Write("overlaysOpen",true);Write("overlayCategory",3);
+                        Call("ToggleLayer",3);
+                        float span=(float)Math.Max(district.maxX-district.minX,district.maxZ-district.minZ);
+                        foreach(bool close in new[]{false,true})
+                        {
+                            Write("pitch",close?62f:90f);
+                            Write("heading",close?32f:0f);
+                            Write("range",span*(close?1.52f:2.3f));
+                            for(int i=0;i<100;i++)yield return null;
+                            Write("hoveredPoint",district.Label);Write("hoverOnMap",true);
+                            Shot(close?"phases-near":"phases-wide");
+                            Check(PhaseRenderMatches(view,built,district),"Phase tint did not match the planner in "+district.Name);
+                        }
+                        Call("ToggleLandSurvey");
+                        Check(!layer.enabled&&Read<bool>("surveyTint"),"Phase and survey tints overlapped.");
+                        Call("ToggleLayer",3);
+                        Check(layer.enabled&&!Read<bool>("surveyTint"),"City phase did not take over the tint.");
+                        Call("ClearOverlays");
+                        Check(!layer.enabled,"Clear overlays left city phases active.");
+                        yield break;
+                    }
                     if(farmPace||Array.IndexOf(Environment.GetCommandLineArgs(),"-agricultureSmoke")>=0)
                     {
                         Call("VisitFarm",true);
@@ -1204,7 +1181,9 @@ namespace ProjectCounty.Foundation
                     yield return null;
                     while(!heatmap.LocalReady||heatmap.DetailBlend<1)yield return null;
                     Check(heatmap.DisplayedWindow==beforeZoom&&heatmap.ReusedSites>0,
-                        "Returning to the previous zoom failed to reuse the same terrain samples.");
+                        $"Returning to the previous zoom failed to reuse the same terrain samples. Expected {beforeZoom}, got {heatmap.DisplayedWindow}, reused {heatmap.ReusedSites}.");
+                    Check(heatmap.MatchesLiveSurvey(),"Restored zoom detail disagrees with the live site survey.");
+                    Debug.Log($"Survey zoom return reused {heatmap.ReusedSites} sites and matched 81 live survey readings.");
                     ClickSurvey(216+29*(int)LandUse.Commerce);
                     yield return null;
                     while(!heatmap.Ready||heatmap.ActiveCells==0)yield return null;
@@ -1477,6 +1456,76 @@ namespace ProjectCounty.Foundation
                 RenderTexture.ReleaseTemporary(target);
                 Destroy(frame);
             }
+        }
+
+        // Compare paired renders so the expected 50% tint includes the actual
+        // ground texture and lighting. Water and buildings can obscure a sample.
+        static bool PhaseRenderMatches(Camera camera,TerrainMap map,JurisdictionMap.Area city)
+        {
+            var phases=camera.GetComponent<CityPhaseOverlay>();
+            if(!phases.enabled)return false;
+            var target=RenderTexture.GetTemporary(832,468,24);
+            var previousTarget=camera.targetTexture;
+            var previousActive=RenderTexture.active;
+            var pixels=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
+            try
+            {
+                camera.targetTexture=target;
+                Color32[] Read(bool show)
+                {
+                    phases.enabled=show;
+                    camera.Render();
+                    RenderTexture.active=target;
+                    pixels.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
+                    return pixels.GetPixels32();
+                }
+                var plain=Read(false);
+                var tinted=Read(true);
+                int inner=0,outer=0,visible=0,inside=0,exterior=0,misses=0;
+                double span=Math.Max(city.maxX-city.minX,city.maxZ-city.minZ);
+                for(int z=0;z<=26;z++)
+                for(int x=0;x<=26;x++)
+                {
+                    var p=new MapPoint(city.minX+(city.maxX-city.minX)*(x-3)/20,
+                        city.minZ+(city.maxZ-city.minZ)*(z-3)/20);
+                    if(city.NearEdge(p,(float)(span*.025))||map.WaterKind(p.X,p.Z)!=0)continue;
+                    // A subpixel road can cover part of the sample. Its own
+                    // material is deliberately excluded from the heatmap.
+                    if(map.Roads.Pick(p,6+(float)span*.006f,out _)!=null)continue;
+                    var screen=camera.WorldToViewportPoint(p.RelativeTo(phases.Origin,map.Height(p)));
+                    if(screen.z<=0||screen.x<=.02f||screen.x>=.98f||screen.y<=.02f||screen.y>=.98f)continue;
+                    int i=(int)(screen.y*target.height)*target.width+(int)(screen.x*target.width);
+                    Color before=plain[i],after=tinted[i];
+                    if(!city.Contains(p))
+                    {
+                        if(map.Jurisdictions.CityAt(p)!=null)continue;
+                        ++exterior;
+                        if(Error(before,after)>.03f)misses++;
+                        continue;
+                    }
+                    ++inside;
+                    if(Error(before,after)<.015f)continue;
+                    ++visible;
+                    float t=city.SettlementPhase(p);
+                    var tint=SuitabilityOverlay.ColorFor(Mathf.RoundToInt(t*100));
+                    if(Error(Color.Lerp(before,tint,.5f),after)>.085f)
+                    {
+                        if(misses<3)Debug.Log($"Phase sample {p.X:F0}, {p.Z:F0} phase {t:F2}, before {before}, tinted {after}, target {Color.Lerp(before,tint,.5f)}");
+                        misses++;
+                    }
+                    if(t<.3f)inner++;
+                    if(t>.72f)outer++;
+                }
+                Debug.Log($"Phase render samples: {inner} inner, {outer} fringe, {visible}/{inside} exposed ground, {exterior} exterior, {misses} mismatches.");
+                return inner>0&&outer>0&&exterior>0&&visible>inside*.55f&&misses<=2;
+            }
+            finally
+            {
+                phases.enabled=true;
+                camera.targetTexture=previousTarget;RenderTexture.active=previousActive;
+                RenderTexture.ReleaseTemporary(target);Destroy(pixels);
+            }
+            static float Error(Color a,Color b)=>Mathf.Max(Mathf.Abs(a.r-b.r),Mathf.Max(Mathf.Abs(a.g-b.g),Mathf.Abs(a.b-b.b)));
         }
 
         static IEnumerator MeasureFarmPace(TerrainWorkshop workshop,TerrainMap map,TerrainSession session)
@@ -2400,7 +2449,13 @@ namespace ProjectCounty.Foundation
             }
             if(actualMeshes==0){Fail("The motion test did not exercise terrain streaming.");yield break;}
             Debug.Log("Motion streaming passed: three towns, farms and 10x simulation, retained terrain and at most one terrain mesh per frame.");
-            MapPoint field=farm.Fields[0].Center;
+            // The first two parcels can both be pasture. Inspect a real
+            // wheat field instead of assuming the parcel order implies land use.
+            FarmSimulation.Plot crop=null;
+            foreach(var plot in farm.Fields)
+                if(plot.Record.land==FarmLand.Wheat&&(crop==null||plot.Acres>crop.Acres))crop=plot;
+            if(crop==null){Fail("No wheat field in the farm graphics fixture.");yield break;}
+            MapPoint field=crop.Center;
             var focus=new MapPoint((farm.Home.X+field.X)*.5,(farm.Home.Z+field.Z)*.5);
             type.GetField("focus",flags).SetValue(workshop,focus);
             type.GetField("range",flags).SetValue(workshop,950f);
@@ -2434,7 +2489,7 @@ namespace ProjectCounty.Foundation
             {Fail("The wheat texture or hover state did not match the farm property. Wheat pixel: "+wheat);yield break;}
             if(!VerifyMask())
             {Fail("The close-up crop mask did not preserve the parcel edge at sub-pixel offsets.");yield break;}
-            var outline=farm.Fields[0].Outline;
+            var outline=crop.Outline;
             double longest=0;
             MapPoint closeEdge=field;
             for(int i=0,j=outline.Count-1;i<outline.Count;j=i++)

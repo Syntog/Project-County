@@ -343,6 +343,14 @@ The `.county.bak` files are the previous copies.
   with visible layers. The number beside **Overlays** counts active layers.
   **Clear all overlays** affects only visibility. **Farms → Automatic farms**
   controls growth.
+- **Overlays → City phases** shows the planner's transition from dense
+  centers in red to rural fringes in cyan. The tint is 50% transparent.
+  Keep the panel open and point inside a city to see the target lot size
+  at that location. The compact center transitions to larger lots sooner.
+  The color follows the city's limits as they change. Existing lots keep
+  their boundaries.
+  City phases, fertility and land suitability share the ground tint, so
+  switching maps keeps the scale readable.
 - **Overlays → Water** highlights shorelines and colors local water from
   shallow to deep. Zoom in on generated worlds to see the depth colors.
 - **Space** or the pause button stops water flow and automatic growth.

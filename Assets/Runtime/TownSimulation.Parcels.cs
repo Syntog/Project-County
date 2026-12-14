@@ -806,10 +806,10 @@ namespace ProjectCounty.Foundation
                 var box=Clipper.GetBounds(path);
                 return box.right<actual.left||box.left>actual.right||box.bottom<actual.top||box.top>actual.bottom;
             });
-            bool within=true;
-            for(int i=0,j=ring.Length-1;limits!=null&&i<ring.Length;j=i++)
-                if(!limits.ContainsSegment(ring[j].Point,ring[i].Point)){within=false;break;}
-            if(!within)
+            // Check the coordinates that will actually be stored. Both the outline
+            // and intersections with a slanted municipal boundary round to cm.
+            bool clipped=limits!=null&&!InsideCity(shape[0]);
+            if(clipped)
             {
                 var perimeter=new Path64(limits.Perimeter.Count-1);
                 for(int i=0;i<limits.Perimeter.Count-1;i++)
@@ -817,7 +817,9 @@ namespace ProjectCounty.Foundation
                     var p=limits.Perimeter[i];
                     perimeter.Add(new Point64(Math.Round(p.X*FarmPlotGeometry.Units),Math.Round(p.Z*FarmPlotGeometry.Units)));
                 }
-                shape=Clipper.Intersect(shape,new Paths64{perimeter},FillRule.NonZero);
+                // Leave room for rounding the perimeter, intersection and subsequent cuts.
+                var interior=Clipper.InflatePaths(new Paths64{perimeter},-3,JoinType.Miter,EndType.Polygon);
+                shape=Clipper.Intersect(shape,interior,FillRule.NonZero);
             }
             if(shape.Count==0)return false;
             var pieces=FarmPlotGeometry.Parts(blockers.Count==0?ClipType.Union:ClipType.Difference,shape,
@@ -857,6 +859,7 @@ namespace ProjectCounty.Foundation
                     if(piece==null||Math.Abs(Clipper.Area(piece))<minArea||!DryParcel(piece,ground,wet))continue;
                 }
                 if(piece.Count>12||piece.Exists(path=>path.Count>260)||OverlapsBlocker(piece)||!HasFrontageWidth(piece))continue;
+                if(clipped&&!InsideCity(piece[0]))continue;
                 float width=dynamic?FrontageLength(site,frontage,piece):frontage;
                 if(width<frontage*minFront-.03f)continue;
                 // Give an irregular plot one alternate design if the first
@@ -894,6 +897,14 @@ namespace ProjectCounty.Foundation
                 return true;
             }
             return false;
+
+            bool InsideCity(Path64 path)
+            {
+                MapPoint Vertex(Point64 point)=>new(point.X/FarmPlotGeometry.Units,point.Y/FarmPlotGeometry.Units);
+                for(int i=0,j=path.Count-1;i<path.Count;j=i++)
+                    if(!limits.ContainsSegment(Vertex(path[j]),Vertex(path[i])))return false;
+                return true;
+            }
 
             bool FitsRanch(Paths64 piece,MapPoint center,RanchSpec ranch)
             {

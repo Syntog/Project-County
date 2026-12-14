@@ -250,8 +250,10 @@ namespace ProjectCounty.Foundation
                     var key=(sx,sz);
                     if(refresh||!cache.TryGetValue(key,out var entry)||now-entry.time>4)
                     {
-                        // At wider pitches the sample neighborhoods barely overlap.
-                        entry=(map.Suitability.At(sx*Unit,sz*Unit,work.Step<=4?neighborhood:null),now);
+                        // Even the widest local grid (step 8) shifts by just two
+                        // of a site's seven columns. Share exact terrain and
+                        // crossing samples for this pass at every local zoom.
+                        entry=(map.Suitability.At(sx*Unit,sz*Unit,neighborhood),now);
                         cache[key]=entry;
                     }
 #if COUNTY_CAPTURE_SMOKE

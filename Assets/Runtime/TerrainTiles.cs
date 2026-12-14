@@ -100,6 +100,7 @@ namespace ProjectCounty.Foundation
         public bool Contours { set => ground.SetFloat("_Contours",value?1:0); }
         public bool Fertility { set => ground.SetFloat("_Fertility",value?1:0); }
         internal readonly SuitabilityOverlay SurveyOverlay;
+        internal Material Ground=>ground;
 
         public TerrainTiles(Transform root,TerrainMap map)
         {

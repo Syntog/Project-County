@@ -71,7 +71,7 @@ public static class FoundationBuild
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
-        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay","CountyCityPhases"})
+        foreach(string shader in new[]{"CountyLand","CountyWater","CountyGuide","CountyWaterMarker","CountySeaSpray","CountyRoad","CountyBoundaryOverlay"})
             Require(Resources.Load<Shader>(shader),"Missing runtime shader: "+shader);
         Require(Resources.Load<Texture2D>("CedarCoastSkyline"),"Missing title-screen skyline art.");
         Require(Resources.Load<Texture2D>("ProjectCountyLogo"),"Missing Project County logo.");

@@ -141,7 +141,8 @@ namespace ProjectCounty.Foundation
                 roadOverlay=game?.roadOverlay??false;
                 farmOverlay=game?.farmOverlay??false;
                 cityPhases.enabled=game?.cityPhases??false;
-                tiles.Fertility=showFertility=map.IsProcedural&&game?.showFertility==true;
+                showFertility=map.IsProcedural&&game?.showFertility==true;
+                tiles.Fertility=SoilVisible;
                 structureOverlay=game?.structureOverlay??false;
                 waterDepthOverlay=game?.waterDepthOverlay??false;
                 shorelineOverlay=game?.shorelineOverlay??false;

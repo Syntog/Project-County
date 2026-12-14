@@ -271,7 +271,7 @@ namespace ProjectCounty.Foundation
         static readonly string[] LayerTitles={"Boundaries","Road network","Farm parcels","City phases","Contour lines"};
         // Keep the player's soil preference while the survey temporarily
         // takes over the terrain colours.
-        bool SoilVisible=>map.IsProcedural&&showFertility&&!(surveyOpen&&surveyTint);
+        bool SoilVisible=>map.IsProcedural&&showFertility&&!cityPhases.enabled&&!(surveyOpen&&surveyTint);
         static readonly string[] LayerIcons={"boundaries","roads","farms","cities","terrain"};
         bool LayerOn(int i)=>i switch {
             0=>boundaries.Visible,1=>roadOverlay,2=>farmOverlay,3=>cityPhases.enabled,4=>contours,_=>PlanningOn(i-5)};
@@ -286,7 +286,10 @@ namespace ProjectCounty.Foundation
                     break;
                 case 1:roadOverlay=!roadOverlay;break;
                 case 2:farmOverlay=!farmOverlay;break;
-                case 3:cityPhases.enabled=!cityPhases.enabled;break;
+                case 3:
+                    cityPhases.enabled=!cityPhases.enabled;
+                    if(cityPhases.enabled&&surveyOpen)surveyTint=false;
+                    break;
                 case 4:contours=!contours;break;
                 default:TogglePlanning(i-5);break;
             }

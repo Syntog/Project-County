@@ -39,6 +39,8 @@ Shader "County/Land"
         {
             CGPROGRAM
             #pragma target 3.0
+            #pragma multi_compile_local __ COUNTY_CITY_PHASES
+            #pragma target 4.5 COUNTY_CITY_PHASES
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
@@ -70,6 +72,9 @@ Shader "County/Land"
                 tint=lerp(tint,_SurveyStop3.rgb,saturate(s-2));
                 return lerp(tint,_SurveyStop4.rgb,saturate(s-3));
             }
+            #if defined(COUNTY_CITY_PHASES)
+            #include "../Shaders/CityPhases.cginc"
+            #endif
             struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
@@ -336,6 +341,9 @@ Shader "County/Land"
                         rgb=lerp(rgb,rgb*tint*(1+pattern),smoothstep(-spread,spread,edge));
                     }
                 }
+                #if defined(COUNTY_CITY_PHASES)
+                if(_Procedural<=.5)rgb=CityPhaseTint(rgb,p,footprint);
+                #endif
                 if(_Procedural>.5)
                 {
                     // Coarse tiles use the same full-resolution watershed as
@@ -358,6 +366,9 @@ Shader "County/Land"
                     // the horizon. Coarse tiles still need water and survey data.
                     rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),input.color.g*meadow);
                     rgb=lerp(rgb,relief,_MapView*.78);
+                    #if defined(COUNTY_CITY_PHASES)
+                    rgb=CityPhaseTint(rgb,p,footprint);
+                    #else
                     UNITY_BRANCH
                     if(_Survey>.5)
                     {
@@ -386,6 +397,7 @@ Shader "County/Land"
                         float soil=lerp(input.color.r,cover.g,distant)/max(dry,.001);
                         rgb=lerp(rgb,SoilTint(soil),.81*saturate(dry*3));
                     }
+                    #endif
                     if(_SmoothShores>.5)
                     {
                         // The zero crossing stays fixed as the ground mesh

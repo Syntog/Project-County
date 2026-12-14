@@ -27,8 +27,15 @@ namespace ProjectCounty.Foundation
             surveyPin=null;
             surveyRequest=null;
             hasSurvey=false;
-            surveyOpen=surveyTint=true;
+            surveyOpen=true;
+            ShowSurveyTint();
             session.RecordDebugAction("Land survey opened");
+        }
+
+        void ShowSurveyTint()
+        {
+            cityPhases.enabled=false;
+            surveyTint=true;
         }
 
         void PinSurvey(MapPoint point)
@@ -120,7 +127,11 @@ namespace ProjectCounty.Foundation
 
             var toggle=new Rect(r.x+1,y+171,r.width-2,31);
             Fill(toggle,Hover);
-            if(Hit(toggle))surveyTint=!surveyTint;
+            if(Hit(toggle))
+            {
+                if(surveyTint)surveyTint=false;
+                else ShowSurveyTint();
+            }
             Hint(toggle,"Show or hide the suitability heatmap");
             Text(new Rect(x,toggle.y,130,31),"PROPERTY SCORES",12,Accent,bold:true);
             bool ready=surveyTint&&surveyRequest==surveyUse&&tiles.SurveyOverlay.Ready;
@@ -159,7 +170,7 @@ namespace ProjectCounty.Foundation
                 if(Hit(cell))
                 {
                     surveyMode=mode;
-                    surveyTint=true;
+                    ShowSurveyTint();
                 }
                 Hint(cell,tip);
                 Text(new Rect(cell.x,cell.y+2,cell.width,20),label,13,active?Ink:Paper,TextAnchor.MiddleCenter,active);
@@ -190,7 +201,7 @@ namespace ProjectCounty.Foundation
                 if(Hit(row))
                 {
                     surveyUse=use;
-                    surveyTint=true;
+                    ShowSurveyTint();
                 }
                 if(Event.current.type!=EventType.Repaint)return;
                 if(row.Contains(Event.current.mousePosition))Hint(row,"Show "+label.ToLowerInvariant()+" suitability on the map");

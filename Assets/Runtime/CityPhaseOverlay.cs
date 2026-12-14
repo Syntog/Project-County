@@ -3,51 +3,36 @@ using UnityEngine;
 
 namespace ProjectCounty.Foundation
 {
-    // The index changes only when the municipal catalog changes. Each screen
-    // pixel examines the handful of cities in its map cell.
+    // Use the same ground coordinates and material as the land survey. Only
+    // a new municipal catalog requires rebuilding the spatial index.
     [RequireComponent(typeof(Camera))]
     public sealed class CityPhaseOverlay : MonoBehaviour
     {
         const int GridSize=64;
         TerrainMap map;
-        Camera view;
+        const string Keyword="COUNTY_CITY_PHASES";
         Material material;
         JurisdictionMap catalog;
         ComputeBuffer cells,indices,cities,edges;
-        bool requestedDepth;
         internal MapPoint Origin { get; set; }
 
-        internal void Initialize(TerrainMap terrain,Camera cameraView)
+        internal void Initialize(TerrainMap terrain,Material ground)
         {
             enabled=false;
             map=terrain;
-            view=cameraView;
+            material=ground;
         }
 
-        void OnEnable()
+        void OnPreCull()
         {
-            if(!view)return;
-            requestedDepth=(view.depthTextureMode&DepthTextureMode.Depth)==0;
-            view.depthTextureMode|=DepthTextureMode.Depth;
+            if(!material)return;
+            if(!material.IsKeywordEnabled(Keyword))material.EnableKeyword(Keyword);
+            if(catalog!=map.Jurisdictions)IndexCities(map.Jurisdictions);
         }
 
         void OnDisable()
         {
-            if(view&&requestedDepth)view.depthTextureMode&=~DepthTextureMode.Depth;
-            requestedDepth=false;
-        }
-
-        void OnRenderImage(RenderTexture source,RenderTexture destination)
-        {
-            if(!material)material=new Material(Resources.Load<Shader>("CountyCityPhases"));
-            if(catalog!=map.Jurisdictions)IndexCities(map.Jurisdictions);
-            float slope=Mathf.Tan(view.fieldOfView*Mathf.Deg2Rad*.5f);
-            material.SetVector("_Right",view.transform.right*(slope*view.aspect));
-            material.SetVector("_Up",view.transform.up*slope);
-            material.SetVector("_Forward",view.transform.forward);
-            var eye=view.transform.position;
-            material.SetVector("_MapEye",new Vector4((float)(Origin.X+eye.x),eye.y,(float)(Origin.Z+eye.z),0));
-            Graphics.Blit(source,destination,material);
+            if(material)material.DisableKeyword(Keyword);
         }
 
         void IndexCities(JurisdictionMap next)
@@ -83,7 +68,9 @@ namespace ProjectCounty.Foundation
             Upload(ref edges,"_Vertices",vertices.ToArray(),8);
             material.SetFloat("_MapExtent",(float)TerrainMap.Extent);
             material.SetInt("_GridSize",GridSize);
-            material.SetVector("_PhaseLobes",new Vector4(JurisdictionMap.Area.PhaseLobe2,JurisdictionMap.Area.PhaseLobe3,0,0));
+            material.SetVector("_PhaseShape",new Vector4(JurisdictionMap.Area.PhaseLobe2,JurisdictionMap.Area.PhaseLobe3,
+                JurisdictionMap.Area.PhaseCoreBoost,JurisdictionMap.Area.PhaseTransitionEnd));
+            material.SetVector("_PhaseCore",new Vector4(JurisdictionMap.Area.PhaseCoreStart,JurisdictionMap.Area.PhaseCoreEnd,0,0));
             catalog=next;
         }
 
@@ -100,7 +87,6 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             cells?.Release();indices?.Release();cities?.Release();edges?.Release();
-            if(material)Destroy(material);
         }
     }
 }

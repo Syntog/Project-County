@@ -46,6 +46,8 @@ namespace ProjectCounty.Foundation
             public readonly IReadOnlyList<MapPoint> Perimeter;
             public readonly double SquareMiles;
             internal const float PhaseLobe2=.27f,PhaseLobe3=.17f;
+            internal const float PhaseCoreBoost=1.8f,PhaseTransitionEnd=.5f;
+            internal const float PhaseCoreStart=.075f,PhaseCoreEnd=.15f;
             internal readonly float PhaseAngle;
             internal readonly double minX,minZ,maxX,maxZ;
             internal TerrainMap.SampleArea SampleBounds=>new(
@@ -146,7 +148,13 @@ namespace ProjectCounty.Foundation
                 double x=point.X-Label.X,z=point.Z-Label.Z,angle=Math.Atan2(z,x);
                 double reach=1+PhaseLobe2*Math.Sin(2*angle+PhaseAngle)+PhaseLobe3*Math.Sin(3*angle-PhaseAngle);
                 double radius=Math.Sqrt(x*x+z*z);
-                return (float)(radius/Math.Max(.0001,radius+Math.Sqrt(nearest)*reach));
+                float phase=(float)(radius/Math.Max(.0001,radius+Math.Sqrt(nearest)*reach));
+                // Keep neighboring lots at the very center close in size. Shift
+                // to suburban lots at roughly half the old radius, then ease
+                // back to the original curve by the midpoint.
+                float inner=Mathf.Max(0,1-phase/PhaseTransitionEnd);
+                float ramp=Mathf.SmoothStep(0,1,Mathf.InverseLerp(PhaseCoreStart,PhaseCoreEnd,phase));
+                return phase*(1+PhaseCoreBoost*ramp*inner*inner);
             }
 
             internal bool Overlaps(Area other)

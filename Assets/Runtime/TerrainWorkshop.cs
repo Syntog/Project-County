@@ -140,7 +140,6 @@ namespace ProjectCounty.Foundation
             viewer.transform.SetParent(transform,false);
             cameraView=viewer.GetComponent<Camera>();
             cityPhases=viewer.AddComponent<CityPhaseOverlay>();
-            cityPhases.Initialize(map,cameraView);
             viewer.tag="MainCamera";
             cameraView.fieldOfView=49;
             cameraView.clearFlags=CameraClearFlags.SolidColor;
@@ -148,6 +147,7 @@ namespace ProjectCounty.Foundation
             var scenery=new GameObject("Streamed terrain tiles");
             scenery.transform.SetParent(transform,false);
             tiles=new TerrainTiles(scenery.transform,map);
+            cityPhases.Initialize(map,tiles.Ground);
             var indicator=new GameObject("Sculpting footprint",typeof(LineRenderer));
             indicator.layer=WorkshopCapture.OverlayLayer;
             indicator.transform.SetParent(transform,false);
