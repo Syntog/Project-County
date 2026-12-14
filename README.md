@@ -267,7 +267,8 @@ continues while the host browses. All players need the same build.
 
 Saves include the world code for generated regions, edited terrain, water,
 roads, bridges, tunnels, boundaries, towns, homes,
-farm parcels, growth timers, automatic farming, simulation time and speed,
+farm parcels, rural properties and private drives, growth timers, automatic
+farming and rural home settings, simulation time and speed,
 camera position and map overlays. Loading returns you to Explore and clears
 undo and redo history. Old `FoundationMap.json` and `BoundaryDemo.json`
 files appear as legacy maps. Load one and make a new save to keep playing
@@ -355,6 +356,16 @@ The `.county.bak` files are the previous copies.
   and runs out of room, houses can upgrade to duplexes, apartments, then
   skyscrapers on the same lots. Select the town to see its building counts
   and highlighted boundary.
+- Choose **Cities → Rural homes** and click beside a road outside city
+  limits. The side you click determines which side of the road the house
+  occupies. Try **Roadside** for a short driveway, **Deep lot** for a
+  house across a meadow or **Rear lot** to leave room for smaller homes
+  on either side of its entrance. **Two homes** puts two residences and
+  separate drives on one property. Hover over the land to see the shared
+  boundary and acreage. Private drives do not create public road frontage.
+  **Automatic homes** starts on and operates independently of farms.
+  Switch it off for manual placement only. In multiplayer the host controls
+  rural growth and placement.
 - Build local or gravel roads beside dry, open land outside cities to attract
   farms. Each starts with a farmhouse, two freeform parcels and a gravel
   access spur. New parcels have a 9% chance to be wooded. Farms fill

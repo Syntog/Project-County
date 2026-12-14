@@ -142,7 +142,10 @@ namespace ProjectCounty.Foundation
             Reset+=()=>populationRevision++;
             map.Changed+=InvalidateReview;
             map.Roads.Reset+=CancelReview;
+            map.Roads.Reset+=ResetRuralRoads;
+            ResetRuralRoads();
             map.Roads.Changed+=(path,added)=>{
+                TrackRuralRoad(path,added);
                 if(!added)foreach(var town in schedule)town.Frontage.Streets.Remove(path);
             };
         }
@@ -533,6 +536,7 @@ namespace ProjectCounty.Foundation
 
         internal bool RequiresRoad(int id)
         {
+            if(ruralRoads.Contains(id))return true;
             foreach(var workplace in workplaces)if(workplace.site.parcel.roadId==id)return true;
             foreach(var town in towns.Values)
                 foreach(var home in town.Homes)
@@ -645,7 +649,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal void Replace(TownRecord[] records,double seconds=0,int turn=0,
-            Workplace[] industry=null,int foundingCursor=0,double foundingWait=0)
+            Workplace[] industry=null,int foundingCursor=0,double foundingWait=0,RuralState ruralState=null)
         {
             CancelReview();
             currentTime=seconds;
@@ -666,6 +670,7 @@ namespace ProjectCounty.Foundation
                 foreach(var home in town.Homes)IndexHome(town,home,false);
                 nextId=Math.Max(nextId,record.id+1);
             }
+            ReplaceRural(ruralState);
             Reset?.Invoke();
         }
 

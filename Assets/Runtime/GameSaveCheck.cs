@@ -113,7 +113,7 @@ namespace ProjectCounty.Foundation
                 "Quicksave lost the automatic settlement or its local demand.");
 
             // The local prototype wrote standalone Cedar Coast maps as v8, before named saves.
-            string preview=map.CreateSave(null).Replace("\"version\":9","\"version\":8");
+            string preview=map.CreateSave(null).Replace("\"version\":10","\"version\":8");
             File.WriteAllText(Path.Combine(root,"EconomyMap.json"),preview);
             var legacy=saves.Read(saves.List().Single(e=>e.Legacy&&e.Name=="Economy preview"));
             Require(legacy.version==8&&legacy.game==null&&legacy.workplaces.Length==1&&legacy.towns[0].automatic,
@@ -176,7 +176,7 @@ namespace ProjectCounty.Foundation
 
             var reopened=new GameSaves(root);
             var classic=reopened.Read(classicEntry);
-            Require(classic.version==9&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
+            Require(classic.version==10&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
                 "The classic game used the wrong save version or generator.");
             // Early .county saves used version 7 for a full Cedar Coast game.
             var early=reopened.Read(classicEntry);
@@ -186,6 +186,14 @@ namespace ProjectCounty.Foundation
             early.version=8;
             Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
                 "A version 8 Cedar Coast game was mistaken for the economy preview.");
+            early.version=9;
+            early.rural=null;
+            var prior=TerrainMap.ParseSave(JsonUtility.ToJson(early));
+            Require(prior.game?.seconds==classic.game.seconds&&prior.rural==null,
+                "A version 9 game did not migrate with its clock and rural defaults.");
+            early.mapOnly=true;
+            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game==null,
+                "A version 9 map was mistaken for a full game.");
             session.LoadSave(classic);
             float coastHeight=map.Height(untouched);
             Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length&&
@@ -193,7 +201,7 @@ namespace ProjectCounty.Foundation
                 map.Suitability.At(town.X,town.Z).Access.Jobs==0,
                 "A classic save retained the previous generated map.");
             var restored=reopened.Read(reopened.List().Single(e=>e.Name=="River Valley"));
-            Require(restored.version==9&&restored.generator==2&&restored.worldCode==code&&
+            Require(restored.version==10&&restored.generator==2&&restored.worldCode==code&&
                 JsonUtility.ToJson(restored.game)==JsonUtility.ToJson(state),
                 "A generated game lost its recipe, overlays or camera.");
             session.LoadSave(restored);
@@ -201,7 +209,7 @@ namespace ProjectCounty.Foundation
             Require(session.SimulationSpeed==0&&session.Clock.Seconds==state.seconds&&
                 map.Suitability.At(start.X,start.Z).Equals(dry),"The named save lost its paused tick or dry site.");
             var quick=reopened.Read(reopened.List().Single(e=>e.Quick),map);
-            Require(quick.version==9&&quick.worldCode==code,"The generated quicksave lost its recipe.");
+            Require(quick.version==10&&quick.worldCode==code,"The generated quicksave lost its recipe.");
             session.LoadSave(quick);
             CheckWorld();
             Require(session.SimulationSpeed==0&&session.Clock.Seconds==quickState.seconds&&
@@ -220,7 +228,7 @@ namespace ProjectCounty.Foundation
             Require(empty.Access.Road==0&&empty.Access.Jobs==0&&empty.Commerce==0&&
                 fresh.Suitability.At(start.X,start.Z).Equals(pristine),
                 "A new session inherited a previous map's routes or flooding.");
-            Debug.Log("System 01 saves passed: v9 named and quick saves, unrestricted policy, water, clock and live road access.");
+            Debug.Log("System 01 saves passed: v10 named and quick saves, unrestricted policy, water, clock and live road access.");
             Debug.Log("Generated saves passed: world switching, terrain edits, bridge and tunnel spans, overlays and v7 maps.");
 
             void AddCrossing(int id,RoadStructure kind,double z,float lift)

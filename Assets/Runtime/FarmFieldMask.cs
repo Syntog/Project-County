@@ -45,7 +45,16 @@ namespace ProjectCounty.Foundation
                 double padding=span/resolution*EdgeBand;
                 var area=new FarmBounds(left-padding,bottom-padding,left+span+padding,bottom+span+padding);
                 foreach(var claim in towns.ClaimsIn(area))
-                    if(claim.Boundary is {Length:>0})
+                    if(claim.Rural!=null)
+                    {
+                        foreach(var home in claim.Rural.homes)
+                        {
+                            var lawn=TownSimulation.RuralLawn(home);
+                            var b=FarmPlotGeometry.Bounds(FarmPlotGeometry.Paths(lawn));
+                            if(b.Overlaps(area))yield return new ParcelCover(b,lawn,(byte)(claim.SurfaceVariant*51),0,255);
+                        }
+                    }
+                    else if(claim.Boundary is {Length:>0})
                         yield return new ParcelCover(claim.Bounds,claim.Boundary,(byte)(claim.SurfaceVariant*51),0,255);
             }
         }

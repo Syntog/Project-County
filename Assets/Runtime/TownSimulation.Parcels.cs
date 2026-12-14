@@ -42,8 +42,10 @@ namespace ProjectCounty.Foundation
             internal readonly FarmRing[] Boundary;
             internal readonly byte SurfaceVariant;
             internal readonly TownHome Home;
-            internal Claim(TownHome home)
+            internal readonly RuralProperty Rural;
+            internal Claim(TownHome home,RuralProperty rural=null)
             {
+                Rural=rural;
                 Home=home;Boundary=home.parcel?.boundary;
                 Shape=Boundary is {Length:>0}?
                     FarmPlotGeometry.Paths(Boundary):
@@ -944,12 +946,14 @@ namespace ProjectCounty.Foundation
             foreach(var claim in ClaimsIn(area))result.AddRange(claim.Shape);
         }
 
-        internal IEnumerable<Claim> ClaimsIn(FarmBounds area)
+        internal IEnumerable<Claim> ClaimsIn(FarmBounds area)=>ClaimsIn(parcelIndex,area);
+
+        static IEnumerable<Claim> ClaimsIn(Dictionary<long,List<Claim>> index,FarmBounds area)
         {
-            if(parcelIndex.Count==0)yield break;
+            if(index.Count==0)yield break;
             HashSet<Claim> seen=null;
             foreach(long key in ClaimKeys(area))
-                if(parcelIndex.TryGetValue(key,out var entries))
+                if(index.TryGetValue(key,out var entries))
                     foreach(var claim in entries)
                         if(claim.Bounds.Overlaps(area)&&(seen??=new()).Add(claim))yield return claim;
         }
@@ -964,12 +968,17 @@ namespace ProjectCounty.Foundation
 
         void IndexClaim(Claim claim,bool notify)
         {
+            IndexClaim(parcelIndex,claim);
+            if(notify&&claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
+        }
+
+        static void IndexClaim(Dictionary<long,List<Claim>> index,Claim claim)
+        {
             foreach(long key in ClaimKeys(claim.Bounds))
             {
-                if(!parcelIndex.TryGetValue(key,out var entries))parcelIndex[key]=entries=new();
+                if(!index.TryGetValue(key,out var entries))index[key]=entries=new();
                 entries.Add(claim);
             }
-            if(notify&&claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
         }
 
         void RemoveClaims(Town town)

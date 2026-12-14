@@ -65,6 +65,7 @@ namespace ProjectCounty.Foundation
             outlineChunks.Add(parcelLines);
             outlines.SetActive(false);
             map.Towns.Changed+=Mark;
+            map.Towns.RuralAdded+=RuralAdded;
             map.Towns.WorkplaceAdded+=AddWorkplace;
             map.Towns.Reset+=Reload;
             map.Changed+=TerrainChanged;
@@ -80,35 +81,49 @@ namespace ProjectCounty.Foundation
                 foreach(var (town,node) in townRoots.Values)node.localPosition=town.Center.RelativeTo(origin);
                 foreach(var (site,node) in workplaces)node.localPosition=site.Point.RelativeTo(origin,node.localPosition.y);
             }
+            SyncRural(focus,range,moved);
             // Leave distant dirty chunks queued until their town comes into view.
             (int town,int chunk)? visible=null;
             foreach(var key in dirty.Keys)
-                if(townRoots.TryGetValue(key.town,out var town)&&town.town.Near(focus,range*2+1000))
+                if(key.town<0||townRoots.TryGetValue(key.town,out var town)&&town.town.Near(focus,range*2+1000))
                 {visible=key;break;}
             if(visible.HasValue)
             {
                 var key=visible.Value;
-                var town=townRoots[key.town];
-                Build(town.town,town.root,key.chunk);
+                if(key.town<0)
+                {
+                    var site=ruralViews[key.town];
+                    Build(key,site.Root,site.Center,site.Property.homes,site.Claims);
+                }
+                else
+                {
+                    var (city,parent)=townRoots[key.town];
+                    Build(key,parent,city.Center,city.Homes,city.Claims);
+                }
             }
             int active=range<=2600?selectedTown:0;
+            if(active<0&&!ruralViews.ContainsKey(active))active=0;
             if(active!=outlinedTown)
             {
                 ResetOutlines();
                 outlinedTown=active;
-                if(map.Towns.Towns.TryGetValue(active,out var newlySelected))
+                if(active<0)QueueOutline(0); // All homes share one property line.
+                else if(map.Towns.Towns.TryGetValue(active,out var newlySelected))
                     for(int i=0;i<newlySelected.Homes.Count;i++)QueueOutline(i);
             }
             parcelLines.gameObject.SetActive(active!=0);
             LastOutlineParcelsBuilt=0;
-            if(active!=0&&map.Towns.Towns.TryGetValue(active,out var selected))
+            if(active!=0)
             {
-                parcelLines.transform.localPosition=selected.Center.RelativeTo(origin);
+                var selected=active<0?null:map.Towns.Towns.GetValueOrDefault(active);
+                if(active>0&&selected==null)return;
+                MapPoint center=active<0?ruralViews[active].Center:selected.Center;
+                parcelLines.transform.localPosition=center.RelativeTo(origin);
                 if(pendingOutlines.Count>0)
                 {
                     int index=pendingOutlines.Dequeue();
                     queuedOutlines.Remove(index);
-                    BuildParcelLines(selected,index);
+                    BuildParcelLines(center,active<0?ruralViews[active].Property.homes[0]:selected.Homes[index],index);
                     LastOutlineParcelsBuilt=1;
                 }
             }
@@ -171,10 +186,9 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void BuildParcelLines(TownSimulation.Town town,int index)
+        void BuildParcelLines(MapPoint center,TownHome home,int index)
         {
             vertices.Clear();
-            var home=town.Homes[index];
             if(home.parcel?.boundary is {Length:>0} rings)
             {
                 foreach(var ring in rings)
@@ -185,12 +199,12 @@ namespace ProjectCounty.Foundation
                         var a=points[j];var b=points[i];
                         double dx=b.x-a.x,dz=b.z-a.z;
                         int segments=Math.Max(1,(int)Math.Ceiling(Math.Sqrt(dx*dx+dz*dz)/7));
-                        var previous=new MapPoint(a.x,a.z).RelativeTo(town.Center,map.Height(a.Point)+.35f);
+                        var previous=a.Point.RelativeTo(center,map.Height(a.Point)+.35f);
                         for(int step=1;step<=segments;step++)
                         {
                             double t=step/(double)segments;
                             var p=new MapPoint(a.x+dx*t,a.z+dz*t);
-                            var current=p.RelativeTo(town.Center,map.Height(p)+.35f);
+                            var current=p.RelativeTo(center,map.Height(p)+.35f);
                             vertices.Add(previous);vertices.Add(current);
                             previous=current;
                         }
@@ -223,6 +237,13 @@ namespace ProjectCounty.Foundation
 
         void TerrainChanged(TerrainMap.SampleArea area)
         {
+            foreach(var (key,site) in ruralViews)
+            {
+                var b=site.Claims[0].Bounds.Expanded(2*TerrainMap.Spacing).Samples;
+                if(b.MinX>area.MaxX||b.MaxX<area.MinX||b.MinZ>area.MaxZ||b.MaxZ<area.MinZ)continue;
+                if(key==outlinedTown)QueueOutline(0);
+                for(int i=0;i<site.Claims.Length;i++)QueueHome(key,i);
+            }
             foreach(var (site,node) in workplaces)
             {
                 int pad=1+Mathf.CeilToInt((site.parcel.buildingWidth+site.parcel.buildingDepth)*.5f/(float)TerrainMap.Spacing);
@@ -258,16 +279,16 @@ namespace ProjectCounty.Foundation
             dirty[key]=dirty.GetValueOrDefault(key)|(1u<<(index%BuildingsPerMesh));
         }
 
-        void Build(TownSimulation.Town town,Transform parent,int chunk)
+        void Build((int town,int chunk) key,Transform parent,MapPoint center,
+            IReadOnlyList<TownHome> homes,IReadOnlyList<TownSimulation.Claim> claims)
         {
-            var key=(town.Id,chunk);
             if(!meshes.TryGetValue(key,out var view))meshes.Add(key,view=new BuildingChunk());
             uint pending=dirty[key];
             int slot=0;
             while((pending&(1u<<slot))==0)slot++;
-            int first=chunk*BuildingsPerMesh,index=first+slot;
+            int first=key.chunk*BuildingsPerMesh,index=first+slot;
             vertices.Clear();colors.Clear();triangles.Clear();
-            House(town.Homes[index],town.Center,index+town.Id,town.Claims[index],parent,view,slot);
+            House(homes[index],center,index+Math.Abs(key.town),claims[index],parent,view,slot,claims[index].Rural?.lanes[index]);
             view.Homes[slot]=(vertices.ToArray(),colors.ToArray(),triangles.ToArray());
             pending&=~(1u<<slot);
             // Keep the current mesh visible while a newly loaded or edited batch is prepared.
@@ -279,15 +300,15 @@ namespace ProjectCounty.Foundation
 
             if(!view.Filter)
             {
-                var item=new GameObject("Homes "+(chunk+1),typeof(MeshFilter),typeof(MeshRenderer));
+                var item=new GameObject("Homes "+(key.chunk+1),typeof(MeshFilter),typeof(MeshRenderer));
                 item.transform.SetParent(parent,false);
                 item.GetComponent<MeshRenderer>().sharedMaterial=material;
                 view.Filter=item.GetComponent<MeshFilter>();
-                view.Filter.sharedMesh=new Mesh{name=town.Name+" homes"};
+                view.Filter.sharedMesh=new Mesh{name=parent.name+" homes"};
                 view.Filter.sharedMesh.MarkDynamic();
             }
             vertices.Clear();colors.Clear();triangles.Clear();
-            int count=Math.Min(BuildingsPerMesh,town.Homes.Count-first);
+            int count=Math.Min(BuildingsPerMesh,homes.Count-first);
             for(int i=0;i<count;i++)
             {
                 var home=view.Homes[i];
@@ -307,7 +328,7 @@ namespace ProjectCounty.Foundation
         }
 
         void House(TownHome home,MapPoint origin,int variant,TownSimulation.Claim claim,
-            Transform parent,BuildingChunk chunk,int slot)
+            Transform parent,BuildingChunk chunk,int slot,RuralLane lane)
         {
             uint seed=PropertyDetails.Seed(home.Point);
             Color wall=Walls[seed%Walls.Length],roof=Roofs[(seed>>8)%Roofs.Length];
@@ -329,7 +350,7 @@ namespace ProjectCounty.Foundation
             Vector3 At(float x,float y,float z)=>location+turn*new Vector3(x,y,z);
             if(hasParcel)
                 new PropertyDetails(map,home.Point,turn,location.y,width,depth,claim,At,Quad,Triangle)
-                    .Draw(peak,duplex,home.type is HousingType.Apartment or HousingType.Skyscraper,vertices,colors,triangles,ranch);
+                    .Draw(peak,duplex,home.type is HousingType.Apartment or HousingType.Skyscraper,vertices,colors,triangles,ranch,lane);
             if(ranch!=null)return;
             if(home.type is HousingType.Apartment or HousingType.Skyscraper)
             {
@@ -421,6 +442,7 @@ namespace ProjectCounty.Foundation
 
         void Clear()
         {
+            ClearRural();
             foreach(var (_,node) in workplaces)
             {
                 node.gameObject.SetActive(false);
@@ -443,6 +465,7 @@ namespace ProjectCounty.Foundation
         public void Dispose()
         {
             map.Towns.Changed-=Mark;
+            map.Towns.RuralAdded-=RuralAdded;
             map.Towns.WorkplaceAdded-=AddWorkplace;
             map.Towns.Reset-=Reload;
             map.Changed-=TerrainChanged;

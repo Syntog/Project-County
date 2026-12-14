@@ -52,7 +52,7 @@ namespace ProjectCounty.Foundation
             public int Residents {get{CountResidents();return population;}}
             public IReadOnlyDictionary<string,int> ResidentsByCounty {get{CountResidents();return distribution;}}
             readonly Dictionary<string,int> distribution=new();
-            int population,reportedHouseholds=-1,reportedFarms=-1;
+            int population,reportedHouseholds=-1,reportedFarms=-1,reportedRural=-1;
             JurisdictionMap.Area countedLimits;
 
             // County assignment follows the residence, never the headquarters.
@@ -60,7 +60,8 @@ namespace ProjectCounty.Foundation
             void CountResidents()
             {
                 int farms=region.Farms.Farms.Count;
-                if(countedLimits==Limits&&reportedHouseholds==HouseholdCount&&reportedFarms==farms)return;
+                if(countedLimits==Limits&&reportedHouseholds==HouseholdCount&&reportedFarms==farms&&
+                    reportedRural==region.Towns.RuralHomes)return;
                 distribution.Clear();
                 foreach(var county in region.Jurisdictions.RelatedAreas(Limits))distribution[county.Id]=0;
                 population=HouseholdCount*3;
@@ -71,6 +72,11 @@ namespace ProjectCounty.Foundation
                 if(farms>0)foreach(var farm in region.Farms.AnnexationYards(bounds))
                     if(Limits.Contains(farm.Home)&&region.Jurisdictions.CityAt(farm.Home)?.Id==Limits.Id)
                     {population+=3;AddPeople(farm.Home,3);}
+                if(region.Towns.RuralHomes>0)foreach(var claim in region.Towns.ClaimsIn(bounds))
+                    if(claim.Rural!=null)foreach(var home in claim.Rural.homes)
+                        if(Limits.Contains(home.Point)&&region.Jurisdictions.CityAt(home.Point)?.Id==Limits.Id)
+                        {population+=3;AddPeople(home.Point,3);}
+                reportedRural=region.Towns.RuralHomes;
                 countedLimits=Limits;reportedHouseholds=HouseholdCount;reportedFarms=farms;
 
                 void AddPeople(MapPoint point,int count)
@@ -99,6 +105,12 @@ namespace ProjectCounty.Foundation
                     var city=map.Jurisdictions.CityAt(farm.Home);
                     if(city==null||InArea(city.Id)==null)Count(map.BaseJurisdictions.CountyAt(farm.Home)?.Id??"",3);
                 }
+                foreach(var property in ruralProperties)
+                    foreach(var home in property.homes)
+                    {
+                        var city=map.Jurisdictions.CityAt(home.Point);
+                        if(city==null||InArea(city.Id)==null)Count(map.BaseJurisdictions.CountyAt(home.Point)?.Id??"",3);
+                    }
                 countedFarms=map.Farms.Farms.Count;censusRevision=populationRevision;
             }
             return countyId!=null&&countyTotals.TryGetValue(countyId,out int count)?count:0;

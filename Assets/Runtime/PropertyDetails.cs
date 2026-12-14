@@ -106,6 +106,7 @@ namespace ProjectCounty.Foundation
         {
             y=0;
             var r=Area(x,z,w,d);
+            if(claim?.Rural!=null&&(r.xMin< -24||r.xMax>24||r.yMin< -18||r.yMax>22))return false;
             if(!Free(r))return false;
             float low=Ground(x,z),high=low;
             for(int i=0;i<4;i++)
@@ -119,8 +120,10 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        internal void Draw(float peak,bool duplex,bool flatRoof,List<Vector3> vertices,List<Color> colors,List<int> indices,RanchSpec ranch=null)
+        internal void Draw(float peak,bool duplex,bool flatRoof,List<Vector3> vertices,List<Color> colors,List<int> indices,
+            RanchSpec ranch=null,RuralLane lane=null)
         {
+            if(lane!=null){RuralYard(ranch,lane);return;}
             if(ranch!=null){RanchYard(ranch);return;}
             occupied.Add(Area(0,0,width*2+.52f,depth*2+.52f));
             if(!flatRoof&&width>=1&&depth>=1&&Roll(4)<.74f)

@@ -33,20 +33,24 @@ namespace ProjectCounty.Foundation
             Require(!WaterFrame.ValidSnapshot(new[]{frames[0],frames[0]})&&
                 !WaterFrame.ValidSnapshot(new[]{new WaterFrame{samples="broken"}}),"Invalid water tiles passed validation.");
             host.SetAutomaticFarms(false);
+            Require(host.SetRuralEnabled(false),"The host could not pause rural growth.");
             var game=new GameState{seconds=120,speed=5,focusX=point.X,focusZ=point.Z,range=5400,pitch=54};
             var saved=TerrainMap.ParseSave(map.CreateSave(frames,game));
+            saved.rural.cursor=3;
+            saved.rural.wait=.875;
 
             // Connect to a different, later world, then load the saved world while connected.
             host.Clock.Restore(7200);
             water.Replace(null);
             host.SetAutomaticFarms(true);
+            host.SetRuralEnabled(true);
             var other=new MapPoint(point.X+5*WaterWorld.TileMeters,point.Z);
             var oldKey=WaterWorld.TileAt(other.X,other.Z);
             host.Sculpt(new TerrainSession.Dab{x=other.X,z=other.Z,radius=60,strength=1,seconds=.1f,mode=BrushMode.Raise});
             host.FinishSculpt();
             host.Pour(other,1000);
             guest.Join("127.0.0.1",host.Port);
-            Wait(()=>guest.Ready&&copy.EditCount>0&&replica.Surfaces.ContainsKey(oldKey),
+            Wait(()=>guest.Ready&&copy.Towns.RuralEnabled&&copy.EditCount>0&&replica.Surfaces.ContainsKey(oldKey),
                 "The guest did not receive the initial map.");
             bool blocked=false;
             try {guest.LoadSave(saved);}
@@ -60,10 +64,14 @@ namespace ProjectCounty.Foundation
             Require(map.EditCount==0&&host.SimulationSpeed==5&&host.Clock.Seconds is >=120 and <240&&
                 water.Surfaces[key].Frame.samples==frames[0].samples,"The host did not restore its water or clock.");
             // Check the exact received frame before allowing the solver to publish subsequent frames.
-            Wait(()=>guest.Ready&&copy.EditCount==0&&!guest.AutomaticFarmsEnabled&&
+            Wait(()=>guest.Ready&&copy.EditCount==0&&!guest.AutomaticFarmsEnabled&&!copy.Towns.RuralEnabled&&
+                copy.Towns.RuralCursor==3&&Math.Abs(copy.Towns.RuralWait-.875)<.001&&
                 guest.SimulationSpeed==5&&guest.Clock.Seconds is >=120 and <240&&
                 replica.Surfaces.Count==1&&replica.Surfaces.TryGetValue(key,out var tile)&&tile.Frame.samples==frames[0].samples,
                 "The guest did not receive the loaded game.",false);
+            Require(!guest.SetRuralEnabled(true)&&!copy.Towns.RuralEnabled&&host.SetRuralEnabled(true),
+                "Rural growth authority did not stay with the host.");
+            Wait(()=>copy.Towns.RuralEnabled,"The guest did not receive the host's rural growth change.");
             long steps=water.Steps;
             Wait(()=>water.Steps>steps,"Water stopped after loading an earlier game clock.");
             guest.Sculpt(new TerrainSession.Dab{x=point.X,z=point.Z,radius=60,strength=1,seconds=.1f,mode=BrushMode.Raise});

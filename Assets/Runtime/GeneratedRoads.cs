@@ -37,9 +37,10 @@ namespace ProjectCounty.Foundation
             var jurisdictions=map.Jurisdictions;
             var edits=map.Export();
             var towns=map.Towns.Export();
+            var rural=map.Towns.ExportRural();
             var workplaces=map.Towns.ExportWorkplaces();
             var farms=map.Farms.Export();
-            var retained=RetainedRoads(farms,towns,out int lastId,out int[] requiredAccess);
+            var retained=RetainedRoads(farms,towns,rural,out int lastId,out int[] requiredAccess);
             sourceRevision=map.Roads.Revision;
             liveWater=wet;
             remote=false;
@@ -50,7 +51,7 @@ namespace ProjectCounty.Foundation
             cancellation=new CancellationTokenSource();
             var token=cancellation.Token;
             var world=map.World;
-            planning=Task.Run(()=>Plan(jurisdictions,world,edits,towns,workplaces,farms,retained,requiredAccess,lastId,token),token);
+            planning=Task.Run(()=>Plan(jurisdictions,world,edits,towns,workplaces,farms,rural,retained,requiredAccess,lastId,token),token);
             return true;
         }
 
@@ -153,11 +154,13 @@ namespace ProjectCounty.Foundation
             Completed?.Invoke();
         }
 
-        RoadRecord[] RetainedRoads(FarmRecord[] farms,TownRecord[] towns,out int lastId,out int[] requiredAccess)
+        RoadRecord[] RetainedRoads(FarmRecord[] farms,TownRecord[] towns,RuralState rural,out int lastId,out int[] requiredAccess)
         {
             var keep=new HashSet<int>();
             var hasGenerated=false;
             foreach(var farm in farms)keep.Add(farm.accessRoad);
+            foreach(var property in rural.properties)
+                foreach(var home in property.homes)keep.Add(home.parcel.roadId);
             foreach(var workplace in map.Towns.Workplaces)keep.Add(workplace.site.parcel.roadId);
             foreach(var town in towns)
                 foreach(var home in town.homes)
@@ -184,14 +187,14 @@ namespace ProjectCounty.Foundation
         }
 
         static Result Plan(JurisdictionMap jurisdictions,GeneratedWorld world,TerrainMap.SavedSample[] edits,
-            TownRecord[] towns,Workplace[] workplaces,FarmRecord[] farms,
+            TownRecord[] towns,Workplace[] workplaces,FarmRecord[] farms,RuralState rural,
             RoadRecord[] retained,int[] requiredAccess,int lastId,CancellationToken token)
         {
             var draft=new TerrainMap(jurisdictions,world:world);
             draft.ApplyRemote(edits);
             var network=draft.Roads;
             foreach(var road in retained)network.Add(road,false);
-            draft.Towns.Replace(towns,industry:workplaces);
+            draft.Towns.Replace(towns,industry:workplaces,ruralState:rural);
             draft.Farms.Replace(farms);
             var additions=new List<RoadNetwork.Path>();
             var cities=new List<(JurisdictionMap.Area area,MapPoint site)>();

@@ -25,7 +25,10 @@ namespace ProjectCounty.Foundation
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll,townListScroll;
-        enum CityTool { Directory, Place, Factory, Plaza }
+        enum CityTool { Directory, Place, Factory, Plaza, Rural }
+        RuralLayout ruralLayout=RuralLayout.Deep;
+        RuralProperty hoveredRural;
+        string ruralPreview;
         CityTool cityTool;
         bool PlacingCityItem=>cityTool!=CityTool.Directory;
         bool townPending,hoverOnMap;
@@ -429,7 +432,9 @@ namespace ProjectCounty.Foundation
             long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
-            townView.Update(origin,selectedTown,range,focus);
+            var pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/uiScale;
+            hoveredRural=hoverOnMap&&range<=2600&&!OnInterface(pointer)?map.Towns.RuralAt(hoveredPoint):null;
+            townView.Update(origin,hoveredRural!=null?-hoveredRural.id:selectedTown,range,focus);
             long townsViewEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
@@ -446,6 +451,7 @@ namespace ProjectCounty.Foundation
             if(surveyOpen)return "Land survey";
             if(roadTool)return "Roads / "+roadMode;
             if(PlacingCityItem)return cityTool switch {
+                CityTool.Rural=>"Rural homes",
                 CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
             if(waterTool)return "Water";
             return editing?brushMode.ToString():"Explore";
@@ -570,7 +576,7 @@ namespace ProjectCounty.Foundation
             if(PlacingCityItem)
             {
                 if(cityTool==CityTool.Place)ReadTown(point);
-                else ReadIndustry(point,cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza);
+                else ReadProperty(point);
                 return;
             }
             if(roadTool){ReadRoad(point);return;}
@@ -790,20 +796,42 @@ namespace ProjectCounty.Foundation
             townPending=sent&&session.IsGuest;
         }
 
-        void ReadIndustry(MapPoint point,IndustryKind kind)
+        void ReadProperty(MapPoint point)
         {
             if(townPending)return;
+            bool rural=cityTool==CityTool.Rural;
+            var kind=cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza;
+            if(rural&&(session.IsGuest||session.GeneratingRoads))return;
             if(Input.GetMouseButtonDown(0))
             {
                 // The host validates the exact click, independent of the throttled preview.
-                townPending=session.PlaceIndustry(point,kind)&&session.IsGuest;
+                if(rural)
+                {
+                    session.CloseStroke();
+                    if(map.Towns.PlanRural(point,ruralLayout,session.WaterCover,out var property,out string error,true))
+                        Notify(RuralSummary(property));
+                    else Notify(error);
+                }
+                else townPending=session.PlaceIndustry(point,kind)&&session.IsGuest;
                 nextIndustryPreview=0;
                 return;
             }
             if(Time.unscaledTime>=nextIndustryPreview)
             {
                 industryOutline.Clear();
-                if(session.PreviewIndustry(point,kind,out var preview,out industryError))
+                TownHome preview=default;
+                ruralPreview=null;
+                if(rural)
+                {
+                    if(map.Towns.PlanRural(point,ruralLayout,session.WaterCover,out var property,out industryError))
+                    {
+                        preview=property.homes[0];
+                        ruralPreview=$"{property.Acres:N1} acres  ·  {property.homes.Length} "+
+                            (property.homes.Length==1?"home":"homes")+"  ·  Click to place";
+                    }
+                }
+                else if(!session.PreviewIndustry(point,kind,out preview,out industryError))preview=default;
+                if(preview.parcel!=null)
                 {
                     // Subdivide long edges to follow the terrain and retain curved frontage.
                     var points=preview.parcel.boundary[0].points;
@@ -816,11 +844,11 @@ namespace ProjectCounty.Foundation
                             industryOutline.Add(new MapPoint(a.x+dx*s/segments,a.z+dz*s/segments));
                     }
                 }
-                nextIndustryPreview=Time.unscaledTime+.065f;
+                nextIndustryPreview=Time.unscaledTime+(rural?.14f:.065f);
             }
             if(industryOutline.Count==0)
             {
-                DrawFootprint(point,kind==IndustryKind.Factory?15:30,new Color(1,.36f,.24f));
+                DrawFootprint(point,rural?8:kind==IndustryKind.Factory?15:30,new Color(1,.36f,.24f));
                 return;
             }
             ring.enabled=true;

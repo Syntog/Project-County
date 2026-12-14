@@ -195,11 +195,15 @@ namespace ProjectCounty.Foundation
             HideRoadPreview();
         }
 
+        static string RuralSummary(RuralProperty property)=>
+            $"Rural property {property.id}  ·  {property.Acres:N1} acres  ·  "+
+            (property.homes.Length==1?"1 home  ·  3 residents":"2 homes  ·  6 residents");
+
         void DrawHudStatus()
         {
             if(Event.current.type!=EventType.Repaint||debugOptions)return;
             string warning=roadTool&&roadPreviewVisible?roadPreview.Error??roadPreview.Warning:
-                (cityTool is CityTool.Factory or CityTool.Plaza)&&ring.enabled?industryError:null;
+                (cityTool is CityTool.Factory or CityTool.Plaza or CityTool.Rural)&&ring.enabled&&hoveredRural==null?industryError:null;
             string message=Time.unscaledTime<noticeUntil?notice:
                 !string.IsNullOrEmpty(GUI.tooltip)?GUI.tooltip:
                 !string.IsNullOrEmpty(warning)?warning:
@@ -207,6 +211,10 @@ namespace ProjectCounty.Foundation
                 range>EditDistance&&(editing||roadTool||PlacingCityItem||waterTool)?"Zoom closer to use this tool":
                 ReviewingAnnexation?"Click a parcel on the map or list to change the proposed boundary":
                 cityTool==CityTool.Place?"Click dry ground to start a city  ·  A street is added if needed":
+                cityTool==CityTool.Rural&&session.IsGuest?"Only the host can place rural properties":
+                cityTool==CityTool.Rural&&session.GeneratingRoads?"Waiting for roads to finish":
+                hoveredRural!=null&&(cityTool==CityTool.Rural||!PlacingCityItem&&!editing&&!roadTool&&!waterTool)?RuralSummary(hoveredRural):
+                cityTool==CityTool.Rural?ring.enabled&&ruralPreview!=null?ruralPreview:"Click beside a local or county road outside city limits":
                 PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
                 hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.Acres:N0} acres  ·  {hoveredFarm.WheatCount:N0} wheat  ·  {hoveredFarm.WoodlandCount:N0} wooded":
                 roadTool?RoadHelp():waterTool?Clock.Speed==0?"Resume the simulation to pour water":"Hold left mouse to pour water":

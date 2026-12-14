@@ -240,7 +240,7 @@ namespace ProjectCounty.Foundation
                 Text(new Rect(cityRect.x+21,0,cityRect.width-23,TopHeight),town?.Name??city.Name,13,Paper);
             }
             Readout(stats,120,"money","Unlimited","Treasury  ·  No spending limit in the workshop");
-            Readout(stats+120,118,"people",(residents+map.Farms.Farms.Count*3).ToString("N0"),
+            Readout(stats+120,118,"people",(residents+(map.Farms.Farms.Count+map.Towns.RuralHomes)*3).ToString("N0"),
                 "Estimated residents  ·  House or farm 3  ·  Duplex 6  ·  Apartment building 24  ·  Tower 120");
 
             void Readout(float left,float width,string image,string label,string tip)

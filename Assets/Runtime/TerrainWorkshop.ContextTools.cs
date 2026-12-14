@@ -12,10 +12,16 @@ namespace ProjectCounty.Foundation
         void LayoutContextTools(float w,float h)
         {
             // The visible strips are also the hit masks. Map space around them stays interactive.
-            float width=activeTab switch {2=>waterTool?524:282,4=>388,_=>500};
+            float width=activeTab switch {2=>waterTool?524:282,3=>625,4=>388,_=>500};
             contextRow=new Rect((w-width)*.5f,toolbar.y-37,width,32);
             boundaryReservations.Add(contextRow);
             contextSettings=inspector=default;
+            if(activeTab==3&&cityTool==CityTool.Rural)
+            {
+                contextSettings=new Rect(contextRow.x,contextRow.y-37,width,32);
+                boundaryReservations.Add(contextSettings);
+                return;
+            }
             if(activeTab==0&&editing)
             {
                 width=brushMode==BrushMode.Flatten?632:412;
@@ -137,9 +143,34 @@ namespace ProjectCounty.Foundation
             Tool(CityTool.Place,"Place city","Choose dry ground. The city can build its own streets and homes.");
             Tool(CityTool.Factory,"Factory","A factory attracts enough households for a town");
             Tool(CityTool.Plaza,"Factory plaza","A factory plaza attracts enough households for a city");
+            Tool(CityTool.Rural,"Rural homes","Place a residential property outside city limits");
+            if(cityTool==CityTool.Rural&&contextSettings.height>0)
+            {
+                Frame(contextSettings);
+                bool enabled=GUI.enabled;
+                GUI.enabled=enabled&&!session.IsGuest;
+                Option(RuralLayout.Roadside,"Roadside","Compact home with a short private drive");
+                Option(RuralLayout.Deep,"Deep lot","A house set well back in a meadow or wooded property");
+                Option(RuralLayout.Rear,"Rear lot","Leave roadside space open beside a narrow access strip");
+                Option(RuralLayout.Pair,"Two homes","One property with two homes and separate driveways");
+                bool automatic=map.Towns.RuralEnabled;
+                if(Segment(new Rect(contextSettings.x+456,contextSettings.y,169,32),"Automatic homes",
+                    automatic,automatic?"check":null,"Allow rural homes to grow independently along public roads"))
+                    session.SetRuralEnabled(!automatic);
+                GUI.enabled=enabled;
+                return;
+            }
             if(inspector.height<=0)return;
             Frame(inspector);
             DrawTownInspector(inspector.x+12,inspector.y+10,inspector.width-24);
+
+            void Option(RuralLayout layout,string label,string hint)
+            {
+                var cell=new Rect(contextSettings.x+114*(int)layout,contextSettings.y,114,32);
+                if(!Segment(cell,label,ruralLayout==layout,tip:hint))return;
+                ruralLayout=layout;
+                nextIndustryPreview=0;
+            }
 
             void Tool(CityTool tool,string label,string tip)
             {

@@ -23,6 +23,9 @@ public static class FoundationBuild
         Debug.Log("Save games passed: archive, resume timing, world state and multiplayer.");
     }
 
+    [MenuItem("Project County/Verify Rural Properties")]
+    public static void VerifyRuralProperties()=>RuralPropertyCheck.Verify();
+
     [MenuItem("Project County/Build Windows Player")]
     public static void BuildWindows()
     {
@@ -49,6 +52,7 @@ public static class FoundationBuild
         VerifyTownLayouts();
         VerifyRanchAssets();
         VerifyCityParcels();
+        VerifyRuralProperties();
         VerifyPhaseLotSizes();
         VerifyDynamicBoundaries();
         VerifyFarms();

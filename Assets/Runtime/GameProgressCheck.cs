@@ -78,6 +78,14 @@ namespace ProjectCounty.Foundation
             Require(session.SimulationSpeed==0&&session.Clock.Seconds==state.seconds&&paused.game.resumeSpeed==5,
                 "The paused clock or the speed to resume was lost.");
 
+            paused.rural.cursor=2;
+            paused.rural.wait=.75;
+            paused.rural.enabled=false;
+            session.LoadSave(TerrainMap.ParseSave(JsonUtility.ToJson(paused)));
+            var rural=map.Towns.ExportRural();
+            Require(rural.cursor==2&&Math.Abs(rural.wait-.75)<.001&&!rural.enabled,
+                "Restoring a paused game lost rural growth progress.");
+
             var malformed=JsonUtility.FromJson<TerrainMap.SaveFile>(json);
             malformed.game.speed=2;
             Reject(malformed,"simulation speed");
@@ -97,6 +105,12 @@ namespace ProjectCounty.Foundation
             malformed.foundingWait=3601;
             Reject(malformed,"settlement founding wait");
             malformed.foundingWait=0;
+            malformed.rural.cursor=-1;
+            Reject(malformed,"rural growth cursor");
+            malformed.rural.cursor=0;
+            malformed.rural.wait=-1;
+            Reject(malformed,"rural growth wait");
+            malformed.rural.wait=0;
             malformed.farmSchedule.roads=new[]{1,1};
             Reject(malformed,"farm survey queue");
         }

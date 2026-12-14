@@ -42,7 +42,8 @@ namespace ProjectCounty.Foundation
         public const int Samples = (1 << Depth) * TileResolution;
         public const double Spacing = Extent / Samples;
         public const float MinHeight = -900, MaxHeight = 38000, LakeHeight = 56;
-        const int ClassicMapVersion = 6, SeededMapVersion = 7, SaveVersion = 9;
+        const int ClassicMapVersion = 6, SeededMapVersion = 7, EconomyMapVersion = 9;
+        const int RuralMapVersion = 10, SaveVersion = RuralMapVersion;
         const int SeededGenerator = 2;
         static readonly double Mid = Extent / 2;
         public static MapPoint Start {get;} = new(ShoreX(Mid) + 1680, Mid - 870);
@@ -66,6 +67,7 @@ namespace ProjectCounty.Foundation
             public WaterFrame[] water;
             public RoadRecord[] roads;
             public TownRecord[] towns;
+            public RuralState rural;
             public Workplace[] workplaces;
             public int foundingCursor;
             public double foundingWait;
@@ -431,7 +433,8 @@ namespace ProjectCounty.Foundation
         }
 
         internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=false,
-            bool starterRoadsInitialized=false,GeneratedWorld world=null,double seconds=0,int foundingCursor=0,double foundingWait=0)
+            bool starterRoadsInitialized=false,GeneratedWorld world=null,double seconds=0,int foundingCursor=0,double foundingWait=0,
+            RuralState rural=null)
         {
             SetWorld(world);
             Jurisdictions=BaseJurisdictions=jurisdictions;
@@ -440,7 +443,7 @@ namespace ProjectCounty.Foundation
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             Roads.Replace(null);
-            Towns.Replace(null,seconds,0,null,foundingCursor,foundingWait);
+            Towns.Replace(null,seconds,0,null,foundingCursor,foundingWait,rural);
             Farms.Replace(null);
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
         }
@@ -473,14 +476,16 @@ namespace ProjectCounty.Foundation
         internal string CreateSave(WaterFrame[] water,GameState game=null)
         {
             if(game!=null&&!game.Valid)throw new InvalidDataException("Cannot save an invalid camera or simulation clock.");
-            // Don't let an older player open a map and silently discard its workplaces.
+            // Reserve the older terrain-only formats for maps without simulation data.
             var towns=Towns.Export();
+            var rural=Towns.ExportRural();
+            bool needsRural=rural.properties.Length>0||!rural.enabled||rural.cursor!=0;
             bool needsEconomy=Towns.Workplaces.Count!=0||Array.Exists(towns,t=>t.automatic);
-            var file=new SaveFile { version=game!=null||needsEconomy?SaveVersion:IsProcedural?SeededMapVersion:ClassicMapVersion,
+            var file=new SaveFile { version=game!=null||needsEconomy||needsRural?SaveVersion:IsProcedural?SeededMapVersion:ClassicMapVersion,
                 generator=IsProcedural?SeededGenerator:GeneratorVersion,worldCode=World?.Recipe.Code,
                 samples=Export(),water=water,roads=Roads.Export(),
                 jurisdictions=IsProcedural?null:BaseJurisdictions.Export(),towns=towns,farms=Farms.Export(),
-                mapOnly=game==null,workplaces=Towns.ExportWorkplaces(),
+                mapOnly=game==null,workplaces=Towns.ExportWorkplaces(),rural=rural,
                 foundingCursor=Towns.FoundingCursor,foundingWait=Towns.FoundingWait,
                 automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
             if(game!=null)
@@ -509,7 +514,7 @@ namespace ProjectCounty.Foundation
             // wrote workplaces but had no next-road counter or game state.
             bool preview=file.version==8&&!seeded&&file.nextRoadId==0&&file.workplaces!=null;
             if(file.version<=ClassicMapVersion||file.version==SeededMapVersion&&seeded||
-                preview||file.version==SaveVersion&&file.mapOnly)
+                preview||file.version>=EconomyMapVersion&&file.mapOnly)
             {
                 file.game=null;
                 file.nextRoadId=1;
@@ -539,9 +544,16 @@ namespace ProjectCounty.Foundation
                     throw new InvalidDataException("The map save contains an invalid road segment.");
             if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
             if(!FarmSimulation.ValidSnapshot(file.farms))throw new InvalidDataException("The map save contains invalid farm properties.");
+            // Unity can instantiate a missing reference with every field zeroed.
+            // Older maps should start with the normal rural growth defaults.
+            if(file.version<RuralMapVersion)file.rural=null;
+            else if(file.rural==null||!TownSimulation.ValidRural(file.rural,roadIds))
+                throw new InvalidDataException("The map save contains invalid rural properties or growth progress.");
             if(!ValidFounding(file.foundingCursor,file.foundingWait)||
                 !TownSimulation.ValidWorkplaces(file.workplaces,roadIds,file.towns,file.farms))
                 throw new InvalidDataException("The map save contains invalid workplaces or settlement progress.");
+            if(!TownSimulation.RuralClaimsFit(file.rural,file.towns,file.workplaces,file.farms))
+                throw new InvalidDataException("A rural property overlaps other occupied land.");
             if(!WaterFrame.ValidSnapshot(file.water))throw new InvalidDataException("The map save contains invalid water data.");
             file.validatedWorld=ResolveWorld(file.worldCode,current?.World);
             file.validatedJurisdictions=file.validatedWorld?.Counties??
@@ -567,7 +579,7 @@ namespace ProjectCounty.Foundation
             if(file.game!=null)ManualRoadsOnly=file.manualRoadsOnly;
             Roads.Replace(file.roads,file.nextRoadId);
             double seconds=file.game?.seconds??0;
-            Towns.Replace(file.towns,seconds,file.nextTownTurn,file.workplaces,file.foundingCursor,file.foundingWait);
+            Towns.Replace(file.towns,seconds,file.nextTownTurn,file.workplaces,file.foundingCursor,file.foundingWait,file.rural);
             Farms.Replace(file.farms,seconds,file.farmSchedule);
             Towns.RefreshEconomy();
             Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
