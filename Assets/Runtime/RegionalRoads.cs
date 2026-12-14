@@ -251,6 +251,10 @@ namespace ProjectCounty.Foundation
         // including the last approach, with no accidental transfer on a span.
         bool Install(Link link,Dictionary<int,int> groups=null)
         {
+            // Only a continuation of the grid needs a tangent. A second
+            // approach, a shared trunk or a mid-block landing is a junction.
+            Align(link.A,link.From,link.Route[0].Start,true);
+            Align(link.B,link.To,link.Route[^1].End,false);
             int initial=roads.NextId,previous=link.From;
             for(int i=0;i<link.Route.Count;i++)
             {
@@ -275,6 +279,14 @@ namespace ProjectCounty.Foundation
             if(groups==null)RememberApproach(link,initial);
             return true;
 
+            void Align(Center city,int id,MapPoint gate,bool start)
+            {
+                if(city==null||id!=city.Main&&id!=city.Across||Separation(city.Point,gate)<1)return;
+                var street=roads.Roads[id];
+                if(street.Junctions.Exists(j=>Separation(j.Point,gate)<2))return;
+                survey.AlignStreet(link.Route,start,city.Point);
+            }
+
             bool RollBack()
             {
                 for(int i=roads.NextId-1;i>=initial;i--)roads.Remove(i);
@@ -286,7 +298,7 @@ namespace ProjectCounty.Foundation
         {
             token.ThrowIfCancellationRequested();
             if(c.Across==0)return;
-            // Short streets meet the local plat. The approach can remain diagonal.
+            // Short streets meet the local plat inside the approach curves.
             int side=c.Index%2==0?1:-1;
             double half=c.Reach*.63;
             for(int i=0;i<(c.Rank>=3?2:1);i++,side=-side)
@@ -299,14 +311,21 @@ namespace ProjectCounty.Foundation
             if(c.Rank<3||c.Links<2||c.Index%3!=0)return;
             // A small number of important approaches gained a relief road on
             // the outskirts. Join two real outer arms without cutting Main Street.
+            if(!approaches.TryGetValue(c,out var links))return;
             var arms=new List<(int id,MapPoint point)>();
-            foreach(var road in roads.PathsNear(c.Point,400))
+            foreach(var (first,stop,step) in links)
             {
-                if(road.Structured||road.Length<960||road.Road.type!=RoadType.RegionalHighway)continue;
-                if(road.Road.startRoadId==c.Main||road.Road.startRoadId==c.Across)
-                    arms.Add((road.Road.id,road.At(750).Point));
-                else if(road.Road.endRoadId==c.Main||road.Road.endRoadId==c.Across)
-                    arms.Add((road.Road.id,road.At(road.Length-750).Point));
+                // Measure along the whole approach, including its new arcs.
+                float run=750;
+                for(int id=first;id!=stop;id+=step)
+                {
+                    var road=roads.Roads[id];
+                    if(road.Structured||road.Road.type!=RoadType.RegionalHighway)break;
+                    if(run>road.Length){run-=road.Length;continue;}
+                    if(run>100&&road.Length-run>=210)
+                        arms.Add((id,road.At(step>0?run:road.Length-run).Point));
+                    break;
+                }
             }
             for(int i=0;i<arms.Count;i++)
             for(int j=0;j<i;j++)

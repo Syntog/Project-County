@@ -37,7 +37,7 @@ namespace ProjectCounty.Foundation
         // Search the regional watershed first. Steep climbs, repeated changes
         // of direction and wide crossings compete with taking a longer pass.
         // A blocked island should only consume a bounded amount of search.
-        List<MapPoint> Survey(MapPoint from,MapPoint to,MapPoint? avoid,bool gravel=false)
+        List<MapPoint> Survey(MapPoint from,MapPoint to,MapPoint? avoid,bool gravel,bool saddle=false)
         {
             int start=CellAt(from),end=CellAt(to);
             var level=world.Atlas.Surface;
@@ -49,6 +49,7 @@ namespace ProjectCounty.Foundation
             }
             costs.Clear();previous.Clear();closed.Clear();open.Clear();
             int limit=gravel?115000:Math.Clamp((int)(Length(start,end)*135),1800,24000);
+            double slopeLimit=!gravel?.145:saddle?.24:.18;
             costs[start]=0;
             open.Add((0,start));
             while(open.Count>0&&closed.Count<limit)
@@ -83,7 +84,7 @@ namespace ProjectCounty.Foundation
                     if(closed.Contains(j)||water[j]==1)continue;
                     double step=dx==0||dz==0?1:1.41421356237;
                     double climb=Math.Abs(level[j]-level[i])/(Cell*step);
-                    if(climb>(gravel?.18:.145))continue;
+                    if(climb>slopeLimit)continue;
                     double cost=costs[i]+step*(1+(gravel?105:210)*climb*climb);
                     if(water[j]!=0)cost+=step*(water[j]==3?2.2:gravel?16:5.5);
                     if(previous.TryGetValue(i,out int parent)&&i-parent!=j-i)cost+=.16;
@@ -94,6 +95,11 @@ namespace ProjectCounty.Foundation
                     open.Add((cost+(gravel?1.75:1.035)*Length(j,end),j));
                 }
             }
+            // Only widen the coarse search if a plateau is entirely cut off.
+            // Keep any usable valley route. The fine survey still has to fit
+            // switchbacks with the same grade, clearance and radius limits.
+            if(gravel&&!saddle&&retry>=4&&open.Count==0)
+                return Survey(from,to,avoid,true,true);
             return null;
         }
 

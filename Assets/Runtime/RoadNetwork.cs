@@ -555,11 +555,14 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        static double Project(Span span,MapPoint p,out float t)
+        static double Project(Span span,MapPoint p,out float t)=>Project(span,p,out t,out _);
+
+        static double Project(Span span,MapPoint p,out float t,out float extended)
         {
             MapPoint a=span.Path.Stations[span.Index].Point,b=span.Path.Stations[span.Index+1].Point;
             double dx=b.X-a.X,dz=b.Z-a.Z,length=dx*dx+dz*dz;
-            t=length>.00001?(float)Math.Clamp(((p.X-a.X)*dx+(p.Z-a.Z)*dz)/length,0,1):0;
+            extended=length>.00001?(float)(((p.X-a.X)*dx+(p.Z-a.Z)*dz)/length):0;
+            t=Mathf.Clamp01(extended);
             return Squared(p,Mix(a,b,t));
         }
 
@@ -572,10 +575,10 @@ namespace ProjectCounty.Foundation
             float elevation=0;
             RoadProfile profile=null;
             bool underDeck=false,approach=false;
-            float bendCeiling=float.PositiveInfinity;
+            float roadCeiling=float.PositiveInfinity;
             foreach(Span span in spans)
             {
-                double d=Project(span,p,out float t);
+                double d=Project(span,p,out float t,out float extended);
                 if(span.Path.Structured)
                 {
                     if(OffGround(span,t))continue;
@@ -587,13 +590,14 @@ namespace ProjectCounty.Foundation
                     if(span.Path.OnSpan(closest.Distance+(float)along))continue;
                 }
                 var candidate=span.Path.Profile;
-                // A terrain triangle can span several metres of a climbing
-                // hairpin. Keep its outer vertices below the lower arm so its
-                // interpolated face cannot poke through the road surface.
-                if(span.Path.Road.generated&&span.Path.Road.cubic&&d<candidate.FoundationHalf*candidate.FoundationHalf)
+                // A terrain triangle can span several stations of a climb.
+                // Extend each segment's grade across the triangle. Clamping
+                // to a distant downhill endpoint dug a trench under bends.
+                if(span.Path.Road.generated&&!span.Path.Structured&&d<candidate.FoundationHalf*candidate.FoundationHalf)
                 {
-                    float y=Mathf.Lerp(span.Path.Stations[span.Index].Height,span.Path.Stations[span.Index+1].Height,t);
-                    bendCeiling=Math.Min(bendCeiling,y-.32f-.065f*(float)Math.Sqrt(d));
+                    var a=span.Path.Stations[span.Index];var b=span.Path.Stations[span.Index+1];
+                    float y=Mathf.LerpUnclamped(a.Height,b.Height,extended);
+                    roadCeiling=Math.Min(roadCeiling,y-.32f);
                 }
                 bool deck=d<=candidate.HalfWidth*candidate.HalfWidth;
                 double distanceToEdge=Math.Sqrt(d)-candidate.HalfWidth;
@@ -610,7 +614,7 @@ namespace ProjectCounty.Foundation
             float offset=(float)Math.Sqrt(best);
             if(approach)offset=Math.Max(0,offset-(float)TerrainMap.Spacing*.58f);
             float graded=profile==null?ground:GradedHeight(elevation,offset,ground,profile);
-            return Math.Min(bendCeiling,underDeck?graded:GradeJunction(p,graded));
+            return Math.Min(roadCeiling,underDeck?graded:GradeJunction(p,graded));
         }
 
         internal bool ClearsTrees(MapPoint point)

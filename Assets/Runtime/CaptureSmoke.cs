@@ -23,8 +23,9 @@ namespace ProjectCounty.Foundation
             bool survey=Array.IndexOf(args,"-landSurveySmoke")>=0;
             bool settlements=Array.IndexOf(args,"-settlementSmoke")>=0;
             bool municipal=Array.IndexOf(args,"-municipalSmoke")>=0;
+            bool entry=Array.IndexOf(args,"-roadEntrySmoke")>=0;
             bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
-            bool mountain=switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
+            bool mountain=entry||switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
             bool regional=mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool world=survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
@@ -40,7 +41,7 @@ namespace ProjectCounty.Foundation
                 }
                 Application.logMessageReceived+=Log;
                 float deadline=Time.realtimeSinceStartup+(regional?360:180);
-                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback):HudSmoke(workshop,signal);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -58,6 +59,7 @@ namespace ProjectCounty.Foundation
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
                 else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
+                else if(entry)Debug.Log("Road entry smoke passed. Captured the city approaches and downhill side of a gravel climb.");
                 else if(switchback)Debug.Log("Switchback smoke passed. Captured the mountain road and its overlay at multiple scales.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -426,7 +428,68 @@ namespace ProjectCounty.Foundation
             return bend;
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain,bool switchback)
+        // Look uphill at a shoulder with substantial fill. The reported camera
+        // was over town, so select the mountain view from this same seed.
+        static (RoadNetwork.Path road,RoadNetwork.Station at,float heading) GravelShoulder(TerrainMap map,bool curved)
+        {
+            float best=float.NegativeInfinity;
+            RoadNetwork.Path road=null;
+            RoadNetwork.Station chosen=default;
+            int side=0;
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(!path.Road.generated||path.Structured||path.Road.type!=RoadType.RuralGravel||
+                    path.Road.curved!=curved||path.GradePercent<5)continue;
+                foreach(var station in path.Stations)
+                {
+                    float setback=curved?8:100;
+                    if(station.Distance<setback||station.Distance>path.Length-setback)continue;
+                    float fill=station.Height-map.GroundHeight(station.Point);
+                    if(fill<=best)continue;
+                    int downhill=map.GroundHeight(station.Offset(55))<map.GroundHeight(station.Offset(-55))?1:-1;
+                    if(map.GroundHeight(station.Offset(55*downhill))>=station.Height)continue;
+                    best=fill;
+                    road=path;
+                    side=downhill;
+                    chosen=station;
+                }
+            }
+            if(side==0)throw new InvalidOperationException("No sloping gravel shoulder found.");
+            var p=chosen.Point;
+            var d=chosen.Direction;
+            Debug.Log($"Gravel shoulder at {p.X:F1}, {p.Z:F1}, curved {curved}, fill {best:F2} m, graded center clearance {chosen.Height-map.Height(p):F2} m.");
+            return (road,chosen,Mathf.Atan2(side*d.y,-side*d.x)*Mathf.Rad2Deg);
+        }
+
+        static void CheckShoulders(RoadNetwork.Path road,RoadNetwork.Station at)
+        {
+            var item=GameObject.Find(road.Profile.Name+" segment "+road.Road.id);
+            if(!item)throw new InvalidOperationException("Missing detailed gravel road.");
+            var mesh=item.GetComponent<MeshFilter>().sharedMesh;
+            var vertices=mesh.vertices;
+            var indices=mesh.triangles;
+            float w=road.Profile.HalfWidth,y=road.Profile.Elevation(at.Height,w);
+            for(int side=-1;side<=1;side+=2)
+            {
+                var edge=at.Offset(w*side).RelativeTo(road.Road.Start,y);
+                var toe=at.Offset((w+RoadView.BankRun)*side).RelativeTo(road.Road.Start,y-RoadView.BankDrop);
+                bool connected=false;
+                for(int i=0;i<indices.Length&&!connected;i+=3)
+                {
+                    bool top=false,bottom=false;
+                    for(int k=0;k<3;k++)
+                    {
+                        var point=vertices[indices[i+k]];
+                        top|=(point-edge).sqrMagnitude<.0001f;
+                        bottom|=(point-toe).sqrMagnitude<.0001f;
+                    }
+                    connected=top&&bottom;
+                }
+                if(!connected)throw new InvalidOperationException($"Missing shoulder fill on gravel road {road.Road.id}.");
+            }
+        }
+
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain,bool switchback,bool entry)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -500,12 +563,13 @@ namespace ProjectCounty.Foundation
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
                     if(mountain)
                     {
-                        string code=switchback?"PCW6-MT-180129-50-50-100-50-08-R":"PCW6-MT-255011-50-50-73-50-08-R";
+                        string code=entry?"PCW6-MT-994664-50-50-100-50-08-R":
+                            switchback?"PCW6-MT-180129-50-50-100-50-08-R":"PCW6-MT-255011-50-50-73-50-08-R";
                         Check(WorldRecipe.TryParse(code,out var recipe),"Invalid mountain code.");
                         Write("draft",recipe);
                         Call("RequestPreview",true);
                     }
-                    string prefix=switchback?"switchback-":mountain?"mountain-":"regional-";
+                    string prefix=entry?"entry-":switchback?"switchback-":mountain?"mountain-":"regional-";
                     while(!Ready())yield return null;
                     Shot(prefix+"setup");
                     var requested=Accept();
@@ -554,6 +618,43 @@ namespace ProjectCounty.Foundation
                     Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
                     Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
                         "Incorrect mix of starting roads.");
+                    if(entry)
+                    {
+                        Call("ClearOverlays");
+                        Call("SetFocus",282512.4606108563,824706.7960831109);
+                        Write("pitch",90f);Write("heading",10.55983f);Write("range",430.64267f);
+                        for(int i=0;i<115;i++)yield return null;
+                        Shot(prefix+"grid-surface");
+                        Call("ToggleLayer",1);
+                        Check(Read<bool>("roadOverlay"),"Expected the road layer.");
+                        for(int i=0;i<30;i++)yield return null;
+                        Shot(prefix+"grid-overlay");
+                        Write("range",730f);
+                        for(int i=0;i<35;i++)yield return null;
+                        Shot(prefix+"approaches",true);
+                        Call("ToggleLayer",1);
+                        Check(!Read<bool>("roadOverlay"),"Expected the road surface alone.");
+                        foreach(bool curved in new[]{false,true})
+                        {
+                            var (road,at,heading)=GravelShoulder(built,curved);
+                            Call("SetFocus",at.Point.X,at.Point.Z);
+                            Write("pitch",18f);Write("heading",heading);
+                            foreach(var (label,zoom) in new[]{("distance",310f),("side",46f)})
+                            {
+                                Write("range",zoom);
+                                for(int i=0;i<100;i++)yield return null;
+                                CheckShoulders(road,at);
+                                Shot(prefix+(curved?"bend-":"gravel-")+label,true);
+                            }
+                        }
+                        // On this hairpin the outside edge of the shoulder
+                        // sits over the steep cut for the next arm.
+                        Call("SetFocus",757157.9,1182340.0);
+                        Write("range",82f);Write("heading",88f);Write("pitch",21f);
+                        for(int i=0;i<120;i++)yield return null;
+                        Shot(prefix+"hairpin",true);
+                        yield break;
+                    }
                     if(switchback)
                     {
                         var capture=new MapPoint(1364639.52849745,939061.6425853372);

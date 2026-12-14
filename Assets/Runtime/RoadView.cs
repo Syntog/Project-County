@@ -31,6 +31,13 @@ namespace ProjectCounty.Foundation
         static readonly Color Caution=new(1,.80f,.36f);
         static readonly Color CutRock=new(.76f,.65f,.54f);
         static readonly Color EarthFill=new(.50f,.77f,.60f);
+        static readonly Color Subgrade=new(.37f,.31f,.23f,.35f);
+        // Continue the shoulder into the graded terrain. Even the finest
+        // terrain cells are wider than a gravel road. Use the same stations
+        // as the surface so long climbs have no daylight under either edge.
+        // Keep the toe close to the shoulder on the downhill side of tight
+        // switchbacks, where the lower arm can already be cutting into rock.
+        internal const float BankRun=4, BankDrop=8;
         readonly TerrainMap map;
         readonly Transform root,detailRoot,overviewRoot;
         readonly Dictionary<Vector2Int,OverviewChunk> overviewChunks=new();
@@ -558,6 +565,18 @@ namespace ProjectCounty.Foundation
                 }
                 if(path.Road.type is RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway)Mark(side*lanes,line);
                 if(preview)Strip(side*edge-lineWidth,side*edge+lineWidth,line,.05f);
+                else
+                {
+                    foreach(var (from,to) in sections)
+                    {
+                        if(!path.Structured)Bank(from,to,side);
+                        else
+                        {
+                            Bank(from,Mathf.Min(to,path.SpanStart),side);
+                            Bank(Mathf.Max(from,path.SpanEnd),to,side);
+                        }
+                    }
+                }
                 for(int lane=1;lane<profile.LanesPerSide;lane++)Dash(side*(inner+lane*profile.Lane),line);
             }
             if(preview)
@@ -566,7 +585,12 @@ namespace ProjectCounty.Foundation
                 if(sections.Count>0&&sections[^1].to==path.Length)EndCap(path.Stations[^1]);
                 foreach(var junction in path.Junctions)if(junction.Paved)Junction(junction,at,true,tint);
             }
-            if(!preview&&path.Structured)BuildStructure(path,at);
+            else
+            {
+                if(sections.Count>0&&sections[0].from==0)CloseBed(path.Stations[0]);
+                if(sections.Count>0&&sections[^1].to==path.Length)CloseBed(path.Stations[^1]);
+                if(path.Structured)BuildStructure(path,at);
+            }
             Upload(target);
 
             void Mark(float lateral,Color color)=>Strip(lateral-lineWidth*.5f,lateral+lineWidth*.5f,color,.035f);
@@ -664,7 +688,29 @@ namespace ProjectCounty.Foundation
                 foreach(var (from,to) in sections)StripRange(left,right,color,lift,from,to);
             }
 
-            void StripRange(float left,float right,Color color,float lift,float from,float to)
+            void Bank(float from,float to,int side)
+            {
+                if(to<=from)return;
+                float run=profile.Sidewalk>0?0:BankRun;
+                StripRange(side*edge,side*(edge+run),Subgrade,profile.Sidewalk>0?.13f:0,from,to,true);
+            }
+
+            void CloseBed(RoadNetwork.Station end)
+            {
+                // The bank meets a matching section at tangent joins. Cap
+                // only open ends so there are no internal faces along a curve.
+                if(path.Junctions.Exists(j=>Mathf.Abs(j.Roads[path]-end.Distance)<1))return;
+                float run=profile.Sidewalk>0?0:BankRun;
+                var center=Point(end,0,0);
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var top=Point(end,side*edge,profile.Sidewalk>0?.13f:0);
+                    var toe=end.Offset(side*(edge+run)).RelativeTo(at,top.y-BankDrop);
+                    Quad(center,center-Vector3.up*BankDrop,top,toe,Subgrade);
+                }
+            }
+
+            void StripRange(float left,float right,Color color,float lift,float from,float to,bool bank=false)
             {
                 var a=path.At(from);
                 int i=Array.BinarySearch(path.Stations,a,StationDistanceComparer.Instance);
@@ -672,11 +718,14 @@ namespace ProjectCounty.Foundation
                 for(;i<path.Stations.Length&&path.Stations[i].Distance<to;i++)
                 {
                     var b=path.Stations[i];
-                    Quad(Point(a,left,lift),Point(a,right,lift),Point(b,left,lift),Point(b,right,lift),color);
+                    Quad(Point(a,left,lift),Outside(a),Point(b,left,lift),Outside(b),color);
                     a=b;
                 }
                 var end=path.At(to);
-                Quad(Point(a,left,lift),Point(a,right,lift),Point(end,left,lift),Point(end,right,lift),color);
+                Quad(Point(a,left,lift),Outside(a),Point(end,left,lift),Outside(end),color);
+
+                Vector3 Outside(RoadNetwork.Station s)=>bank?
+                    s.Offset(right).RelativeTo(at,profile.Elevation(s.Height,left)+lift-BankDrop):Point(s,right,lift);
             }
             Vector3 Point(RoadNetwork.Station station,float lateral,float lift)
             {
@@ -731,22 +780,40 @@ namespace ProjectCounty.Foundation
                 Vector3 outerNext=Edge(b,bp,-1,b.Road.Profile.Sidewalk);
                 Vector3 control=Corner(left,next,a,b),outerControl=Corner(outerLeft,outerNext,a,b);
                 bool hasWalk=a.Road.Profile.Sidewalk>0||b.Road.Profile.Sidewalk>0;
-                Vector3 previous=left,lastOuter=outerLeft;
+                Vector3 riseA=Lip(a),riseB=Lip(b),slopeA=Slope(a,1),slopeB=Slope(b,-1);
+                Vector3 previous=left,lastRise=riseA;
+                Vector3 lastTop=outerLeft+riseA,lastToe=lastTop+slopeA;
                 for(int k=1;k<=10;k++)
                 {
                     float t=k/10f;
                     Vector3 p=Vector3.Lerp(Vector3.Lerp(left,control,t),Vector3.Lerp(control,next,t),t);
                     Triangle(center,previous,p,fill);
+                    // Taper a sidewalk down to the road and share its outside
+                    // edge with the bank all the way through a change of type.
+                    Vector3 rise=Vector3.Lerp(riseA,riseB,t);
+                    Vector3 top=p;
                     if(hasWalk)
                     {
-                        Vector3 outer=Vector3.Lerp(Vector3.Lerp(outerLeft,outerControl,t),Vector3.Lerp(outerControl,outerNext,t),t);
-                        Vector3 raised=new(0,.13f,0);
-                        Quad(previous+raised,lastOuter+raised,p+raised,outer+raised,curb);
-                        Quad(previous,previous+raised,p,p+raised,curb*.80f);
-                        lastOuter=outer;
+                        top=Vector3.Lerp(Vector3.Lerp(outerLeft,outerControl,t),Vector3.Lerp(outerControl,outerNext,t),t)+rise;
+                        Quad(previous+lastRise,lastTop,p+rise,top,curb);
+                        Quad(previous,previous+lastRise,p,p+rise,curb*.80f);
                     }
-                    previous=p;
+                    if(!preview)
+                    {
+                        var toe=top+Vector3.Lerp(slopeA,slopeB,t);
+                        Quad(lastTop,lastToe,top,toe,Subgrade);
+                        lastToe=toe;
+                    }
+                    previous=p;lastTop=top;lastRise=rise;
                 }
+            }
+
+            static Vector3 Lip(RoadNetwork.Arm arm)=>arm.Road.Profile.Sidewalk>0?Vector3.up*.13f:Vector3.zero;
+            static Vector3 Slope(RoadNetwork.Arm arm,int side)
+            {
+                var d=arm.Portal.Direction;
+                float width=arm.Road.Profile.Sidewalk>0?0:BankRun*side*arm.Sign;
+                return new Vector3(-d.y*width,-BankDrop,d.x*width);
             }
 
             Vector3 Edge(RoadNetwork.Arm arm,RoadNetwork.Station station,int side,float extra)

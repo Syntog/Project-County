@@ -115,36 +115,90 @@ namespace ProjectCounty.Foundation
 
                 // One cubic per quarter circle or less, with the exact tangent
                 // on both ends. Mesh, route graph, terrain and overlays use it.
-                bool Arc(double sweep)
-                {
-                    int parts=(int)Math.Ceiling(Math.Abs(sweep)/(Math.PI*.5+.000001));
-                    double delta=sweep/parts;
-                    double r=radius*Math.Sign(delta);
-                    double handle=4*radius*Math.Tan(Math.Abs(delta)*.25)/3;
-                    for(int k=0;k<parts;k++)
-                    {
-                        double after=direction+delta;
-                        double x=Math.Cos(direction),z=Math.Sin(direction);
-                        double ex=Math.Cos(after),ez=Math.Sin(after);
-                        var point=new MapPoint(p.X+(ez-z)*r,p.Z+(x-ex)*r);
-                        if(Distance(p,point)<Math.Max(12.1,RoadProfile.For(type).HalfWidth*2.56))return false;
-                        var bend=Road(p,point,type);
-                        bend.curved=bend.cubic=true;
-                        bend.bendX=p.X+x*handle;bend.bendZ=p.Z+z*handle;
-                        bend.controlX=point.X-ex*handle;bend.controlZ=point.Z-ez*handle;
-                        var path=new RoadNetwork.Path(bend);
-                        foreach(var s in path.Stations)
-                        {
-                            if(!Inside(s.Point,path.Profile.HalfWidth)||DryDistance(s.Point)<path.Profile.HalfWidth+3||
-                                DryDistance(s.Offset(path.Profile.HalfWidth))<3||DryDistance(s.Offset(-path.Profile.HalfWidth))<3)return false;
-                        }
-                        result.Add(bend);
-                        direction=after;p=point;
-                    }
-                    return true;
-                }
+                bool Arc(double sweep)=>AppendArc(result,type,ref p,ref direction,radius,sweep);
             }
             return false;
+        }
+
+        bool AppendArc(List<RoadRecord> result,RoadType type,ref MapPoint p,ref double direction,double radius,double sweep)
+        {
+            int parts=(int)Math.Ceiling(Math.Abs(sweep)/(Math.PI*.5+.000001));
+            double delta=sweep/parts;
+            double r=radius*Math.Sign(delta);
+            double handle=4*radius*Math.Tan(Math.Abs(delta)*.25)/3;
+            for(int k=0;k<parts;k++)
+            {
+                double after=direction+delta;
+                double x=Math.Cos(direction),z=Math.Sin(direction);
+                double ex=Math.Cos(after),ez=Math.Sin(after);
+                var point=new MapPoint(p.X+(ez-z)*r,p.Z+(x-ex)*r);
+                if(Distance(p,point)<Math.Max(12.1,RoadProfile.For(type).HalfWidth*2.56))return false;
+                var bend=Road(p,point,type);
+                bend.curved=bend.cubic=true;
+                bend.bendX=p.X+x*handle;bend.bendZ=p.Z+z*handle;
+                bend.controlX=point.X-ex*handle;bend.controlZ=point.Z-ez*handle;
+                var path=new RoadNetwork.Path(bend);
+                foreach(var s in path.Stations)
+                {
+                    if(!Inside(s.Point,path.Profile.HalfWidth)||DryDistance(s.Point)<path.Profile.HalfWidth+3||
+                        DryDistance(s.Offset(path.Profile.HalfWidth))<3||DryDistance(s.Offset(-path.Profile.HalfWidth))<3)return false;
+                }
+                result.Add(bend);
+                direction=after;p=point;
+            }
+            return true;
+        }
+
+        // The street end is fixed. A single corner fillet here would cut
+        // into the last block. Turn out tangent to the street, then ease
+        // back onto the original surveyed line before the next bend or span.
+        internal void AlignStreet(List<RoadRecord> route,bool start,MapPoint center)
+        {
+            int index=start?0:route.Count-1;
+            var road=route[index];
+            if(road.curved||road.structure!=RoadStructure.Surface)return;
+            var gate=start?road.Start:road.End;
+            var far=start?road.End:road.Start;
+            double length=Distance(gate,far);
+            double x=gate.X-center.X,z=gate.Z-center.Z;
+            double dx=far.X-gate.X,dz=far.Z-gate.Z;
+            double turn=Math.Atan2(x*dz-z*dx,x*dx+z*dz);
+            if(Math.Abs(turn)<.008)return;
+            var type=road.type;
+            double room=(length-18)/(route.Count==1?2:1);
+            double target=type==RoadType.RegionalHighway?440:type==RoadType.PavedCounty?340:270;
+            var fitted=new List<RoadRecord>(5);
+            for(double run=Math.Min(room,target);run>=32;run*=.64)
+            {
+                // Solve the two arc radii from the common tangent angle and
+                // the available straight. A shorter entrance can use more
+                // reverse curvature without making the main bend too tight.
+                for(double ratio=.25;ratio<.65;ratio+=.15)
+                {
+                    double reverse=turn*ratio;
+                    double rise=1-Math.Cos(turn);
+                    double r1=run/(Math.Abs(Math.Sin(turn))+rise/Math.Tan(Math.Abs(reverse)*.5));
+                    double r2=r1*(rise/(1-Math.Cos(reverse))-1);
+                    if(Math.Min(r1,r2)<MinimumRadius(type)+.5)continue;
+                    var cut=Mix(gate,far,run/length);
+                    var p=start?gate:cut;
+                    double direction=start?Math.Atan2(z,x):Math.Atan2(-dz,-dx);
+                    fitted.Clear();
+                    if(!start)fitted.Add(Road(far,cut,type));
+                    if(start)
+                    {
+                        if(!AppendArc(fitted,type,ref p,ref direction,r1,turn+reverse)||
+                            !AppendArc(fitted,type,ref p,ref direction,r2,-reverse))continue;
+                        fitted.Add(Road(cut,far,type));
+                    }
+                    else if(!AppendArc(fitted,type,ref p,ref direction,r2,reverse)||
+                        !AppendArc(fitted,type,ref p,ref direction,r1,-turn-reverse))continue;
+                    if(Distance(p,start?cut:gate)>.01||!FitGrade(fitted,0,road.y0,road.y1,type))continue;
+                    route.RemoveAt(index);
+                    route.InsertRange(index,fitted);
+                    return;
+                }
+            }
         }
 
         struct Elevation

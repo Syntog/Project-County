@@ -40,6 +40,14 @@ namespace ProjectCounty.Foundation
 
         const string MountainCapture="PCW6-MT-255011-50-50-73-50-08-R";
         const string SwitchbackCapture="PCW6-MT-180129-50-50-100-50-08-R";
+        const string EntranceCapture="PCW6-MT-994664-50-50-100-50-08-R";
+
+        [MenuItem("Project County/Verify City Road Entrances")]
+        public static void VerifyEntrances()
+        {
+            Require(WorldRecipe.TryParse(EntranceCapture,out var recipe),"invalid city entrance code");
+            Check(recipe);
+        }
 
         [MenuItem("Project County/Verify Mountain Switchbacks")]
         public static void VerifySwitchbacks()
@@ -89,6 +97,7 @@ namespace ProjectCounty.Foundation
             clock.Stop();
             var roads=map.Roads;
             if(recipe.Code==SwitchbackCapture)CheckSwitchbacks(roads);
+            if(recipe.Code==EntranceCapture)CheckEntrances(map);
             Require(map.StarterRoadsInitialized&&roads.Roads.Count>0,"the completed map opened without roads");
             var kinds=new HashSet<RoadType>();
             var wetBridges=new List<RoadNetwork.Path>();
@@ -213,6 +222,71 @@ namespace ProjectCounty.Foundation
                     wet=true;
                 }
                 return wet;
+            }
+        }
+
+        static void CheckEntrances(TerrainMap map)
+        {
+            var focus=new MapPoint(282512.46,824706.80);
+            var turns=new List<float>();
+            int local=0;
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(path.Road.type is not (RoadType.LocalStreet or RoadType.Collector or RoadType.Arterial))continue;
+                foreach(var node in path.Junctions)
+                {
+                    if(node.Arms.Length!=2)continue;
+                    var a=node.Arms[0];var b=node.Arms[1];
+                    var approach=(a.Road==path?b:a).Road;
+                    if(approach.Road.type is not (RoadType.RegionalHighway or RoadType.RuralGravel or RoadType.PavedCounty))continue;
+                    float angle=Vector2.Angle(a.Direction,-b.Direction);
+                    turns.Add(angle);
+                    if(Distance(focus,node.Point)>350)continue;
+                    local++;
+                    Require(angle<1&&approach.Road.cubic&&approach.CurveAngle>5,
+                        $"abrupt or missing curve at street {path.Road.id} and approach {approach.Road.id}");
+                }
+            }
+            Debug.Log($"City entrances {turns.Count}, {turns.Count(t=>t>1)} above 1 degree, {local} local, worst {turns.DefaultIfEmpty().Max():F2}");
+            Require(local==4,"the four Coal Hollow entrances are no longer present");
+            Require(turns.All(t=>t<=1),"a two-arm street entrance has an abrupt change of direction");
+            int samples=0;
+            float minGap=float.PositiveInfinity,minBurial=float.PositiveInfinity;
+            foreach(var path in map.Roads.Roads.Values)
+            {
+                if(path.Structured||path.Road.type!=RoadType.RuralGravel)continue;
+                float w=path.Profile.HalfWidth;
+                // Sample the same shoulder and outer edge used by RoadView,
+                // skipping the separately meshed intersections and bridges.
+                for(float t=0;t<path.Length;t+=path.Road.curved?2:25)
+                {
+                    bool junction=false;
+                    foreach(var j in path.Junctions)
+                        if(j.Paved&&Math.Abs(j.Roads[path]-t)<25){junction=true;break;}
+                    if(junction)continue;
+                    var s=path.At(t);
+                    float y=path.Profile.Elevation(s.Height,w);
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        minGap=Math.Min(minGap,y-Land(s.Offset(w*side)));
+                        float terrain=Land(s.Offset((w+RoadView.BankRun)*side));
+                        minBurial=Math.Min(minBurial,terrain-(y-RoadView.BankDrop));
+                        samples++;
+                    }
+                }
+            }
+            Debug.Log($"Gravel roadbed {samples} samples, minimum shoulder clearance {minGap:F2} m, minimum bank burial {minBurial:F2} m");
+            Require(samples>0&&minGap>0&&minBurial>0,"gravel surface intersects terrain or the roadbed ends above it");
+
+            // The visible land mesh divides each cell along the NW-SE diagonal.
+            float Land(MapPoint p)
+            {
+                double sx=p.X/TerrainMap.Spacing,sz=p.Z/TerrainMap.Spacing;
+                int x=(int)sx,z=(int)sz;
+                float u=(float)(sx-x),v=(float)(sz-z);
+                float east=map.Sample(x+1,z),north=map.Sample(x,z+1);
+                return u+v<=1?map.Sample(x,z)*(1-u-v)+east*u+north*v:
+                    map.Sample(x+1,z+1)*(u+v-1)+east*(1-v)+north*(1-u);
             }
         }
 

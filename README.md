@@ -195,6 +195,9 @@ surveys the whole network before play. **Back to setup** cancels the survey.
 
 - Approaches from similar directions can share the last stretch into town.
   A route from another direction can still meet Main Street separately.
+  Where a regional road continues into a street, the approach curves to
+  follow the street's direction before it reaches the first block.
+  Intersections with several branches keep their separate turns.
   A few larger towns have a divided bypass. Players build the first interstates.
 - The survey traces actual junctions and tries gravel links, switchbacks and
   alternate river crossings to connect isolated towns. A bridge passing
@@ -204,6 +207,8 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   and rounds changes of direction. Minimum design radii are 18 m on
   gravel roads, 28 m on paved county roads and 44 m on regional highways.
   The planner checks the grade again after fitting the curves.
+  Up close, a sloping roadbed joins each shoulder to the hillside.
+  Bridge spans and tunnel interiors stay clear of the fill.
 - Field roads follow the local terrain and soil. They can branch, turn
   along a field edge or end at a single holding. A road by itself
   leaves room for open country. Use **Cities → Place city** to start homes
@@ -230,6 +235,10 @@ Coldfield, Hazelford and Larkton approaches on that map.
 **Verify Mountain Switchbacks** measures curve radii and changes of
 direction on `PCW6-MT-180129-50-50-100-50-08-R`. Use `-switchbackSmoke`
 to inspect both the road surface and its overlay.
+**Verify City Road Entrances** checks the four approaches at Coal Hollow
+and samples gravel shoulders against the land mesh on
+`PCW6-MT-994664-50-50-100-50-08-R`. Use `-roadEntrySmoke` to inspect
+the street grid, road overlay and gravel climbs from the downhill side.
 
 ## Save and load games
 
