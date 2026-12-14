@@ -7,6 +7,7 @@ namespace ProjectCounty.Foundation
     {
         internal bool PublishingFarmAccess {get;private set;}
         internal event Action<RoadRecord[],FarmRecord> FarmAccessBuilt;
+        internal event Action<HashSet<Path>> FarmNetworkExtended;
         internal const int MaxFarmAccessLegs=384;
 
         internal bool BuildFarmAccess(TerrainMap map,IReadOnlyList<RoadRequest> legs,int connectedRoad,
@@ -17,7 +18,7 @@ namespace ProjectCounty.Foundation
             if(count==0||count>MaxFarmAccessLegs)return false;
             var staged=new List<Path>(count);
             int previousNextId=nextId,entry=connectedRoad;
-            bool committed=false;
+            bool committed=false,branch=false;
             try
             {
                 for(int i=0;i<count;i++)
@@ -28,10 +29,11 @@ namespace ProjectCounty.Foundation
                         // Recheck against live edits and buildings. Re-snapping a surveyed
                         // curve here would discard its controls and elevation profile.
                         var leg=surveyed[i];
+                        leg.id=nextId;
                         leg.startRoadId=entry;
                         leg.farmConnector=true;
                         if(!ValidShape(leg))return false;
-                        blueprint=Check(map,new Path(leg),wet);
+                        blueprint=Check(map,new Path(leg),wet,preview:false);
                     }
                     else
                     {
@@ -45,15 +47,17 @@ namespace ProjectCounty.Foundation
                         map.Farms.PlanCuts(blueprint.Path).Length!=0)return false;
                     var road=blueprint.Path.Road;
                     road.id=nextId;
-                    if(!StageFarmLeg(road,entry,staged))return false;
+                    if(!StageFarmLeg(road,entry,staged,surveyed!=null?blueprint.Path:null))return false;
                     entry=road.id;
                 }
                 var farm=farmRecord(entry);
-                if(surveyed!=null&&!map.Farms.CanWork(farm))return false;
-                if(staged.Count==0||map.Farms.Farms.ContainsKey(farm.id)||!FarmSimulation.ValidSnapshot(new[]{farm}))
+                if(farm==null||farm.accessRoad!=entry||map.Farms.Farms.ContainsKey(farm.id)||
+                    !FarmSimulation.ValidSnapshot(new[]{farm}))
                     return false;
+                branch=PrepareFarmAccess(staged,out var affected,out var junctions);
+                if(surveyed!=null&&(!HasNetworkAccess(staged[^1])||!map.Farms.CanWork(farm)))return false;
                 committed=true;
-                PublishFarmAccess(map,staged,farm);
+                PublishFarmAccess(map,staged,farm,branch,affected,junctions);
                 var records=new RoadRecord[staged.Count];
                 for(int i=0;i<records.Length;i++)records[i]=staged[i].Road;
                 FarmAccessBuilt?.Invoke(records,farm);
@@ -61,7 +65,7 @@ namespace ProjectCounty.Foundation
             }
             finally
             {
-                if(!committed)RollbackFarmAccess(staged,previousNextId);
+                if(!committed)RollbackFarmAccess(staged,previousNextId,branch);
             }
         }
 
@@ -99,7 +103,7 @@ namespace ProjectCounty.Foundation
                 map.Farms.Farms.ContainsKey(farm.id)||!FarmSimulation.ValidSnapshot(new[]{farm}))return false;
             var staged=new List<Path>(records.Length);
             int previousNextId=nextId,entry=records[0].startRoadId;
-            bool committed=false;
+            bool committed=false,branch=false;
             try
             {
                 foreach(var road in records)
@@ -107,67 +111,86 @@ namespace ProjectCounty.Foundation
                     if(!StageFarmLeg(road,entry,staged))return false;
                     entry=road.id;
                 }
+                branch=PrepareFarmAccess(staged,out var affected,out var junctions);
+                if(staged[^1].Road.farmConnector&&!HasNetworkAccess(staged[^1]))return false;
                 committed=true;
-                PublishFarmAccess(map,staged,farm);
+                PublishFarmAccess(map,staged,farm,branch,affected,junctions);
                 return true;
             }
             finally
             {
-                if(!committed)RollbackFarmAccess(staged,previousNextId);
+                if(!committed)RollbackFarmAccess(staged,previousNextId,branch);
             }
         }
 
-        bool StageFarmLeg(RoadRecord road,int connectedRoad,List<Path> staged)
+        bool StageFarmLeg(RoadRecord road,int connectedRoad,List<Path> staged,Path checkedPath=null)
         {
-            if(!roads.TryGetValue(connectedRoad,out var other)||!Add(road,false))return false;
-            Path path=roads[road.id];
+            if(!roads.TryGetValue(connectedRoad,out var other)||!ValidRecord(road)||roads.ContainsKey(road.id))return false;
+            if(staged.Count==0&&road.farmConnector)IndexNetworks();
+            var path=checkedPath??new Path(road);
+            Register(path,false,staged:true);
             staged.Add(path);
             foreach(var junction in path.Junctions)
                 if(junction.Roads.ContainsKey(other))return true;
             return false;
         }
 
-        void RollbackFarmAccess(List<Path> staged,int previousNextId)
+        void RollbackFarmAccess(List<Path> staged,int previousNextId,bool branch)
         {
-            if(staged.Count>0)Revision++;
+            if(staged.Count==0)return;
+            // A provisional component merge may have been queried by CanWork.
+            // Discard that index. A simple extension can be undone locally.
+            bool restore=branch||networkRevision==Revision-staged.Count;
             for(int i=staged.Count-1;i>=0;i--)
             {
                 var path=staged[i];
+                if(branch)networkGroups.Remove(path.Road.id);
                 roads.Remove(path.Road.id);
                 Index(path,false);
                 RegisterJunctions(path,false,false);
             }
             nextId=previousNextId;
+            Revision++;
+            if(restore)networkRevision=Revision;
         }
 
-        bool OnlyExtendsConnectedNetwork(HashSet<Path> affected,int newRoads)
+        // Stage the component labels before validating the holding. A branch
+        // can meet another farm's lane or several roads on the same island.
+        // If it joins two components the normal full connectivity check applies.
+        bool PrepareFarmAccess(List<Path> staged,out HashSet<Path> affected,out HashSet<Junction> junctions)
         {
-            int connectedRoads=0;
-            foreach(var path in affected)if(connected.Contains(path.Road.id))connectedRoads++;
-            return connectedRoads>0&&affected.Count-connectedRoads==newRoads;
+            affected=new HashSet<Path>(staged);
+            junctions=new HashSet<Junction>();
+            foreach(var path in staged)
+                foreach(var node in path.Junctions)
+                    if(junctions.Add(node))affected.UnionWith(node.Roads.Keys);
+            if(networkRevision!=Revision-staged.Count||staged.Exists(path=>!path.Road.farmConnector))return false;
+            NetworkGroup parent=null;
+            foreach(var path in affected)
+            {
+                if(!networkGroups.TryGetValue(path.Road.id,out var group))continue;
+                if(parent!=null&&parent!=group)return false;
+                parent=group;
+            }
+            if(parent==null||!parent.PublicRoad||mainNetwork!=null&&parent!=mainNetwork)return false;
+            foreach(var path in staged)networkGroups.Add(path.Road.id,parent);
+            networkRevision=Revision;
+            return true;
         }
 
-        void PublishFarmAccess(TerrainMap map,List<Path> staged,FarmRecord farm)
+        void PublishFarmAccess(TerrainMap map,List<Path> staged,FarmRecord farm,bool branch,
+            HashSet<Path> affected,HashSet<Junction> junctions)
         {
             PublishingFarmAccess=true;
             try
             {
+                if(branch)
+                {
+                    map.Farms.InvalidateAccessNear(staged);
+                    FarmNetworkExtended?.Invoke(affected);
+                }
+                else TopologyRevision++;
                 map.Farms.Receive(farm);
-                var affected=new HashSet<Path>(staged);
-                var junctions=new HashSet<Junction>();
-                foreach(var path in staged)
-                foreach(var junction in path.Junctions)
-                {
-                    junctions.Add(junction);
-                    affected.UnionWith(junction.Roads.Keys);
-                }
-                // Keep the cached network when a farm only extends its existing component.
-                if(networkRevision==Revision-staged.Count&&connected.Count>0&&
-                    OnlyExtendsConnectedNetwork(affected,staged.Count))
-                {
-                    foreach(var path in staged)connected.Add(path.Road.id);
-                    networkRevision=Revision;
-                }
                 JunctionsChanged?.Invoke(affected,junctions);
                 foreach(var path in staged)Changed?.Invoke(path,true);
             }

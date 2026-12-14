@@ -44,7 +44,7 @@ namespace ProjectCounty.Foundation
                 }
                 else if(CanFoundAt(home,wet))
                 {
-                    int score=map.Suitability.At(home.X,home.Z).Agriculture;
+                    int score=map.Suitability.AgricultureAt(home.X,home.Z);
                     int index=0;
                     while(index<candidates.Count&&candidates[index].score>=score)index++;
                     candidates.Insert(index,(score,home));
@@ -122,13 +122,23 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        bool CanReachNetwork(RoadNetwork.Path road)=>map.Roads.Roads.Count==1||map.Roads.HasNetworkAccess(road);
+        bool CanReachNetwork(RoadNetwork.Path road)=>map.Roads.Roads.Count==1
+            ?!road.Road.farmConnector:map.Roads.HasNetworkAccess(road);
 
         bool OpenFarmEntrance(RoadNetwork.Path road,RoadNetwork.Station entry)
         {
+            // A long last leg can still carry a branch, but never take the
+            // private end by the yard, an abutment, or an existing junction.
             if(YardAt(entry.Point,460)!=null)return false;
             foreach(var junction in road.Junctions)
-                if(junction.Roads.TryGetValue(road,out float travel)&&Mathf.Abs(travel-entry.Distance)<105)return false;
+            {
+                if(!junction.Roads.TryGetValue(road,out float travel))continue;
+                float gap=Mathf.Abs(travel-entry.Distance);
+                if(gap<105)return false;
+                if(gap<270)
+                    foreach(var arm in junction.Roads.Keys)
+                        if(arm!=road&&arm.Road.farmConnector&&arm.Road.startRoadId==road.Road.id)return false;
+            }
             return true;
         }
 
@@ -156,6 +166,7 @@ namespace ProjectCounty.Foundation
             if(!task.IsCompletedSuccessfully||task.Result is not { } plan||
                 !map.Roads.Roads.TryGetValue(plan.Target.Road.id,out var road)||road!=plan.Target||
                 !CanReachNetwork(road)||!CanFoundAt(plan.Home,wet)||!OpenFarmEntrance(road,road.Nearest(plan.Entry)))return false;
+            if(livePlanning){QueueSite(plan);return false;}
             return TryFoundWithAccess(plan.Home,road,plan.Entry,wet,plan.Route,plan.Surveyed);
         }
 
@@ -293,6 +304,7 @@ namespace ProjectCounty.Foundation
             if(piece==null)return false;
             float angle=Mathf.Atan2(farm.FieldAxis.y,farm.FieldAxis.x);
             var parcel=NewParcel(farm.Id,farm.NextParcel,piece,angle);
+            if(draft!=null){draft.Expansion=parcel;return true;}
             if(map.IsProcedural&&!CanExtend(farm,parcel,piece))return false;
             Claim(farm,parcel);
             Changed?.Invoke(farm,new[]{parcel});
@@ -312,9 +324,9 @@ namespace ProjectCounty.Foundation
                 var axis=Direction(start,end);
                 Vector2 outward=new(axis.y,-axis.x);
                 var middle=FarmPlotGeometry.Move(start,axis,length*.5);
-                foreach(var road in map.Roads.PathsNear(middle,42))
+                foreach(var road in FieldRoads(middle,42))
                 {
-                    if(!PublicAccess(road)||!map.Roads.HasNetworkAccess(road))continue;
+                    if(!PublicAccess(road)||!(draft?.Connected.Contains(road.Road.id)??map.Roads.HasNetworkAccess(road)))continue;
                     var entry=road.Nearest(middle);
                     if(Mathf.Abs(Vector2.Dot(axis,entry.Direction))<.94f||
                         Distance(entry.Point,middle)>road.Profile.HalfWidth+22||
@@ -353,14 +365,13 @@ namespace ProjectCounty.Foundation
         {
             const int limit=3;
             var nearby=new List<(RoadNetwork.Path road,MapPoint entry,double distance)>(limit+1);
-            foreach(var road in map.Roads.Roads.Values)
+            foreach(var road in NearbyFarmLanes(home,nearby,limit))
             {
-                if(!LaneTarget(road))continue;
                 double penalty=road.Road.type switch
                 {
                     RoadType.NarrowLane=>850,
                     RoadType.LocalStreet=>1800,
-                    RoadType.RegionalHighway=>450,
+                    RoadType.RegionalHighway=>1500,
                     RoadType.Arterial=>2500,
                     RoadType.Collector=>road.Road.generated?1050:620,
                     _=>0
@@ -368,25 +379,38 @@ namespace ProjectCounty.Foundation
                 var area=road.Area;
                 double dx=home.X-Math.Clamp(home.X,area.MinX*TerrainMap.Spacing,area.MaxX*TerrainMap.Spacing);
                 double dz=home.Z-Math.Clamp(home.Z,area.MinZ*TerrainMap.Spacing,area.MaxZ*TerrainMap.Spacing);
-                if(nearby.Count==limit&&Math.Sqrt(dx*dx+dz*dz)+penalty>=nearby[^1].distance)continue;
+                if(nearby.Count==limit&&Math.Sqrt(dx*dx+dz*dz)+penalty>nearby[^1].distance)continue;
                 if(!CanReachNetwork(road))continue;
                 var station=road.Nearest(home);
-                if(Consider(station))continue;
-                // Move the junction along the road if this frontage is occupied.
-                for(int i=1;i<=4;i++)
+                if(road.Road.farmConnector)
                 {
-                    float meters=station.Distance+((i+1)/2)*(i%2==1?310:-310);
+                    if(road.Length<220)continue;
+                    station=road.At(Mathf.Clamp(station.Distance,108,road.Length-108));
+                }
+                if(Consider(station))continue;
+                // A usable branch point can lie in a short gap between the
+                // last junction and the protected end of a farm driveway.
+                int steps=road.Road.farmConnector?12:4;
+                float stride=road.Road.farmConnector?150:310;
+                for(int i=1;i<=steps;i++)
+                {
+                    float meters=station.Distance+((i+1)/2)*(i%2==1?stride:-stride);
                     if(meters>=28&&meters<=road.Length-28)Consider(road.At(meters));
                 }
 
                 bool Consider(RoadNetwork.Station entry)
                 {
                     double distance=Distance(home,entry.Point);
-                    double score=distance+penalty;
+                    double score=distance+penalty+BranchCost(road,entry,distance);
                     int position=0;
                     while(position<nearby.Count&&(nearby[position].distance<score||
                         nearby[position].distance==score&&nearby[position].road.Road.id<road.Road.id))position++;
                     if(position==limit||distance<75||!OpenFarmEntrance(road,entry))return false;
+                    // A field can run right up to the shoulder. Try another
+                    // junction before sending a blocked departure to the worker.
+                    var approach=FarmPlotGeometry.Move(entry.Point,Direction(entry.Point,home),
+                        road.Profile.HalfWidth+15);
+                    if(PlotAt(approach)!=null||map.Towns.OwnsPoint(approach))return false;
                     int existing=nearby.FindIndex(candidate=>candidate.road==road);
                     if(existing>=0)
                     {
@@ -419,6 +443,11 @@ namespace ProjectCounty.Foundation
                 FarmPlotGeometry.Overlaps(left,right))return false;
 
             float angle=Mathf.Atan2(across.y,across.x);
+            if(draft!=null)
+            {
+                draft.Facing=facing;draft.Angle=angle;draft.First=left;draft.Second=right;
+                return true;
+            }
             if(prepared!=null||surveyed!=null)return CommitFarm(home,facing,angle,left,right,road.Road.id,prepared,wet,true,surveyed);
             double reach=Distance(entry,approach);
             for(int route=0;route<3;route++)
@@ -493,6 +522,8 @@ namespace ProjectCounty.Foundation
             int id=nextId;
             float heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
             var parcels=StarterParcels(id,first,second,angle);
+            var left=FarmPlotGeometry.Bounds(first).Samples;
+            var right=FarmPlotGeometry.Bounds(second).Samples;
             bool built=map.Roads.BuildFarmAccess(map,requests,road,wet,SuitableAccess,
                 access=>new FarmRecord{id=id,accessRoad=access,x=home.X,z=home.Z,heading=heading,
                     wait=GrowthInterval,parcels=parcels},terrainFollowing,surveyed);
@@ -507,9 +538,15 @@ namespace ProjectCounty.Foundation
                 foreach(var point in path.Stations)
                     if(!path.OnSpan(point.Distance)&&(!Dry(point.Point,wet)||Math.Abs(point.Height-map.GroundHeight(point.Point))>limit))
                         return false;
-                Paths64 corridor=FarmPlotGeometry.Road(path);
-                return FarmPlotGeometry.Acres(Clipper.Intersect(first,corridor,FillRule.NonZero))<=.002&&
-                    FarmPlotGeometry.Acres(Clipper.Intersect(second,corridor,FillRule.NonZero))<=.002;
+                return Clear(first,left)&&Clear(second,right);
+
+                bool Clear(Paths64 field,TerrainMap.SampleArea area)
+                {
+                    var roadArea=path.Area;
+                    if(area.MaxX<roadArea.MinX||area.MinX>roadArea.MaxX||
+                        area.MaxZ<roadArea.MinZ||area.MinZ>roadArea.MaxZ)return true;
+                    return FarmPlotGeometry.Acres(Clipper.Intersect(field,FarmPlotGeometry.Road(path),FillRule.NonZero))<=.002;
+                }
             }
         }
     }

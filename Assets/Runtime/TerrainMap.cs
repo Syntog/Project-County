@@ -424,6 +424,27 @@ namespace ProjectCounty.Foundation
             Committed(samples);
         }
 
+        internal SavedSample[] LocalEdits(SampleArea area)
+        {
+            if(edits.Count==0)return Array.Empty<SavedSample>();
+            var samples=new List<SavedSample>();
+            int left=ClampSample(area.MinX-3),right=ClampSample(area.MaxX+3);
+            int bottom=ClampSample(area.MinZ-3),top=ClampSample(area.MaxZ+3);
+            if(edits.Count<(long)(right-left+1)*(top-bottom+1))
+            {
+                foreach(var (key,h) in edits)
+                {
+                    int x=X(key),z=Z(key);
+                    if(x>=left&&x<=right&&z>=bottom&&z<=top)samples.Add(new SavedSample{x=x,z=z,height=h});
+                }
+            }
+            else
+                for(int z=bottom;z<=top;z++)
+                for(int x=left;x<=right;x++)
+                    if(edits.TryGetValue(Key(x,z),out float h))samples.Add(new SavedSample{x=x,z=z,height=h});
+            return samples.ToArray();
+        }
+
         public SavedSample[] Export()
         {
             var samples=new SavedSample[edits.Count];

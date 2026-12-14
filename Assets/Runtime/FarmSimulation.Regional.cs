@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
     {
         // The regional builder runs on a fresh map with the full public road
         // graph installed. A site never changes that graph or creates a town.
-        internal void SeedRegional(CancellationToken token,Action<float,string> progress)
+        internal void SeedRegional(CancellationToken token,Action<float,string> progress,int budget=1800)
         {
             token.ThrowIfCancellationRequested();
             progress?.Invoke(0,"Surveying farmland along county roads");
@@ -50,7 +50,6 @@ namespace ProjectCounty.Foundation
 
             // Give each district its best site before filling in its neighbors.
             // Bound the cost of initial generation only, never live growth.
-            const int budget=1800;
             var districts=new HashSet<(int x,int z)>();
             var remaining=new List<int>();
             int placed=0;
@@ -98,7 +97,7 @@ namespace ProjectCounty.Foundation
             bool Wet(MapPoint p)=>map.WaterKind(p.X,p.Z)!=0;
             var home=entry.Offset(side*35);
             if(!CanFoundAt(home,Wet)||!LandAccess.ClearDriveway(map,home,entry.Point,road.Profile.HalfWidth)||
-                map.Suitability.At(home.X,home.Z).Agriculture<35)return false;
+                map.Suitability.AgricultureAt(home.X,home.Z)<35)return false;
 
             var facing=Direction(home,entry.Point);
             Vector2 along=entry.Direction;

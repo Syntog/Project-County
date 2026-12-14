@@ -37,7 +37,8 @@ namespace ProjectCounty.Foundation
             bool entry=Array.IndexOf(args,"-roadEntrySmoke")>=0;
             bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
             bool mountain=entry||switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
-            bool regional=Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
+            bool farmPace=Array.IndexOf(args,"-farmPaceSmoke")>=0;
+            bool regional=farmPace||Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
             bool world=rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
@@ -53,8 +54,8 @@ namespace ProjectCounty.Foundation
                         problem??=message+"\n"+trace;
                 }
                 Application.logMessageReceived+=Log;
-                float deadline=Time.realtimeSinceStartup+(regional?360:180);
-                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry):HudSmoke(workshop,signal);
+                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional?360:180);
+                var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry,farmPace):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
                     try
@@ -76,6 +77,7 @@ namespace ProjectCounty.Foundation
                 else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
                 else if(entry)Debug.Log("Road entry smoke passed. Captured the city approaches and downhill side of a gravel climb.");
                 else if(switchback)Debug.Log("Switchback smoke passed. Captured the mountain road and its overlay at multiple scales.");
+                else if(farmPace)Debug.Log("Farm pace smoke passed.");
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -505,7 +507,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain,bool switchback,bool entry)
+        static IEnumerator WorldSmoke(TerrainWorkshop workshop,bool survey,bool settlements,bool municipal,bool regional,bool mountain,bool switchback,bool entry,bool farmPace)
         {
             const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(TerrainWorkshop);
@@ -676,15 +678,15 @@ namespace ProjectCounty.Foundation
                 if(regional)
                 {
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
-                    if(mountain)
+                    if(mountain||farmPace)
                     {
-                        string code=entry?"PCW6-MT-994664-50-50-100-50-08-R":
+                        string code=farmPace?"PCW6-CO-695549-50-50-50-50-08-R":entry?"PCW6-MT-994664-50-50-100-50-08-R":
                             switchback?"PCW6-MT-180129-50-50-100-50-08-R":"PCW6-MT-255011-50-50-73-50-08-R";
-                        Check(WorldRecipe.TryParse(code,out var recipe),"Invalid mountain code.");
+                        Check(WorldRecipe.TryParse(code,out var recipe),"Invalid smoke test world code.");
                         Write("draft",recipe);
                         Call("RequestPreview",true);
                     }
-                    string prefix=entry?"entry-":switchback?"switchback-":mountain?"mountain-":"regional-";
+                    string prefix=farmPace?"farm-pace-":entry?"entry-":switchback?"switchback-":mountain?"mountain-":"regional-";
                     while(!Ready())yield return null;
                     Shot(prefix+"setup");
                     var requested=Accept();
@@ -733,12 +735,35 @@ namespace ProjectCounty.Foundation
                     Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
                     Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
                         "Incorrect mix of starting roads.");
-                    if(Array.IndexOf(Environment.GetCommandLineArgs(),"-agricultureSmoke")>=0)
+                    if(farmPace||Array.IndexOf(Environment.GetCommandLineArgs(),"-agricultureSmoke")>=0)
                     {
                         Call("VisitFarm",true);
                         var remote=Read<FarmSimulation.Farm>("pinnedFarm");
                         Check(remote!=null&&built.Roads.Roads[remote.AccessRoad].Road.farmConnector&&
                             built.Farms.AccessFor(remote).Complete,"Remote farm did not have a connected gravel lane.");
+                        if(farmPace)
+                        {
+                            var live=Read<TerrainSession>("session");
+                            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-denseFarms")>=0)
+                                built.Farms.SeedRegional(System.Threading.CancellationToken.None,null,2100);
+                            live.SetAutomaticFarms(true);
+                            live.SetSimulationSpeed(3);
+                            Write("pitch",43.155f);Write("heading",94.545f);
+                            var pace=MeasureFarmPace(workshop,built,live);
+                            try {while(pace.MoveNext())yield return pace.Current;}
+                            finally {(pace as IDisposable)?.Dispose();}
+                            Shot("farm-pace");
+                            var shared=SharedFarmLane(built);
+                            Call("ClearOverlays");
+                            Call("ToggleLayer",1);Call("ToggleLayer",2);
+                            Call("PinFarm",shared.farm,null);
+                            Call("SetFocus",shared.point.X,shared.point.Z);
+                            Write("pitch",90f);Write("heading",0f);Write("range",shared.range);
+                            for(int i=0;i<90;i++)yield return null;
+                            Check(Read<bool>("roadOverlay")&&Read<bool>("farmOverlay"),"Missing farm or road layer.");
+                            Shot("farm-shared");
+                            yield break;
+                        }
                         for(int i=0;i<95;i++)yield return null;
                         Shot("farms-remote");
                         Call("SetFocus",remote.Home.X,remote.Home.Z);
@@ -1444,6 +1469,124 @@ namespace ProjectCounty.Foundation
                 RenderTexture.ReleaseTemporary(target);
                 Destroy(frame);
             }
+        }
+
+        static IEnumerator MeasureFarmPace(TerrainWorkshop workshop,TerrainMap map,TerrainSession session)
+        {
+            const int warmup=200,count=2048;
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            var focus=type.GetField("focus",flags);
+            var range=type.GetField("range",flags);
+            var frames=new double[count];
+            var farms=new double[count];
+            var cities=new double[count];
+            var known=new HashSet<int>(map.Farms.Farms.Keys);
+            int expansions=0,foundings=0;
+            map.Farms.Changed+=CountChange;
+            try
+            {
+                for(int i=-warmup;i<0;i++){Pan(i+1);yield return null;}
+                expansions=foundings=0;
+                double start=session.Clock.Seconds;
+                for(int i=0;i<count;i++)
+                {
+                    Pan(i+1);
+                    yield return null;
+                    // unscaledDeltaTime measures the preceding rendered frame.
+                    if(i!=0)frames[i-1]=Time.unscaledDeltaTime*1000d;
+                    farms[i]=session.LastFarmGrowthMilliseconds;
+                    cities[i]=session.LastCityGrowthMilliseconds;
+                }
+                if(!session.AutomaticFarmsEnabled||session.SimulationSpeed!=3||session.Clock.Seconds<=start)
+                    throw new InvalidOperationException("Automatic farm growth did not run at 3x.");
+                double elapsed=session.Clock.Seconds-start;
+                int expanded=expansions,created=foundings;
+                yield return null;
+                frames[^1]=Time.unscaledDeltaTime*1000d;
+                if(expanded==0||created==0)throw new InvalidOperationException("The farm survey did not produce both growth and new holdings.");
+                Debug.Log($"Farm pace {map.World.Recipe.Code}, {map.Farms.Farms.Count} farms, {Screen.width}x{Screen.height}, 3x, {warmup} warmup, "+
+                    $"{count} frames, {elapsed:F2} simulated seconds, {expanded} farm expansions, {created} new farms.");
+                Report("frame_interval_ms",frames);
+                Report("farm_growth_ms",farms);
+                Report("city_growth_ms",cities);
+            }
+            finally {map.Farms.Changed-=CountChange;}
+
+            void Pan(int step)
+            {
+                double phase=step*2*Math.PI/count;
+                focus.SetValue(workshop,new MapPoint(1036285.16676803+5200*Math.Sin(phase),
+                    1000584.4473909+3300*Math.Sin(phase*2)));
+                range.SetValue(workshop,37541.82f+(float)(8300*Math.Sin(phase*3)));
+            }
+            void CountChange(FarmSimulation.Farm farm,FarmParcel[] added)
+            {
+                if(added==null||added.Length==0)return;
+                if(known.Add(farm.Id))foundings++;
+                else expansions++;
+            }
+            static void Report(string label,double[] samples)
+            {
+                Array.Sort(samples);
+                double sum=0;
+                int over16=0,over33=0;
+                foreach(double ms in samples)
+                {
+                    sum+=ms;
+                    if(ms>16.67)over16++;
+                    if(ms>33.3)over33++;
+                }
+                int n=samples.Length;
+                Debug.Log($"Farm pace {label} mean {sum/n:F3}, p95 {samples[(int)Math.Ceiling(n*.95)-1]:F3}, "+
+                    $"p99 {samples[(int)Math.Ceiling(n*.99)-1]:F3}, max {samples[^1]:F3}, "+
+                    $"over 16.67 ms {over16}/{n}, over 33.3 ms {over33}/{n}");
+            }
+        }
+
+        static (FarmSimulation.Farm farm,MapPoint point,float range) SharedFarmLane(TerrainMap map)
+        {
+            // Identify a real shared trunk by walking the two or more routes
+            // from independent farmyards. Prefer a fork with several yards in view.
+            var served=new Dictionary<RoadNetwork.Path,List<FarmSimulation.Farm>>();
+            foreach(var farm in map.Farms.Farms.Values)
+            {
+                int id=farm.AccessRoad;
+                while(map.Roads.Roads.TryGetValue(id,out var path)&&path.Road.farmConnector)
+                {
+                    if(!served.TryGetValue(path,out var list))served.Add(path,list=new());
+                    if(list.Count>0&&list[^1]==farm)throw new InvalidOperationException("Cyclic farm lane.");
+                    list.Add(farm);
+                    id=path.Road.startRoadId;
+                }
+            }
+            int best=-1;
+            var choice=(farm:(FarmSimulation.Farm)null,point:default(MapPoint),range:0f);
+            foreach(var (path,users) in served)
+            {
+                if(users.Count<2)continue;
+                foreach(var node in path.Junctions)
+                {
+                    int arms=0;
+                    foreach(var arm in node.Arms)if(arm.Road.Road.farmConnector)arms++;
+                    if(arms<3)continue;
+                    int visible=0;
+                    float farthest=0;
+                    foreach(var user in users)
+                    {
+                        float distance=user.Home.RelativeTo(node.Point,0).magnitude;
+                        if(distance<=12000)visible++;
+                        farthest=Math.Max(farthest,distance);
+                    }
+                    int score=100*visible+users.Count;
+                    if(score<=best)continue;
+                    best=score;
+                    choice=(users[0],node.Point,Mathf.Clamp(3*farthest,15000,36000));
+                }
+            }
+            if(best<0)throw new InvalidOperationException("No junction serves multiple farmyards.");
+            Debug.Log($"Farm pace shared lane at {choice.point.X:F1}, {choice.point.Z:F1}, range {choice.range:F0} m.");
+            return choice;
         }
 
         // Hidden Windows players can skip back-buffer and IMGUI repaints.

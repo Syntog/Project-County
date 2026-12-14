@@ -58,6 +58,7 @@ public static class FoundationBuild
         VerifyFarms();
         VerifyFarmRoadCuts();
         AgricultureCheck.Verify();
+        FarmRoadCheck.Verify();
         FarmSessionCheck.Verify();
         VerifyJurisdictions();
         VerifyMapCamera();

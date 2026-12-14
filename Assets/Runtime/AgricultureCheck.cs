@@ -80,7 +80,9 @@ namespace ProjectCounty.Foundation
             Require(counties.Count>=2,"farms confined to one county");
             if(edit)Require(uses.IsSupersetOf(new[]{FarmLand.Wheat,FarmLand.Woodland,FarmLand.Orchard,FarmLand.Pasture})&&
                 bins.Count(n=>n>0)>=4,"missing farm sizes or land uses");
-            CheckRoutes(map);
+            var entrances=CheckRoutes(map);
+            if(edit)Require(entrances.Values.Distinct().Count()<entrances.Count,
+                "the plains seed built a separate public entrance for every remote farm");
             if(edit)CheckManagement(map);
             RoundTrip(map);
             CheckSharedRegion(map);
@@ -135,12 +137,12 @@ namespace ProjectCounty.Foundation
             var farms=map.Farms.Farms;
             int last=farms.Keys.Max(),roads=map.Roads.Roads.Count;
             Require(map.ManualRoadsOnly,"expected the workshop's road policy");
-            for(int i=0;i<=12;i++)map.Farms.Advance(i,Wet,false);
+            for(int i=0;i<=12;i++)map.Farms.AdvanceFrame(i,Wet,false,null);
             Require(farms.Keys.Max()==last&&map.Roads.Roads.Count==roads,"an inactive survey changed the region");
             var elapsed=Stopwatch.StartNew();
             for(int tick=13;tick<240&&elapsed.Elapsed.TotalSeconds<15;tick++)
             {
-                map.Farms.Advance(tick,Wet);
+                map.Farms.AdvanceFrame(tick,Wet,true,null);
                 if(map.Roads.Roads.Count==roads){Thread.Sleep(10);continue;}
                 var farm=farms[farms.Keys.Max()];
                 Require(farm.Id>last&&map.Roads.Roads[farm.AccessRoad].Road.farmConnector&&
@@ -153,9 +155,12 @@ namespace ProjectCounty.Foundation
             Require(false,"outlying farms never appeared after resuming the simulation");
         }
 
-        static void CheckRoutes(TerrainMap map)
+        // The first gravel leg off the public road identifies an entrance.
+        // Several unrelated entrances can share a county road ID.
+        internal static Dictionary<int,int> CheckRoutes(TerrainMap map)
         {
             var surveyed=new HashSet<int>();
+            var entrances=new Dictionary<int,int>();
             // Follow each driveway backwards through real junctions to the
             // public road. Proximity alone cannot show a connected route.
             foreach(var farm in map.Farms.Farms.Values)
@@ -171,7 +176,9 @@ namespace ProjectCounty.Foundation
                     Require(visited.Add(path.Road.id),$"cyclic farm road to farm {farm.Id}");
                     surveyed.Add(path.Road.id);
                     Require(map.Roads.Roads.TryGetValue(path.Road.startRoadId,out var previous)&&
-                        path.Junctions.Any(j=>j.Roads.ContainsKey(previous)),$"broken junction on farm road {path.Road.id}");
+                        path.Junctions.Any(j=>j.Roads[path]<=2&&j.Roads.ContainsKey(previous)&&
+                            previous.Junctions.Contains(j)),$"broken junction on farm road {path.Road.id}");
+                    if(!previous.Road.farmConnector)entrances.Add(farm.Id,path.Road.id);
                     path=previous;
                 }
                 Require(!path.Structured&&path.Road.type is not (RoadType.DividedHighway or RoadType.Interstate),
@@ -179,15 +186,18 @@ namespace ProjectCounty.Foundation
             }
             int count=0;
             float steepest=0;
+            double meters=0;
             foreach(var path in map.Roads.Roads.Values)
             {
                 var road=path.Road;
                 if(!road.farmConnector)continue;
                 count++;
+                meters+=path.Length;
                 Require(surveyed.Contains(road.id),$"gravel road {road.id} has no farm");
                 Require(road.type==RoadType.RuralGravel&&RoadNetwork.ValidRecord(road)&&map.Roads.HasNetworkAccess(path),
                     $"invalid gravel access road {road.id}");
-                Require(map.Farms.PlanCuts(path).Length==0,$"farm road {road.id} cuts through a plot");
+                Require(!map.Farms.BlocksRoad(path)&&map.Farms.PlanCuts(path).Length==0,
+                    $"farm road {road.id} cuts through a yard or plot");
                 float grade=path.GradePercent;
                 if(road.groundProfile is {Length:>1} heights)
                     for(int i=1;i<heights.Length;i++)
@@ -208,7 +218,12 @@ namespace ProjectCounty.Foundation
                 }
             }
             Require(count>0,"no new gravel roads");
-            Debug.Log($"System 05 checked {count} gravel segments, maximum grade {steepest:F2}%");
+            var groups=entrances.Values.GroupBy(id=>id).Select(g=>g.Count()).ToArray();
+            Require(groups.Length>0,"no farm connected to a public road");
+            Debug.Log($"System 05 checked {count} gravel segments, maximum grade {steepest:F2}%, "+
+                $"{entrances.Count} farms, public entrances {groups.Length}, {groups.Count(n=>n>1)} shared, "+
+                $"largest group {groups.Max()}, {meters/entrances.Count:F0} m of new gravel per farm");
+            return entrances;
         }
 
         static void CheckManagement(TerrainMap map)

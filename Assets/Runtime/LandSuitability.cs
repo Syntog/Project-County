@@ -104,11 +104,17 @@ namespace ProjectCounty.Foundation
         }
 
         public SiteSurvey At(double x,double z)=>At(x,z,null);
-        internal SiteSurvey At(double x,double z,SurveyBatch batch)
+        internal SiteSurvey At(double x,double z,SurveyBatch batch)=>Survey(x,z,batch,true);
+
+        // Farm reviews use exactly the same soil, drainage and terrain score.
+        // No part of Agriculture depends on the jobs and freight route survey.
+        internal int AgricultureAt(double x,double z)=>Survey(x,z,null,false).Agriculture;
+
+        SiteSurvey Survey(double x,double z,SurveyBatch batch,bool includeAccess)
         {
             var p=new MapPoint(x,z);
             if(!InBounds(p))throw new ArgumentOutOfRangeException(nameof(x),"Site is outside the region.");
-            var access=routes.At(x,z);
+            var access=includeAccess?routes.At(x,z):default;
             var region=map.World?.Survey;
             int cell=region?.Index(x,z)??0;
             float soil=map.Fertility(p);

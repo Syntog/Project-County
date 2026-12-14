@@ -68,19 +68,41 @@ namespace ProjectCounty.Foundation
         }
 
         readonly Dictionary<Farm,HoldingAccess> accessChecks=new();
-        readonly Dictionary<int,int> accessGroups=new();
         int accessRevision=-1;
 
         internal void InvalidateAccess(Farm farm=null)
         {
             if(farm!=null){accessChecks.Remove(farm);return;}
-            accessChecks.Clear();accessGroups.Clear();
-            accessRevision=map.Roads.Revision;
+            accessChecks.Clear();
+            accessRevision=map.Roads.TopologyRevision;
+        }
+
+        // An extension within one component can open a new entrance or
+        // interrupt a driveway only near its footprint. The path bounds
+        // already include a 125 m margin, wider than the longest driveway.
+        internal void InvalidateAccessNear(List<Path> staged)
+        {
+            if(accessChecks.Count==0)return;
+            foreach(var path in staged)
+            {
+                var area=path.Area;
+                var bounds=new FarmBounds(area.MinX*TerrainMap.Spacing,area.MinZ*TerrainMap.Spacing,
+                    area.MaxX*TerrainMap.Spacing,area.MaxZ*TerrainMap.Spacing);
+                foreach(long key in Buckets(bounds))
+                {
+                    if(yards.TryGetValue(key,out var homes))
+                        foreach(var farm in homes)
+                            if(bounds.Contains(farm.Home))accessChecks.Remove(farm);
+                    if(spatial.TryGetValue(key,out var plots))
+                        foreach(var plot in plots)
+                            if(bounds.Overlaps(plot.Bounds))accessChecks.Remove(plot.Owner);
+                }
+            }
         }
 
         internal HoldingAccess AccessFor(Farm farm)
         {
-            if(accessRevision!=map.Roads.Revision)InvalidateAccess();
+            if(accessRevision!=map.Roads.TopologyRevision)InvalidateAccess();
             if(!accessChecks.TryGetValue(farm,out var access))
                 accessChecks[farm]=access=Evaluate(farm.Id,farm.Home,farm.AccessRoad,FieldsFor(farm));
             return access;
@@ -88,15 +110,25 @@ namespace ProjectCounty.Foundation
 
         bool CanExtend(Farm farm,FarmParcel parcel,Paths64 piece)
         {
+            var candidate=new AccessField(parcel.id,piece);
+            // Adding land cannot remove the existing holding's routes. A
+            // machine-width connection to a reachable field is sufficient.
+            if(accessRevision==map.Roads.TopologyRevision&&
+                accessChecks.TryGetValue(farm,out var access)&&access.Complete)
+            {
+                var b=candidate.Bounds.Expanded(.25);
+                foreach(var plot in PlotsIn(b.Left,b.Bottom,b.Right,b.Top))
+                    if(plot.Owner==farm&&access.CanReach(plot.Record.id)&&candidate.SharesEdge(plot.Paths))
+                        return true;
+            }
             var fields=FieldsFor(farm);
-            fields.Add(new AccessField(parcel.id,piece));
+            fields.Add(candidate);
             return Evaluate(farm.Id,farm.Home,farm.AccessRoad,fields).Complete;
         }
 
         internal bool CanWork(FarmRecord record,Plot transfer=null)
         {
             if(record?.parcels==null||record.parcels.Length==0||!Valid(record))return false;
-            if(accessRevision!=map.Roads.Revision)InvalidateAccess();
             var fields=new List<AccessField>(record.parcels.Length);
             foreach(var parcel in record.parcels)
                 if(parcel.land!=FarmLand.Verge)
@@ -147,16 +179,7 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        bool SameNetwork(Path a,Path b)
-        {
-            if(a==b)return true;
-            if(!accessGroups.TryGetValue(a.Road.id,out int group))
-            {
-                group=a.Road.id;
-                foreach(int id in RoadNetwork.ConnectedTo(a))accessGroups[id]=group;
-            }
-            return accessGroups.TryGetValue(b.Road.id,out int other)&&group==other;
-        }
+        bool SameNetwork(Path a,Path b)=>map.Roads.SameNetwork(a,b);
 
         HoldingAccess Evaluate(int owner,MapPoint yard,int roadId,List<AccessField> fields,Path proposed=null,
             Plot transfer=null)

@@ -844,10 +844,12 @@ namespace ProjectCounty.Foundation
         float WaterSurfaceAt(MapPoint point)=>WaterSurfaceAt(point,true);
         // Site surveys already check natural rivers. Only sample simulated water here.
         bool Flooded(MapPoint point)=>float.IsFinite(WaterSurfaceAt(point,false));
-        float WaterSurfaceAt(MapPoint point,bool includeNatural)
+        float WaterSurfaceAt(MapPoint point,bool includeNatural)=>SurfaceAt(map,water?.Surfaces,point,includeNatural);
+        internal static float SurfaceAt(TerrainMap map,IReadOnlyDictionary<WaterFlow.TileKey,WaterWorld.Surface> surfaces,
+            MapPoint point,bool includeNatural)
         {
             var key=WaterWorld.TileAt(point.X,point.Z);
-            if(water!=null&&water.Surfaces.TryGetValue(key,out var surface))
+            if(surfaces!=null&&surfaces.TryGetValue(key,out var surface)&&surface.Depth!=null)
             {
                 int x=(int)(point.X/TerrainMap.Spacing)-key.X*WaterFlow.Side;
                 int z=(int)(point.Z/TerrainMap.Spacing)-key.Z*WaterFlow.Side;
@@ -1212,7 +1214,7 @@ namespace ProjectCounty.Foundation
             map.Towns.AdvanceRural(time,WaterCover,grow);
             if(ruralCursor!=map.Towns.RuralCursor)PublishRuralProgress();
             long citiesEnd=Stopwatch.GetTimestamp();
-            map.Farms.Advance(time,WaterCover,grow&&map.AutomaticFarmsEnabled);
+            map.Farms.AdvanceFrame(time,WaterCover,grow&&map.AutomaticFarmsEnabled,water);
             LastCityGrowthMilliseconds=ElapsedMilliseconds(simulationStart,citiesEnd);
             LastFarmGrowthMilliseconds=ElapsedMilliseconds(citiesEnd,Stopwatch.GetTimestamp());
             if(waterUpdates.Count==0||start<nextWater||ready.Count==0)return;

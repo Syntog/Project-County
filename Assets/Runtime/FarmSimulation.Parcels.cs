@@ -11,17 +11,34 @@ namespace ProjectCounty.Foundation
         {
             if(farms.Count==0)return false;
             double pad=path.Profile.HalfWidth+8;
-            float previous=0;
+            var previous=path.Stations[0].Point;
             foreach(var at in path.Stations)
             {
                 if(path.Road.structure==RoadStructure.Tunnel&&path.OnSpan(at.Distance))continue;
-                if(YardAt(at.Point,pad)!=null)return true;
-                // Long survey legs have stations up to 96 m apart. Check the
-                // intervening road as well before registering any farm access.
-                if(!path.Road.farmConnector)continue;
-                for(float d=previous+10;d<at.Distance;d+=10)
-                    if(YardAt(path.At(d).Point,pad)!=null)return true;
-                previous=at.Distance;
+                if(!path.Road.farmConnector)
+                {
+                    if(YardAt(at.Point,pad)!=null)return true;
+                    continue;
+                }
+                // Survey segments can be 96 m long. Test yards along each
+                // segment continuously, skipping empty buckets in one lookup.
+                var end=at.Point;
+                double dx=end.X-previous.X,dz=end.Z-previous.Z;
+                int right=Bucket(Math.Max(previous.X,end.X)+pad),top=Bucket(Math.Max(previous.Z,end.Z)+pad);
+                for(int x=Bucket(Math.Min(previous.X,end.X)-pad);x<=right;x++)
+                for(int z=Bucket(Math.Min(previous.Z,end.Z)-pad);z<=top;z++)
+                {
+                    if(!yards.TryGetValue(Key(x,z),out var nearby))continue;
+                    foreach(var farm in nearby)
+                    {
+                        double px=farm.Home.X-previous.X,pz=farm.Home.Z-previous.Z;
+                        if(px<Math.Min(0,dx)-pad||px>Math.Max(0,dx)+pad||
+                            pz<Math.Min(0,dz)-pad||pz>Math.Max(0,dz)+pad)continue;
+                        // The separating axis perpendicular to this segment.
+                        if(Math.Abs(px*dz-pz*dx)<=pad*(Math.Abs(dx)+Math.Abs(dz)))return true;
+                    }
+                }
+                previous=end;
             }
             return false;
         }
@@ -161,6 +178,7 @@ namespace ProjectCounty.Foundation
                 long key=Key(Bucket(farm.Home.X),Bucket(farm.Home.Z));
                 if(!yards.TryGetValue(key,out var nearby))yards.Add(key,nearby=new List<Farm>());
                 nearby.Add(farm);
+                map.Towns.FarmAdded(farm);
                 LandChanged?.Invoke(Around(farm.Home,YardHalf).Samples);
             }
             farm.NextParcel=Math.Max(farm.NextParcel,record.nextParcel);
@@ -242,7 +260,19 @@ namespace ProjectCounty.Foundation
         {
             var records=new FarmRecord[farms.Count];
             int i=0;
-            foreach(var farm in farms.Values)records[i++]=Export(farm);
+            foreach(var farm in farms.Values)
+            {
+                var record=records[i++]=Export(farm);
+                // Save the last committed state. Re-run the same seeded review
+                // on load if its field was still being surveyed when saved.
+                foreach(var job in pendingFields)
+                    if(job.Holding?.id==record.id&&job.Holding.review==record.review&&!job.Invalidated)
+                    {
+                        record.review=Math.Max(0,record.review-1);
+                        record.wait=0;
+                        break;
+                    }
+            }
             return records;
         }
 
@@ -288,6 +318,7 @@ namespace ProjectCounty.Foundation
             farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextFounding=now+2;
             InvalidateAccess();
             foundingCooldowns.Clear();
+            map.Towns.FarmsReset();
             Reset?.Invoke();
             if(records!=null)foreach(var record in records)Receive(record);
             if(saved==null){ResetSurveys();return;}

@@ -263,8 +263,17 @@ namespace ProjectCounty.Foundation
         internal int NextId=>nextId;
         int networkRevision=-1;
         internal bool RegionalAccess {get;set;}
-        HashSet<int> connected;
+        sealed class NetworkGroup
+        {
+            internal int Id,Count;
+            internal bool PublicRoad,Town;
+        }
+        readonly Dictionary<int,NetworkGroup> networkGroups=new();
+        NetworkGroup mainNetwork;
         internal int Revision {get;private set;}
+        // Public roads, removals and links between networks change the region.
+        // Adding a private branch only affects the roads along its route.
+        internal int TopologyRevision {get;private set;}
         public IReadOnlyDictionary<int,Path> Roads=>roads;
         public event Action<Path,bool> Changed;
         internal event Action<Path,FarmParcelChange[]> Built;
@@ -450,14 +459,14 @@ namespace ProjectCounty.Foundation
             return Design(map,road,request,wet);
         }
 
-        Blueprint Check(TerrainMap map,Path path,Func<MapPoint,bool> wet)
+        Blueprint Check(TerrainMap map,Path path,Func<MapPoint,bool> wet,bool preview=true)
         {
             RoadRecord road=path.Road;
             var profile=path.Profile;
             string warning=path.GradePercent>profile.RecommendedGrade?"Above the recommended grade for this road.":
                 path.CurveAngle>profile.RecommendedTurn?"Above the recommended turn angle for this road.":null;
             var contacts=FindContacts(path);
-            AttachPreview(path,contacts);
+            if(preview)AttachPreview(path,contacts);
             for(int i=0;i<path.Stations.Length;i++)
             {
                 Station station=path.Stations[i];
@@ -724,7 +733,7 @@ namespace ProjectCounty.Foundation
             return Register(path,false);
         }
 
-        bool Register(Path path,bool notify)
+        bool Register(Path path,bool notify,bool staged=false)
         {
             var road=path.Road;
             roads.Add(road.id,path);
@@ -732,6 +741,7 @@ namespace ProjectCounty.Foundation
             Index(path,true);
             RegisterJunctions(path,true,notify);
             Revision++;
+            if(!staged)TopologyRevision++;
             if(notify)Changed?.Invoke(path,true);
             return true;
         }
@@ -742,6 +752,7 @@ namespace ProjectCounty.Foundation
             Index(path,false);
             RegisterJunctions(path,false,true);
             Revision++;
+            TopologyRevision++;
             Changed?.Invoke(path,false);
             return true;
         }
@@ -788,6 +799,7 @@ namespace ProjectCounty.Foundation
                 foreach(RoadRecord road in ordered)Add(road,false);
             }
             Revision++;
+            TopologyRevision++;
             Reset?.Invoke();
         }
 
@@ -798,37 +810,70 @@ namespace ProjectCounty.Foundation
             junctionBuckets=ready.junctionBuckets;
             nextId=Math.Max(nextId,ready.nextId);
             Revision++;
+            TopologyRevision++;
             Reset?.Invoke();
+        }
+
+        // Label all components once, using real junctions rather than stored
+        // parent IDs. Removing a middle leg can isolate several shared branches.
+        void IndexNetworks()
+        {
+            if(networkRevision==Revision)return;
+            networkGroups.Clear();
+            mainNetwork=null;
+            var pending=new Queue<Path>();
+            foreach(var root in roads.Values)
+            {
+                if(networkGroups.ContainsKey(root.Road.id))continue;
+                var group=new NetworkGroup{Id=root.Road.id};
+                networkGroups.Add(root.Road.id,group);
+                pending.Enqueue(root);
+                while(pending.TryDequeue(out var path))
+                {
+                    var road=path.Road;
+                    group.Count++;
+                    group.Id=Math.Min(group.Id,road.id);
+                    if(!road.farmConnector)
+                    {
+                        group.PublicRoad=true;
+                        if(road.generated&&road.type is RoadType.LocalStreet or RoadType.Arterial or RoadType.Collector)
+                            group.Town=true;
+                    }
+                    foreach(var junction in path.Junctions)
+                        foreach(var neighbor in junction.Roads.Keys)
+                            if(networkGroups.TryAdd(neighbor.Road.id,group))pending.Enqueue(neighbor);
+                }
+            }
+            // Classic maps use the largest generated network. Preserve the
+            // original generated-road iteration order when sizes tie.
+            if(!RegionalAccess)
+                foreach(var path in roads.Values)
+                {
+                    if(!path.Road.generated||path.Road.farmConnector)continue;
+                    var group=networkGroups[path.Road.id];
+                    if(mainNetwork==null||group.Count>mainNetwork.Count)mainNetwork=group;
+                }
+            networkRevision=Revision;
+        }
+
+        internal int ComponentId(Path path)
+        {
+            IndexNetworks();
+            return networkGroups.TryGetValue(path.Road.id,out var group)?group.Id:0;
+        }
+
+        internal bool SameNetwork(Path a,Path b)
+        {
+            int id=ComponentId(a);
+            return id!=0&&id==ComponentId(b);
         }
 
         internal bool HasNetworkAccess(Path path)
         {
-            if(networkRevision!=Revision)
-            {
-                networkRevision=Revision;
-                connected=new HashSet<int>();
-                var visited=new HashSet<int>();
-                foreach(var road in roads.Values)
-                {
-                    if(!road.Road.generated||road.Road.farmConnector||visited.Contains(road.Road.id))continue;
-                    var component=ConnectedTo(road);
-                    visited.UnionWith(component);
-                    // Each island can serve its own farms. A severed gravel
-                    // spur without any town streets no longer provides access.
-                    if(RegionalAccess)
-                    {
-                        foreach(int id in component)
-                        {
-                            var street=roads[id].Road;
-                            if(!street.generated||street.type is not (RoadType.LocalStreet or RoadType.Arterial or RoadType.Collector))continue;
-                            connected.UnionWith(component);
-                            break;
-                        }
-                    }
-                    else if(component.Count>connected.Count)connected=component;
-                }
-            }
-            return !RegionalAccess&&connected.Count==0?path.Junctions.Count>0:connected.Contains(path.Road.id);
+            IndexNetworks();
+            if(!networkGroups.TryGetValue(path.Road.id,out var group))return false;
+            if(RegionalAccess)return group.Town;
+            return mainNetwork!=null?group==mainNetwork:group.PublicRoad&&path.Junctions.Count>0;
         }
 
         internal bool AddGenerated(TerrainMap map,RoadRecord road,Func<MapPoint,bool> wet)

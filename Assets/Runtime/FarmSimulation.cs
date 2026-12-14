@@ -109,6 +109,9 @@ namespace ProjectCounty.Foundation
             this.map=map;
             map.Roads.Changed+=RoadChanged;
             map.Roads.Reset+=ResetSurveys;
+            map.Changed+=InvalidateFields;
+            LandChanged+=InvalidateFields;
+            Reset+=ForgetFields;
         }
 
         public static double ExpansionChance(double acres)
@@ -135,6 +138,8 @@ namespace ProjectCounty.Foundation
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
+            IndexFarmLane(path,added);
+            if(path.Road.farmConnector)return;
             if(map.ManualRoadsOnly&&path.Road.generated&&path.Road.type is not
                 (RoadType.RuralGravel or RoadType.NarrowLane or RoadType.PavedCounty or RoadType.RegionalHighway))return;
             if(added&&!map.Roads.PublishingFarmAccess&&LaneTarget(path)&&
@@ -146,6 +151,8 @@ namespace ProjectCounty.Foundation
 
         void ResetSurveys()
         {
+            ForgetFields();
+            ResetFarmLanes();
             surveys.Clear();surveyedRoads.Clear();
             CancelRemoteSurvey();
             foreach(var path in map.Roads.Roads.Values)RoadChanged(path,true);
@@ -197,14 +204,21 @@ namespace ProjectCounty.Foundation
             lastSimulationTime=simulationTime;
             wasSimulating=simulate;
             if(!simulate)return;
-            if(FinishRemoteSurvey(wet))
+            if(livePlanning&&FinishFields(wet))
+            {
+                nextFounding=now+1.4;
+                preferGrowth=true;
+                return;
+            }
+            if(FarmBudgetSpent)return;
+            if(!pendingSite&&FinishRemoteSurvey(wet))
             {
                 nextFounding=now+1.4;
                 preferGrowth=true;
                 return;
             }
             bool canGrow=schedule.Count>0&&schedule.Min.due<=now;
-            if(now>=nextSurvey&&now>=nextFounding&&surveys.Count>0&&(!canGrow||!preferGrowth))
+            if(!pendingSite&&now>=nextSurvey&&now>=nextFounding&&surveys.Count>0&&(!canGrow||!preferGrowth))
             {
                 nextSurvey=now+.75;
                 if(Survey(wet))nextFounding=now+1.4;
@@ -213,6 +227,7 @@ namespace ProjectCounty.Foundation
             }
             if(canGrow)
             {
+                if(FarmBudgetSpent)return;
                 var current=schedule.Min;
                 schedule.Remove(current);
                 var farm=farms[current.id];
@@ -268,17 +283,27 @@ namespace ProjectCounty.Foundation
                 (!map.IsProcedural||LandAccess.ClearDriveway(map,yard,entry.Point,road.Profile.HalfWidth,wet));
             bool available=OpenYard(home);
             var other=entry.Offset(-side*setback);
-            if(!map.IsProcedural||!OpenYard(other))return available&&FoundRoadside(road,entry,side,home,wet);
-            if(!available)return FoundRoadside(road,entry,-side,other,wet);
+            if(!map.IsProcedural||!OpenYard(other))return available&&Place(home,side,false);
+            if(!available)return Place(other,-side,false);
 
             // Keep the seeded side on a tie. A better yard may lack space for
             // two fields, so retain the second site until the full farm fits.
-            if(map.Suitability.At(other.X,other.Z).Agriculture>map.Suitability.At(home.X,home.Z).Agriculture)
+            if(map.Suitability.AgricultureAt(other.X,other.Z)>map.Suitability.AgricultureAt(home.X,home.Z))
             {
                 (home,other)=(other,home);
                 side=-side;
             }
-            return FoundRoadside(road,entry,side,home,wet)||FoundRoadside(road,entry,-side,other,wet);
+            return Place(home,side,true);
+
+            bool Place(MapPoint yard,int bank,bool both)
+            {
+                if(livePlanning)
+                {
+                    QueueSite(new RemoteAccess{Home=yard,Entry=entry.Point,Target=road},bank,both);
+                    return false;
+                }
+                return FoundRoadside(road,entry,bank,yard,wet)||both&&FoundRoadside(road,entry,-bank,other,wet);
+            }
         }
 
         bool FoundRoadside(RoadNetwork.Path road,RoadNetwork.Station entry,int side,MapPoint home,Func<MapPoint,bool> wet)
@@ -323,6 +348,7 @@ namespace ProjectCounty.Foundation
                 var record=new FarmRecord{id=id,accessRoad=road.Road.id,x=home.X,z=home.Z,
                     heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg,wait=GrowthInterval,
                     parcels=StarterParcels(id,first,second,angle)};
+                if(draft!=null){draft.Roadside=record;return true;}
                 if(map.IsProcedural&&!CanWork(record))return false;
                 Receive(record);
                 foundingCooldowns.Enqueue((home,now+5));
@@ -404,9 +430,15 @@ namespace ProjectCounty.Foundation
                 // No score can raise the multiplier above 1.28. Skip the survey
                 // when this review cannot result in a new field.
                 if(roll>=chance*1.28)return;
-                chance*=.72+.0056*map.Suitability.At(farm.Home.X,farm.Home.Z).Agriculture;
+                chance*=.72+.0056*map.Suitability.AgricultureAt(farm.Home.X,farm.Home.Z);
             }
             if(roll>=chance||!AccessFor(farm).Complete)return;
+            if(livePlanning){QueueGrowth(farm,seed);return;}
+            PlanGrowth(farm,seed,wet);
+        }
+
+        void PlanGrowth(Farm farm,uint seed,Func<MapPoint,bool> wet)
+        {
             var land=WorkableLand(wet);
             var infill=FindInfill(farm,land);
             if(infill!=null)
@@ -468,6 +500,7 @@ namespace ProjectCounty.Foundation
             {
                 float angle=Mathf.Atan2(farm.FieldAxis.y,farm.FieldAxis.x);
                 var parcel=NewParcel(farm.Id,farm.NextParcel,piece,angle);
+                if(draft!=null){draft.Expansion=parcel;return;}
                 if(map.IsProcedural&&!CanExtend(farm,parcel,piece))return;
                 Claim(farm,parcel);
                 Changed?.Invoke(farm,new[]{parcel});
@@ -624,7 +657,8 @@ namespace ProjectCounty.Foundation
             if(subject.Count==0)yield break;
             FarmBounds bounds=FarmPlotGeometry.Bounds(subject);
             var blockers=new Paths64();
-            map.Towns.CollectPropertyBlockers(bounds,blockers);
+            if(draft!=null)blockers.AddRange(draft.Properties);
+            else map.Towns.CollectPropertyBlockers(bounds,blockers);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
             foreach(long key in Buckets(bounds.Expanded(protectHomesteads?66:YardHalf)))
                 if(yards.TryGetValue(key,out var list))
@@ -636,7 +670,7 @@ namespace ProjectCounty.Foundation
                             :FarmPlotGeometry.Yard(farm.Home));
                     }
             if(pendingYard.HasValue)blockers.AddRange(FarmPlotGeometry.Yard(pendingYard.Value));
-            foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
+            foreach(var road in FieldRoads(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
                 blockers.AddRange(FarmPlotGeometry.Road(road));
             foreach(var piece in FarmPlotGeometry.Parts(ClipType.Difference,subject,blockers))
             {

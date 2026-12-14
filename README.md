@@ -270,10 +270,14 @@ in previously saved procedural worlds. A map started with **No roads** needs
 a suitable public road before farms can appear. Existing holdings retain
 their location, land use, boundaries and access when a save is reopened.
 
-- The survey compares public road approaches and favors shorter, gentler
-  gravel routes with fewer crossings. It checks the grade along the route,
-  rounds bends and can bridge small streams. The lane and farm appear
-  together once the final route connects without displacing a neighbor.
+- Nearby farms can share a gravel road and branch off before the farmhouse.
+  The survey weighs new road length, grades, crossings and the spacing of
+  entrances. A separate route can still win when terrain makes it cheaper.
+  The lane and farm appear together once the route connects without
+  displacing a neighbor. Existing roads stay in place when loading a save.
+- During play the host plans new fields in the background. It checks the
+  proposed land and road access again before adding the field. Pausing or
+  disabling automatic farms stops new holdings and field expansions.
 - Use **Farms → Remote farm** to visit a farm with a gravel connection.
   **Visit farm** and **Next farm** cycle through all holdings. Pin a field
   to see the farm's acreage by land use, road access and operator. The
@@ -288,11 +292,14 @@ their location, land use, boundaries and access when a save is reopened.
   farms share an operator and keep their own yards and parcels. The host
   manages divisions and operators in multiplayer.
 
-In Unity, **Verify Regional Farms**, **Verify Mountain Farms** and
+In Unity, **Verify Shared Farm Roads**, **Verify Regional Farms**, **Verify Mountain Farms** and
 **Verify Farm Multiplayer** check connected lanes, steep grades, water
 clearance, acreage, ownership, saving and guest synchronization. Run the
 screenshot player with `-agricultureSmoke` to inspect a remote farm, its
-yard, the public junction and neighboring fields.
+yard, the public junction and neighboring fields. Use `-farmPaceSmoke`
+to measure 2,048 frames while panning and zooming a coastal map with
+automatic farms running at 3×. Add `-denseFarms` for a larger population
+of farms on the same map.
 
 ## Save and load games
 

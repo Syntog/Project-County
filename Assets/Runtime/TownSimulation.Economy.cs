@@ -82,6 +82,16 @@ namespace ProjectCounty.Foundation
 
         readonly List<Employer> employers=new(),unserved=new();
         readonly Dictionary<int,HashSet<int>> components=new();
+        readonly List<FarmSimulation.Farm> newEmployers=new();
+        internal void FarmAdded(FarmSimulation.Farm farm)
+        {
+            if(economicRevision.farms>=0)newEmployers.Add(farm);
+        }
+        internal void FarmsReset()
+        {
+            newEmployers.Clear();
+            economicRevision.farms=-1;
+        }
         (int roads,int farms,int industry,int towns) economicRevision=(-1,-1,-1,-1);
         GrowthReview founding;
         int nextEmployer;
@@ -123,6 +133,7 @@ namespace ProjectCounty.Foundation
 
         void ResetEconomy(int cursor,double wait)
         {
+            newEmployers.Clear();
             economicRevision=(-1,-1,-1,-1);
             components.Clear();employers.Clear();unserved.Clear();
             nextEmployer=cursor;nextFounding=currentTime+wait;
@@ -130,19 +141,37 @@ namespace ProjectCounty.Foundation
 
         internal void RefreshEconomy()
         {
-            var revision=(map.Roads.Revision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
+            var revision=(map.Roads.TopologyRevision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
             if(economicRevision==revision||TownGrowthRules.Current==null)return;
             int farmReach=TownGrowthRules.Current.tuning.version_one.economy.farm.reach_m;
-            CancelFounding();
-            if(economicRevision.roads!=map.Roads.Revision)components.Clear();
+            bool append=economicRevision.roads==map.Roads.TopologyRevision&&economicRevision.industry==workplaces.Count&&
+                economicRevision.towns==towns.Count&&economicRevision.farms>=0&&
+                economicRevision.farms+newEmployers.Count==map.Farms.Farms.Count;
+            if(economicRevision.roads!=map.Roads.TopologyRevision)components.Clear();
             economicRevision=revision;
-            employers.Clear();unserved.Clear();
             var assigned=new Dictionary<Town,List<Employer>>();
-            foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind);
-            foreach(var farm in map.Farms.Farms.Values)Register(farm.Home,farm.AccessRoad,null);
+            if(append)
+            {
+                // Adding a farm within an existing network leaves the other job
+                // markets intact. Keep the immutable arrays in active surveys.
+                foreach(var farm in newEmployers)
+                {
+                    if(unserved.RemoveAll(e=>DistanceSquared(e.Point,farm.Home)<(double)farmReach*farmReach)>0)
+                        CancelFounding();
+                    Register(farm.Home,farm.AccessRoad,null);
+                }
+            }
+            else
+            {
+                CancelFounding();
+                employers.Clear();unserved.Clear();
+                foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind);
+                foreach(var farm in map.Farms.Farms.Values)Register(farm.Home,farm.AccessRoad,null);
+            }
+            newEmployers.Clear();
             foreach(var town in schedule)
             {
-                assigned.TryGetValue(town,out var local);
+                if(!assigned.TryGetValue(town,out var local)&&append)continue;
                 var sources=local?.ToArray()??Array.Empty<Employer>();
                 if(System.Linq.Enumerable.SequenceEqual(town.Employers,sources))continue;
                 town.Employers=sources;
@@ -155,10 +184,11 @@ namespace ProjectCounty.Foundation
             void Register(MapPoint point,int roadId,IndustryKind? kind)
             {
                 if(!map.Roads.Roads.TryGetValue(roadId,out var path))return;
-                if(!components.TryGetValue(roadId,out var network))
+                int component=map.Roads.ComponentId(path);
+                if(!components.TryGetValue(component,out var network))
                 {
                     network=RoadNetwork.ConnectedTo(path);
-                    foreach(int id in network)components[id]=network;
+                    components[component]=network;
                 }
                 var source=new Employer(point,kind,network);
                 employers.Add(source);
@@ -182,7 +212,8 @@ namespace ProjectCounty.Foundation
                         unserved.Add(source);
                     return;
                 }
-                if(!assigned.TryGetValue(owner,out var group))assigned[owner]=group=new();
+                if(!assigned.TryGetValue(owner,out var group))
+                    assigned[owner]=group=append?new List<Employer>(owner.Employers):new List<Employer>();
                 group.Add(source);
             }
         }

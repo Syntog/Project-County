@@ -20,8 +20,9 @@ namespace ProjectCounty.Foundation
             return result;
         }
 
-        static bool LaneTarget(RoadNetwork.Path road)=>!road.Road.farmConnector&&!road.Structured&&
-            (PublicAccess(road)||road.Road.type==RoadType.RegionalHighway);
+        static bool LaneTarget(RoadNetwork.Path road)=>!road.Structured&&
+            (road.Road.farmConnector?road.Road.type==RoadType.RuralGravel:
+                PublicAccess(road)||road.Road.type==RoadType.RegionalHighway);
 
         void SeedOutlying(CancellationToken token,Action<float,string> progress)
         {
@@ -30,29 +31,47 @@ namespace ProjectCounty.Foundation
             const int attempts=320,desired=100;
             var terrain=new TerrainMap(world:map.World);
             bool Wet(MapPoint p)=>map.WaterKind(p.X,p.Z)!=0;
-            int built=0;
+            int built=0,neighbors=0;
             for(int i=0;i<attempts&&built<desired;i++)
             {
                 token.ThrowIfCancellationRequested();
                 progress?.Invoke(Math.Max((float)i/attempts,(float)built/desired),"Connecting outlying farms to public roads");
+                uint key=unchecked((uint)map.World.Recipe.seed*73856093u+(uint)(i*4+1)*2654435761u);
+                var route=SurveySite(key,null);
+                if(route==null)continue;
+                built++;
+                // Keep at least three quarters of successful sites from the
+                // region-wide survey. Extra neighbors never consume its attempts.
+                if(built>=desired||neighbors>=desired/4||FarmPlotGeometry.Roll(key+71)>.54f)continue;
+                var lane=ClusterLane(farms[nextId-1].AccessRoad,route.Target.Road.id,key+73);
+                if(lane==null||SurveySite(key^0xa031627bu,lane)==null)continue;
+                neighbors++;built++;
+            }
+            progress?.Invoke(1,"Checking farm access");
+
+            RemoteAccess SurveySite(uint key,RoadNetwork.Path trunk)
+            {
                 MapPoint home=default;
                 int best=-1;
                 for(int sample=0;sample<4;sample++)
                 {
-                    uint seed=unchecked((uint)map.World.Recipe.seed*73856093u+(uint)(i*4+sample+1)*2654435761u);
-                    var site=SampleFarmSite(seed,out double spacing,out int limit);
+                    token.ThrowIfCancellationRequested();
+                    uint seed=unchecked(key+(uint)sample*2654435761u);
+                    double spacing=920;
+                    int limit=1;
+                    var site=trunk==null?SampleFarmSite(seed,out spacing,out limit):OutlyingNeighbor(trunk,seed);
                     if(!InMap(site.X,site.Z)||Wet(site)||!RoomForFarmGroup(site,spacing,limit)||!CanFoundAt(site,Wet))continue;
-                    int score=map.Suitability.At(site.X,site.Z).Agriculture;
+                    int score=map.Suitability.AgricultureAt(site.X,site.Z);
                     if(score<=best)continue;
                     best=score;home=site;
                 }
-                if(best<0)continue;
+                if(best<0)return null;
                 var targets=AccessTargets(home);
-                if(targets.Count==0)break;
+                if(trunk!=null)targets.RemoveAll(candidate=>!candidate.road.Road.farmConnector);
+                if(targets.Count==0)return null;
                 var plan=PlanFarmLanes(terrain,home,targets,token);
-                if(plan!=null&&TryFoundWithAccess(home,plan.Target,plan.Entry,Wet,surveyed:plan.Surveyed))built++;
+                return plan!=null&&TryFoundWithAccess(home,plan.Target,plan.Entry,Wet,surveyed:plan.Surveyed)?plan:null;
             }
-            progress?.Invoke(1,"Checking farm access");
         }
 
         // The public road can be higher than the surrounding ground. Use its
@@ -80,8 +99,11 @@ namespace ProjectCounty.Foundation
                 if(distance<230||distance>12000||best<distance*1.12)continue;
                 for(int side=-1;side<=1;side+=2)
                 {
-                    var mid=FarmPlotGeometry.Move(home,facing,distance*.5);
-                    var bend=FarmPlotGeometry.Move(mid,new Vector2(-facing.y,facing.x),side*Math.Min(distance*.31,1050));
+                    // A site beyond the end of an occupied lane needs room to
+                    // turn off before the existing yard and pass by its fields.
+                    double run=Math.Min(distance*.5,1450);
+                    var mid=FarmPlotGeometry.Move(target.entry,-facing,run);
+                    var bend=FarmPlotGeometry.Move(mid,new Vector2(-facing.y,facing.x),side*run*.66);
                     if(!routing.TrySurface(target.entry,bend,RoadType.RuralGravel,out var first)||
                         !routing.TrySurface(bend,driveway,RoadType.RuralGravel,out var last))continue;
                     Consider(routing.RoundCorners(new List<RoadRecord>{first,last},out _));

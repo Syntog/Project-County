@@ -82,6 +82,7 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<WaterFlow.TileKey,(float[] bed,float[] depth)> workerSurfaces=new();
         readonly Queue<WaterFlow.TileKey> workerSurfaceOrder=new();
         readonly Queue<WaterFlow.TileKey> sampling=new();
+        readonly Queue<IEnumerator<byte>> farmEdits=new();
         readonly HashSet<WaterFlow.TileKey> queued=new(),known=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> surfaces=new();
         readonly Dictionary<WaterFlow.TileKey,Surface> restored=new();
@@ -215,6 +216,19 @@ namespace ProjectCounty.Foundation
             if(!authoritative)return;
             // Whole-map replacement is handled by the save/session restore path.
             if(area.MinX==0&&area.MinZ==0&&area.MaxX==TerrainMap.Samples&&area.MaxZ==TerrainMap.Samples)return;
+            // A farm can publish dozens of legs at once. Survey their wet
+            // perimeters on the water sampling budget, including on save.
+            if(terrain.Roads.PublishingFarmAccess&&terrain.IsProcedural)
+            {
+                farmEdits.Enqueue(RequestTerrain(area));
+                return;
+            }
+            using var edit=RequestTerrain(area);
+            while(edit.MoveNext()){}
+        }
+
+        IEnumerator<byte> RequestTerrain(TerrainMap.SampleArea area)
+        {
             int x0=Math.Max(0,(area.MinX-2)/WaterFlow.Side),x1=Math.Min(WaterFlow.TileCount-1,(area.MaxX+2)/WaterFlow.Side);
             int z0=Math.Max(0,(area.MinZ-2)/WaterFlow.Side),z1=Math.Min(WaterFlow.TileCount-1,(area.MaxZ+2)/WaterFlow.Side);
             if(terrain.IsProcedural)
@@ -226,11 +240,13 @@ namespace ProjectCounty.Foundation
                 {
                     WetEdge(x0-1,z,1,0);
                     WetEdge(x1+1,z,-1,0);
+                    yield return 0;
                 }
                 for(int x=x0;x<=x1;x++)
                 {
                     WetEdge(x,z0-1,0,1);
                     WetEdge(x,z1+1,0,-1);
+                    yield return 0;
                 }
             }
             else for(int z=z0;z<=z1;z++)
@@ -246,7 +262,11 @@ namespace ProjectCounty.Foundation
                     if(!known.Contains(west))Request(west);
                 }
             }
-            for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)Request(new WaterFlow.TileKey(x,z));
+            for(int z=z0;z<=z1;z++)
+            {
+                for(int x=x0;x<=x1;x++)Request(new WaterFlow.TileKey(x,z));
+                yield return 0;
+            }
 
             void WetEdge(int x,int z,int dx,int dz)
             {
@@ -287,6 +307,13 @@ namespace ProjectCounty.Foundation
 
         void SampleTerrain(long deadline,bool flush=false)
         {
+            // Reserve the second half of this frame's budget for existing
+            // sample jobs and player pours, even during a long road survey.
+            long until=deadline-Stopwatch.Frequency/2700;
+            while(farmEdits.TryPeek(out var edit)&&(flush||Stopwatch.GetTimestamp()<until))
+            {
+                if(!edit.MoveNext())farmEdits.Dequeue().Dispose();
+            }
             while(job!=null||sampling.Count>0)
             {
                 if(job==null)
@@ -432,6 +459,7 @@ namespace ProjectCounty.Foundation
         public void Replace(WaterFrame[] frames)
         {
             int epoch=++revision;
+            while(farmEdits.TryDequeue(out var edit))edit.Dispose();
             sampling.Clear();queued.Clear();known.Clear();restored.Clear();sources.Clear();pendingPours.Clear();job=null;
             surfaces.Clear();remotePending.Clear();remoteOrder.Clear();
             Submit(()=>{solver.Clear();workerSurfaces.Clear();workerSurfaceOrder.Clear();workerRevision=epoch;});

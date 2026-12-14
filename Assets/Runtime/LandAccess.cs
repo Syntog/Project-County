@@ -90,6 +90,7 @@ namespace ProjectCounty.Foundation
         {
             this.map=map;
             map.Roads.Reset+=Invalidate;
+            map.Roads.FarmNetworkExtended+=ExtendRoutes;
             map.Towns.Reset+=Invalidate;
             map.Farms.Reset+=Invalidate;
             map.Towns.Changed+=TownChanged;
@@ -120,7 +121,7 @@ namespace ProjectCounty.Foundation
         // nearby unconnected street or grade-separated crossing.
         void TownChanged(TownSimulation.Town town)
         {
-            if(revision!=map.Roads.Revision||town.Roads.Count==0)return;
+            if(revision!=map.Roads.TopologyRevision||town.Roads.Count==0)return;
             int residents=town.HouseholdCount*3;
             float activity=residents/(residents+60f);
             SetSource(town.Id,town.Roads[0],town.Center,
@@ -129,7 +130,7 @@ namespace ProjectCounty.Foundation
 
         void FarmChanged(FarmSimulation.Farm farm)
         {
-            if(revision!=map.Roads.Revision)return;
+            if(revision!=map.Roads.TopologyRevision)return;
             float production=(float)(farm.Acres/(farm.Acres+80));
             SetSource(-farm.Id,farm.AccessRoad,farm.Home,
                 new Reach{Jobs=.10f+.2f*production,Customers=.04f,Materials=production});
@@ -137,7 +138,7 @@ namespace ProjectCounty.Foundation
 
         void WorkplaceAdded(Workplace workplace)
         {
-            if(revision!=map.Roads.Revision)return;
+            if(revision!=map.Roads.TopologyRevision)return;
             var parcel=workplace.site.parcel;
             var economy=TownGrowthRules.Current?.tuning.version_one.economy;
             if(economy==null||!map.Roads.Roads.TryGetValue(parcel.roadId,out var road))return;
@@ -228,12 +229,33 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        // Adding a private lane preserves existing travel options. Replay just
+        // the sources and junctions along the touched roads, including the
+        // nearest old neighbors on either side of a new junction. The normal
+        // improvement queue propagates any shortcuts and the new farm's jobs.
+        void ExtendRoutes(HashSet<Path> affected)
+        {
+            if(revision!=map.Roads.TopologyRevision)return;
+            foreach(var road in affected)
+            {
+                alongRoad.Remove(road);
+                if(local.TryGetValue(road,out var list))
+                    foreach(var source in list)Spread(road,source.Travel,source.Value);
+                float freight=Freight(road);
+                foreach(var node in road.Junctions)
+                {
+                    if(freight>0)Offer(node,new Reach{Freight=freight},0);
+                    if(routes.ContainsKey(node)&&queued.Add(node))queue.Enqueue(node);
+                }
+            }
+        }
+
         void UpdateRoutes()
         {
-            if(revision!=map.Roads.Revision)
+            if(revision!=map.Roads.TopologyRevision)
             {
                 Invalidate();
-                revision=map.Roads.Revision;
+                revision=map.Roads.TopologyRevision;
                 foreach(var road in map.Roads.Roads.Values)
                 {
                     float freight=Freight(road);
