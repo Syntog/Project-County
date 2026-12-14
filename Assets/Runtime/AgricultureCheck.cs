@@ -83,8 +83,50 @@ namespace ProjectCounty.Foundation
             CheckRoutes(map);
             if(edit)CheckManagement(map);
             RoundTrip(map);
+            CheckSharedRegion(map);
             if(edit)CheckLiveFarms(map);
             Debug.Log($"System 05 passed {recipe.Code} in {timer.Elapsed.TotalSeconds:F2}s");
+        }
+
+        static void CheckSharedRegion(TerrainMap map)
+        {
+            bool Wet(MapPoint p)=>map.WaterKind(p.X,p.Z)!=0;
+            var lane=map.Roads.Roads.Values.First(path=>path.Road.farmConnector&&!path.Structured&&
+                path.Length>600&&!map.Roads.PathsNear(path.At(path.Length*.5f).Point,185).Any(p=>!p.Road.farmConnector));
+            var near=lane.At(lane.Length*.5f).Offset(25);
+            Require(!map.Towns.PlanRural(near,RuralLayout.Roadside,Wet,out _,out _),
+                "a farm connection became public frontage for a rural home");
+            int roads=map.Roads.Roads.Count;
+            foreach(var street in map.Roads.Roads.Values)
+            {
+                if(street.Road.farmConnector||street.Structured||street.Length<500)continue;
+                var site=street.At(street.Length*.5f).Offset(24);
+                if(map.Towns.PlanRural(site,RuralLayout.Deep,Wet,out _,out _,true))break;
+            }
+            Require(map.Towns.RuralHomes==1&&map.Roads.Roads.Count==roads,
+                "rural home did not retain its own private driveway");
+            using var host=new TerrainSession(map);
+            var copy=new TerrainMap(world:map.World,manualRoadsOnly:true);
+            using var guest=new TerrainSession(copy);
+            host.SetSimulationSpeed(0);
+            host.Host(0);
+            guest.Join("127.0.0.1",host.Port);
+            var clock=Stopwatch.StartNew();
+            while(!guest.Ready&&clock.Elapsed.TotalSeconds<30)
+            {
+                host.Pump();guest.Pump();Thread.Sleep(5);
+                if(guest.Status=="Disconnected from host")break;
+            }
+            Require(guest.Ready&&copy.Towns.RuralHomes==1&&copy.Roads.Roads.Count==roads&&
+                copy.Farms.Farms.Count==map.Farms.Farms.Count,
+                $"late join received {copy.Roads.Roads.Count} roads, {copy.Farms.Farms.Count} farms, {copy.Towns.RuralHomes} rural homes. {guest.Status}");
+            foreach(var farm in map.Farms.Farms.Values)
+            {
+                var replica=copy.Farms.Farms[farm.Id];
+                Require(replica.AccessRoad==farm.AccessRoad&&replica.Fields.Count==farm.Fields.Count&&
+                    copy.Farms.AccessFor(replica).Complete,"guest has an incomplete holding "+farm.Id);
+            }
+            Debug.Log($"System 05 guest received {roads} roads, {copy.Farms.Farms.Count} farms and a private rural driveway");
         }
 
         static void CheckLiveFarms(TerrainMap map)

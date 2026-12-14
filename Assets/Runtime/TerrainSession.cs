@@ -98,6 +98,10 @@ namespace ProjectCounty.Foundation
 
         const int MaxPacket=2*1024*1024;
         const int RuralBatchSize=64;
+        // Small holdings used to consume a packet per eight farms, exhausting
+        // the incoming queue before a guest could install the regional roads.
+        // Keep the per-record parcel and total vertex budgets independent.
+        const int FarmBatchSize=64;
         const int BatchSize=4096;
         const int DebugHistorySeconds=30;
         const int TerrainEditSequenceBits=22;
@@ -554,7 +558,7 @@ namespace ProjectCounty.Foundation
                 {
                     foreach(var town in message.towns)map.Towns.Receive(town);
                 }
-                else if(message.kind=="farms"&&message.farms!=null&&message.farms.Length<=8)
+                else if(message.kind=="farms"&&message.farms!=null&&message.farms.Length<=FarmBatchSize)
                 {
                     foreach(var farm in message.farms)
                     {
@@ -1106,7 +1110,7 @@ namespace ProjectCounty.Foundation
                 if(packet.Length<=MaxPacket)peer.Send(packet);
                 else foreach(var town in batch)SendTownSnapshot(peer,town);
             }
-            var farmBatch=new List<FarmRecord>(8);
+            var farmBatch=new List<FarmRecord>(FarmBatchSize);
             int farmVertices=0;
             // A managed holding can reference an operator founded much later.
             // Send all operators first so every reference is valid on arrival.
@@ -1145,7 +1149,7 @@ namespace ProjectCounty.Foundation
                 int vertices=0;
                 foreach(var parcel in record.parcels)
                     foreach(var ring in parcel.rings)vertices+=ring.points.Length;
-                if(farmBatch.Count==8||farmVertices+vertices>12000)FlushFarms();
+                if(farmBatch.Count==FarmBatchSize||farmVertices+vertices>12000)FlushFarms();
                 farmBatch.Add(record);
                 farmVertices+=vertices;
             }
