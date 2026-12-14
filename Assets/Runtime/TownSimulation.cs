@@ -578,7 +578,8 @@ namespace ProjectCounty.Foundation
         }
 
         static bool ValidHome(TownHome home)=>ValidPoint(home.Point)&&float.IsFinite(home.heading)&&
-            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel);
+            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel)&&
+            (home.type==HousingType.House||home.parcel?.ranchId is null or 0);
 
         static bool ValidDecision(TownGrowthDecision decision)=>decision.review>=0&&
             (decision.action==null||decision.action.Length<=32)&&(decision.reason==null||decision.reason.Length<=128);

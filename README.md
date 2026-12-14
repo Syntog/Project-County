@@ -161,6 +161,16 @@ The city uses suitable nearby frontage or creates a local starter street.
 Let the clock run to watch it fill vacant lots, extend connected streets
 and redevelop properties. Regional roads and farm access keep their own rules.
 
+New detached homes can use ten single-story ranch designs. Each keeps its
+real dimensions. A wide lot can accommodate a larger house, while a narrow
+lot with the same acreage may need a smaller design. The city checks the
+parcel boundary, foundation and garage approach. Smaller lots retain the
+compact houses. Existing saves keep their homes and newly built ranches
+keep their design when you reload or join a multiplayer game.
+
+Zoom in to see the detailed exterior. At neighborhood and city scales the
+game switches to lighter meshes with the same rooflines and textured walls.
+
 Select a developed city to see its population, area and county breakdown.
 Cities can annex adjoining land after repeated growth reviews find no room
 for additional lots. A county line can run through a city. Each residence

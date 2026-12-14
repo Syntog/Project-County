@@ -20,6 +20,16 @@ namespace ProjectCounty.Foundation
         sealed class BuildingChunk
         {
             public MeshFilter Filter;
+            public readonly (RanchSpec design,Transform node)[] Ranches=new (RanchSpec,Transform)[BuildingsPerMesh];
+
+            public void RemoveRanch(int slot)
+            {
+                var node=Ranches[slot].node;
+                if(!node)return;
+                node.gameObject.SetActive(false);
+                Object.Destroy(node.gameObject);
+                Ranches[slot]=default;
+            }
             public readonly (Vector3[] vertices,Color[] colors,int[] triangles)[] Homes=new (Vector3[],Color[],int[])[BuildingsPerMesh];
         }
         readonly Dictionary<int,(TownSimulation.Town town,Transform root)> townRoots=new();
@@ -138,6 +148,7 @@ namespace ProjectCounty.Foundation
                     {
                         if(meshes.Remove((town.Id,i),out var old))
                         {
+                            for(int slot=0;slot<BuildingsPerMesh;slot++)old.RemoveRanch(slot);
                             if(old.Filter)
                             {
                                 old.Filter.gameObject.SetActive(false);
@@ -256,7 +267,7 @@ namespace ProjectCounty.Foundation
             while((pending&(1u<<slot))==0)slot++;
             int first=chunk*BuildingsPerMesh,index=first+slot;
             vertices.Clear();colors.Clear();triangles.Clear();
-            House(town.Homes[index],town.Center,index+town.Id,town.Claims[index]);
+            House(town.Homes[index],town.Center,index+town.Id,town.Claims[index],parent,view,slot);
             view.Homes[slot]=(vertices.ToArray(),colors.ToArray(),triangles.ToArray());
             pending&=~(1u<<slot);
             // Keep the current mesh visible while a newly loaded or edited batch is prepared.
@@ -284,6 +295,7 @@ namespace ProjectCounty.Foundation
                 vertices.AddRange(home.vertices);colors.AddRange(home.colors);
                 foreach(int triangle in home.triangles)triangles.Add(offset+triangle);
             }
+            for(int i=count;i<BuildingsPerMesh;i++)view.RemoveRanch(i);
             Array.Clear(view.Homes,count,BuildingsPerMesh-count);
             var mesh=view.Filter.sharedMesh;
             mesh.Clear();
@@ -294,7 +306,8 @@ namespace ProjectCounty.Foundation
             dirty.Remove(key);
         }
 
-        void House(TownHome home,MapPoint origin,int variant,TownSimulation.Claim claim)
+        void House(TownHome home,MapPoint origin,int variant,TownSimulation.Claim claim,
+            Transform parent,BuildingChunk chunk,int slot)
         {
             uint seed=PropertyDetails.Seed(home.Point);
             Color wall=Walls[seed%Walls.Length],roof=Roofs[(seed>>8)%Roofs.Length];
@@ -311,10 +324,13 @@ namespace ProjectCounty.Foundation
             }
             Vector3 location=home.Point.RelativeTo(origin,map.Height(home.Point)+.16f);
             Quaternion turn=Quaternion.Euler(0,home.heading,0);
+            var ranch=SeatRanch(home,parent,chunk,slot,turn,ref location);
+            if(ranch!=null){width=ranch.Width*.5f;depth=ranch.Depth*.5f;}
             Vector3 At(float x,float y,float z)=>location+turn*new Vector3(x,y,z);
             if(hasParcel)
                 new PropertyDetails(map,home.Point,turn,location.y,width,depth,claim,At,Quad,Triangle)
-                    .Draw(peak,duplex,home.type is HousingType.Apartment or HousingType.Skyscraper,vertices,colors,triangles);
+                    .Draw(peak,duplex,home.type is HousingType.Apartment or HousingType.Skyscraper,vertices,colors,triangles,ranch);
+            if(ranch!=null)return;
             if(home.type is HousingType.Apartment or HousingType.Skyscraper)
             {
                 Building();

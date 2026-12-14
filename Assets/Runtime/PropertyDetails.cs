@@ -119,8 +119,9 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        internal void Draw(float peak,bool duplex,bool flatRoof,List<Vector3> vertices,List<Color> colors,List<int> indices)
+        internal void Draw(float peak,bool duplex,bool flatRoof,List<Vector3> vertices,List<Color> colors,List<int> indices,RanchSpec ranch=null)
         {
+            if(ranch!=null){RanchYard(ranch);return;}
             occupied.Add(Area(0,0,width*2+.52f,depth*2+.52f));
             if(!flatRoof&&width>=1&&depth>=1&&Roll(4)<.74f)
             {
@@ -146,6 +147,149 @@ namespace ProjectCounty.Foundation
             if(Roll(188)<.63f)Bins();
             Plantings(duplex);
             if(Roll(11)<(farm?.58f:.36f))Fence();
+        }
+
+        // Ranch meshes already have their own steps, porch, garage, terrace and roof
+        // details. Only add the connections to the street and a few plants. The yard
+        // stays in the shared town mesh even when the house changes level of detail.
+        void RanchYard(RanchSpec ranch)
+        {
+            occupied.Add(Area(0,0,ranch.Width+.08f,ranch.Depth+.08f));
+            var parcel=claim.Home.parcel;
+            map.Roads.Roads.TryGetValue(parcel.roadId,out var road);
+            var station=road?.Nearest(parcel.Access)??default;
+            var inverse=Quaternion.Inverse(rotation);
+            // Local X can run in either direction along the frontage.
+            float along=(inverse*new Vector3(station.Direction.x,0,station.Direction.y)).x>=0?1:-1;
+            RanchSupports(ranch);
+            Approach(ranch.WalkX,ranch.WalkZ-.04f,1.16f,.016f,Paving);
+            if(ranch.DriveWidth>0)
+                Approach(ranch.DriveX,ranch.DriveZ+.43f,ranch.DriveWidth,.045f,
+                    Roll(13)<.5f?Paving*.89f:new Color(.31f,.32f,.32f));
+            Plantings(false,true);
+
+            Vector3 Curb(float x)
+            {
+                var point=road.At(Mathf.Clamp(station.Distance+along*x,0,road.Length));
+                var profile=road.Profile;
+                // Overlap the outer sidewalk or shoulder by a few centimetres.
+                float edge=profile.HalfWidth-.075f;
+                float y=profile.Elevation(point.Height,edge)+(profile.Sidewalk>0?.13f:0);
+                return inverse*point.Offset(-along*edge).RelativeTo(home,y+.012f-baseY);
+            }
+
+            Vector3 World(Vector3 v)=>at(v.x,v.y,v.z);
+            Vector3 Foot(Vector3 v)=>at(v.x,Mathf.Min(v.y-.06f,Ground(v.x,v.z)-.12f),v.z);
+
+            void Approach(float x,float start,float span,float level,Color surface)
+            {
+                float half=span*.5f,throat=Mathf.Min(half,2.85f);
+                float room=Mathf.Max(0,parcel.frontage*.45f-throat);
+                float center=Mathf.Clamp(x,-room,room);
+                bool connected=road!=null&&Curb(center-throat).z>start+.1f&&Curb(center+throat).z>start+.1f;
+                float end=start;
+                if(!connected)
+                {
+                    // A save can retain a house after its original road is removed.
+                    // In that case stop inside its surveyed property.
+                    for(float z=start+.3f;z<depth+6;z+=.3f)
+                    {
+                        if(!Fits(new Rect(x-half,start,span,z-start)))break;
+                        end=z;
+                    }
+                    if(end<=start)return;
+                }
+                float left=x-half,right=x+half;
+                Vector3 lastA=default,lastB=default,lastC=default;
+                // Split broad aprons so their outer edge follows bends and grade.
+                int strips=Mathf.Max(1,Mathf.CeilToInt(span/3.6f));
+                for(int i=0;i<=strips;i++)
+                {
+                    float u=2f*i/strips-1;
+                    var a=new Vector3(x+half*u,level,start);
+                    var c=connected?Curb(center+throat*u):new Vector3(a.x,Ground(a.x,end)+.08f,end);
+                    var b=(a+c)*.5f;
+                    b.y=Mathf.Max(b.y,Ground(b.x,b.z)+.08f);
+                    left=Mathf.Min(left,c.x);right=Mathf.Max(right,c.x);
+                    end=Mathf.Max(end,c.z);
+                    if(i>0)
+                    {
+                        quad(World(lastA),World(a),World(b),World(lastB),surface);
+                        quad(World(lastB),World(b),World(c),World(lastC),surface);
+                        if(!connected)quad(World(lastC),World(c),Foot(c),Foot(lastC),surface*.72f);
+                    }
+                    if(i==0||i==strips)
+                    {
+                        // Close elevated slab edges against the graded terrain.
+                        quad(World(a),World(b),Foot(b),Foot(a),surface*.72f);
+                        quad(World(b),World(c),Foot(c),Foot(b),surface*.72f);
+                    }
+                    lastA=a;lastB=b;lastC=c;
+                }
+                occupied.Add(new Rect(left-.1f,start,right-left+.2f,end-start));
+            }
+        }
+
+        // Only the main wall perimeter has a foundation in TownView. Carry the
+        // projecting stoops and terraces down to grade too, without duplicating
+        // their mesh tops. Dimensions below follow the original exterior slabs.
+        void RanchSupports(RanchSpec ranch)
+        {
+            float rearX=0,rearWidth=3.517f;
+            switch(ranch.Name)
+            {
+                case "Wrenfield":
+                    Porch(-1.2f,2.24f,2.98f,5.254f,2.476f);
+                    Pad(2.465f,6.175f,3.8f,4.113f);
+                    Pad(6.07f,6.414f,4.893f,5.235f,true);
+                    break;
+                case "Briarwood": Porch(-3.072f,.972f,3,4.92f,2.476f);break;
+                case "Fairhaven": Porch(-2.766f,2.766f,5,6.91f,3.4f);break;
+                case "Meadowlark":
+                    Porch(-2.033f,2.033f,3.95f,6.095f,2.68f);
+                    rearX=-.38f;rearWidth=2.66f;break;
+                case "Redstone":
+                    Porch(-.952f,2.716f,3.8f,4.56f,2.68f);
+                    Pad(-6.805f,-5.115f,3.8f,4.67f);
+                    rearX=2.63f;rearWidth=2.66f;break;
+                case "Clearwater":
+                    Porch(-4.981f,.567f,3.5f,5.66f,2.68f);
+                    Edge(2.87f,4.8f,3.751f,5.582f);
+                    Edge(3.751f,5.582f,5.849f,5.582f);
+                    Edge(5.849f,5.582f,6.73f,4.8f);
+                    rearX=-1.13f;rearWidth=2.66f;break;
+                case "Highridge": Porch(-4.955f,1.125f,3.14f,4.975f,2.28f);rearWidth=2.92f;break;
+                case "Juniper": Porch(-1.912f,3.528f,3.18f,4.865f,2.476f);break;
+                case "Cottonwood": Porch(-4.245f,4.245f,3.378f,5.448f,2.82f);rearWidth=2.92f;break;
+                case "Foxglove": Porch(-3.468f,3.164f,3.651f,5.393f,2.28f);rearWidth=2.92f;break;
+            }
+            float rear=ranch.Walls[0].y;
+            foreach(var point in ranch.Walls)rear=Mathf.Min(rear,point.y);
+            Pad(rearX-rearWidth*.5f,rearX+rearWidth*.5f,rear+ranch.CenterZ,-ranch.Depth*.5f+ranch.CenterZ);
+            if(ranch.DriveWidth>0)
+            {
+                float x=ranch.DriveX,w=ranch.DriveWidth*.5f,z=ranch.DriveZ+ranch.CenterZ;
+                Pad(x-w,x+w,z,z+.43f);
+            }
+
+            void Porch(float left,float right,float wall,float lip,float width)
+            {
+                Pad(left,right,wall,lip);
+                Pad(ranch.WalkX-width*.5f,ranch.WalkX+width*.5f,lip,ranch.WalkZ+ranch.CenterZ-.025f);
+            }
+            void Pad(float l,float r,float start,float end,bool detached=false)
+            {
+                // Inset the returns where they sit against an existing foundation.
+                l+=.02f;r-=.02f;
+                Edge(l,start,l,end);Edge(l,end,r,end);Edge(r,end,r,start);
+                if(detached)Edge(r,start,l,start);
+            }
+            void Edge(float x,float z,float u,float v)
+            {
+                z-=ranch.CenterZ;v-=ranch.CenterZ;
+                float low=Mathf.Min(Ground(x,z),Ground(u,v))-.3f;
+                quad(at(x,low,z),at(u,low,v),at(u,0,v),at(x,0,z),Paving*.8f);
+            }
         }
 
         void Front(bool duplex)
@@ -263,9 +407,9 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void Plantings(bool duplex)
+        void Plantings(bool duplex,bool sparse=false)
         {
-            int trees=1+Pick(17,5);
+            int trees=sparse?Pick(17,2):1+Pick(17,5);
             for(int i=0;i<11&&trees>0;i++)
             {
                 float x=(i%2==0?-1:1)*(2+Roll(20+i)*(width+9));
@@ -275,13 +419,13 @@ namespace ProjectCounty.Foundation
                 Tree(x,Ground(x,z),z,radius,i);
                 trees--;
             }
-            int shrubs=2+Pick(18,6);
+            int shrubs=sparse?2:2+Pick(18,6);
             for(int i=0;i<shrubs;i++)
             {
                 float x=(i%2==0?1:-1)*(width-.55f-i/2*1.18f),z=depth+1;
                 if(Mathf.Abs(x)<(duplex?2.35f:2)||!Reserve(x,z,1.14f,1.16f,.48f,out _))continue;
                 float y=Ground(x,z);
-                if(Roll(190+i)<.34f)
+                if(!sparse&&Roll(190+i)<.34f)
                 {
                     Box(x,y-.25f,z,1.08f,.54f,.86f,Brick);
                     Box(x,y+.29f,z,.98f,.26f,.76f,leaves);

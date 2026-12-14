@@ -47,6 +47,7 @@ public static class FoundationBuild
         VerifyTownLimitsAndDensity();
         MunicipalCheck.Verify();
         VerifyTownLayouts();
+        VerifyRanchAssets();
         VerifyCityParcels();
         VerifyPhaseLotSizes();
         VerifyDynamicBoundaries();
@@ -749,6 +750,39 @@ public static class FoundationBuild
         static Point64 Point(MapPoint p)=>new(Math.Round(p.X*100),Math.Round(p.Z*100));
     }
 
+    static void VerifyRanchAssets()
+    {
+        var prefabs=Resources.LoadAll<GameObject>("CountyRanches");
+        Require(prefabs.Length==10,"The full ranch catalogue must be included in the player.");
+        int distantTriangles=0;
+        foreach(var prefab in prefabs)
+        {
+            var group=prefab.GetComponent<LODGroup>();
+            Require(group&&group.lodCount==3&&prefab.transform.localScale==Vector3.one,
+                prefab.name+" needs three aligned levels at metre scale.");
+            var levels=group.GetLODs();
+            int previous=int.MaxValue;
+            for(int i=0;i<levels.Length;i++)
+            {
+                var renderer=levels[i].renderers[0];
+                var mesh=renderer.GetComponent<MeshFilter>().sharedMesh;
+                int triangles=0;
+                for(int part=0;part<mesh.subMeshCount;part++)triangles+=(int)mesh.GetIndexCount(part)/3;
+                Require(mesh.bounds.size.x>13&&mesh.bounds.size.z>12&&Mathf.Abs(mesh.bounds.min.y)<.01f&&
+                    triangles>0&&triangles<previous&&renderer.sharedMaterials.Length==mesh.subMeshCount,
+                    prefab.name+" has invalid geometry or detail levels.");
+                foreach(var mat in renderer.sharedMaterials)
+                    Require(mat&&mat.shader&&mat.enableInstancing&&mat.mainTexture,prefab.name+" has an incomplete material.");
+                previous=triangles;
+            }
+            Require(levels[1].renderers[0].sharedMaterial==levels[2].renderers[0].sharedMaterial,
+                prefab.name+" must share its atlas at town and city scale.");
+            distantTriangles+=previous;
+        }
+        Require(distantTriangles<=1000,"The ranch catalogue exceeds 100 triangles per house on average at city scale.");
+        Debug.Log($"Verified {prefabs.Length} ranch prefabs, {distantTriangles} triangles in one distant set.");
+    }
+
     static void VerifyPhaseLotSizes()
     {
         var core=Sample(0);var middle=Sample(1500);var fringe=Sample(2830);
@@ -780,6 +814,17 @@ public static class FoundationBuild
             double clock=session.Clock.Seconds;
             for(int i=1;i<=12;i++)map.Towns.Advance(clock+i*5.1,_=>false);
             Require(town.Homes.Count>=10,"The median test needs ongoing household placements.");
+            int ranches=0;
+            foreach(var home in town.Homes)
+                if(home.parcel.ranchId!=0)
+                {
+                    ranches++;
+                    Require(home.type==HousingType.House&&home.parcel.stories==1&&
+                        home.parcel.buildingWidth+1.49f<=home.parcel.frontage,
+                        "A ranch must have a full-size detached reservation.");
+                }
+            if(east==1500)Require(ranches>0,"No ranch was selected on the suburban test street.");
+            Debug.Log($"Phase {east} placed {ranches} ranches among {town.Homes.Count} homes.");
             var areas=new System.Collections.Generic.List<double>();
             var widths=new System.Collections.Generic.List<double>();
             foreach(var home in town.Homes)

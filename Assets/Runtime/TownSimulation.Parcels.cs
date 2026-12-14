@@ -13,10 +13,19 @@ namespace ProjectCounty.Foundation
         public string template;
         public FarmRing[] boundary;
         public int roadId,stories;
+        public int ranchId; // Zero keeps the procedural building, including older saves.
         public double accessX,accessZ;
         public float frontage,buildingWidth,buildingDepth;
 
         public MapPoint Access=>new(accessX,accessZ);
+
+        internal TownParcel WithoutRanch()
+        {
+            // Town records and cached site surveys can still own the old parcel.
+            var copy=(TownParcel)MemberwiseClone();
+            copy.ranchId=0;
+            return copy;
+        }
     }
 
     public sealed partial class TownSimulation
@@ -394,7 +403,35 @@ namespace ProjectCounty.Foundation
             foreach(var corner in BuildingCorners(home.Point,entry.Direction,home.parcel.buildingWidth,home.parcel.buildingDepth))
                 if(!Dry(corner.Point,wet)||Mathf.Abs(map.GroundHeight(corner.Point)-ground)>3)return false;
             var shape=FarmPlotGeometry.Paths(home.parcel.boundary);
+            if(home.parcel.ranchId!=0&&!GarageAccess(site,home.Point,RanchCatalog.Get(home.parcel.ranchId),
+                shape,wet,true))return false;
             return !OverlapsProperty(shape)&&DryParcel(shape,ground,wet);
+        }
+
+        // Local +Z points at the road. Local +X runs against road travel on
+        // the left bank. Allow for the full garage opening on curved frontages.
+        bool GarageAccess(LotSite site,MapPoint center,RanchSpec ranch,Paths64 piece,Func<MapPoint,bool> wet,bool live)
+        {
+            if(ranch.DriveWidth<=0)return true;
+            var road=site.Road;
+            var axis=road.At(site.Travel).Direction;
+            var forward=new Vector2(axis.y,-axis.x)*site.Side;
+            var apron=Move(center,forward,ranch.DriveZ);
+            var approach=new FarmVertex[4];
+            for(int i=-1;i<=1;i++)
+            {
+                float along=-site.Side*(ranch.DriveX+i*ranch.DriveWidth*.5f);
+                float travel=site.Travel+along;
+                if(travel<0||travel>road.Length)return false;
+                var start=Move(apron,axis,along);
+                var entry=road.At(travel);
+                if(live&&!LandAccess.ClearDriveway(map,start,entry.Point,road.Profile.HalfWidth,wet))return false;
+                if(i==0)continue;
+                approach[i<0?0:1]=new FarmVertex(start);
+                approach[i<0?3:2]=new FarmVertex(entry.Offset(site.Side*(FrontOffset(road)+.32f)));
+            }
+            var path=new Paths64{FarmPlotGeometry.Path(approach)};
+            return Math.Abs(Clipper.Area(Clipper.Difference(path,piece,FillRule.NonZero)))<=.5;
         }
 
         static float SurveyReach()
@@ -817,17 +854,50 @@ namespace ProjectCounty.Foundation
                     Math.Abs(Clipper.Area(Clipper.Difference(plan,piece,FillRule.NonZero)))>.5)continue;
                 float width=dynamic?FrontageLength(site,frontage,piece):frontage;
                 if(width<frontage*minFront-.03f)continue;
+                // Select only for detached homes, after cutting the actual parcel.
+                // A blocked driveway, slope or notch leaves the original fit intact.
+                int ranchId=Array.IndexOf(ParcelSizes,template)>0?
+                    RanchCatalog.Select(site.Edge.X,site.Edge.Z,width,depth):0;
+                if(ranchId!=0)
+                {
+                    var ranch=RanchCatalog.Get(ranchId);
+                    var center=at.Offset(outward+site.Side*(setback+ranch.Depth*.5f));
+                    if(FitsRanch(piece,center,ranch))
+                    {
+                        place=center;
+                        buildingWidth=ranch.Width;
+                        buildingDepth=ranch.Depth;
+                        stories=1;
+                    }
+                    else ranchId=0;
+                }
                 // Workers fit geometry only. ValidatePrepared checks the full
                 // foundation and approach against live water on the main thread.
-                if(survey==null&&map.IsProcedural&&
+                if(ranchId==0&&survey==null&&map.IsProcedural&&
                     !DryHome(place,at,road.Profile.HalfWidth,buildingWidth,buildingDepth,wet))return false;
                 home=new TownHome{x=place.X,z=place.Z,heading=Mathf.Atan2(look.x,look.y)*Mathf.Rad2Deg,
                     parcel=new TownParcel{roadId=road.Road.id,boundary=FarmPlotGeometry.Rings(piece),template=template,
                         accessX=at.Point.X,accessZ=at.Point.Z,frontage=width,stories=stories,
-                        buildingWidth=buildingWidth,buildingDepth=buildingDepth}};
+                        buildingWidth=buildingWidth,buildingDepth=buildingDepth,ranchId=ranchId}};
                 return true;
             }
             return false;
+
+            bool FitsRanch(Paths64 piece,MapPoint center,RanchSpec ranch)
+            {
+                // Reserve all eaves and steps, plus the normal 0.75 m each side.
+                var envelope=BuildingCorners(center,at.Direction,ranch.Width+1.5f,ranch.Depth);
+                var required=new Paths64{FarmPlotGeometry.Path(envelope)};
+                if(Math.Abs(Clipper.Area(Clipper.Difference(required,piece,FillRule.NonZero)))>.5||
+                    !GarageAccess(site,center,ranch,piece,wet,survey==null))return false;
+                if(survey!=null)return true;
+                if(!Dry(center,wet))return false;
+                float grade=map.GroundHeight(center);
+                foreach(var p in BuildingCorners(center,at.Direction,ranch.Width,ranch.Depth))
+                    if(!Dry(p.Point,wet)||Mathf.Abs(map.GroundHeight(p.Point)-grade)>3)return false;
+                return DryParcel(piece,grade,wet)&&
+                    (!map.IsProcedural||DryHome(center,at,road.Profile.HalfWidth,ranch.Width,ranch.Depth,wet));
+            }
 
             bool OverlapsBlocker(Paths64 piece)=>blockers.Count>0&&
                 Math.Abs(Clipper.Area(Clipper.Intersect(piece,blockers,FillRule.NonZero)))>.5;
@@ -926,11 +996,18 @@ namespace ProjectCounty.Foundation
         static bool ValidParcel(TownParcel parcel)
         {
             if(parcel?.boundary==null||parcel.boundary.Length==0)return parcel==null||
-                parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
+                parcel.ranchId==0&&parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
             if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||parcel.stories is <1 or >4||
                 !ValidPoint(parcel.Access)||!(parcel.frontage>=5&&parcel.frontage<=400)||
                 !(parcel.buildingWidth>=1&&parcel.buildingWidth<=200)||!(parcel.buildingDepth>=1&&parcel.buildingDepth<=200)||
                 parcel.boundary.Length>12)return false;
+            if(parcel.ranchId!=0)
+            {
+                var ranch=RanchCatalog.Get(parcel.ranchId);
+                if(ranch==null||parcel.stories!=1||Array.IndexOf(ParcelSizes,parcel.template)<=0||
+                    Mathf.Abs(parcel.buildingWidth-ranch.Width)>.001f||
+                    Mathf.Abs(parcel.buildingDepth-ranch.Depth)>.001f)return false;
+            }
             foreach(var ring in parcel.boundary)
             {
                 if(ring?.points==null||ring.points.Length is <3 or >260)return false;

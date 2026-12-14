@@ -58,6 +58,8 @@ namespace ProjectCounty.Foundation
                 var home=homes[index];
                 HouseholdCount+=Units(type)-Units(home.type);
                 home.type=type;
+                if(type!=HousingType.House&&home.parcel?.ranchId is >0)
+                    home.parcel=home.parcel.WithoutRanch();
                 homes[index]=home;
             }
 

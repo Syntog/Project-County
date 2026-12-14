@@ -27,7 +27,8 @@ namespace ProjectCounty.Foundation
             bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
             bool mountain=entry||switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
             bool regional=mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
-            bool world=survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
+            bool world=ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -55,6 +56,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(ranches)Debug.Log("Ranch smoke passed.");
                 else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
                 else if(survey)Debug.Log("Land survey smoke passed. Verified world policy, Signal overlays, pinned site, six layers and tool exit.");
                 else if(settlements)Debug.Log("System 02 smoke passed. Verified preview, opening camera, directory, seat and county links.");
@@ -551,6 +553,70 @@ namespace ProjectCounty.Foundation
             try
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-ranchSmoke")>=0)
+                {
+                    Write("openWorkshop",true);
+                    while(Read<TerrainMap>("map")==null)yield return null;
+                    var ranchMap=Read<TerrainMap>("map");
+                    var session=Read<TerrainSession>("session");
+                    session.SetSimulationSpeed(0);
+                    session.SetAutomaticFarms(false);
+                    var ranchCity=ranchMap.Jurisdictions.Find("kingsford");
+                    var ranchSite=new MapPoint(ranchCity.Label.X+1500,ranchCity.Label.Z);
+                    ranchMap.BeginStroke();ranchMap.Dab(ranchSite,950,1,1.5f,BrushMode.Flatten,160);ranchMap.EndStroke();
+                    Check(session.BuildRoad(RoadRequest.Between(new MapPoint(ranchSite.X,ranchSite.Z-720),
+                        new MapPoint(ranchSite.X,ranchSite.Z+720),null,type:RoadType.LocalStreet)),"Ranch street failed.");
+                    Check(session.PlaceTown(ranchSite),"Could not found the ranch neighborhood.");
+                    var neighborhood=ranchMap.Towns.Towns[1];
+                    for(int tick=1;tick<=24;tick++)
+                        ranchMap.Towns.Advance(session.Clock.Seconds+tick*5.1,_=>false);
+                    var homes=neighborhood.Homes;
+                    int count=0,chosen=-1;
+                    var designs=new HashSet<int>();
+                    for(int i=0;i<homes.Count;i++)
+                    {
+                        var parcel=homes[i].parcel;
+                        if(parcel.ranchId==0)continue;
+                        count++;
+                        designs.Add(parcel.ranchId);
+                        var spec=RanchCatalog.Get(parcel.ranchId);
+                        Check(parcel.stories==1&&parcel.buildingWidth==spec.Width&&parcel.buildingDepth==spec.Depth,
+                            "Ranch did not retain its full-size reservation.");
+                        if(chosen<0||spec.DriveWidth>RanchCatalog.Get(homes[chosen].parcel.ranchId).DriveWidth)chosen=i;
+                    }
+                    Check(count>0&&designs.Count>1,"Expected multiple ranches on a suburban street.");
+                    var hero=homes[chosen];
+                    var ranch=RanchCatalog.Get(hero.parcel.ranchId);
+                    Write("selectedTown",0);
+                    Call("SetFocus",hero.x,hero.z);
+                    Write("range",43f);Write("pitch",24f);Write("heading",hero.heading+195f);
+                    for(int i=0;i<120;i++)yield return null;
+                    var instances=workshop.GetComponentsInChildren<LODGroup>();
+                    Check(instances.Length==count,$"Expected {count} ranches but found {instances.Length}.");
+                    foreach(var instance in instances)
+                    {
+                        Check(instance.lodCount==3&&instance.transform.lossyScale==Vector3.one,
+                            "Ranch lost its detail levels or changed scale.");
+                        foreach(var lod in instance.GetLODs())
+                            foreach(var mat in lod.renderers[0].sharedMaterials)
+                                Check(mat&&mat.shader.isSupported&&mat.mainTexture,"Missing ranch material.");
+                    }
+                    Shot("ranch-street",true);
+                    Write("range",260f);Write("pitch",55f);Write("heading",15f);
+                    for(int i=0;i<70;i++)yield return null;
+                    Shot("ranch-town",true);
+                    Write("range",600f);
+                    for(int i=0;i<55;i++)yield return null;
+                    Shot("ranch-city",true);
+                    var decision=new TownGrowthDecision{townId=neighborhood.Id,action="Added density",
+                        homeIndex=chosen,review=neighborhood.LastDecision.review+1};
+                    ranchMap.Towns.ReceiveGrowth(decision,new TownHome{type=HousingType.Duplex},false);
+                    for(int i=0;i<15;i++)yield return null;
+                    Check(neighborhood.Homes[chosen].parcel.ranchId==0&&workshop.GetComponentsInChildren<LODGroup>().Length==count-1,
+                        "A density upgrade left a duplicate house.");
+                    Debug.Log($"Ranch street tested {count} full-size homes and {designs.Count} designs, including {ranch.Name}.");
+                    yield break;
+                }
                 if(survey&&SurveyReplay.Requested)
                 {
                     var replay=SurveyReplay.Run(workshop,name=>Shot("land-replay-"+name));
