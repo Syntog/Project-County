@@ -8,6 +8,8 @@ namespace ProjectCounty.Foundation
     {
         const double EdgeBand=2.4;
         const double SegmentReach=1.25;
+        internal static byte RowAngle(FarmParcel parcel)=>
+            (byte)Mathf.RoundToInt(Mathf.Repeat(parcel.rowAngle+Mathf.PI,Mathf.PI*2)/(Mathf.PI*2)*255);
 
         readonly struct ParcelCover
         {
@@ -30,8 +32,13 @@ namespace ProjectCounty.Foundation
                 {
                     if(plot.Record.land==FarmLand.Verge)continue;
                     byte tint=(byte)(FarmPlotGeometry.Roll(unchecked((uint)(plot.Owner.Id*8437+plot.Record.id)))*255);
-                    byte angle=(byte)Mathf.RoundToInt(Mathf.Repeat(plot.Record.rowAngle+Mathf.PI,Mathf.PI*2)/(Mathf.PI*2)*255);
-                    yield return new ParcelCover(plot.Bounds,plot.Record.rings,tint,angle,plot.Wooded?(byte)255:(byte)128);
+                    // Keep the original wheat and woodland codes. The land
+                    // shader samples these categories at texel centres.
+                    byte cover=plot.Record.land switch
+                    {
+                        FarmLand.Pasture=>64,FarmLand.Orchard=>192,FarmLand.Woodland=>255,_=>128
+                    };
+                    yield return new ParcelCover(plot.Bounds,plot.Record.rings,tint,RowAngle(plot.Record),cover);
                 }
             }
         }

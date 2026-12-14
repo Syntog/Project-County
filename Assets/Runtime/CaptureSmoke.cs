@@ -26,7 +26,7 @@ namespace ProjectCounty.Foundation
             bool entry=Array.IndexOf(args,"-roadEntrySmoke")>=0;
             bool switchback=Array.IndexOf(args,"-switchbackSmoke")>=0;
             bool mountain=entry||switchback||Array.IndexOf(args,"-mountainRoadSmoke")>=0;
-            bool regional=mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
+            bool regional=Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
             bool world=rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
@@ -65,6 +65,7 @@ namespace ProjectCounty.Foundation
                 else if(municipal)Debug.Log("System 03 smoke passed. Verified automatic street, claim, restriction, survey, deferral, edited approval and release.");
                 else if(entry)Debug.Log("Road entry smoke passed. Captured the city approaches and downhill side of a gravel climb.");
                 else if(switchback)Debug.Log("Switchback smoke passed. Captured the mountain road and its overlay at multiple scales.");
+                else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
@@ -692,6 +693,41 @@ namespace ProjectCounty.Foundation
                     Debug.Log($"Regional roads ready in {Time.realtimeSinceStartup-began:F1}s. {built.Roads.Roads.Count} segments, {bridges} bridges, {kinds.Count} road types.");
                     Check(!kinds.Contains(RoadType.Interstate)&&kinds.Contains(RoadType.LocalStreet)&&kinds.Count>=4,
                         "Incorrect mix of starting roads.");
+                    if(Array.IndexOf(Environment.GetCommandLineArgs(),"-agricultureSmoke")>=0)
+                    {
+                        Call("VisitFarm",true);
+                        var remote=Read<FarmSimulation.Farm>("pinnedFarm");
+                        Check(remote!=null&&built.Roads.Roads[remote.AccessRoad].Road.farmConnector&&
+                            built.Farms.AccessFor(remote).Complete,"Remote farm did not have a connected gravel lane.");
+                        for(int i=0;i<95;i++)yield return null;
+                        Shot("farms-remote");
+                        Call("SetFocus",remote.Home.X,remote.Home.Z);
+                        Write("range",132f);Write("pitch",32f);Write("heading",remote.Heading+155);
+                        for(int i=0;i<90;i++)yield return null;
+                        Shot("farms-yard",true);
+                        var lane=built.Roads.Roads[remote.AccessRoad];
+                        while(built.Roads.Roads.TryGetValue(lane.Road.startRoadId,out var parent)&&parent.Road.farmConnector)
+                            lane=parent;
+                        var point=lane.Road.Start;
+                        Call("SetFocus",point.X,point.Z);
+                        Write("range",760f);Write("pitch",72f);Write("heading",0f);
+                        for(int i=0;i<70;i++)yield return null;
+                        Shot("farms-junction",true);
+                        foreach(var farm in built.Farms.Farms.Values)
+                        {
+                            if(farm.OrchardCount==0||farm.PastureCount==0||farm.WheatCount==0||farm.HoldingAcres>460)continue;
+                            Call("PinFarm",farm,farm.Fields[0]);
+                            Call("FocusFarm",farm);
+                            for(int i=0;i<150;i++)yield return null;
+                            Shot("farms-fields");
+                            Call("ToggleLayer",2);
+                            for(int i=0;i<12;i++)yield return null;
+                            Shot("farms-parcels");
+                            break;
+                        }
+                        Debug.Log($"Agriculture passed with {built.Farms.Farms.Count} farms. Visited remote farm {remote.Id}.");
+                        yield break;
+                    }
                     if(entry)
                     {
                         Call("ClearOverlays");

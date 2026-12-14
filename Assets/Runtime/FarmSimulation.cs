@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class FarmRecord
     {
-        public int id,accessRoad,review,nextParcel;
+        public int id,accessRoad,review,nextParcel,operatorId;
         public double x,z,wait;
         public float heading;
         public FarmCell[] fields;
@@ -85,10 +85,19 @@ namespace ProjectCounty.Foundation
             public double Acres {get;internal set;}
             public int WoodlandCount {get;internal set;}
             public int WheatCount {get;internal set;}
+            public int PastureCount {get;internal set;}
+            public int OrchardCount {get;internal set;}
+            public int OperatorId {get;internal set;}
+            internal readonly double[] usage=new double[(int)FarmLand.Orchard+1];
+            public double Area(FarmLand land)=>usage[(int)land];
+            public double YardAcres {get;internal set;}
+            public double HoldingAcres=>Acres+YardAcres;
 
             internal Farm(FarmRecord record,double now)
             {
                 Id=record.id;AccessRoad=record.accessRoad;Home=new MapPoint(record.x,record.z);
+                OperatorId=record.operatorId>0?record.operatorId:Id;
+                YardAcres=FarmPlotGeometry.Acres(FarmPlotGeometry.Yard(Home));
                 Heading=record.heading;Review=record.review;Due=now+record.wait;
                 float radians=Heading*Mathf.Deg2Rad;
                 FieldAxis=new Vector2(Mathf.Cos(radians),-Mathf.Sin(radians));
@@ -126,8 +135,9 @@ namespace ProjectCounty.Foundation
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
-            if(map.ManualRoadsOnly&&path.Road.generated&&path.Road.type is not (RoadType.RuralGravel or RoadType.NarrowLane))return;
-            if(added&&!map.Roads.PublishingFarmAccess&&!path.Road.farmConnector&&PublicAccess(path)&&
+            if(map.ManualRoadsOnly&&path.Road.generated&&path.Road.type is not
+                (RoadType.RuralGravel or RoadType.NarrowLane or RoadType.PavedCounty or RoadType.RegionalHighway))return;
+            if(added&&!map.Roads.PublishingFarmAccess&&LaneTarget(path)&&
                 YardAt(path.Road.End,30)==null&&surveyedRoads.Add(path.Road.id))
             {
                 surveys.Enqueue(path.Road.id);
@@ -218,7 +228,12 @@ namespace ProjectCounty.Foundation
         {
             int turn=++surveyTurn;
             bool starterNetwork=surveyedRoads.Count<=3;
-            if(!map.ManualRoadsOnly&&(!starterNetwork||turn%3==0))
+            if(map.IsProcedural&&turn%3==0)
+            {
+                if(remoteSurvey==null)StartRemoteSurvey(wet);
+                return false;
+            }
+            if(!map.IsProcedural&&!map.ManualRoadsOnly&&(!starterNetwork||turn%3==0))
             {
                 if(remoteSurvey!=null||StartRemoteSurvey(wet))return false;
                 if(!starterNetwork&&turn%7!=0)return false;
@@ -234,11 +249,11 @@ namespace ProjectCounty.Foundation
                 !path.Road.generated&&path.Road.type==RoadType.LocalStreet;
             if(localFrontage&&(starterNetwork&&path.Length<2500||FarmPlotGeometry.Roll(seed^0xa13fc49bu)<.13f))
                 return Found(path,station,side,wet);
-            if(map.ManualRoadsOnly)return false;
+            if(map.ManualRoadsOnly&&!map.IsProcedural)return false;
             float offset=FarmPlotGeometry.Roll(seed^0x9137fe21u);
             float reach=650+offset*offset*3000;
             var home=path.At(station).Offset(side*reach);
-            if(reach<1650)return TryFoundOffRoad(home,wet);
+            if(!map.IsProcedural&&reach<1650)return TryFoundOffRoad(home,wet);
             QueueRemoteSurvey(home,wet);
             return false;
         }
@@ -305,9 +320,11 @@ namespace ProjectCounty.Foundation
             {
                 var id=nextId;
                 var facing=Direction(home,entry.Point);
-                Receive(new FarmRecord{id=id,accessRoad=road.Road.id,x=home.X,z=home.Z,
+                var record=new FarmRecord{id=id,accessRoad=road.Road.id,x=home.X,z=home.Z,
                     heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg,wait=GrowthInterval,
-                    parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)}});
+                    parcels=StarterParcels(id,first,second,angle)};
+                if(map.IsProcedural&&!CanWork(record))return false;
+                Receive(record);
                 foundingCooldowns.Enqueue((home,now+5));
                 return true;
             }
@@ -389,7 +406,7 @@ namespace ProjectCounty.Foundation
                 if(roll>=chance*1.28)return;
                 chance*=.72+.0056*map.Suitability.At(farm.Home.X,farm.Home.Z).Agriculture;
             }
-            if(roll>=chance||!HasAccess(farm))return;
+            if(roll>=chance||!AccessFor(farm).Complete)return;
             var land=WorkableLand(wet);
             var infill=FindInfill(farm,land);
             if(infill!=null)
@@ -451,6 +468,7 @@ namespace ProjectCounty.Foundation
             {
                 float angle=Mathf.Atan2(farm.FieldAxis.y,farm.FieldAxis.x);
                 var parcel=NewParcel(farm.Id,farm.NextParcel,piece,angle);
+                if(map.IsProcedural&&!CanExtend(farm,parcel,piece))return;
                 Claim(farm,parcel);
                 Changed?.Invoke(farm,new[]{parcel});
                 AddGravelAccess(farm,parcel,wet);
@@ -629,21 +647,6 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        bool HasAccess(Farm farm)
-        {
-            if(map.ManualRoadsOnly&&map.Roads.Roads.TryGetValue(farm.AccessRoad,out var frontage)&&
-                PublicAccess(frontage)&&CanReachNetwork(frontage)&&Distance(frontage.Nearest(farm.Home).Point,farm.Home)<=42)return true;
-            if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var access)&&map.Roads.HasNetworkAccess(access))
-                foreach(var junction in access.Junctions)
-                    foreach(var road in junction.Roads.Keys)
-                        if(road!=access&&PublicAccess(road))return true;
-            foreach(var road in map.Roads.PathsNear(farm.Home,65))
-                if(road.Road.id!=farm.AccessRoad&&PublicAccess(road)&&map.Roads.HasNetworkAccess(road)&&
-                    Distance(road.Nearest(farm.Home).Point,farm.Home)<=42)
-                    return true;
-            return false;
-        }
-
         void AddGravelAccess(Farm farm,FarmParcel parcel,Func<MapPoint,bool> wet)
         {
             var plot=farm.byId[parcel.id];
@@ -677,7 +680,7 @@ namespace ProjectCounty.Foundation
             point=>Dry(point,wet)&&map.Jurisdictions.CityAt(point)==null,
             point=>map.GroundGradient(point,TerrainMap.Spacing*2).sqrMagnitude<=.29f*.29f);
 
-        bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet)
+        bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet,Plot transferring=null)
         {
             if(map.Towns.OverlapsProperty(FarmPlotGeometry.Yard(home)))return false;
             float height=map.GroundHeight(home);
@@ -685,7 +688,8 @@ namespace ProjectCounty.Foundation
             for(int x=-1;x<=1;x++)
             {
                 var p=new MapPoint(home.X+x*YardHalf,home.Z+z*YardHalf);
-                if(!Dry(p,wet)||map.Jurisdictions.CityAt(p)!=null||At(p)!=null||
+                if(!Dry(p,wet)||map.Jurisdictions.CityAt(p)!=null||
+                    (transferring==null?At(p)!=null:PlotAt(p)!=transferring||YardAt(p)!=null)||
                     map.Roads.CoversPavement(p)||Math.Abs(map.GroundHeight(p)-height)>4)return false;
             }
             const float yardWidth=(float)(2*YardHalf);

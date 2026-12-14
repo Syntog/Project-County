@@ -219,6 +219,14 @@ namespace ProjectCounty.Foundation
             Quaternion rotation=Quaternion.Euler(0,farm.Heading,0);
             float ground=map.Height(farm.Home);
             Color wall=new(.88f,.82f,.65f),roof=new(.44f,.21f,.15f),window=new(.20f,.30f,.34f);
+            // Key paint to the homesite so ownership and field edits never
+            // change the house or the original yard layout.
+            switch(PropertyDetails.Seed(farm.Home)%4)
+            {
+                case 1: wall=new(.90f,.88f,.79f);roof=new(.29f,.36f,.36f);break;
+                case 2: wall=new(.63f,.72f,.68f);roof=new(.30f,.28f,.26f);break;
+                case 3: wall=new(.81f,.71f,.54f);roof=new(.42f,.31f,.26f);break;
+            }
             const float width=4.4f,depth=3.5f,top=3.8f,peak=5.8f;
             Vector3 At(float x,float y,float z)=>rotation*new Vector3(x,y,z)+Vector3.up*ground;
             Quad(At(-width,-.6f,depth),At(width,-.6f,depth),At(width,top,depth),At(-width,top,depth),wall);
@@ -232,17 +240,51 @@ namespace ProjectCounty.Foundation
             Quad(At(-.56f,0,3.53f),At(.56f,0,3.53f),At(.56f,2.16f,3.53f),At(-.56f,2.16f,3.53f),roof*.81f);
             foreach(float x in new[]{-2.55f,2.55f})
                 Quad(At(x-.60f,1.25f,3.54f),At(x+.60f,1.25f,3.54f),At(x+.60f,2.33f,3.54f),At(x-.60f,2.33f,3.54f),window);
-            new PropertyDetails(map,farm.Home,rotation,ground,width,depth,null,At,Quad,Face)
-                .Draw(peak,false,false,vertices,colors,triangles);
-            for(int z=4;z<22;z+=3)
-                Quad(Track(-1.65f,z),Track(1.65f,z),Track(1.65f,z+3),Track(-1.65f,z+3),new Color(.48f,.40f,.30f,.72f));
+            var yard=new PropertyDetails(map,farm.Home,rotation,ground,width,depth,null,At,Quad,Face);
+            yard.Draw(peak,false,false,vertices,colors,triangles);
+            if(farm.Acres>=60)yard.AddSilo();
+
+            // A farm may front a public road directly or have its own short
+            // gravel spur. End the driveway on the shoulder or spur tip.
+            float end=(float)FarmSimulation.YardHalf;
+            bool connected=false;
+            if(map.Roads.Roads.TryGetValue(farm.AccessRoad,out var path)&&!path.Structured)
+            {
+                var nearest=path.Nearest(farm.Home);
+                var local=Quaternion.Inverse(rotation)*nearest.Point.RelativeTo(farm.Home);
+                if(local.z>8&&local.z<=42.5f&&Mathf.Abs(local.x)<2)
+                {
+                    var forward=rotation*Vector3.forward;
+                    float across=Mathf.Abs(nearest.Direction.x*forward.z-nearest.Direction.y*forward.x);
+                    float setback=across>.75f?path.Profile.HalfWidth/across:0;
+                    end=Mathf.Max(5,local.z-setback+.25f);
+                    connected=true;
+                }
+            }
+            int parts=Mathf.CeilToInt((end-4)/2.5f);
+            var left=Track(-1.65f,4);var right=Track(1.65f,4);
+            for(int i=1;i<=parts;i++)
+            {
+                float z=Mathf.Lerp(4,end,(float)i/parts);
+                var a=Track(-1.65f,z);var b=Track(1.65f,z);
+                Quad(left,right,b,a,new Color(.48f,.40f,.30f,.72f));
+                left=a;right=b;
+            }
             var mesh=view.sharedMesh;
             mesh.Clear();mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetTriangles(triangles,0);
 
             Vector3 Track(float x,float z)
             {
                 Vector3 local=rotation*new Vector3(x,0,z);
-                local.y=map.Height(new MapPoint(farm.Home.X+local.x,farm.Home.Z+local.z))+.09f;
+                var point=new MapPoint(farm.Home.X+local.x,farm.Home.Z+local.z);
+                local.y=map.Height(point)+.09f;
+                if(connected&&z>=end-.01f)
+                {
+                    var entry=path.Nearest(point);
+                    float offset=path.SideAt(point);
+                    local.y=path.Profile.Elevation(entry.Height,offset)+.025f;
+                    if(path.Profile.Sidewalk>0&&Mathf.Abs(offset)>path.Profile.TravelEdge)local.y+=.13f;
+                }
                 return local;
             }
 
@@ -334,6 +376,7 @@ namespace ProjectCounty.Foundation
         void FarmChanged(FarmSimulation.Farm farm,FarmParcel[] added)
         {
             if(knownFarmCount!=map.Farms.Farms.Count)refresh=true;
+            if(houses.ContainsKey(farm.Id))dirtyHouses.Add(farm.Id);
             if(hovered==farm)outlineDirty=true;
         }
 
@@ -374,6 +417,47 @@ namespace ProjectCounty.Foundation
             Object.Destroy(outline.sharedMesh);
             Object.Destroy(roadCuts.sharedMesh);
             Object.Destroy(houseMaterial);Object.Destroy(outlineMaterial);Object.Destroy(root.gameObject);
+        }
+    }
+
+    internal sealed partial class PropertyDetails
+    {
+        // Fit the silo only after all the original yard props have reserved
+        // space. Reaching the acreage threshold must never move a shed or tree.
+        internal void AddSilo()
+        {
+            for(int attempt=0;attempt<12;attempt++)
+            {
+                var place=(attempt/2) switch
+                {
+                    0=>new Vector2(7,-7),1=>new Vector2(11,-1),2=>new Vector2(10,-8),
+                    3=>new Vector2(7,-11),4=>new Vector2(7,1),_=>new Vector2(10,6)
+                };
+                float x=place.x*side*(attempt%2==0?1:-1),z=place.y;
+                if(!Reserve(x,z,4.6f,4.6f,.9f,out float y))continue;
+                float top=8.2f+Roll(1221)*2.2f;
+                var wall=Roll(1222)<.45f?Brick:Trim*.83f;
+                const int sides=12;
+                Vector3 Ring(int k,float radius,float height)
+                {
+                    float angle=k*(2*Mathf.PI/sides);
+                    return at(x+radius*Mathf.Cos(angle),y+height,z+radius*Mathf.Sin(angle));
+                }
+                for(int k=0;k<sides;k++)
+                {
+                    float shade=.85f+.19f*Mathf.Sin((k+.5f)*(2*Mathf.PI/sides));
+                    quad(Ring(k,1.86f,-1),Ring(k+1,1.86f,-1),Ring(k+1,1.86f,top),Ring(k,1.86f,top),wall*shade);
+                    for(int band=1;band<=3;band++)
+                    {
+                        float h=band*top*.25f;
+                        quad(Ring(k,1.89f,h),Ring(k+1,1.89f,h),Ring(k+1,1.89f,h+.10f),Ring(k,1.89f,h+.10f),Iron);
+                    }
+                    quad(Ring(k,2,top),Ring(k+1,2,top),Ring(k+1,1.46f,top+.9f),Ring(k,1.46f,top+.9f),Iron*shade);
+                    triangle(Ring(k,1.46f,top+.9f),Ring(k+1,1.46f,top+.9f),at(x,y+top+1.4f,z),Iron*(shade+.6f));
+                }
+                Box(x,y+top+1.27f,z,.51f,.51f,.51f,Trim);
+                return;
+            }
         }
     }
 }

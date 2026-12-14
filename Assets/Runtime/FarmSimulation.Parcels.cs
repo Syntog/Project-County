@@ -11,8 +11,18 @@ namespace ProjectCounty.Foundation
         {
             if(farms.Count==0)return false;
             double pad=path.Profile.HalfWidth+8;
+            float previous=0;
             foreach(var at in path.Stations)
-                if(!(path.Road.structure==RoadStructure.Tunnel&&path.OnSpan(at.Distance))&&YardAt(at.Point,pad)!=null)return true;
+            {
+                if(path.Road.structure==RoadStructure.Tunnel&&path.OnSpan(at.Distance))continue;
+                if(YardAt(at.Point,pad)!=null)return true;
+                // Long survey legs have stations up to 96 m apart. Check the
+                // intervening road as well before registering any farm access.
+                if(!path.Road.farmConnector)continue;
+                for(float d=previous+10;d<at.Distance;d+=10)
+                    if(YardAt(path.At(d).Point,pad)!=null)return true;
+                previous=at.Distance;
+            }
             return false;
         }
 
@@ -35,7 +45,8 @@ namespace ProjectCounty.Foundation
                     double acres=FarmPlotGeometry.Acres(piece);
                     if(acres<.00003)continue;
                     var land=plot.Record.land;
-                    if(land==FarmLand.Wheat&&(acres<.65||!FarmPlotGeometry.HasWorkingWidth(piece)))land=FarmLand.Verge;
+                    if(land is (FarmLand.Wheat or FarmLand.Pasture or FarmLand.Orchard)&&
+                        (acres<.65||!FarmPlotGeometry.HasWorkingWidth(piece)))land=FarmLand.Verge;
                     pieces.Add(new FarmParcel{id=pieces.Count==0?plot.Record.id:0,land=land,
                         rowAngle=plot.Record.rowAngle,rings=FarmPlotGeometry.Rings(piece)});
                 }
@@ -78,8 +89,20 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        static FarmParcel NewParcel(int farm,int id,Paths64 paths,float angle)=>new(){id=id,
-            land=NewFieldIsWoodland(farm,id)?FarmLand.Woodland:FarmLand.Wheat,rowAngle=angle,rings=FarmPlotGeometry.Rings(paths)};
+        static FarmParcel[] StarterParcels(int id,Paths64 first,Paths64 second,float angle)
+        {
+            var plots=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)};
+            if(plots[0].land==FarmLand.Woodland&&plots[1].land==FarmLand.Woodland)plots[0].land=FarmLand.Pasture;
+            return plots;
+        }
+
+        static FarmParcel NewParcel(int farm,int id,Paths64 paths,float angle)
+        {
+            float use=FarmPlotGeometry.Roll(unchecked((uint)farm*73856093u+(uint)id*19349663u));
+            var land=NewFieldIsWoodland(farm,id)?FarmLand.Woodland:
+                use<.24f?FarmLand.Pasture:use<.31f?FarmLand.Orchard:FarmLand.Wheat;
+            return new FarmParcel{id=id,land=land,rowAngle=angle,rings=FarmPlotGeometry.Rings(paths)};
+        }
 
         void Claim(Farm farm,FarmParcel parcel)
         {
@@ -111,9 +134,17 @@ namespace ProjectCounty.Foundation
             LandChanged?.Invoke(plot.Bounds.Samples);
         }
 
-        static void Account(Plot plot,int delta)
+        void Account(Plot plot,int delta)
         {
+            InvalidateAccess(plot.Owner);
+            plot.Owner.usage[(int)plot.Record.land]+=plot.Acres*delta;
+            // Some legacy parcels include the yard in the field boundary.
+            if(plot.Bounds.Overlaps(Around(plot.Owner.Home,YardHalf)))
+                plot.Owner.YardAcres-=delta*FarmPlotGeometry.Acres(Clipper.Intersect(plot.Paths,
+                    FarmPlotGeometry.Yard(plot.Owner.Home),FillRule.NonZero));
             plot.Owner.Acres+=plot.Acres*delta;
+            if(plot.Record.land==FarmLand.Pasture)plot.Owner.PastureCount+=delta;
+            if(plot.Record.land==FarmLand.Orchard)plot.Owner.OrchardCount+=delta;
             if(plot.Record.land==FarmLand.Woodland)plot.Owner.WoodlandCount+=delta;
             if(plot.Record.land==FarmLand.Wheat)plot.Owner.WheatCount+=delta;
         }
@@ -203,7 +234,7 @@ namespace ProjectCounty.Foundation
                 selected=new FarmParcel[farm.fields.Count];
                 for(int i=0;i<selected.Length;i++)selected[i]=farm.fields[i].Record;
             }
-            return new FarmRecord{id=farm.Id,accessRoad=farm.AccessRoad,x=farm.Home.X,z=farm.Home.Z,heading=farm.Heading,
+            return new FarmRecord{id=farm.Id,operatorId=farm.OperatorId,accessRoad=farm.AccessRoad,x=farm.Home.X,z=farm.Home.Z,heading=farm.Heading,
                 wait=Math.Clamp(farm.Due-now,0,GrowthInterval),review=farm.Review,nextParcel=farm.NextParcel,parcels=selected};
         }
 
@@ -255,6 +286,7 @@ namespace ProjectCounty.Foundation
             lastSimulationTime=saved==null?double.NaN:seconds;
             wasSimulating=saved?.wasSimulating??false;
             farms.Clear();spatial.Clear();yards.Clear();schedule.Clear();nextId=1;nextFounding=now+2;
+            InvalidateAccess();
             foundingCooldowns.Clear();
             Reset?.Invoke();
             if(records!=null)foreach(var record in records)Receive(record);
@@ -271,7 +303,7 @@ namespace ProjectCounty.Foundation
 
         static bool Valid(FarmRecord record)
         {
-            if(record==null||record.id<=0||record.id==int.MaxValue||record.accessRoad<=0||record.review<0||
+            if(record==null||record.id<=0||record.id==int.MaxValue||record.operatorId<0||record.accessRoad<=0||record.review<0||
                 record.nextParcel<0||record.nextParcel==int.MaxValue||!InMap(record.x,record.z)||
                 !float.IsFinite(record.heading)||!double.IsFinite(record.wait)||
                 record.wait<0||record.wait>GrowthInterval||record.fields==null&&record.parcels==null)return false;
@@ -296,7 +328,7 @@ namespace ProjectCounty.Foundation
         internal static bool ValidParcel(FarmParcel parcel)
         {
             if(parcel==null||parcel.id<=0||parcel.id>=int.MaxValue-1||
-                (uint)parcel.land>(uint)FarmLand.Verge||!float.IsFinite(parcel.rowAngle)||parcel.rings==null||
+                (uint)parcel.land>(uint)FarmLand.Orchard||!float.IsFinite(parcel.rowAngle)||parcel.rings==null||
                 parcel.rings.Length is <1 or >128)return false;
             foreach(var ring in parcel.rings)
             {
@@ -315,6 +347,10 @@ namespace ProjectCounty.Foundation
             var ids=new HashSet<int>();
             foreach(var record in records)
                 if(!Valid(record)||!ids.Add(record.id))return false;
+            foreach(var record in records)
+                if(record.operatorId!=0&&record.operatorId!=record.id)ids.Remove(record.id);
+            foreach(var record in records)
+                if(record.operatorId!=0&&!ids.Contains(record.operatorId))return false;
             return true;
         }
     }

@@ -337,7 +337,8 @@ namespace ProjectCounty.Foundation
                 !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
                 Distance(road.Start,road.End)>(road.generated||road.farmConnector?14000:MaximumLength))return false;
-            if(road.farmConnector&&(road.type!=RoadType.RuralGravel||road.generated||road.curved||road.lateralOffset!=0))return false;
+            if(road.farmConnector&&(road.type!=RoadType.RuralGravel||road.lateralOffset!=0||
+                road.curved&&(!road.generated||!road.cubic)))return false;
             if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector)||road.groundProfile.Length is <2 or >256||
                 Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
@@ -657,6 +658,8 @@ namespace ProjectCounty.Foundation
             RoadRecord road=blueprint.Path.Road;
             road.id=nextId;
             var cuts=map.Farms.PlanCuts(blueprint.Path);
+            if(cuts.Length>0&&!map.Farms.PreservesAccess(blueprint.Path,cuts))
+            {error="Add a lane to the remaining farm fields first.";return false;}
             BuildingRoadId=road.id;
             try
             {
@@ -807,7 +810,7 @@ namespace ProjectCounty.Foundation
                 var visited=new HashSet<int>();
                 foreach(var road in roads.Values)
                 {
-                    if(!road.Road.generated||visited.Contains(road.Road.id))continue;
+                    if(!road.Road.generated||road.Road.farmConnector||visited.Contains(road.Road.id))continue;
                     var component=ConnectedTo(road);
                     visited.UnionWith(component);
                     // Each island can serve its own farms. A severed gravel

@@ -12,14 +12,14 @@ namespace ProjectCounty.Foundation
         sealed class RegionalPlan
         {
             readonly CancellationTokenSource source=new();
-            public readonly Task<RoadNetwork> Work;
+            public readonly Task<TerrainMap> Work;
             public volatile float Progress;
             public volatile string Status="Checking settlements and river crossings…";
 
             public RegionalPlan(GeneratedWorld world)
             {
                 var token=source.Token;
-                Work=Task.Run(()=>RegionalRoads.Build(world,token,(amount,text)=>
+                Work=Task.Run(()=>FarmSimulation.BuildRegion(world,token,(amount,text)=>
                 {
                     Progress=amount;
                     Status=text;
@@ -41,6 +41,7 @@ namespace ProjectCounty.Foundation
         RegionalPlan roadPlan;
         string roadPlanError;
         RoadNetwork pendingRoads;
+        FarmRecord[] pendingFarms;
 
         void CancelRegionalPlan()
         {
@@ -58,16 +59,19 @@ namespace ProjectCounty.Foundation
             if(done.IsFaulted||done.Result==null)
             {
                 if(done.Exception!=null)Debug.LogException(done.Exception.GetBaseException());
-                roadPlanError="Could not complete this road network.";
+                roadPlanError="Could not complete the rural survey.";
                 return;
             }
-            CommitWorldPreview(done.Result);
+            pendingFarms=done.Result.Farms.Export();
+            CommitWorldPreview(done.Result.Roads);
         }
 
         void InstallPendingRoads()
         {
             if(pendingRoads==null)return;
             map.InstallRegionalRoads(pendingRoads);
+            map.Farms.Replace(pendingFarms);
+            pendingFarms=null;
             pendingRoads=null;
             overviewRoadsDirty=true;
         }
@@ -107,7 +111,7 @@ namespace ProjectCounty.Foundation
             const int width=442;
             Glyph(new Rect(x,y,32,32),"crest",Accent);
             Text(new Rect(x+44,y,width-44,32),"NEW WORLD   /   "+draft.TypeName.ToUpperInvariant(),15,Accent,bold:true);
-            Text(new Rect(x,y+52,width,50),roadPlanError==null?"Building regional roads":"Road survey interrupted",30,Paper,bold:true);
+            Text(new Rect(x,y+52,width,50),roadPlanError==null?"Building roads and farms":"Survey interrupted",30,Paper,bold:true);
             Text(new Rect(x,y+105,width,24),draft.Code,16,Muted);
             Fill(new Rect(x,y+159,width,1),Line);
             if(roadPlanError==null)
@@ -119,8 +123,8 @@ namespace ProjectCounty.Foundation
                 Fill(new Rect(x,y+229,width,7),Well,3);
                 Fill(new Rect(x,y+229,width*fraction,7),Accent,3);
                 Text(new Rect(x,y+251,width,28),$"{preview.Cities.Count} settlement sites   ·   {draft.counties} county seats",16,Muted);
-                Text(new Rect(x,y+317,width,26),"Roads follow the terrain and meet local streets.",16,Paper);
-                Text(new Rect(x,y+343,width,26),"Explore them in Overlays → Roads.",15,Muted);
+                Text(new Rect(x,y+317,width,26),"Gravel lanes link outlying farms to public roads.",16,Paper);
+                Text(new Rect(x,y+343,width,26),"Open Farms to visit a holding and inspect its fields.",15,Muted);
             }
             else
             {

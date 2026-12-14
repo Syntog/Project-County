@@ -20,7 +20,7 @@ namespace ProjectCounty.Foundation
         public FarmVertex[] points;
     }
 
-    public enum FarmLand { Wheat, Woodland, Verge }
+    public enum FarmLand { Wheat, Woodland, Verge, Pasture, Orchard }
 
     [Serializable]
     public sealed class FarmParcel
@@ -298,18 +298,22 @@ namespace ProjectCounty.Foundation
             const double SteepPatchRadius=4,SteepSetback=5,CropReach=11;
             readonly Func<MapPoint,bool> isWorkable;
             readonly Func<MapPoint,bool> isGentle;
+            readonly Func<FarmBounds,bool> clear;
             readonly Dictionary<(int x,int z),bool> sampled=new();
             readonly Dictionary<(int x,int z),bool> sampledGrade=new();
 
-            public WorkableGround(Func<MapPoint,bool> isWorkable,Func<MapPoint,bool> isGentle=null)
+            public WorkableGround(Func<MapPoint,bool> isWorkable,Func<MapPoint,bool> isGentle=null,
+                Func<FarmBounds,bool> clear=null)
             {
                 this.isWorkable=isWorkable;
                 this.isGentle=isGentle;
+                this.clear=clear;
             }
 
             public IEnumerable<Paths64> Clip(Paths64 footprint)
             {
                 var bounds=Bounds(footprint);
+                if(clear?.Invoke(bounds)==true){yield return footprint;yield break;}
                 var hardLimits=CollectBlocked(bounds,isWorkable,sampled);
                 var workable=hardLimits.Count==0?new List<Paths64>{footprint}:Parts(ClipType.Difference,footprint,hardLimits);
                 if(workable.Count==0)yield break;

@@ -322,6 +322,9 @@ namespace ProjectCounty.Foundation
             build.Corners=CornerHeights(build.Tile);
             heightStencil.Clear();
             build.Land=Land(build.Tile,build.Seams,out var vertices);
+            // Prepare the fields alongside each incoming terrain tile. Otherwise
+            // publishing a new level exposes patches of bare ground for many frames.
+            if(surface.CropsDirty&&!surface.Land.sharedMesh)UpdateCrops(build.Tile,surface);
             if(surface.Water)build.Water=map.IsProcedural?
                 GeneratedWater(build.Tile,build.Seams,vertices):Water(build.Tile,surface,vertices);
             LastMeshBuildCount++;
@@ -1026,6 +1029,7 @@ namespace ProjectCounty.Foundation
                 double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
                 float h=map.Height(address);
                 if(h<4||map.Roads.ClearsTrees(address)||map.Towns.ClearsTrees(address)||
+                    (plantedForest&&InFarmLane(field.Owner,address))||
                     (!plantedForest&&(field!=null||map.Farms.At(address)!=null))||
                     map.Gradient(address).magnitude>.78f)continue;
                 Vector3 point=new Vector3((float)tx,h,(float)tz);
@@ -1034,10 +1038,78 @@ namespace ProjectCounty.Foundation
                 TreeCone(v,triangles,colors,point+Vector3.up*size*.24f,radius,size*.73f,tone);
                 TreeCone(v,triangles,colors,point+Vector3.up*size*.49f,radius*.74f,size*.65f,tone*1.10f);
             }
+            if(tile.Step==1&&map.Farms.HasPlots)Orchards(tile,v,triangles,colors);
             if(v.Count==0)return null;
             var mesh=new Mesh {name="Woodland canopy"};
             mesh.SetVertices(v);mesh.SetTriangles(triangles,0);mesh.SetColors(colors);mesh.RecalculateNormals();
             return mesh;
+        }
+
+        // A divided orchard can extend between the new yard and the road.
+        // Leave enough room here for a tree crown on both sides of the lane.
+        static bool InFarmLane(FarmSimulation.Farm farm,MapPoint point)
+        {
+            double x=point.X-farm.Home.X,z=point.Z-farm.Home.Z;
+            var axis=farm.FieldAxis;
+            double along=z*axis.x-x*axis.y;
+            return along>=0&&along<=43&&Math.Abs(x*axis.x+z*axis.y)<4.5;
+        }
+
+        // Add the trees to the existing close-up tile mesh. Every tree is
+        // addressed by its world row and column, never by parcel or tile ID.
+        // Cutting a field or changing owner therefore leaves the rest in place.
+        void Orchards(Tile tile,List<Vector3> vertices,List<int> faces,List<Color> colors)
+        {
+            const double spacing=12;
+            double left=tile.X*TerrainMap.Spacing,bottom=tile.Z*TerrainMap.Spacing,span=tile.Size*TerrainMap.Spacing;
+            var origin=new MapPoint(left,bottom);
+            Dictionary<long,float> samples=null;
+            foreach(var plot in map.Farms.PlotsIn(left,bottom,left+span,bottom+span))
+            {
+                if(plot.Record.land!=FarmLand.Orchard)continue;
+                var interior=Clipper2Lib.Clipper.InflatePaths(plot.Paths,-3*FarmPlotGeometry.Units,
+                    Clipper2Lib.JoinType.Miter,Clipper2Lib.EndType.Polygon);
+                if(interior.Count==0)continue;
+                var bounds=new FarmBounds(Math.Max(plot.Bounds.Left,left),Math.Max(plot.Bounds.Bottom,bottom),
+                    Math.Min(plot.Bounds.Right,left+span),Math.Min(plot.Bounds.Top,bottom+span));
+                double a=FarmFieldMask.RowAngle(plot.Record)*(2*Math.PI/255)-Math.PI;
+                double u=Math.Cos(a),v=Math.Sin(a);
+                var middle=bounds.Center;
+                double col=(middle.X*u+middle.Z*v)/spacing,row=(middle.Z*u-middle.X*v)/spacing;
+                double dx=(bounds.Width*Math.Abs(u)+bounds.Height*Math.Abs(v))/(2*spacing);
+                double dz=(bounds.Height*Math.Abs(u)+bounds.Width*Math.Abs(v))/(2*spacing);
+                for(int j=(int)Math.Ceiling(row-dz);j<=row+dz;j++)
+                for(int i=(int)Math.Ceiling(col-dx);i<=col+dx;i++)
+                {
+                    var p=new MapPoint((i*u-j*v)*spacing,(j*u+i*v)*spacing);
+                    if(!bounds.Contains(p)||p.X>=left+span||p.Z>=bottom+span||
+                        !FarmPlotGeometry.Contains(interior,p)||InFarmLane(plot.Owner,p)||map.Roads.ClearsTrees(p))continue;
+                    samples??=new Dictionary<long,float>();
+                    var foot=p.RelativeTo(origin,map.Height(p,samples));
+                    float seed=Roll(i,j);
+                    var leaf=Color.Lerp(new Color(.16f,.34f,.12f),new Color(.39f,.53f,.15f),Roll(j,i+9));
+                    TreeCone(vertices,faces,colors,foot-Vector3.up*.7f,.33f,3.8f,new Color(.36f,.24f,.16f));
+                    // Two rings and a rounded crown read differently from the
+                    // pointed evergreens used on a wooded parcel.
+                    const int sides=5;
+                    float width=2.1f+.55f*seed;
+                    int start=vertices.Count;
+                    vertices.Add(foot+Vector3.up*(4.4f+seed));colors.Add(leaf*1.16f);
+                    vertices.Add(foot+Vector3.up*1.23f);colors.Add(leaf*.54f);
+                    for(int k=0;k<sides;k++)
+                    {
+                        float angle=k*(Mathf.PI*2/sides)+seed;
+                        Vector3 offset=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))*width;
+                        vertices.Add(foot+offset*.78f+Vector3.up*(3.7f+seed*.65f));colors.Add(leaf);
+                        vertices.Add(foot+offset+Vector3.up*(1.9f+seed*.4f));colors.Add(leaf*.76f);
+                        int m=start+2+k*2,n=start+2+((k+1)%sides)*2;
+                        faces.Add(start);faces.Add(n);faces.Add(m);
+                        faces.Add(m);faces.Add(n);faces.Add(m+1);
+                        faces.Add(m+1);faces.Add(n);faces.Add(n+1);
+                        faces.Add(start+1);faces.Add(m+1);faces.Add(n+1);
+                    }
+                }
+            }
         }
 
         static void TreeCone(List<Vector3> vertices,List<int> triangles,List<Color> colors,Vector3 point,float width,float height,Color tone)

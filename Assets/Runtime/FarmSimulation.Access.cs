@@ -16,6 +16,7 @@ namespace ProjectCounty.Foundation
             public MapPoint Home,Entry;
             public RoadNetwork.Path Target;
             public List<RoadRequest> Route;
+            public List<RoadRecord> Surveyed;
         }
 
         bool CanFoundAt(MapPoint home,Func<MapPoint,bool> wet)
@@ -34,7 +35,7 @@ namespace ProjectCounty.Foundation
             var candidates=map.IsProcedural?new List<(int score,MapPoint home)>(3):null;
             for(int attempt=0;attempt<3;attempt++)
             {
-                uint seed=unchecked((uint)++regionSite*2654435761u+(uint)nextId*2246822519u);
+                uint seed=unchecked((uint)++regionSite*2654435761u+(uint)nextId*2246822519u+(uint)(map.World?.Recipe.seed??0));
                 var home=SampleFarmSite(seed,out double spacing,out int nearbyLimit);
                 if(!RoomForFarmGroup(home,spacing,nearbyLimit))continue;
                 if(candidates==null)
@@ -133,7 +134,7 @@ namespace ProjectCounty.Foundation
 
         internal bool QueueRemoteSurvey(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(map.ManualRoadsOnly||remoteSurvey!=null||!CanFoundAt(home,wet))return false;
+            if(remoteSurvey!=null||!CanFoundAt(home,wet))return false;
             var targets=AccessTargets(home);
             if(targets.Count==0)return false;
             var edits=map.Export();
@@ -155,7 +156,7 @@ namespace ProjectCounty.Foundation
             if(!task.IsCompletedSuccessfully||task.Result is not { } plan||
                 !map.Roads.Roads.TryGetValue(plan.Target.Road.id,out var road)||road!=plan.Target||
                 !CanReachNetwork(road)||!CanFoundAt(plan.Home,wet)||!OpenFarmEntrance(road,road.Nearest(plan.Entry)))return false;
-            return TryFoundWithAccess(plan.Home,road,plan.Entry,wet,plan.Route);
+            return TryFoundWithAccess(plan.Home,road,plan.Entry,wet,plan.Route,plan.Surveyed);
         }
 
         void CancelRemoteSurvey()
@@ -172,6 +173,7 @@ namespace ProjectCounty.Foundation
         {
             var terrain=new TerrainMap(world:world);
             terrain.ApplyRemote(edits);
+            if(world!=null)return PlanFarmLanes(terrain,home,targets,token);
             const double grid=3600,legLength=10500;
             var heights=new Dictionary<(double x,double z),float>();
             foreach(var target in targets)
@@ -291,6 +293,7 @@ namespace ProjectCounty.Foundation
             if(piece==null)return false;
             float angle=Mathf.Atan2(farm.FieldAxis.y,farm.FieldAxis.x);
             var parcel=NewParcel(farm.Id,farm.NextParcel,piece,angle);
+            if(map.IsProcedural&&!CanExtend(farm,parcel,piece))return false;
             Claim(farm,parcel);
             Changed?.Invoke(farm,new[]{parcel});
             AddGravelAccess(farm,parcel,wet);
@@ -334,7 +337,12 @@ namespace ProjectCounty.Foundation
 
         internal bool TryFoundOffRoad(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(map.ManualRoadsOnly||!CanFoundAt(home,wet))return false;
+            if(!CanFoundAt(home,wet))return false;
+            if(map.IsProcedural)
+            {
+                var plan=PlanRemoteAccess(home,AccessTargets(home),map.Export(),map.World,CancellationToken.None);
+                return plan!=null&&TryFoundWithAccess(home,plan.Target,plan.Entry,wet,surveyed:plan.Surveyed);
+            }
             foreach(var target in AccessTargets(home))
                 if(TryFoundWithAccess(home,target.road,target.entry,wet))return true;
             return false;
@@ -347,9 +355,12 @@ namespace ProjectCounty.Foundation
             var nearby=new List<(RoadNetwork.Path road,MapPoint entry,double distance)>(limit+1);
             foreach(var road in map.Roads.Roads.Values)
             {
-                if(!PublicAccess(road))continue;
+                if(!LaneTarget(road))continue;
                 double penalty=road.Road.type switch
                 {
+                    RoadType.NarrowLane=>850,
+                    RoadType.LocalStreet=>1800,
+                    RoadType.RegionalHighway=>450,
                     RoadType.Arterial=>2500,
                     RoadType.Collector=>road.Road.generated?1050:620,
                     _=>0
@@ -391,7 +402,7 @@ namespace ProjectCounty.Foundation
         }
 
         bool TryFoundWithAccess(MapPoint home,RoadNetwork.Path road,MapPoint entry,Func<MapPoint,bool> wet,
-            List<RoadRequest> prepared=null)
+            List<RoadRequest> prepared=null,List<RoadRecord> surveyed=null)
         {
             var land=WorkableLand(wet);
             Vector2 facing=Direction(home,entry);
@@ -408,7 +419,7 @@ namespace ProjectCounty.Foundation
                 FarmPlotGeometry.Overlaps(left,right))return false;
 
             float angle=Mathf.Atan2(across.y,across.x);
-            if(prepared!=null)return CommitFarm(home,facing,angle,left,right,road.Road.id,prepared,wet,true);
+            if(prepared!=null||surveyed!=null)return CommitFarm(home,facing,angle,left,right,road.Road.id,prepared,wet,true,surveyed);
             double reach=Distance(entry,approach);
             for(int route=0;route<3;route++)
             {
@@ -427,7 +438,8 @@ namespace ProjectCounty.Foundation
                     new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,-length)),
                     new FarmVertex(FarmPlotGeometry.Move(rightEdge,facing,34)),
                     new FarmVertex(FarmPlotGeometry.Move(leftEdge,facing,34))})};
-                foreach(var piece in Available(Clipper.Difference(shape,clear,FillRule.NonZero),home,land))
+                var site=map.IsProcedural?OutsideTowns(shape,clear):Clipper.Difference(shape,clear,FillRule.NonZero);
+                foreach(var piece in Available(site,home,land,protectHomesteads:map.IsProcedural))
                     if(FarmPlotGeometry.Acres(piece)>=8&&CanClaim(piece))return piece;
                 return null;
             }
@@ -476,24 +488,24 @@ namespace ProjectCounty.Foundation
         }
 
         bool CommitFarm(MapPoint home,Vector2 facing,float angle,Paths64 first,Paths64 second,int road,
-            IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet,bool terrainFollowing=false)
+            IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet,bool terrainFollowing=false,List<RoadRecord> surveyed=null)
         {
-            if(map.ManualRoadsOnly)return false;
             int id=nextId;
             float heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
-            var parcels=new[]{NewParcel(id,1,first,angle),NewParcel(id,2,second,angle)};
+            var parcels=StarterParcels(id,first,second,angle);
             bool built=map.Roads.BuildFarmAccess(map,requests,road,wet,SuitableAccess,
                 access=>new FarmRecord{id=id,accessRoad=access,x=home.X,z=home.Z,heading=heading,
-                    wait=GrowthInterval,parcels=parcels},terrainFollowing);
+                    wait=GrowthInterval,parcels=parcels},terrainFollowing,surveyed);
             if(built)foundingCooldowns.Enqueue((home,now+5));
             return built;
 
             bool SuitableAccess(RoadNetwork.Path path)
             {
-                double limit=requests.Count==1?4:14;
-                if(path.GradePercent>(requests.Count==1?9:14))return false;
+                bool shortDrive=requests?.Count==1;
+                double limit=shortDrive?4:14;
+                if(path.GradePercent>(surveyed!=null?12.4:shortDrive?9:14))return false;
                 foreach(var point in path.Stations)
-                    if(!Dry(point.Point,wet)||Math.Abs(point.Height-map.GroundHeight(point.Point))>limit)
+                    if(!path.OnSpan(point.Distance)&&(!Dry(point.Point,wet)||Math.Abs(point.Height-map.GroundHeight(point.Point))>limit))
                         return false;
                 Paths64 corridor=FarmPlotGeometry.Road(path);
                 return FarmPlotGeometry.Acres(Clipper.Intersect(first,corridor,FillRule.NonZero))<=.002&&

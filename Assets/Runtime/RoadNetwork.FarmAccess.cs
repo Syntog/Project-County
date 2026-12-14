@@ -10,21 +10,37 @@ namespace ProjectCounty.Foundation
         internal const int MaxFarmAccessLegs=384;
 
         internal bool BuildFarmAccess(TerrainMap map,IReadOnlyList<RoadRequest> legs,int connectedRoad,
-            Func<MapPoint,bool> wet,Func<Path,bool> acceptable,Func<int,FarmRecord> farmRecord,bool terrainFollowing=false)
+            Func<MapPoint,bool> wet,Func<Path,bool> acceptable,Func<int,FarmRecord> farmRecord,bool terrainFollowing=false,
+            IReadOnlyList<RoadRecord> surveyed=null)
         {
-            var staged=new List<Path>(legs.Count);
+            int count=surveyed?.Count??legs.Count;
+            if(count==0||count>MaxFarmAccessLegs)return false;
+            var staged=new List<Path>(count);
             int previousNextId=nextId,entry=connectedRoad;
             bool committed=false;
             try
             {
-                for(int i=0;i<legs.Count;i++)
+                for(int i=0;i<count;i++)
                 {
-                    var request=legs[i];
-                    var blueprint=terrainFollowing&&i<legs.Count-1?PlanFarmConnector(map,request,wet):
-                        Plan(map,request,wet);
+                    Blueprint blueprint;
+                    if(surveyed!=null)
+                    {
+                        // Recheck against live edits and buildings. Re-snapping a surveyed
+                        // curve here would discard its controls and elevation profile.
+                        var leg=surveyed[i];
+                        leg.startRoadId=entry;
+                        leg.farmConnector=true;
+                        if(!ValidShape(leg))return false;
+                        blueprint=Check(map,new Path(leg),wet);
+                    }
+                    else
+                    {
+                        var request=legs[i];
+                        blueprint=terrainFollowing&&i<count-1?PlanFarmConnector(map,request,wet):Plan(map,request,wet);
+                        if(blueprint.CanBuild&&Distance(blueprint.Path.Road.End,new MapPoint(request.x1,request.z1))>2)return false;
+                    }
                     if(!blueprint.CanBuild||nextId==int.MaxValue||!acceptable(blueprint.Path)||
                         blueprint.Path.Road.startRoadId==0||
-                        Distance(blueprint.Path.Road.End,new MapPoint(request.x1,request.z1))>2||
                         map.Towns.BlocksRoad(blueprint.Path)||map.Farms.BlocksRoad(blueprint.Path)||
                         map.Farms.PlanCuts(blueprint.Path).Length!=0)return false;
                     var road=blueprint.Path.Road;
@@ -33,6 +49,7 @@ namespace ProjectCounty.Foundation
                     entry=road.id;
                 }
                 var farm=farmRecord(entry);
+                if(surveyed!=null&&!map.Farms.CanWork(farm))return false;
                 if(staged.Count==0||map.Farms.Farms.ContainsKey(farm.id)||!FarmSimulation.ValidSnapshot(new[]{farm}))
                     return false;
                 committed=true;
@@ -112,6 +129,7 @@ namespace ProjectCounty.Foundation
 
         void RollbackFarmAccess(List<Path> staged,int previousNextId)
         {
+            if(staged.Count>0)Revision++;
             for(int i=staged.Count-1;i>=0;i--)
             {
                 var path=staged[i];

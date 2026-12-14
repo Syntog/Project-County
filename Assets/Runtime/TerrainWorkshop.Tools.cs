@@ -20,6 +20,13 @@ namespace ProjectCounty.Foundation
             EndAnnexationReview();
             surveyOpen=false;
             ResetRoadPlacement();
+            ClearFarmPin();
+            if(index==4)
+            {
+                farmInspectorClosed=false;
+                selectedBlockPoint=null;
+                SelectArea(null);
+            }
             if(Event.current!=null)GUI.FocusControl(null);
             activeTab=index;
             collapsed=editing=picking=editingHeightText=false;
@@ -216,11 +223,13 @@ namespace ProjectCounty.Foundation
                 hoveredRural!=null&&(cityTool==CityTool.Rural||!PlacingCityItem&&!editing&&!roadTool&&!waterTool)?RuralSummary(hoveredRural):
                 cityTool==CityTool.Rural?ring.enabled&&ruralPreview!=null?ruralPreview:"Click beside a local or county road outside city limits":
                 PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
-                hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.Acres:N0} acres  ·  {hoveredFarm.WheatCount:N0} wheat  ·  {hoveredFarm.WoodlandCount:N0} wooded":
+                hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.HoldingAcres:N1} acres  ·  {hoveredFarm.Fields.Count:N0} parcels"+
+                    (activeTab==4?"  ·  Click to pin":""):
                 roadTool?RoadHelp():waterTool?Clock.Speed==0?"Resume the simulation to pour water":"Hold left mouse to pour water":
                 editing?picking?"Click the ground to sample elevation":"Drag to sculpt  ·  Shift reverses raise and lower  ·  Ctrl+Z undoes a stroke":
                 activeTab==3?"Move over the map to compare desirability  ·  Select a settlement to visit it":
-                activeTab==4?"Hover over a farm to see acreage and field counts":null;
+                activeTab==4?joiningFarm!=null?"Select another farm on the map or use Next farm":
+                    pinnedFarm!=null?"Click a field to inspect it  ·  Esc clears the pin":"Click a farm to pin it or use Visit farm":null;
             if(string.IsNullOrEmpty(message)){statusWidth=0;return;}
             statusWidth=Mathf.Min(MaxStatusWidth,TextWidth(message,13)+28);
             statusRect.width=statusWidth;

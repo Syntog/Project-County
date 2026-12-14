@@ -15,7 +15,7 @@ namespace ProjectCounty.Foundation
         static bool ValidStructure(RoadRecord r)
         {
             if(r.structure==RoadStructure.Surface)return r.lift==0&&r.spanStart==0&&r.spanEnd==0;
-            if(r.farmConnector||r.structure is not (RoadStructure.Bridge or RoadStructure.Tunnel))return false;
+            if(r.farmConnector&&!r.generated||r.structure is not (RoadStructure.Bridge or RoadStructure.Tunnel))return false;
             if(r.generated&&(r.structure!=RoadStructure.Bridge||r.curved||r.groundProfile is {Length:>0}))return false;
             return r.lift>=0&&r.lift<=MaxLift&&r.spanStart>0&&r.spanStart<r.spanEnd&&r.spanEnd<1;
         }

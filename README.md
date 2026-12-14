@@ -250,6 +250,43 @@ and samples gravel shoulders against the land mesh on
 `PCW6-MT-994664-50-50-100-50-08-R`. Use `-roadEntrySmoke` to inspect
 the street grid, road overlay and gravel climbs from the downhill side.
 
+## System 05 · Agricultural development
+
+Choose **New world → Roads → Regional** to start with working farms. The
+survey distributes holdings across the region, then checks outlying sites
+for soil, slope, water, city limits and available land. At creation it
+budgets up to 1,800 roadside farms and 100 outlying farms. A difficult map
+can support fewer. Those budgets apply only to the initial survey.
+
+**Farms → Automatic farms** lets new holdings form while you play, including
+in previously saved procedural worlds. A map started with **No roads** needs
+a suitable public road before farms can appear. Existing holdings retain
+their location, land use, boundaries and access when a save is reopened.
+
+- The survey compares public road approaches and favors shorter, gentler
+  gravel routes with fewer crossings. It checks the grade along the route,
+  rounds bends and can bridge small streams. The lane and farm appear
+  together once the final route connects without displacing a neighbor.
+- Use **Farms → Remote farm** to visit a farm with a gravel connection.
+  **Visit farm** and **Next farm** cycle through all holdings. Pin a field
+  to see the farm's acreage by land use, road access and operator. The
+  **Farm parcels** overlay traces field boundaries.
+- A field can be split by a public road if usable access remains. Both
+  pieces belong to the same farm. Growth pauses when access is lost.
+  Annexing farmland leaves the existing farm in operation.
+- To establish another farm, select a wheat field, pasture or orchard of
+  at least five acres and choose **Divide into a new farm**. The new yard
+  needs road access, and the original yard needs a working field. Use
+  **Manage together** to pick a second farm on the same network. The two
+  farms share an operator and keep their own yards and parcels. The host
+  manages divisions and operators in multiplayer.
+
+In Unity, **Verify Regional Farms**, **Verify Mountain Farms** and
+**Verify Farm Multiplayer** check connected lanes, steep grades, water
+clearance, acreage, ownership, saving and guest synchronization. Run the
+screenshot player with `-agricultureSmoke` to inspect a remote farm, its
+yard, the public junction and neighboring fields.
+
 ## Save and load games
 
 Choose **Save game** in the upper-right workshop menu or press **Ctrl+S**. Give the
@@ -366,13 +403,9 @@ The `.county.bak` files are the previous copies.
   **Automatic homes** starts on and operates independently of farms.
   Switch it off for manual placement only. In multiplayer the host controls
   rural growth and placement.
-- Build local or gravel roads beside dry, open land outside cities to attract
-  farms. Each starts with a farmhouse, two freeform parcels and a gravel
-  access spur. New parcels have a 9% chance to be wooded. Farms fill
-  suitable land along roads and around their existing parcels. Hover over
-  a farmhouse or parcel to see the property boundary, acreage and parcel
-  counts. You can build roads through fields. A dead end leaves one
-  connected parcel, while a full crossing splits the land into two.
+- Farms can have several fields beside the yard or across a road. Click
+  a farmhouse or field with **Farms** open to inspect it. See System 05
+  for automatic gravel access, land use and farm management.
 
 Water flow runs on a background worker and settled tiles stop stepping.
 The host owns the water state in multiplayer. Lakes and channels retain

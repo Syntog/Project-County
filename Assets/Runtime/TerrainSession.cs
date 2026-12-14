@@ -86,6 +86,7 @@ namespace ProjectCounty.Foundation
             public FarmRecord farm;
             public FarmRecord[] farms;
             public FarmParcelChange[] parcelChanges;
+            public int farmId,parcelId,childId,operatorId;
             public bool automaticFarmsOff,starterRoadsInitialized;
             public string townStatus;
             public long terrainEditId,probeId;
@@ -155,7 +156,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=27; // Rural properties, private drives and host growth setting.
+        const int ProtocolVersion=28; // Rural properties, farm divisions and shared operators.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -435,7 +436,7 @@ namespace ProjectCounty.Foundation
                 }
                 if(peer!=host)return;
                 if(generatedRoads.Busy&&message.kind is ("road-add" or "road-built" or "road-remove" or
-                    "farm-founded" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
+                    "farm-founded" or "farm-divided" or "farm-operator" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
                     or "ready" or "farms" or "farm-parcels" or "workplaces" or "rural" or "rural-progress"
                     or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "city-policy"))
                 {
@@ -556,7 +557,23 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="farms"&&message.farms!=null&&message.farms.Length<=8)
                 {
                     foreach(var farm in message.farms)
-                        if(farm?.parcels?.Length<=8)map.Farms.Receive(farm);
+                    {
+                        if(farm?.parcels is not {Length:<=8}||!map.Farms.CanReceiveFarm(farm))
+                            throw new ArgumentException("Invalid farm record or operator.");
+                        map.Farms.Receive(farm);
+                    }
+                }
+                else if(message.kind=="farm-divided")
+                {
+                    if(!map.Farms.ReceiveDivision(message.farmId,message.parcelId,message.childId,message.roadId,
+                        new MapPoint(message.x,message.z)))throw new ArgumentException("Invalid farm division.");
+                    RecordAction(message.kind,"guest-applied",objectId:message.farmId);
+                }
+                else if(message.kind=="farm-operator")
+                {
+                    if(!map.Farms.SetOperator(message.farmId,message.operatorId,out _,true))
+                        throw new ArgumentException("Invalid farm operator.");
+                    RecordAction(message.kind,"guest-applied",objectId:message.farmId);
                 }
                 else if(message.kind=="farm-parcels")
                 {
@@ -811,7 +828,7 @@ namespace ProjectCounty.Foundation
         void PublishFarm(FarmSimulation.Farm farm,FarmParcel[] added)
         {
             // Restored farms are sent in batches with the complete map snapshot.
-            if(loadingSave||added==null||added.Length==0)return;
+            if(loadingSave||map.Farms.Dividing||added==null||added.Length==0)return;
             RecordAction(added.Length==2?"farm.founded":"farm.expanded",
                 IsHost?"host-applied":IsGuest?"guest-applied":"local-applied",farm.Home,farm.Id);
             if(!IsHost||ready.Count==0||map.Roads.PublishingFarmAccess)return;
@@ -1091,8 +1108,12 @@ namespace ProjectCounty.Foundation
             }
             var farmBatch=new List<FarmRecord>(8);
             int farmVertices=0;
+            // A managed holding can reference an operator founded much later.
+            // Send all operators first so every reference is valid on arrival.
+            for(int pass=0;pass<2;pass++)
             foreach(var farm in map.Farms.Farms.Values)
             {
+                if((farm.Id==farm.OperatorId)!=(pass==0))continue;
                 if(farm.Fields.Count==0)QueueFarm(map.Farms.Export(farm));
                 for(int start=0;start<farm.Fields.Count;start+=8)
                 {

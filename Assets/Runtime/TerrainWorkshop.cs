@@ -161,6 +161,7 @@ namespace ProjectCounty.Foundation
 
         void RefreshRegion()
         {
+            ClearFarmPin();
             boundaries.Select(null);
             seatLabels.Clear();
             countySeats.Clear();
@@ -414,6 +415,7 @@ namespace ProjectCounty.Foundation
             long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
             if(sculpting&&guestSculpting&&!session.Ready)FinishStroke();
+            ValidateFarmPin();
             Layout();
             if(!debugOptions&&!menuInput)ReadInputs();
             UpdateCamera();
@@ -439,7 +441,7 @@ namespace ProjectCounty.Foundation
             Vector3 mouse=Input.mousePosition;
             hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
-            farmView.Update(origin,focus,range,hoveredFarm,farmOverlay);
+            farmView.Update(origin,focus,range,activeTab==4&&inspector.height>0?pinnedFarm??hoveredFarm:hoveredFarm,farmOverlay);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
                 townsViewEnd,System.Diagnostics.Stopwatch.GetTimestamp(),water,
                 session.LastCityGrowthMilliseconds,session.LastFarmGrowthMilliseconds);
@@ -454,6 +456,7 @@ namespace ProjectCounty.Foundation
                 CityTool.Rural=>"Rural homes",
                 CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
             if(waterTool)return "Water";
+            if(activeTab==4)return "Farms";
             return editing?brushMode.ToString():"Explore";
         }
 
@@ -475,6 +478,7 @@ namespace ProjectCounty.Foundation
                     if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
                     else if(ReviewingAnnexation)EndAnnexationReview();
+                    else if(activeTab==4&&pinnedFarm!=null)ClearFarmPin();
                     else if(roadTool&&(hasRoadStart||parallelRoad!=0||waitingForRoad))ResetRoadPlacement();
                     else CollapseTools();
                 }
@@ -556,6 +560,12 @@ namespace ProjectCounty.Foundation
                     UpdateCurrentAreas();
                     if(hoverOnMap)PinSurvey(hoveredPoint);
                 }
+                return;
+            }
+            if(activeTab==4&&!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
+            {
+                UpdateCurrentAreas();
+                PickFarm();
                 return;
             }
             if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!PlacingCityItem&&Input.GetMouseButtonDown(0))
@@ -1012,6 +1022,8 @@ namespace ProjectCounty.Foundation
             bool previousEnabled=GUI.enabled;
             if(debugOptions)GUI.enabled=false;
             if(surveyOpen&&surveyPin.HasValue)DrawSurveyPin(surveyPin.Value);
+            if(activeTab==4&&inspector.height>0&&pinnedFarm!=null&&(pinnedField!=null||range>=2500))
+                DrawSurveyPin(pinnedField?.Center??pinnedFarm.Home);
             DrawBoundaryLabels();
             if(ReviewingAnnexation)DrawAnnexNumbers();
             DrawDashboard();
@@ -1175,7 +1187,7 @@ namespace ProjectCounty.Foundation
         void SelectArea(string id)
         {
             EndAnnexationReview();
-            if(id!=null){selectedBlockPoint=null;surveyOpen=false;}
+            if(id!=null){selectedBlockPoint=null;surveyOpen=false;ClearFarmPin();}
             var town=map.Towns.InArea(id);
             if(town!=null)
             {
@@ -1191,6 +1203,7 @@ namespace ProjectCounty.Foundation
 
         void SelectTown(int id)
         {
+            ClearFarmPin();
             EndAnnexationReview();
             areaScroll=Vector2.zero;
             FinishStroke();

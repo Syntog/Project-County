@@ -267,7 +267,7 @@ Shader "County/Land"
                         }
                         float3 soil=float3(.43,.34,.22)*(1+grain);
                         float3 cover;
-                        if(field.a>.75)
+                        if(field.a>.875)
                         {
                             float3 leafLitter=float3(.46,.39,.28)*(1+grain+(broad.g-.5)*.17);
                             cover=lerp(rgb/light,leafLitter,.62);
@@ -275,11 +275,36 @@ Shader "County/Land"
                         else
                         {
                             float angle=field.b*6.2831853-3.14159265;
-                            float row=dot(p,float2(-sin(angle),cos(angle)))*.74;
-                            float rowDetail=1-smoothstep(.17,.66,footprint*.74);
-                            float furrow=smoothstep(-.72,.64,cos(row*6.2831853));
-                            cover=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
-                            cover*=1+(furrow-.55)*rowDetail*.36+(near.r-.5)*.19+(broad.g-.5)*.15;
+                            float2 alongRow=float2(cos(angle),sin(angle));
+                            float acrossRow=dot(p,float2(-alongRow.y,alongRow.x));
+                            if(field.a>.625)
+                            {
+                                // Match the 12 m orchard grid across tile seams, cuts
+                                // and close-up tree meshes. Keep a shadow in each row.
+                                float2 delta=(frac(float2(dot(p,alongRow),acrossRow)/12+.5)-.5)*12;
+                                float aa=clamp(footprint*.55,.08,2.3);
+                                float rows=1-smoothstep(2.3-aa,2.9+aa,abs(delta.y));
+                                float tree=1-smoothstep(2.1-aa,2.5+aa,length(delta));
+                                float detail=1-smoothstep(2,8,footprint);
+                                cover=lerp(float3(.41,.52,.24),float3(.48,.55,.26),field.g);
+                                cover=lerp(cover,float3(.35,.32,.18),lerp(.35,rows*.74,detail));
+                                cover=lerp(cover,float3(.12,.28,.10),lerp(.15,tree,detail));
+                            }
+                            else if(field.a<.375)
+                            {
+                                float hay=cos(acrossRow*.34)*(1-smoothstep(2.5,8,footprint));
+                                cover=lerp(float3(.31,.52,.21),float3(.60,.66,.31),field.g);
+                                cover*=1+hay*.054+(landscape.r-.5)*.23+grain*.45;
+                            }
+                            else
+                            {
+                                float row=acrossRow*.74;
+                                float rowDetail=1-smoothstep(.17,.66,footprint*.74);
+                                float furrow=smoothstep(-.72,.64,cos(row*6.2831853));
+                                cover=lerp(float3(.60,.43,.19),float3(.82,.66,.32),field.g);
+                                cover*=1+(furrow-.55)*rowDetail*.36;
+                            }
+                            cover*=1+(near.r-.5)*.19+(broad.g-.5)*.15;
                         }
                         float borderWidth=clamp(footprint*.50,.35,1.7);
                         float headland=1-smoothstep(3,10,footprint);
