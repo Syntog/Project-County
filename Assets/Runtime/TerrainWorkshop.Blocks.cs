@@ -384,7 +384,7 @@ namespace ProjectCounty.Foundation
         void UpdateUtilizationMeshes()
         {
             if(!utilizationRoot)return;
-            bool visible=UseUtilizationMeshes&&map.Towns.CurrentBlocks&&shownNetwork==map.Towns.Network;
+            bool visible=!labOpen&&UseUtilizationMeshes&&map.Towns.CurrentBlocks&&shownNetwork==map.Towns.Network;
             if(utilizationRoot.activeSelf!=visible)utilizationRoot.SetActive(visible);
             if(!visible||(utilizationOrigin.X==origin.X&&utilizationOrigin.Z==origin.Z))return;
             utilizationOrigin=origin;
@@ -417,11 +417,12 @@ namespace ProjectCounty.Foundation
         {
             var sim=map.Towns;
             if(!annexation&&!sim.CurrentBlocks)return;
-            if(!annexation&&UseUtilizationMeshes&&planningMask==(1<<2)&&range>2200&&!selectedBlockPoint.HasValue)return;
+            if(!labOpen&&!annexation&&UseUtilizationMeshes&&planningMask==(1<<2)&&range>2200&&!selectedBlockPoint.HasValue)return;
             bool detail=range<12000;
             GL.Begin(GL.QUADS);
             try
             {
+                if(labOpen){DrawLabPlan(Project,Paint,DrawRings);return;}
                 if(annexation)
                 {
                     for(int i=0;i<annexShapes.Length;i++)
@@ -507,9 +508,10 @@ namespace ProjectCounty.Foundation
                 var v=shape.Fill;
                 for(int i=0;i<v.Count;i+=4)Quad(Project(v[i]),Project(v[i+1]),Project(v[i+2]),Project(v[i+3]));
             }
-            void Outline(Shape shape,Color c,bool dash,float width)
+            void Outline(Shape shape,Color c,bool dash,float width)=>DrawRings(shape.Rings,c,dash,width);
+            void DrawRings(Clipper2Lib.Paths64 rings,Color c,bool dash,float width)
             {
-                foreach(var ring in shape.Rings)
+                foreach(var ring in rings)
                 {
                     Vector3 previous=default;
                     for(int i=-1;i<ring.Count;i++)

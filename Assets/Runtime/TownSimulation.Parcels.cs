@@ -542,7 +542,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static bool HasFrontage(RoadNetwork.Path path)=>!path.Structured&&!path.Road.farmConnector&&
+        internal static bool HasFrontage(RoadNetwork.Path path)=>!path.Structured&&!path.Road.farmConnector&&
             path.Road.type is not (RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway);
 
         IEnumerable<LotSite> LotSites(RoadNetwork.Path path,JurisdictionMap.Area limits,MapPoint center,uint seed,
@@ -793,7 +793,8 @@ namespace ProjectCounty.Foundation
 
 
         bool FitParcel(LotSite site,JurisdictionMap.Area limits,string template,float frontage,float depth,float footprint,
-            int stories,float minFit,float minFront,Func<MapPoint,bool> wet,List<TownHome> pending,out TownHome home,ParcelSurvey survey)
+            int stories,float minFit,float minFront,Func<MapPoint,bool> wet,List<TownHome> pending,out TownHome home,ParcelSurvey survey,
+            float? requestedSetback=null)
         {
             home=default;
             var road=site.Road;
@@ -820,8 +821,9 @@ namespace ProjectCounty.Foundation
             var look=new Vector2(at.Direction.y*site.Side,-at.Direction.x*site.Side);
             float buildingWidth=Mathf.Min(frontage-RanchCatalog.SideClearance,Mathf.Sqrt(footprint*1.10f));
             float buildingDepth=footprint/buildingWidth;
-            float setback=RanchCatalog.Setback(depth);
-            var place=at.Offset(outward+site.Side*(setback+buildingDepth*.5f));
+            float Setback(float houseDepth)=>requestedSetback.HasValue?
+                Mathf.Clamp(requestedSetback.Value,0,Math.Max(0,depth-houseDepth-.5f)):RanchCatalog.Setback(depth);
+            var place=at.Offset(outward+site.Side*(Setback(buildingDepth)+buildingDepth*.5f));
             if(!ValidPoint(place))return false;
             bool detached=Array.IndexOf(ParcelSizes,template)>=0;
             // The procedural fallback and the selected house need not have
@@ -928,7 +930,7 @@ namespace ProjectCounty.Foundation
                     int id=RanchCatalog.Select(site.Edge.X,site.Edge.Z,width,depth,excluded,lotAcres);
                     if(id==0)break;
                     var ranch=RanchCatalog.Get(id);
-                    var center=at.Offset(outward+site.Side*(setback+ranch.Depth*.5f));
+                    var center=at.Offset(outward+site.Side*(Setback(ranch.Depth)+ranch.Depth*.5f));
                     if(!FitsRanch(piece,center,ranch)){excluded=id;continue;}
                     ranchId=id;
                     place=center;

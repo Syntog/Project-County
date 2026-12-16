@@ -21,6 +21,7 @@ public static class DebugReportArchiveCheck
             ["diagnostic.png"]=new byte[]{137,80,78,71},
             ["report.json"]=Encoding.UTF8.GetBytes("{\"schemaVersion\":"+BuildCaptureArchive.DebugSchemaVersion+"}"),
             ["player-log.txt"]=Encoding.UTF8.GetBytes("Terrain edit completed"),
+            ["block-lab.json"]=Encoding.UTF8.GetBytes("{\"schemaVersion\":1}"),
             ["note.txt"]=Encoding.UTF8.GetBytes("Lowered the coast and rotated the camera.")
         };
         try

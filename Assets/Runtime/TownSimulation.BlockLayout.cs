@@ -15,6 +15,7 @@ namespace ProjectCounty.Foundation
         sealed class BlockLayout
         {
             internal readonly RoadBlocks.Face Face;
+            internal readonly LabTrial Trial;
             internal readonly List<RoadBlocks.Edge> Spans;
             internal readonly List<(LotSite site,TownHome home)> Lots=new();
             internal readonly List<Paths64> Shapes=new();
@@ -22,10 +23,12 @@ namespace ProjectCounty.Foundation
             internal double Area;
             readonly List<TownHome> nearby=new();
 
-            internal BlockLayout(RoadBlocks.Face face)
+            internal BlockLayout(RoadBlocks.Face face,LabTrial trial=null)
             {
                 Face=face;
+                Trial=trial;
                 Spans=face.Edges.FindAll(e=>HasFrontage(e.Street));
+                if(trial!=null)Spans.RemoveAll(e=>Array.IndexOf(trial.Settings.excludedRoads,e.Street.Road.id)>=0);
                 Spans.Sort((a,b)=>{
                     int order=Math.Abs(b.To-b.From).CompareTo(Math.Abs(a.To-a.From));
                     if(order==0)order=a.Street.Road.id.CompareTo(b.Street.Road.id);
@@ -62,13 +65,8 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        IEnumerable<byte> PlanLots(Block block,Func<MapPoint,bool> wet)
+        Paths64 VacantLand(RoadBlocks.Face face)
         {
-            var face=block.Face;
-            if(face.Area<.2)yield break;
-            if(!HasCity())yield break;
-            var best=new BlockLayout(face);
-            if(best.Spans.Count==0)yield break;
             var open=face.Land;
             // Keep regional queries local even when an enormous road loop
             // surrounds an entire county. Each individual fit checks ownership.
@@ -79,6 +77,17 @@ namespace ProjectCounty.Foundation
                 map.Farms.CollectTownBlockers(face.Box,occupied);
                 if(occupied.Count>0)open=Clipper.Difference(open,occupied,FillRule.NonZero);
             }
+            return open;
+        }
+
+        IEnumerable<byte> PlanLots(Block block,Func<MapPoint,bool> wet)
+        {
+            var face=block.Face;
+            if(face.Area<.2)yield break;
+            if(!HasCity())yield break;
+            var best=new BlockLayout(face);
+            if(best.Spans.Count==0)yield break;
+            var open=VacantLand(face);
             double vacant=Acres(open);
             if(vacant<.2)yield break;
             foreach(byte step in FrontageLayout(face,best,wet))yield return step;
@@ -124,7 +133,8 @@ namespace ProjectCounty.Foundation
             if(!layout.Face.Contains(home.Point)||!HasWorkingWidth(shape,4)||
                 Acres(Clipper.Difference(shape,layout.Face.Land,FillRule.NonZero))>.0001||
                 !ParcelBoundaryClear(shape)||Intersects(shape,layout.Neighbors(Bounds(shape)))||
-                map.IsProcedural&&!ValidatePrepared(site,home,wet))return false;
+                (map.IsProcedural||layout.Trial!=null)&&!ValidatePrepared(site,home,wet)||
+                layout.Trial!=null&&!ClearLabApproach(site,home,shape,wet))return false;
             layout.Lots.Add((site,home));
             layout.Shapes.Add(shape);
             layout.Boxes.Add(Bounds(shape));
@@ -137,6 +147,8 @@ namespace ProjectCounty.Foundation
         IEnumerable<byte> CoordinatedRows(BlockLayout layout,Paths64 open,Func<MapPoint,bool> wet)
         {
             var face=layout.Face;
+            var trial=layout.Trial;
+            float aspect=trial?.Settings.aspect??1.55f;
             var template=TownGrowthRules.Current.parcel_templates.standard_detached;
             foreach(var span in layout.Spans)
             {
@@ -150,45 +162,51 @@ namespace ProjectCounty.Foundation
                     var probe=road.At(pos+Math.Min(14,remaining*.5f));
                     var point=probe.Offset(span.Side*offset);
                     var city=map.Jurisdictions.CityAt(point);
-                    if(city==null||!Contains(open,point)){pos+=16;continue;}
-                    var range=AcreRange(city.SettlementPhase(point))*SquareMetresPerAcre;
-                    float area=Mathf.Lerp(range.x,range.y,.51f);
-                    float natural=Mathf.Sqrt(area*1.55f);
+                    if(city==null&&trial==null||!Contains(open,point))
+                    {trial?.Record(Proposal.Unavailable);pos+=16;continue;}
+                    var range=(trial?.Range(city,point)??AcreRange(city.SettlementPhase(point)))*SquareMetresPerAcre;
+                    float area=trial?.Area(city,point,range)??Mathf.Lerp(range.x,range.y,.51f);
+                    float natural=Mathf.Sqrt(area*aspect);
                     var inward=new Vector2(-probe.Direction.y,probe.Direction.x)*span.Side;
                     float reach=(float)NextBoundary(open,point,probe.Direction,inward,10000);
                     // Keep opposing rows in compact urban blocks when both
                     // yards can still fit a house and the local minimum area.
                     float half=reach*.5f;
-                    bool paired=half>=25&&half*half*1.55f>=range.x;
+                    bool paired=half>=25&&half*half*aspect>=range.x;
                     float depth=paired?half:reach;
-                    if(paired&&half<natural*.8f)area=Math.Clamp(half*half,range.x,area);
-                    if(depth<16){pos+=12;continue;}
+                    if(trial==null&&paired&&half<natural*.8f)area=Math.Clamp(half*half,range.x,area);
+                    if(depth<16){trial?.Record(Proposal.TooSmall);pos+=12;continue;}
 
                     // A third property behind two front homes can use deep
                     // ground without stretching all three lots into thin strips.
                     const float groupMinimum=50; // Two 18 m front lots and a 14 m private approach.
-                    if(depth>natural*1.7f&&remaining>=groupMinimum)
+                    if(depth>natural*1.7f&&remaining>=groupMinimum&&(trial==null||trial.TryRear(point)))
                     {
                         int groups=Mathf.Clamp(Mathf.RoundToInt(remaining*depth/(3*area)),
                             1,Mathf.FloorToInt(remaining/groupMinimum));
                         float module=remaining/groups;
                         float spanDepth=Math.Min(depth,range.y*3/module);
                         if(RearGroup(layout,span,city,pos,module,spanDepth,range,wet))
-                        {pos+=module;continue;}
+                        {trial?.Record(Proposal.Accepted);pos+=module;continue;}
+                        trial?.Record(Proposal.FailedGroup);
                     }
 
-                    depth=Math.Min(depth,Mathf.Sqrt(area*5));
-                    float desired=Mathf.Clamp(area/depth,Math.Max(18,depth/5),Math.Min(240,depth*1.4f));
+                    depth=Math.Min(depth,trial==null?Mathf.Sqrt(area*5):natural);
+                    float desired=trial==null?
+                        Mathf.Clamp(area/depth,Math.Max(18,depth/5),Math.Min(240,depth*1.4f)):
+                        Mathf.Clamp(area/depth,18,Math.Min(600,depth*2.5f));
                     float width=BalancedWidth(remaining,desired);
-                    if(width<16||width*depth<range.x*.78f){pos+=12;continue;}
+                    if(width<16||width*depth<range.x*.78f)
+                    {trial?.Record(Proposal.TooSmall);pos+=12;continue;}
                     float travel=pos+width*.5f;
                     var edge=road.At(travel).Offset(span.Side*offset);
-                    var site=new LotSite(road,travel,span.Side,edge,DistanceSquared(city.Label,edge));
-                    if(face.Contains(edge)&&city.Contains(edge)&&
-                        FitParcel(site,city,"standard_detached",width,depth,template.footprint_m2,template.stories,
-                            .68f,.68f,wet,layout.Near(site,width,depth),out var home,null)&&
+                    var site=new LotSite(road,travel,span.Side,edge,city==null?0:DistanceSquared(city.Label,edge));
+                    if(!face.Contains(edge)||city!=null&&!city.Contains(edge))trial?.Record(Proposal.Unavailable);
+                    else if(FitParcel(site,city,"standard_detached",width,depth,template.footprint_m2,template.stories,
+                            .68f,.68f,wet,layout.Near(site,width,depth),out var home,null,trial?.Setback(edge))&&
                         AcceptLot(layout,site,home,wet))
-                    {pos+=width;continue;}
+                    {trial?.Record(Proposal.Accepted);pos+=width;continue;}
+                    else trial?.Record(Proposal.FailedFit);
                     pos+=Math.Max(8,width*.35f);
                 }
             }
@@ -236,7 +254,8 @@ namespace ProjectCounty.Foundation
                     if(id>=35&&size>=.4*SquareMetresPerAcre)continue; // Same mobile-home acreage cutoff as RanchCatalog.
                     if(ranch.DriveWidth<=0||ranch.Width+RanchCatalog.SideClearance>neck||
                         Math.Abs(ranch.DriveX)+ranch.DriveWidth*.5f>neck*.5f-.5f)continue;
-                    float setback=frontDepth+RanchCatalog.Setback(depth-frontDepth);
+                    float setback=frontDepth+(layout.Trial==null?RanchCatalog.Setback(depth-frontDepth):
+                        Math.Min(layout.Trial.Setback(site.Edge),Math.Max(0,depth-frontDepth-ranch.Depth-.5f)));
                     var center=entrance.Offset(span.Side*(FrontOffset(road)+setback+ranch.Depth*.5f));
                     if(!ContainsHouse(piece,center,entrance.Direction,ranch))continue;
                     var rear=whole;
@@ -258,14 +277,14 @@ namespace ProjectCounty.Foundation
             LotSite Site(float travel)
             {
                 var edge=road.At(travel).Offset(span.Side*FrontOffset(road));
-                return new LotSite(road,travel,span.Side,edge,DistanceSquared(city.Label,edge));
+                return new LotSite(road,travel,span.Side,edge,city==null?0:DistanceSquared(city.Label,edge));
             }
             bool Fit(LotSite at,float w,float d,out TownHome home)
             {
                 home=default;
-                return layout.Face.Contains(at.Edge)&&city.Contains(at.Edge)&&
+                return layout.Face.Contains(at.Edge)&&(city==null||city.Contains(at.Edge))&&
                     FitParcel(at,city,"standard_detached",w,d,template.footprint_m2,template.stories,
-                        .84f,.84f,wet,layout.Near(at,w,d),out home,null);
+                        .84f,.84f,wet,layout.Near(at,w,d),out home,null,layout.Trial?.Setback(at.Edge));
             }
         }
 
@@ -279,8 +298,8 @@ namespace ProjectCounty.Foundation
                 yield return 0;
                 var (site,home)=layout.Lots[i];
                 var city=map.Jurisdictions.CityAt(site.Edge);
-                if(city==null)continue;
-                double limit=AcreRange(city.SettlementPhase(site.Edge)).y;
+                if(city==null&&layout.Trial==null)continue;
+                double limit=(layout.Trial?.Range(city,site.Edge)??AcreRange(city.SettlementPhase(site.Edge))).y;
                 var original=layout.Shapes[i];
                 double before=Acres(original);
                 if(before+.001>=limit)continue;
@@ -302,7 +321,7 @@ namespace ProjectCounty.Foundation
                     if(area<=before+.0001)break;
                     if(area>limit||shape.Count>12||shape.Exists(r=>r.Count>260)||
                         Math.Abs(Clipper.Area(Clipper.Difference(original,shape,FillRule.NonZero)))>.5||
-                        Intersects(shape,blockers)||!Inside(shape[0],city)||!ParcelBoundaryClear(shape)||
+                        Intersects(shape,blockers)||city!=null&&!Inside(shape[0],city)||!ParcelBoundaryClear(shape)||
                         !DryParcel(shape,map.GroundHeight(home.Point),wet))continue;
                     home.parcel.boundary=Rings(shape);
                     layout.Area+=area-before;

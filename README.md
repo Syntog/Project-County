@@ -394,11 +394,40 @@ The `.county.bak` files are the previous copies.
   picks an elevation from the ground.
 - **Contour lines** toggles the topography overlay. Ctrl+Z and Ctrl+Y undo
   and redo individual strokes.
+- Open **Workshop → Debug → Block development lab** or press **F8**.
+  Click inside an enclosed road loop, or open the lab with an existing
+  planning selection. Press **Home** to fit the block again. The lab pauses
+  single-player games. In multiplayer the session continues and the preview
+  stays local. **Esc** or **F8** leaves the lab and discards the preview.
+  The lab never reserves lots or changes the automatic growth rules.
+  - **Layout** sets target acres, size variation, depth relative to width,
+    setback in feet, setback variation and the chance of trying a rear lot
+    where a driveway can fit. **Local phase** uses city targets with a rural
+    fallback. **Manual** sets the target everywhere. Targets may be limited by
+    available land, house size, terrain, access and other properties.
+  - The seed stays fixed until you change it. Choose **Pin as A**, edit B,
+    then switch between the two to compare coverage and lot count.
+    The pin belongs to that block and clears when its land changes.
+  - **Roads** controls where new driveways may connect. **Checks** shows land
+    use, access issues and rejected attempts across the different road orders.
+    **Lots**, **Access** and **Houses** switch map views. House previews leave
+    the real trees and ground cover in place. The same 5 km width and depth
+    limits as the planning inspector apply.
+  - In **Files**, give the visible settings a name and choose **Save preset**.
+    **Export report** adds the block, road geometry, lots, building and access
+    details, coverage and checks. Use **Open folder** to find the JSON in
+    `Documents/Project County Block Lab`. Duplicate names get a numbered copy.
+    To import a preset or report, put it in that folder, choose **Refresh** and
+    click the file. You can also **Copy preset** or **Paste JSON**.
+    Import runs the settings against the selected land. Road exclusions apply
+    only to the matching block. The report's geometry is for inspection.
 - **F9** saves a local debug ZIP in `Documents/Project County Debug Captures`.
   It contains a screenshot, a diagnostic view for the active tool, recent
   Unity logs, up to 30 seconds of frame timings, and game and multiplayer
   state. Press **Shift+F9** to add a note or include the current map in the ZIP.
-  Use **Open crash reports** in the launcher after a crash.
+  In the lab the ZIP includes `block-lab.json` with the displayed trial or the
+  current settings if no trial is ready. Use **Open crash reports** in the
+  launcher after a crash.
 - **F10** saves one image with
   the HUD view on the left and the same view without the HUD on the right
   in `Documents/Project County ScreenCaps`. Both archives group images by
@@ -514,6 +543,10 @@ types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.
 Use `-measureSmoke` to check map picking, distance, acreage, pinned results
 and clearing. The two in-game screenshots are in `Build/world-measure-*.png`.
+Use `-labSmoke` or `-labSmoke -curved` to check the Debug menu, layout controls,
+comparison, 3D homes, file round trips and ZIP capture. Test files stay under
+`Build/Block Lab` and screenshots use `Build/world-lab-*.png`.
+
 Use `-blockSmoke` to compare an enclosed plan with a fully occupied rendering
 of the same lots. Add `-large` or `-curved` for the other fixtures. Screenshots
 are in `Build/world-block-*.png`.

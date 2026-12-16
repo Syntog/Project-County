@@ -313,15 +313,6 @@ namespace ProjectCounty.Foundation
                 return;
             }
 
-            if(!view.Filter)
-            {
-                var item=new GameObject("Homes "+(key.chunk+1),typeof(MeshFilter),typeof(MeshRenderer));
-                item.transform.SetParent(parent,false);
-                item.GetComponent<MeshRenderer>().sharedMaterial=material;
-                view.Filter=item.GetComponent<MeshFilter>();
-                view.Filter.sharedMesh=new Mesh{name=parent.name+" homes"};
-                view.Filter.sharedMesh.MarkDynamic();
-            }
             vertices.Clear();colors.Clear();triangles.Clear();
             int count=Math.Min(BuildingsPerMesh,homes.Count-first);
             for(int i=0;i<count;i++)
@@ -333,13 +324,27 @@ namespace ProjectCounty.Foundation
             }
             for(int i=count;i<BuildingsPerMesh;i++)view.RemoveRanch(i);
             Array.Clear(view.Homes,count,BuildingsPerMesh-count);
+            UploadHomes(view,parent,key.chunk+1);
+            dirty.Remove(key);
+        }
+
+        void UploadHomes(BuildingChunk view,Transform parent,int number)
+        {
+            if(!view.Filter)
+            {
+                var item=new GameObject("Homes "+number,typeof(MeshFilter),typeof(MeshRenderer));
+                item.transform.SetParent(parent,false);
+                item.GetComponent<MeshRenderer>().sharedMaterial=material;
+                view.Filter=item.GetComponent<MeshFilter>();
+                view.Filter.sharedMesh=new Mesh{name=parent.name+" homes"};
+                view.Filter.sharedMesh.MarkDynamic();
+            }
             var mesh=view.Filter.sharedMesh;
             mesh.Clear();
             mesh.indexFormat=vertices.Count>65535?UnityEngine.Rendering.IndexFormat.UInt32:UnityEngine.Rendering.IndexFormat.UInt16;
             mesh.SetVertices(vertices);
             mesh.SetColors(colors);
             mesh.SetTriangles(triangles,0);
-            dirty.Remove(key);
         }
 
         void House(TownHome home,MapPoint origin,int variant,TownSimulation.Claim claim,
@@ -457,6 +462,7 @@ namespace ProjectCounty.Foundation
 
         void Clear()
         {
+            ClearLabHouses();
             ClearRural();
             foreach(var (_,node) in workplaces)
             {

@@ -9,6 +9,7 @@ namespace ProjectCounty.Foundation
     {
         WorkshopDebugHistory debugHistory;
         bool debugOptions,debugRequested,debugIncludeMap,focusDebugNote;
+        GUIStyle debugText;
         string debugNote="";
 
         [Serializable]
@@ -87,36 +88,57 @@ namespace ProjectCounty.Foundation
             if(Input.GetKeyDown(KeyCode.F9))
             {
                 if(Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift))
-                {
-                    FinishStroke();
-                    debugOptions=focusDebugNote=true;
-                    debugNote="";
-                    debugIncludeMap=false;
-                }
+                    OpenDebugOptions();
                 else StartDebugCapture("",false);
             }
-            else if(Input.GetKeyDown(KeyCode.F10))
-                StartCoroutine(capture.TakeSplit(cameraView,clean=>{tiles.Contours=!clean&&contours;SetWaterOverlays(!clean);},Notify));
+            else if(Input.GetKeyDown(KeyCode.F10))TakeSplitCapture();
         }
+
+        void RequestReport()
+        {
+            debugNote="";debugIncludeMap=false;debugRequested=true;
+        }
+
+        void OpenDebugOptions()
+        {
+            FinishStroke();
+            debugOptions=focusDebugNote=true;
+            debugNote="";
+            debugIncludeMap=false;
+        }
+
+        void TakeSplitCapture()=>StartCoroutine(capture.TakeSplit(cameraView,
+            clean=>{tiles.Contours=!labOpen&&!clean&&contours;SetWaterOverlays(!labOpen&&!clean);},Notify));
 
         void DrawDebugOptions()
         {
-            float width=Mathf.Min(410,Screen.width/uiScale-32),height=259;
-            var box=new Rect((Screen.width/uiScale-width)*.5f,(Screen.height/uiScale-height)*.5f,width,height);
-            GUI.Box(box,GUIContent.none,panel);
-            GUI.Label(new Rect(box.x+14,box.y+8,width-28,43),"Debug report",title);
-            GUI.Label(new Rect(box.x+14,box.y+54,width-28,22),"What happened? (optional)",body);
+            float w=Screen.width/uiScale,h=Screen.height/uiScale;
+            Fill(new Rect(0,0,w,h),new Color(0,0,0,.43f));
+            var box=new Rect((w-456)*.5f,(h-310)*.5f,456,310);
+            Frame(box);
+            float x=box.x+18,y=box.y;
+            Text(new Rect(x,y,315,44),"DEBUG REPORT",15,Accent,bold:true);
+            if(IconButton(new Rect(x+392,y+7,30,30),"close","Close report")){CloseDebugOptions();return;}
+            Fill(new Rect(x,y+44,420,1),Line);
+            Text(new Rect(x,y+52,420,26),"What happened?   (optional)",14,Paper);
+            var input=new Rect(x,y+84,420,95);
+            Fill(input,Well);Outline(input,Border);
+            debugText??=new GUIStyle(GUIStyle.none){font=interfaceFont,fontSize=14,alignment=TextAnchor.UpperLeft,
+                padding=new RectOffset(9,9,8,8),wordWrap=true,clipping=TextClipping.Clip,normal={textColor=Paper},focused={textColor=Paper}};
             GUI.SetNextControlName("debug-note");
-            debugNote=GUI.TextArea(new Rect(box.x+14,box.y+79,width-28,75),debugNote,600,field);
+            debugNote=GUI.TextArea(input,debugNote,600,debugText);
             if(focusDebugNote)
             {
                 GUI.FocusControl("debug-note");
                 focusDebugNote=false;
             }
-            debugIncludeMap=GUI.Toggle(new Rect(box.x+14,box.y+165,width-28,23),debugIncludeMap,"Include current map snapshot");
-            GUI.Label(new Rect(box.x+14,box.y+192,width-28,18),"The report stays on this computer.",caption);
-            if(GUI.Button(new Rect(box.x+14,box.y+222,106,26),"Cancel",action))CloseDebugOptions();
-            if(GUI.Button(new Rect(box.xMax-144,box.y+222,130,26),"Save report",activeAction))
+            if(Hit(new Rect(x,y+187,420,30)))debugIncludeMap=!debugIncludeMap;
+            Switch(new Rect(x,y+194,16,16),debugIncludeMap);
+            Text(new Rect(x+25,y+187,390,30),"Include current map snapshot",14,Paper);
+            Text(new Rect(x,y+221,420,22),labOpen?"The local ZIP includes the Block Lab JSON and screenshot.":
+                "The report stays on this computer.",13,Muted);
+            if(LabButton(new Rect(x+174,y+259,101,33),"Cancel"))CloseDebugOptions();
+            if(LabButton(new Rect(x+284,y+259,136,33),"Save report",true))
             {
                 debugRequested=true;
                 CloseDebugOptions();
@@ -180,6 +202,12 @@ namespace ProjectCounty.Foundation
             };
             if(!string.IsNullOrWhiteSpace(noteText))
                 entries["note.txt"]=Bytes(DebugReportPrivacy.Redact(noteText.Trim(),privateValues));
+            if(labOpen)
+            {
+                var shown=LabVisible;
+                entries["block-lab.json"]=Bytes(shown==null?BlockLabFiles.PresetJson(labSettings,LabKey):
+                    BlockLabFiles.ReportJson(shown.Settings,shown.Diagnostics,shown.Display,shown.Block,LabWorld));
+            }
 
             Texture2D diagnostic=null;
             try

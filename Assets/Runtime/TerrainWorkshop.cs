@@ -403,7 +403,7 @@ namespace ProjectCounty.Foundation
                 CollapseTools();
                 Notify(next.Recipe.TypeName+"  ·  "+next.Recipe.Code);
             }
-            bool menuInput=HandleSaveShortcuts();
+            bool menuInput=!labOpen&&HandleSaveShortcuts();
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             // Use spare frame time for larger maps; reduce the allowance promptly on a hitch.
             double target=map.Towns.Towns.Count>=8&&Time.unscaledDeltaTime<=.018f?5:1.8;
@@ -411,7 +411,7 @@ namespace ProjectCounty.Foundation
             if(!menuSpeed.HasValue)
             {
                 session.Pump();
-                if(planningMask!=0)UpdatePlanning();
+                if(!labOpen&&planningMask!=0)UpdatePlanning();
             }
             long networkEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             if(townPending&&!session.IsGuest)townPending=false;
@@ -424,11 +424,12 @@ namespace ProjectCounty.Foundation
             roadView.UpdatePending(focus,range);
             RefreshOverviewRoads();
             UpdateCurrentAreas();
+            if(labOpen)UpdateBlockLab();
             if(surveyOpen)UpdateLandSurvey();
             long terrainStart=System.Diagnostics.Stopwatch.GetTimestamp();
-            SetWaterOverlays();
-            tiles.Contours=contours;
-            tiles.Fertility=SoilVisible;
+            SetWaterOverlays(!labOpen);
+            tiles.Contours=!labOpen&&contours;
+            tiles.Fertility=!labOpen&&SoilVisible;
             tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range,surveyMode);
             tiles.Update(focus,origin,range,pitch);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -438,13 +439,13 @@ namespace ProjectCounty.Foundation
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             var pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/uiScale;
-            hoveredRural=!Measuring&&hoverOnMap&&range<=2600&&!OnInterface(pointer)?map.Towns.RuralAt(hoveredPoint):null;
+            hoveredRural=!labOpen&&!Measuring&&hoverOnMap&&range<=2600&&!OnInterface(pointer)?map.Towns.RuralAt(hoveredPoint):null;
             townView.Update(origin,hoveredRural!=null?-hoveredRural.id:selectedTown,range,focus);
             long townsViewEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             Vector3 mouse=Input.mousePosition;
-            hoveredFarm=!Measuring&&hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
+            hoveredFarm=!labOpen&&!Measuring&&hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
-            farmView.Update(origin,focus,range,activeTab==4&&inspector.height>0?pinnedFarm??hoveredFarm:hoveredFarm,farmOverlay);
+            farmView.Update(origin,focus,range,activeTab==4&&inspector.height>0?pinnedFarm??hoveredFarm:hoveredFarm,!labOpen&&farmOverlay);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
                 townsViewEnd,System.Diagnostics.Stopwatch.GetTimestamp(),water,
                 session.LastCityGrowthMilliseconds,session.LastFarmGrowthMilliseconds);
@@ -453,6 +454,7 @@ namespace ProjectCounty.Foundation
 
         string CaptureTool()
         {
+            if(labOpen)return "Debug / Block development lab";
             if(surveyOpen)return "Land survey";
             if(roadTool)return "Roads / "+roadMode;
             if(PlacingCityItem)return cityTool switch {
@@ -467,7 +469,14 @@ namespace ProjectCounty.Foundation
         void ReadInputs()
         {
             bool text=editingHeightText||uiTextFocused;
-            if(!text)
+            if(Input.GetKeyDown(KeyCode.F8)&&(!text||labOpen))
+            {
+                if(labOpen)CloseBlockLab();else OpenBlockLab();
+                return;
+            }
+            if(labOpen&&Input.GetKeyDown(KeyCode.Escape)){CloseBlockLab();return;}
+            if(labOpen&&!text&&Input.GetKeyDown(KeyCode.Home))FocusLabBlock();
+            if(!labOpen&&!text)
             {
                 if(Input.GetKeyDown(KeyCode.Home)) FitWorld();
                 if(Input.GetKeyDown(KeyCode.O))ToggleOverlays();
@@ -479,7 +488,8 @@ namespace ProjectCounty.Foundation
                 if(Input.GetKeyDown(KeyCode.Space))TogglePause();
                 if(Input.GetKeyDown(KeyCode.Escape))
                 {
-                    if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
+                    if(debugMenu)debugMenu=false;
+                    else if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
                     else if(ReviewingAnnexation)EndAnnexationReview();
                     else if(Measuring&&measureStart.HasValue)ClearMeasurement();
@@ -549,6 +559,7 @@ namespace ProjectCounty.Foundation
             if(sculpting&&!Input.GetMouseButton(0)) FinishStroke();
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
+            if(labOpen)return;
             if(ReviewingAnnexation)
             {
                 if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
@@ -1022,8 +1033,11 @@ namespace ProjectCounty.Foundation
             }
             Layout();
             DrawRegionalOverlays();
-            boundaries.Prepare(cameraView,focus,origin,range,Screen.width,Screen.height);
-            boundaries.Draw(Screen.width,Screen.height,range,cityPhases.enabled);
+            if(!labOpen)
+            {
+                boundaries.Prepare(cameraView,focus,origin,range,Screen.width,Screen.height);
+                boundaries.Draw(Screen.width,Screen.height,range,cityPhases.enabled);
+            }
             Matrix4x4 previous=GUI.matrix;
             GUI.matrix=Matrix4x4.Scale(new Vector3(uiScale,uiScale,1))*previous;
             DrawHud();
@@ -1034,6 +1048,13 @@ namespace ProjectCounty.Foundation
         {
             bool previousEnabled=GUI.enabled;
             if(debugOptions)GUI.enabled=false;
+            if(labOpen)
+            {
+                DrawBlockLab();
+                GUI.enabled=previousEnabled;
+                if(debugOptions)DrawDebugOptions();
+                return;
+            }
             if(surveyOpen&&surveyPin.HasValue)DrawSurveyPin(surveyPin.Value);
             if(activeTab==4&&inspector.height>0&&pinnedFarm!=null&&(pinnedField!=null||range>=2500))
                 DrawSurveyPin(pinnedField?.Center??pinnedFarm.Home);
@@ -1408,7 +1429,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
+            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1421,6 +1442,12 @@ namespace ProjectCounty.Foundation
             if(!regionalOverlayMaterial.SetPass(0))return;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,Screen.width,0,Screen.height);
+            if(labOpen)
+            {
+                try{DrawPlanning();}
+                finally{GL.PopMatrix();}
+                return;
+            }
             if(planningMask!=0)DrawPlanning();
             if(roadOverlay||structureOverlay)
             {
@@ -1575,6 +1602,7 @@ namespace ProjectCounty.Foundation
 
         void OnDestroy()
         {
+            if(labOpen)CloseBlockLab();
             SetWaterOverlays(false);
             CancelBlockDisplay();
             ClearUtilizationMeshes();

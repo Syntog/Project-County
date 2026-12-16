@@ -18,7 +18,7 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,int> townPopulation=new();
         int residents,previousSpeed=1;
         Rect overlayButton,menuButton,optionsPanel,zoomBar,statusRect;
-        bool overlaysOpen,menuOpen,miniExpanded;
+        bool overlaysOpen,menuOpen,debugMenu,miniExpanded;
         GUIStyle hudText;
         readonly GUIContent measuredText=new();
         float statusWidth;
@@ -52,13 +52,14 @@ namespace ProjectCounty.Foundation
             simulationControls=new Rect(overlayButton.x-195,0,195,TopHeight);
             float toolWidth=TabNames.Length*TabWidth;
             toolbar=new Rect(Mathf.Round((w-toolWidth)*.5f),h-Edge-36,toolWidth,36);
-            optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+(map.IsProcedural?8:7)*32);
+            optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+(debugMenu?5:map.IsProcedural?9:8)*32);
             networkPanel=new Rect(w-Edge-318,TopHeight+8,318,166);
             areaPanel=new Rect(Edge,TopHeight+Edge,300,AreaDetailHeight);
 
             // Input, label collision checks and painting use the same logical bounds.
             boundaryReservations.Clear();
             boundaryReservations.Add(banner);
+            if(labOpen){LayoutBlockLab(w,h);return;}
             boundaryReservations.Add(toolbar);
             inspector=default;
             float top=toolbar.y;
@@ -92,7 +93,7 @@ namespace ProjectCounty.Foundation
             if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
         }
 
-        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!Measuring&&boundaries.IsLabel(point));
+        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!labOpen&&!Measuring&&boundaries.IsLabel(point));
         bool OnFixedInterface(Vector2 point)
         {
             foreach(var box in boundaryReservations)if(box.Contains(point))return true;
@@ -264,7 +265,7 @@ namespace ProjectCounty.Foundation
 
         void CloseMenus()
         {
-            menuOpen=multiplayerOpen=overlaysOpen=miniExpanded=false;
+            menuOpen=debugMenu=multiplayerOpen=overlaysOpen=miniExpanded=false;
             overlayCategory=-1;
             if(Event.current!=null)GUI.FocusControl(null);
             uiTextFocused=false;
@@ -346,9 +347,18 @@ namespace ProjectCounty.Foundation
         {
             Frame(optionsPanel);
             float x=optionsPanel.x,y=optionsPanel.y;
-            Text(new Rect(x+12,y,200,34),"WORKSHOP",13,Accent,bold:true);
+            Text(new Rect(x+12,y,200,34),debugMenu?"DEBUG":"WORKSHOP",13,Accent,bold:true);
             if(IconButton(new Rect(optionsPanel.xMax-31,y+3,27,27),"close","Close menu"))CloseMenus();
             y+=34;
+            if(debugMenu)
+            {
+                if(Row("layers","Block development lab","F8"))OpenBlockLab();
+                if(Row("save","Capture report","F9",!capture.Busy))RequestReport();
+                if(Row("menu","Report options","Shift+F9",!capture.Busy))OpenDebugOptions();
+                if(Row("expand","Split screenshot","F10",!capture.Busy))TakeSplitCapture();
+                if(Row("undo","Back to workshop"))menuOpen=true;
+                return;
+            }
             if(Row("map","New world","",!session.IsGuest&&!session.IsHost))
             {
                 FinishStroke();
@@ -365,6 +375,7 @@ namespace ProjectCounty.Foundation
             if(Row("map","Full region","Home"))FitWorld();
             if(Row("undo","Undo terrain","Ctrl+Z",map.CanUndo&&!session.IsGuest))History(false);
             if(Row("redo","Redo terrain","Ctrl+Y",map.CanRedo&&!session.IsGuest))History(true);
+            if(Row("layers","Debug","›"))debugMenu=menuOpen=true;
             bool Row(string icon,string label,string key="",bool available=true)
             {
                 var r=new Rect(x+1,y,optionsPanel.width-2,32);
