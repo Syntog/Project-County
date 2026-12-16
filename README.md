@@ -434,6 +434,18 @@ The `.county.bak` files are the previous copies.
   and runs out of room, houses can upgrade to duplexes, apartments, then
   skyscrapers on the same lots. Select the town to see its building counts
   and highlighted boundary.
+- Open **Overlays → Planning → Land Utilization** and click an enclosed
+  block in Explore. The inspector reports the percentage of land inside the
+  roads already in use or allocated to planned properties. Blue shows
+  proposed lots, green shows developed or farmed land, yellow marks unallocated
+  land near a road and orange marks narrow or inaccessible remnants. Turn on
+  **Planned Properties** to see individual boundaries.
+- Inside city limits the planner compares roadside layouts with rows fitted
+  to the full block. Deep blocks can fit a rear home with its own driveway
+  between two street lots. Vacant lots can absorb adjoining gaps within the
+  local acreage range. Occupied parcels stay in place. The survey can plan
+  blocks over 100 acres, and the overlay shows outlines only for regional
+  blocks over 5 km wide or deep. Planning adds no public roads.
 - Choose **Cities → Rural homes** and click beside a road in the countryside
   or on the outskirts of town. The side you click determines which side of the road the house
   occupies. Try **Roadside** for a short driveway, **Deep lot** for a
@@ -502,6 +514,9 @@ types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.
 Use `-measureSmoke` to check map picking, distance, acreage, pinned results
 and clearing. The two in-game screenshots are in `Build/world-measure-*.png`.
+Use `-blockSmoke` to compare an enclosed plan with a fully occupied rendering
+of the same lots. Add `-large` or `-curved` for the other fixtures. Screenshots
+are in `Build/world-block-*.png`.
 
 Farm parcel clipping uses [Clipper2 2.0.0](https://www.nuget.org/packages/Clipper2/2.0.0)
 under the [Boost Software License](Assets/Plugins/Clipper2/License.txt).

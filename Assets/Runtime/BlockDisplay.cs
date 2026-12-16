@@ -62,6 +62,7 @@ namespace ProjectCounty.Foundation
         internal sealed class Lot
         {
             internal Shape Plot;
+            internal readonly FarmBounds Box;
             internal TownHome Home;
             internal readonly RuralProperty Rural;
             int connectedLanes;
@@ -77,6 +78,7 @@ namespace ProjectCounty.Foundation
             {
                 Proposed=proposed;Home=home;Plot=new Shape(paths);Rural=rural;
                 Area=Acres(paths);
+                Box=Bounds(paths);
                 var parcel=home.parcel;
                 var city=map.Jurisdictions.CityAt(home.Point);
                 Compliance=2;
@@ -116,8 +118,7 @@ namespace ProjectCounty.Foundation
                     for(double distance=margin;Access&&distance<length;distance+=2)
                         Access=Contains(paths,new MapPoint(p.X+(home.x-p.X)*distance/length,p.Z+(home.z-p.Z)*distance/length));
                 }
-                var bounds=Bounds(paths);
-                foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
+                foreach(var street in map.Roads.PathsNear(Box.Center,Math.Max(Box.Width,Box.Height)*.5+35))
                     if(Overlaps(paths,Road(street))){RoadOverlap=true;break;}
             }
         }
@@ -129,28 +130,43 @@ namespace ProjectCounty.Foundation
         internal int Built,Issues,Missing,OutsideTarget,InvalidShapes,RoadOverlaps,PropertyOverlaps;
         internal double Used,Reserved,Available,Blocked;
 
+        // RoadBlocks traces regional outlines too. Their road and parcel queries
+        // can span the entire world, so keep those out of the detail survey.
+        internal static bool OutlineOnly(RoadBlocks.Face face)=>face.Box.Width>5000||face.Box.Height>5000;
+
         internal BlockDisplay(TownSimulation.Block block)=>Revision=block.Revision;
 
         internal IEnumerable<byte> Build(TerrainMap map,TownSimulation.Block block)
         {
             var face=block.Face;
             Land=new Shape(face.Land);
-            if(face.Box.Width>5000||face.Box.Height>5000)yield break;
+            if(OutlineOnly(face))yield break;
             yield return 0;
             var occupied=new Paths64();
             map.Farms.CollectTownBlockers(face.Box,occupied);
             Farmed=new Shape(Clipper.Intersect(face.Land,occupied,FillRule.NonZero));
-            Used=Acres(Farmed.Rings);
-            var claims=new List<TownSimulation.Claim>();
-            foreach(var claim in map.Towns.ClaimsIn(face.Box))
-                if(face.Contains(claim.Home.Point))claims.Add(claim);
+            occupied=new Paths64(Farmed.Rings);
+            var claims=new List<TownSimulation.Claim>(map.Towns.ClaimsIn(face.Box));
             foreach(var claim in claims)
             {
                 yield return 0;
-                Add(new Lot(map,claim));Built++;
+                // Parcels centered across a boundary can still cover part of this
+                // block. Validate the full site, but only shade the intersection.
+                if(!face.Contains(claim.Home.Point))
+                {
+                    var portion=Clipper.Intersect(claim.Shape,face.Land,FillRule.NonZero);
+                    if(portion.Count==0)continue;
+                    Add(new Lot(map,claim){Plot=new Shape(portion)});
+                }
+                else Add(new Lot(map,claim));
+                Built++;
             }
-            // A utilization preview can be built before the planner has a complete reservation set.
-            if(block.Ready)foreach(var item in block.Lots.ToArray())
+            // The clipped union counts shared or overlapping land once. A farm
+            // crossing a road contributes only the acres on this side of it.
+            Used=Built==0?Acres(Farmed.Rings):Acres(Clipper.Intersect(face.Land,occupied,FillRule.NonZero));
+            // Do not call all vacant land unallocated during a partial survey.
+            if(!block.Ready)yield break;
+            foreach(var item in block.Lots.ToArray())
             {
                 yield return 0;
                 Add(new Lot(map,item.home,Paths(item.home.parcel.boundary),true));
@@ -162,7 +178,8 @@ namespace ProjectCounty.Foundation
             foreach(var part in Parts(ClipType.Difference,face.Land,occupied))
             {
                 yield return 0;
-                if(Acres(part)<.0001)continue;
+                double acres=Acres(part);
+                if(acres<.0001){Blocked+=acres;continue;}
                 // Contact with the *block perimeter* is required. A fence shared
                 // only with neighboring lots gives no public access.
                 bool reachable=false;
@@ -174,9 +191,12 @@ namespace ProjectCounty.Foundation
                             approaches[e.Street]=near=Clipper.InflatePaths(Road(e.Street),1.5*Units,JoinType.Miter,EndType.Polygon);
                         if(Acres(Clipper.Intersect(part,near,FillRule.NonZero))>.0018){reachable=true;break;}
                     }
-                if(reachable){free.AddRange(part);Available+=Acres(part);}
-                else{Isolated.Add(new Shape(part));Blocked+=Acres(part);}
+                if(reachable){free.AddRange(part);Available+=acres;}
+                else{Isolated.Add(new Shape(part));Blocked+=acres;}
             }
+            // Free parts are already the exact complement of every claim and
+            // reservation. Derive newly covered acres without double-counting.
+            if(block.Lots.Count>0)Reserved=Math.Max(0,face.Area-Available-Blocked-Used);
             Free=new Shape(free);
             foreach(var lot in Lots)
             {
@@ -189,13 +209,11 @@ namespace ProjectCounty.Foundation
             void Add(Lot lot)
             {
                 var paths=lot.Plot.Rings;
-                if(Overlaps(paths,occupied))
-                {
-                    lot.PropertyOverlap=true;
-                    foreach(var other in Lots)if(Overlaps(paths,other.Plot.Rings))other.PropertyOverlap=true;
-                }
+                if(Farmed.Rings.Count>0&&Overlaps(paths,Farmed.Rings))lot.PropertyOverlap=true;
+                foreach(var other in Lots)
+                    if(lot.Box.Overlaps(other.Box)&&Overlaps(paths,other.Plot.Rings))
+                        lot.PropertyOverlap=other.PropertyOverlap=true;
                 occupied.AddRange(paths);Lots.Add(lot);
-                if(lot.Proposed)Reserved+=lot.Area;else Used+=lot.Area;
                 if(!lot.Access)Missing++;
                 if(Math.Abs(lot.Compliance)==1)OutsideTarget++;
             }

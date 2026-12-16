@@ -13,13 +13,15 @@ namespace ProjectCounty.Foundation
             "Property Access","Geometry Validation (Debug)","Phase Compliance","Replanning History"};
         static readonly string[] PlanIcons={"layers","fields","map","roads","inspect","phases","growth"};
         static readonly Color Good=new(.33f,1,.61f),Bad=new(1,.29f,.29f),Large=new(.35f,.74f,1),Gold=new(1,.83f,.31f);
+        static readonly Color AccessLimited=new(1,.52f,.17f);
         static readonly Color[] PlanColors={new(.53f,.90f,.77f),Large,Gold,new(.74f,.9f,1),Bad,new(.86f,.72f,1),new(1,.69f,.42f)};
         static readonly Color[] Pastels={new(1,.74f,.78f),new(.6f,.86f,1),new(.92f,.83f,1),new(1,.91f,.63f),
             new(.69f,.98f,.81f),new(1,.78f,.61f),new(.7f,.75f,1),new(.84f,.97f,.66f)};
         static readonly (Color tint,string label)[][] Keys={
             new[]{(Pastels[2],"Pastel areas  \u00b7  enclosed blocks"),(Good,"Connected junction"),(Gold,"Road ends almost meet")},
             new[]{(Large,"Dashed  \u00b7  available planned lot"),(new Color(.94f,.98f,.98f),"Solid  \u00b7  existing property")},
-            new[]{(Good,"Developed or farmed"),(Large,"Planned"),(Gold,"Unallocated"),(Bad,"No usable frontage")},
+            new[]{(Good,"Developed or farmed"),(Large,"Planned property"),(Gold,"Unallocated near a road"),
+                (AccessLimited,"Narrow or no direct frontage"),(Bad,"Invalid lot or missing access")},
             new[]{(Good,"Existing access"),(Large,"Planned access"),(Bad,"Missing or interrupted access")},
             new[]{(Bad,"Overlap or invalid property"),(Gold,"Isolated or narrow remnant")},
             new[]{(Good,"Within local acreage range"),(Large,"Oversized"),(Bad,"Undersized"),(new Color(.68f,.79f,.8f),"Outside city limits")},
@@ -151,15 +153,39 @@ namespace ProjectCounty.Foundation
             var close=new Rect(x+239,y,36,30);
             if(IconButton(close,"close","Close block details"))selectedBlockPoint=null;
             Text(new Rect(x,y,142,29),$"Block {b.Face.Key:X8}",15,Accent,bold:true);
-            Text(new Rect(x+142,y,94,29),$"{b.Face.Area:F2} ac",14,Paper,TextAnchor.MiddleRight);
+            Text(new Rect(x+142,y,94,29),$"{b.Face.Area:N2} ac",14,Paper,TextAnchor.MiddleRight);
             y+=33;
-            if(b.Face.Area>TownSimulation.MaximumPlannedAcres)Row("Above the automatic planning limit");
-            if(b.Face.Box.Width>5000||b.Face.Box.Height>5000){Row("Regional block \u00b7 outline only");return;}
+            if(BlockDisplay.OutlineOnly(b.Face))
+            {
+                Row("Regional block  ·  Outline only");
+                Row("Property details cover blocks up to");
+                Row("5 km wide and 5 km deep.");
+                return;
+            }
             if(!displays.TryGetValue(b,out var view)||view.Revision!=b.Revision){Row("Surveying properties...");return;}
-            Row($"{view.Built} built  \u00b7  {b.Lots.Count} planned  \u00b7  {view.Issues} invalid");
-            Row($"{view.Used:F2} ac used  \u00b7  {view.Reserved:F2} ac planned");
-            Row($"{view.Available:F2} ac free  \u00b7  {view.Blocked:F2} ac isolated");
-            Row($"{view.Missing} access issues  \u00b7  {view.OutsideTarget} off target");
+            if(!b.Ready)
+            {
+                Row("Surveying available land…");
+                Row($"{view.Built} built  ·  {view.Used:N2} ac in use");
+                return;
+            }
+            double total=b.Face.Area;
+            double allocated=Math.Min(total,view.Used+view.Reserved);
+            Text(new Rect(x,y,192,21),"Net land allocated",14,Paper,bold:true);
+            Text(new Rect(x+190,y,80,21),$"{100*allocated/total:0.##}%",15,Accent,TextAnchor.MiddleRight,true);
+            y+=24;
+            float right=x;
+            Bar(view.Used,Good);Bar(allocated,Large);Bar(allocated+view.Available,Gold);Bar(total,AccessLimited);
+            y+=16;
+            Stat(x,"Used",view.Used,Good);Stat(x+140,"Planned",view.Reserved,Large);
+            y+=21;
+            Stat(x,"Free",view.Available,Gold);Stat(x+140,"Limited",view.Blocked,AccessLimited);
+            y+=26;
+            Fill(new Rect(x,y-3,270,1),Line);
+            string average=b.Lots.Count>0?$"  ·  {view.Reserved/b.Lots.Count:N2} ac avg":"";
+            Row($"{view.Built} built  ·  {b.Lots.Count} planned{average}");
+            Row($"{view.Issues} invalid  ·  {view.Missing} no access  ·  {view.OutsideTarget} off target",
+                view.Issues+view.Missing>0?Bad:Muted);
             if(PlanningOn(6))
                 foreach(var item in b.History)
                 {
@@ -177,7 +203,19 @@ namespace ProjectCounty.Foundation
                 foreach(var lot in view.Lots)if(FarmPlotGeometry.Contains(lot.Plot.Rings,point))
                 {Row($"{(lot.Proposed?"Planned":"Existing")} property    {lot.Area:F2} ac");break;}
             }
-            void Row(string label){Text(new Rect(x,y,274,21),label,14,Paper);y+=22;}
+            void Bar(double acres,Color color)
+            {
+                float end=x+Mathf.Round(270*(float)Math.Min(1,acres/total));
+                if(end>right)Fill(new Rect(right,y,end-right,8),color);
+                right=end;
+            }
+            void Stat(float left,string label,double acres,Color color)
+            {
+                Fill(new Rect(left,y+6,8,8),color,2);
+                Text(new Rect(left+13,y,50,20),label,12,Muted);
+                Text(new Rect(left+59,y,71,20),$"{acres:N2} ac",12,Paper,TextAnchor.MiddleRight,true);
+            }
+            void Row(string label,Color? color=null){Text(new Rect(x,y,274,20),label,13,color??Paper);y+=21;}
         }
 
         bool VisibleBlock(Block b)
@@ -213,6 +251,14 @@ namespace ProjectCounty.Foundation
                     if(BlockDistance(block)>range*range*64)RemoveUtilizationMesh(block);
             }
             int count=visiblePlanningBlocks.Count;
+            // Progress the inspected block first, leaving time for the rest of
+            // the visible map and for incremental display/mesh preparation.
+            var selected=SelectedBlock;
+            if(selected!=null&&!selected.Ready&&VisibleBlock(selected))
+            {
+                long priorityUntil=Timer.GetTimestamp()+Math.Max(0,(until-Timer.GetTimestamp())/3);
+                while(Timer.GetTimestamp()<priorityUntil&&!sim.StepPlan(selected,session.WaterCover)){}
+            }
             int checkedBlocks=0;
             while(Timer.GetTimestamp()<until)
             {
@@ -225,8 +271,15 @@ namespace ProjectCounty.Foundation
                 var b=visiblePlanningBlocks[displayCursor];
                 displayCursor=(displayCursor+1)%count;
                 if(!VisibleBlock(b))continue;
+                if(utilizationMeshes.TryGetValue(b,out var old)&&old.display.Revision!=b.Revision)RemoveUtilizationMesh(b);
                 // Show the built properties while their block's growth survey is still running.
-                if(!sim.StepPlan(b,session.WaterCover)&&!UseUtilizationMeshes)continue;
+                if(!sim.StepPlan(b,session.WaterCover))
+                {
+                    // Large surveys take many steps. Continue round-robin within
+                    // this frame's budget until a full pass finds nothing pending.
+                    checkedBlocks=0;
+                    if(!UseUtilizationMeshes)continue;
+                }
                 bool surveyed=displays.TryGetValue(b,out var d)&&d.Revision==b.Revision;
                 if(surveyed&&(!UseUtilizationMeshes||
                     utilizationMeshes.TryGetValue(b,out var mesh)&&mesh.display==d))continue;
@@ -259,6 +312,9 @@ namespace ProjectCounty.Foundation
         // block identification or history below land utilization in GUI order.
         bool UseUtilizationMeshes=>PlanningOn(2)&&!PlanningOn(0)&&!PlanningOn(6)&&range<12000;
 
+        static Color UtilizationColor(BlockDisplay.Lot lot)=>
+            lot.Invalid||!lot.Access?Bad:lot.Proposed?Large:Good;
+
         IEnumerable<byte> PrepareUtilizationMesh(Block block,BlockDisplay display)
         {
             var center=block.Face.Box.Center;
@@ -268,9 +324,9 @@ namespace ProjectCounty.Foundation
             foreach(byte step in Add(display.Free,Gold,.52f))yield return step;
             foreach(byte step in Add(display.Farmed,Good,.55f))yield return step;
             foreach(var gap in display.Isolated)
-                foreach(byte step in Add(gap,Bad,.58f))yield return step;
+                foreach(byte step in Add(gap,AccessLimited,.58f))yield return step;
             foreach(var lot in display.Lots)
-                foreach(byte step in Add(lot.Plot,!lot.Access?Bad:lot.Proposed?Large:Good,.58f))yield return step;
+                foreach(byte step in Add(lot.Plot,UtilizationColor(lot),.58f))yield return step;
 
             RemoveUtilizationMesh(block);
             if(points.Count==0)
@@ -387,7 +443,7 @@ namespace ProjectCounty.Foundation
                     if(PlanningOn(2)&&!UseUtilizationMeshes)
                     {
                         Paint(d.Free,Gold,.52f);Paint(d.Farmed,Good,.55f);
-                        foreach(var gap in d.Isolated)Paint(gap,Bad,.58f);
+                        foreach(var gap in d.Isolated)Paint(gap,AccessLimited,.58f);
                     }
                     if(detail&&PlanningOn(4))foreach(var gap in d.Isolated)Outline(gap,Gold,false,2);
                     int drawLayers=UseUtilizationMeshes?PropertyLayers&~(1<<2):PropertyLayers;
@@ -414,7 +470,7 @@ namespace ProjectCounty.Foundation
                 var center=Project(lot.Home.Point);
                 // A second home or the entrance strip can remain in view when the first house is off screen.
                 if(lot.Rural==null&&(center.z<=0||center.x< -400||center.y< -400||center.x>Screen.width+400||center.y>Screen.height+400))return;
-                if(paintUtilization&&PlanningOn(2))Paint(lot.Plot,!lot.Access?Bad:lot.Proposed?Large:Good,.58f);
+                if(paintUtilization&&PlanningOn(2))Paint(lot.Plot,UtilizationColor(lot),.58f);
                 if(PlanningOn(5))Paint(lot.Plot,lot.Compliance switch{-1=>Bad,0=>Good,1=>Large,_=>Muted},.66f);
                 if(PlanningOn(1))Outline(lot.Plot,lot.Proposed?Large:Paper,lot.Proposed,1.7f);
                 if(PlanningOn(3)&&lot.Rural!=null)

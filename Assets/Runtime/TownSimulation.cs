@@ -430,8 +430,10 @@ namespace ProjectCounty.Foundation
             var frontage=new FrontageChoice();
             foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
 
-            bool planned=!town.Automatic&&NeedsStreetReview(town,streets.Count,frontage.Site);
-            if(planned)
+            // Sell a surveyed lot as drawn before considering a street extension
+            // or a differently sized rural property on that frontage.
+            bool reviewedStreet=!frontage.Reserved&&!town.Automatic&&NeedsStreetReview(town,streets.Count,frontage.Site);
+            if(reviewedStreet)
             {
                 var plan=new StreetPlan();
                 foreach(byte step in PlanStreet(work,streets,frontage.Site,wet,plan))yield return step;
@@ -448,12 +450,14 @@ namespace ProjectCounty.Foundation
             }
             if(frontage.Site is LotSite site)
             {
-                if(GrowOutskirts(town,site,wet)){work.Grew=true;yield break;}
+                if(!frontage.Reserved&&GrowOutskirts(town,site,wet,frontage.Enclosed)){work.Grew=true;yield break;}
                 var home=frontage.Home;
                 // Comparing sites can span frames. Recheck water and ownership
                 // before publishing the winner in case the surroundings changed.
-                if(planned?FitHome(site,town.Limits,wet,null,out home):map.IsProcedural?
-                    ValidatePrepared(site,home,wet):ParcelBoundaryClear(FarmPlotGeometry.Paths(home.parcel.boundary)))
+                bool valid=reviewedStreet?FitHome(site,town.Limits,wet,null,out home):
+                    map.IsProcedural||frontage.Reserved?ValidatePrepared(site,home,wet):
+                    ParcelBoundaryClear(FarmPlotGeometry.Paths(home.parcel.boundary));
+                if(valid&&(frontage.Reserved?StillReserved(home):frontage.Enclosed?.Overlaps(home.parcel)!=true))
                 {
                     town.Add(home);
                     IndexHome(town,home);
@@ -466,6 +470,16 @@ namespace ProjectCounty.Foundation
 
             if(Upgrade(town,wet)){work.Grew=true;yield break;}
             Decide(town,"Waited",town.Automatic?"No suitable frontage near jobs":"No usable frontage or street fit");
+        }
+
+        bool StillReserved(TownHome home)
+        {
+            if(!CurrentBlocks)return false;
+            foreach(var block in Blocks)
+                if(block.Ready&&block.Face.Box.Contains(home.Point))
+                    foreach(var lot in block.Lots)
+                        if(lot.home.parcel==home.parcel)return true;
+            return false;
         }
 
         bool Upgrade(Town town,Func<MapPoint,bool> wet)

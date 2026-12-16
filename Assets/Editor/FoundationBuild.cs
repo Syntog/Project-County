@@ -67,6 +67,7 @@ public static class FoundationBuild
         VerifyJurisdictions();
         VerifyMapCamera();
         MeasurementCheck.Verify();
+        BlockPlanningCheck.Verify();
         VerifyCaptureArchives();
         DebugReportArchiveCheck.Verify();
         var scene=EditorSceneManager.OpenScene(Scene);

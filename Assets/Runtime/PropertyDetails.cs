@@ -204,15 +204,8 @@ namespace ProjectCounty.Foundation
             Vector3 Curb(float x)
             {
                 var point=road.At(Mathf.Clamp(station.Distance+along*x,0,road.Length));
-                var profile=road.Profile;
-                // Overlap the outer sidewalk or shoulder by a few centimetres.
-                float edge=profile.HalfWidth-.075f;
-                float y=profile.Elevation(point.Height,edge)+(profile.Sidewalk>0?.13f:0);
-                return inverse*point.Offset(-along*edge).RelativeTo(home,y+.012f-baseY);
+                return CurbPoint(point,road.Profile,inverse,along);
             }
-
-            Vector3 World(Vector3 v)=>at(v.x,v.y,v.z);
-            Vector3 Foot(Vector3 v)=>at(v.x,Mathf.Min(v.y-.06f,Ground(v.x,v.z)-.12f),v.z);
 
             void Approach(float x,float start,float span,float level,Color surface)
             {
@@ -233,34 +226,58 @@ namespace ProjectCounty.Foundation
                     if(end<=start)return;
                 }
                 float left=x-half,right=x+half;
-                Vector3 lastA=default,lastB=default,lastC=default;
+                Vector3 lastA=default,lastC=default;
                 // Split broad aprons so their outer edge follows bends and grade.
                 int strips=Mathf.Max(1,Mathf.CeilToInt(span/3.6f));
+                int steps=connected?ApproachSteps(Curb(center).z-start):2;
                 for(int i=0;i<=strips;i++)
                 {
                     float u=2f*i/strips-1;
                     var a=new Vector3(x+half*u,level,start);
                     var c=connected?Curb(center+throat*u):new Vector3(a.x,Ground(a.x,end)+.08f,end);
-                    var b=(a+c)*.5f;
-                    b.y=Mathf.Max(b.y,Ground(b.x,b.z)+.08f);
                     left=Mathf.Min(left,c.x);right=Mathf.Max(right,c.x);
                     end=Mathf.Max(end,c.z);
-                    if(i>0)
-                    {
-                        quad(World(lastA),World(a),World(b),World(lastB),surface);
-                        quad(World(lastB),World(b),World(c),World(lastC),surface);
-                        if(!connected)quad(World(lastC),World(c),Foot(c),Foot(lastC),surface*.72f);
-                    }
-                    if(i==0||i==strips)
-                    {
-                        // Close elevated slab edges against the graded terrain.
-                        quad(World(a),World(b),Foot(b),Foot(a),surface*.72f);
-                        quad(World(b),World(c),Foot(c),Foot(b),surface*.72f);
-                    }
-                    lastA=a;lastB=b;lastC=c;
+                    if(i>0)PaveApproach(lastA,a,lastC,c,steps,surface,i==1,i==strips,!connected);
+                    lastA=a;lastC=c;
                 }
                 occupied.Add(new Rect(left-.1f,start,right-left+.2f,end-start));
             }
+        }
+
+        Vector3 CurbPoint(RoadNetwork.Station point,RoadProfile profile,Quaternion inverse,float along)
+        {
+            // Overlap the outer sidewalk or shoulder by a few centimetres.
+            float edge=profile.HalfWidth-.075f;
+            float y=profile.Elevation(point.Height,edge)+(profile.Sidewalk>0?.13f:0);
+            return inverse*point.Offset(-along*edge).RelativeTo(home,y+.012f-baseY);
+        }
+
+        // A rear property can have hundreds of metres of driveway. Sample both
+        // sides along the terrain instead of spanning the entire run with a slab.
+        static int ApproachSteps(float length)=>Mathf.Clamp(Mathf.CeilToInt(length/4),2,256);
+        void PaveApproach(Vector3 left,Vector3 right,Vector3 curbLeft,Vector3 curbRight,int steps,
+            Color surface,bool closeLeft=true,bool closeRight=true,bool closeEnd=false)
+        {
+            Vector3 World(Vector3 v)=>at(v.x,v.y,v.z);
+            Vector3 Foot(Vector3 v)=>at(v.x,Mathf.Min(v.y-.06f,Ground(v.x,v.z)-.12f),v.z);
+            Vector3 Sample(Vector3 start,Vector3 curb,int step)
+            {
+                if(step==steps)return curb;
+                var p=Vector3.Lerp(start,curb,(float)step/steps);
+                float y=Ground(p.x,p.z)+.08f;
+                p.y=steps==2?Mathf.Max(p.y,y):y;
+                return p;
+            }
+            var a=left;var b=right;
+            for(int i=1;i<=steps;i++)
+            {
+                var c=Sample(left,curbLeft,i);var d=Sample(right,curbRight,i);
+                quad(World(a),World(b),World(d),World(c),surface);
+                if(closeLeft)quad(World(a),World(c),Foot(c),Foot(a),surface*.72f);
+                if(closeRight)quad(World(b),World(d),Foot(d),Foot(b),surface*.72f);
+                a=c;b=d;
+            }
+            if(closeEnd)quad(World(a),World(b),Foot(b),Foot(a),surface*.72f);
         }
 
         // Only the main wall perimeter has a foundation in TownView. Carry the
@@ -400,6 +417,7 @@ namespace ProjectCounty.Foundation
                 occupied.Add(new Rect(x-1.73f,start,3.46f,end-start));
                 for(float z=start;z<end;z+=2)
                     Surface(x-1.67f,x+1.67f,z,Mathf.Min(z+2,end),surface,.07f);
+                if(!farm)ExtendDrive(x,end,surface);
                 if(farm)
                 {
                     float l=Mathf.Min(0,x),r=Mathf.Max(0,x);
@@ -411,6 +429,35 @@ namespace ProjectCounty.Foundation
                 if(farm||Roll(14)<.78f)Vehicle(x,depth-2.6f,farm||Roll(15)<.31f);
                 return;
             }
+        }
+
+        // A procedural replacement (for example a duplex upgrade) retains
+        // the parcel's approach. Only extend paving where its full width fits.
+        void ExtendDrive(float x,float start,Color surface)
+        {
+            var parcel=claim.Home.parcel;
+            if(!map.Roads.Roads.TryGetValue(parcel.roadId,out var road))return;
+            var inverse=Quaternion.Inverse(rotation);
+            var profile=road.Profile;
+            float shoulder=profile.HalfWidth+(profile.Ditches?2.5f:1)+.4f;
+            float length=(inverse*parcel.Access.RelativeTo(home)).z-shoulder-start;
+            if(length<=4)return;
+            var station=road.Nearest(parcel.Access);
+            float along=(inverse*new Vector3(station.Direction.x,0,station.Direction.y)).x>=0?1:-1;
+            float l=x-1.67f,r=x+1.67f;
+            float a=station.Distance+along*l,b=station.Distance+along*r;
+            if(Mathf.Min(a,b)<0||Mathf.Max(a,b)>road.Length)return;
+            var left=road.At(a);var right=road.At(b);
+            var lane=new FarmVertex[]{
+                new(TownSimulation.RuralPoint(claim.Home,l,start)),new(TownSimulation.RuralPoint(claim.Home,r,start)),
+                new(right.Offset(-along*shoulder)),new(left.Offset(-along*shoulder))};
+            var strip=new Paths64{FarmPlotGeometry.Path(lane)};
+            if(Math.Abs(Clipper.Area(Clipper.Difference(strip,claim.Shape,FillRule.NonZero)))>.5)return;
+            var c=CurbPoint(left,profile,inverse,along);var d=CurbPoint(right,profile,inverse,along);
+            if(Mathf.Min(c.z,d.z)<=start)return;
+            PaveApproach(new Vector3(l,Ground(l,start)+.07f,start),new Vector3(r,Ground(r,start)+.07f,start),
+                c,d,ApproachSteps(length),surface);
+            occupied.Add(Rect.MinMaxRect(Mathf.Min(l,c.x),start,Mathf.Max(r,d.x),Mathf.Max(c.z,d.z)));
         }
 
         void Outbuilding(bool barn)

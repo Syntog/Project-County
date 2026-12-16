@@ -173,8 +173,9 @@ namespace ProjectCounty.Foundation
         int Vacancies(Town town,Func<MapPoint,bool> wet)
         {
             var candidates=new List<MapPoint>();
-            foreach(var block in Blocks)
-                if(block.Ready)foreach(var lot in block.Lots)
+            var plan=new BlockFrontages(this,town);
+            foreach(var block in plan.Blocks)
+                foreach(var lot in block.Lots)
                     if(town.Limits.Contains(lot.home.Point))candidates.Add(lot.home.Point);
             const int budget=256;
             int probes=0;
@@ -184,8 +185,9 @@ namespace ProjectCounty.Foundation
                 foreach(var site in LotSites(street,town.Limits,town.Center,town.LayoutSeed))
                 {
                     if(++probes>budget)return candidates.Count;
+                    if(plan.Covers(street,site.Side,site.Travel))continue;
                     if(candidates.Exists(p=>DistanceSquared(site.Edge,p)<24*24))continue;
-                    if(FitHome(site,town.Limits,wet,null,out var home)&&
+                    if(FitHome(site,town.Limits,wet,null,out var home)&&!plan.Overlaps(home.parcel)&&
                         !candidates.Exists(p=>DistanceSquared(home.Point,p)<24*24))candidates.Add(home.Point);
                 }
             }

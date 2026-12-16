@@ -44,7 +44,8 @@ namespace ProjectCounty.Foundation
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
             bool fringe=Array.IndexOf(args,"-fringeSmoke")>=0;
             bool measure=Array.IndexOf(args,"-measureSmoke")>=0;
-            bool world=measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool blocks=Array.IndexOf(args,"-blockSmoke")>=0;
+            bool world=blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -72,6 +73,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(blocks)Debug.Log("Enclosed block smoke passed.");
                 else if(measure)Debug.Log("Map measurement smoke passed.");
                 else if(fringe)Debug.Log("Town fringe smoke passed.");
                 else if(rural)Debug.Log("Rural smoke passed. Six properties, seven dwellings and one public road.");
@@ -519,6 +521,12 @@ namespace ProjectCounty.Foundation
             try
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-blockSmoke")>=0)
+                {
+                    var run=BlockSmoke(workshop,Shot);
+                    while(run.MoveNext())yield return run.Current;
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-measureSmoke")>=0)
                 {
                     var run=MeasureSmoke(workshop,target,Shot);
@@ -1926,8 +1934,9 @@ namespace ProjectCounty.Foundation
             Check(planner.Blocks.Count==0&&planner.Network.Gaps.Count>0,"Near miss closed an open loop.");
             test.Roads.Remove(4);Link(400,-400,400,400);
             while(!planner.StepNetwork())yield return null;
-            Check(planner.Blocks.Count==1&&planner.Blocks[0].Face.Area>100&&
-                planner.StepPlan(planner.Blocks[0],null)&&planner.Blocks[0].Lots.Count==0,"Large block cap failed.");
+            Check(planner.Blocks.Count==1&&planner.Blocks[0].Face.Area>100,"Expected a large enclosure.");
+            while(!planner.StepPlan(planner.Blocks[0],null))yield return null;
+            Check(planner.Blocks[0].Lots.Count>0,"Large enclosure was skipped.");
             Link(0,-400,0,400);
             while(!planner.StepNetwork())yield return null;
             Check(planner.Blocks.Count==2&&planner.Blocks.TrueForAll(b=>b.Face.Area<100),"Large block did not split.");

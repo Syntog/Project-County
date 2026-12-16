@@ -54,7 +54,7 @@ namespace ProjectCounty.Foundation
         // The winner of the town's normal frontage review establishes demand
         // and road access. Fit the whole property on the live map, after any
         // worker surveys and street proposals have finished.
-        bool GrowOutskirts(Town town,LotSite site,Func<MapPoint,bool> wet)
+        bool GrowOutskirts(Town town,LotSite site,Func<MapPoint,bool> wet,BlockFrontages plan)
         {
             if(!RuralEnabled||town.Homes.Count<3||site.Road.Length<90||site.Demand>55||
                 !OnOutskirts(town.Limits,town.Center,site.Edge))return false;
@@ -81,8 +81,10 @@ namespace ProjectCounty.Foundation
             bool Fit(float station,RuralLayout style,bool narrow=false)
             {
                 var edge=road.At(station).Offset(site.Side*FrontOffset(road));
+                if(plan?.Covers(road,site.Side,station)==true)return false;
                 if(station!=site.Travel&&!OnOutskirts(town.Limits,town.Center,edge))return false;
                 if(!PlanRuralSite(road,station,site.Side,style,wet,out var property,town.Limits,narrow))return false;
+                if(plan?.Overlaps(property.homes[0].parcel)==true)return false;
                 foreach(var home in property.homes)
                 {
                     if(town.Automatic&&Appeal(town.Employers,home.Point,road.Road.id)<1)return false;

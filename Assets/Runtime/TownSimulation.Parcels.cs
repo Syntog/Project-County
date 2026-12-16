@@ -73,6 +73,59 @@ namespace ProjectCounty.Foundation
             internal LotSite? Site;
             internal TownHome Home;
             internal double Cost=double.PositiveInfinity;
+            internal bool Reserved;
+            internal BlockFrontages Enclosed;
+        }
+
+        // An edge reserves only one side of a street between its two junctions.
+        // The other side, tails beyond the junctions and dead ends inside a
+        // block can still take ordinary roadside lots if they leave the plan intact.
+        sealed class BlockFrontages
+        {
+            readonly Dictionary<(RoadNetwork.Path,int),List<RoadBlocks.Edge>> sides=new();
+            internal readonly List<Block> Blocks=new();
+
+            internal BlockFrontages(TownSimulation sim,Town town)
+            {
+                var limits=town.Limits;
+                // A proposed settlement may still be waiting on its first household.
+                if(!sim.CurrentBlocks||sim.map.Jurisdictions.Find(limits.Id)==null)return;
+                var bounds=new FarmBounds(limits.minX,limits.minZ,limits.maxX,limits.maxZ);
+                foreach(var block in sim.Blocks)
+                {
+                    if(!block.Ready||!block.Face.Box.Overlaps(bounds))continue;
+                    Blocks.Add(block);
+                    foreach(var edge in block.Face.Edges)
+                    {
+                        var key=(edge.Street,edge.Side);
+                        if(!sides.TryGetValue(key,out var spans))sides.Add(key,spans=new());
+                        spans.Add(edge);
+                    }
+                }
+            }
+
+            internal bool Covers(RoadNetwork.Path street,int side,float travel)
+            {
+                if(sides.TryGetValue((street,side),out var spans))
+                    foreach(var edge in spans)
+                        if(travel>=Math.Min(edge.From,edge.To)&&travel<=Math.Max(edge.From,edge.To))return true;
+                return false;
+            }
+
+            internal bool Overlaps(TownParcel parcel)
+            {
+                if(Blocks.Count==0)return false;
+                var shape=FarmPlotGeometry.Paths(parcel.boundary);
+                var bounds=FarmPlotGeometry.Bounds(shape);
+                foreach(var block in Blocks)
+                {
+                    if(!block.Ready||block.Lots.Count==0||!block.Face.Box.Overlaps(bounds)||
+                        !Intersects(shape,block.Face.Land))continue;
+                    foreach(var lot in block.Lots)
+                        if(Intersects(shape,FarmPlotGeometry.Paths(lot.home.parcel.boundary)))return true;
+                }
+                return false;
+            }
         }
 
         // Shortlist nearby, vacant lots first. Re-score only after checking the
@@ -246,7 +299,9 @@ namespace ProjectCounty.Foundation
             if(map.ManualRoadsOnly)
             {
                 foreach(byte step in PlannedFrontage(town,wet,choice))yield return step;
-                if(choice.Site.HasValue)yield break;
+                if(choice.Site.HasValue){choice.Reserved=true;yield break;}
+                if(!CurrentBlocks)yield break;
+                choice.Enclosed=new BlockFrontages(this,town);
             }
             var inventory=town.Frontage;
             var missing=streets.FindAll(path=>!inventory.Streets.ContainsKey(path));
@@ -287,7 +342,7 @@ namespace ProjectCounty.Foundation
                 cursors[best]=street.Open(index+1);
                 var anchor=street.Sites[index];
                 if(++scanned%24==0)yield return 0;
-                if(visited.Contains(Key(anchor))||Unbuildable(anchor))continue;
+                if(visited.Contains(Key(anchor))||Unavailable(anchor))continue;
                 if(BlockedDriveway(anchor)){street.Occupy(index);inventory.Ready.Remove(Key(anchor));continue;}
 
                 var range=DrivewayRange(ResidentialPhase(town.Limits,anchor));
@@ -299,7 +354,7 @@ namespace ProjectCounty.Foundation
                     var site=street.Sites[neighbor];
                     if(++scanned%24==0)yield return 0;
                     if(Mathf.Abs(site.Travel-anchor.Travel)<=range.x)visited.Add(Key(site));
-                    if(street.Open(neighbor)!=neighbor||Unbuildable(site))continue;
+                    if(street.Open(neighbor)!=neighbor||Unavailable(site))continue;
                     if(BlockedDriveway(site)){street.Occupy(neighbor);inventory.Ready.Remove(Key(site));continue;}
                     batch.Add(site);
                     if(batch.Count<HousingShortlist)continue;
@@ -358,6 +413,7 @@ namespace ProjectCounty.Foundation
                                 !FitHome(site,town.Limits,wet,null,out home,out preferred))continue;
                         }
                         else if(!FitHome(site,town.Limits,wet,null,out home,out preferred))continue;
+                        if(choice.Enclosed?.Overlaps(home.parcel)==true)continue;
                         if(preferred)
                         {
                             ConsiderHousing(choice,site,home,town.Homes.Count);
@@ -370,7 +426,8 @@ namespace ProjectCounty.Foundation
                 }
             }
 
-            bool Unbuildable(LotSite site)=>inventory.Ready.TryGetValue(Key(site),out var lot)&&lot.Home.parcel==null;
+            bool Unavailable(LotSite site)=>choice.Enclosed?.Covers(site.Road,site.Side,site.Travel)==true||
+                inventory.Ready.TryGetValue(Key(site),out var lot)&&lot.Home.parcel==null;
 
             bool BlockedDriveway(LotSite site)
             {

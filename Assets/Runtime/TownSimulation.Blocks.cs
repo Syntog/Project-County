@@ -9,7 +9,6 @@ namespace ProjectCounty.Foundation
     public sealed partial class TownSimulation
     {
         // Planning policy. Phase is continuous, including at each research anchor.
-        public const double MaximumPlannedAcres=100;
         const float LotVariation=.09f;
         internal static Vector2 AcreRange(float phase)
         {
@@ -50,6 +49,14 @@ namespace ProjectCounty.Foundation
             };
             map.Farms.LandChanged+=area=>LandEdit(area,"Farm boundary");
             map.Changed+=area=>LandEdit(area,"Land edited");
+            // The area's first survey may have run before a settlement was
+            // founded. The catalog is rebuilt by TerrainMap after this handler.
+            Changed+=town=>{
+                var city=town.Limits;
+                if(map.Jurisdictions.Find(city.Id)!=null)return;
+                var box=new FarmBounds(city.minX,city.minZ,city.maxX,city.maxZ);
+                foreach(var b in Blocks)if(b.Face.Box.Overlaps(box))b.Invalidate("City founded");
+            };
             ParcelSurfaceChanged+=bounds=>{
                 foreach(var b in Blocks)
                     if(b.Face.Box.Overlaps(bounds))
@@ -112,22 +119,18 @@ namespace ProjectCounty.Foundation
             if(b.Survey.MoveNext())return false;
             b.Survey.Dispose();b.Survey=null;
             b.Ready=true;b.Revision++;
-            b.History.Insert(0,(currentTime,b.Face.Area>MaximumPlannedAcres?"Over planning limit":b.Reason));
+            b.History.Insert(0,(currentTime,b.Reason));
             if(b.History.Count>12)b.History.RemoveAt(12);
             return true;
         }
 
-        IEnumerable<byte> PlanLots(Block b,Func<MapPoint,bool> wet)
+        // Keep the original street-by-street fit as a candidate. It works
+        // especially well on small blocks with short opposing rows.
+        IEnumerable<byte> FrontageLayout(RoadBlocks.Face face,BlockLayout layout,Func<MapPoint,bool> wet)
         {
-            var face=b.Face;
-            if(face.Area>MaximumPlannedAcres||face.Area<.2)yield break;
-            var pending=new List<TownHome>();
-            var spans=new List<RoadBlocks.Edge>(face.Edges);
-            spans.Sort((a,c)=>Math.Abs(c.To-c.From).CompareTo(Math.Abs(a.To-a.From)));
-            foreach(var span in spans)
+            foreach(var span in layout.Spans)
             {
                 var path=span.Street;
-                if(!HasFrontage(path))continue;
                 float margin=FrontOffset(path)+.1f;
                 float start=Math.Min(span.From,span.To)+margin;
                 float end=Math.Max(span.From,span.To)-margin;
@@ -141,7 +144,7 @@ namespace ProjectCounty.Foundation
                     var sizes=AcreRange(phase);
                     float target=Mathf.Lerp(sizes.x,sizes.y,.12f+.38f*Mathf.Clamp01(phase*3));
                     float variation=1+LotVariation*(2*Roll(face.Key^SiteSeed(probe))-1);
-                    float area=target*4046.8564f*variation;
+                    float area=target*SquareMetresPerAcre*variation;
                     float width=Mathf.Sqrt(area/1.55f);
                     float remaining=end-pos;
                     if(remaining<width*.76f)break;
@@ -157,21 +160,16 @@ namespace ProjectCounty.Foundation
                     // Split modest blocks at the common rear line, including shallow
                     // two-row blocks. Absorb spare depth only within the local size band.
                     float half=reach*.5f;
-                    if(half>=depth*.56f&&half<=depth*1.85f&&half*width<=sizes.y*4046.8564f&&
-                        half*width>=sizes.x*4046.8564f*.80f)depth=half;
+                    if(half>=depth*.56f&&half<=depth*1.85f&&half*width<=sizes.y*SquareMetresPerAcre&&
+                        half*width>=sizes.x*SquareMetresPerAcre*.80f)depth=half;
                     else if(reach<depth*1.3f)depth=reach;
                     var site=new LotSite(path,travel,span.Side,edge,DistanceSquared(city.Label,edge));
                     var template=TownGrowthRules.Current.parcel_templates.standard_detached;
-                    if(depth>=14&&depth*width>=sizes.x*4046.8564f*.8f&&
+                    if(depth>=14&&depth*width>=sizes.x*SquareMetresPerAcre*.8f&&
                         FitParcel(site,city,"standard_detached",width,depth,template.footprint_m2,template.stories,
-                            .75f,.75f,wet,pending,out var home,null)&&face.Contains(home.Point))
+                            .75f,.75f,wet,layout.Near(site,width,depth),out var home,null)&&AcceptLot(layout,site,home,wet))
                     {
-                        var shape=Paths(home.parcel.boundary);
-                        if(Acres(Clipper.Difference(shape,face.Land,FillRule.NonZero))<.0001&&HasWorkingWidth(shape,4))
-                        {
-                            pending.Add(home);b.Lots.Add((site,home));
-                            pos+=width;continue;
-                        }
+                        pos+=width;continue;
                     }
                     pos+=Math.Max(7,width*.32f);
                 }
@@ -188,7 +186,7 @@ namespace ProjectCounty.Foundation
             {
                 if(revision!=map.Roads.Revision){choice.Site=null;yield break;}
                 var box=b.Face.Box;
-                if(b.Face.Area>MaximumPlannedAcres||box.Right<town.Limits.minX||box.Left>town.Limits.maxX||
+                if(box.Right<town.Limits.minX||box.Left>town.Limits.maxX||
                     box.Top<town.Limits.minZ||box.Bottom>town.Limits.maxZ)continue;
                 while(!StepPlan(b,wet))
                 {
@@ -198,6 +196,13 @@ namespace ProjectCounty.Foundation
                 int plan=b.Revision;
                 for(int i=0;i<b.Lots.Count;i++)
                 {
+                    // Yield even when a large block has no attractive sites.
+                    if(i>0&&i%8==0)
+                    {
+                        yield return 0;
+                        if(revision!=map.Roads.Revision){choice.Site=null;yield break;}
+                        if(plan!=b.Revision)break;
+                    }
                     var lot=b.Lots[i];
                     if(!town.Limits.Contains(lot.home.Point))continue;
                     // A planned block can lie inside the limits yet have no route
