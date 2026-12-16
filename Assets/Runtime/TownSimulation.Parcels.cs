@@ -407,7 +407,7 @@ namespace ProjectCounty.Foundation
             var shape=FarmPlotGeometry.Paths(home.parcel.boundary);
             if(home.parcel.ranchId!=0&&!GarageAccess(site,home.Point,RanchCatalog.Get(home.parcel.ranchId),
                 shape,wet,true))return false;
-            return !OverlapsProperty(shape)&&DryParcel(shape,ground,wet);
+            return ParcelBoundaryClear(shape)&&DryParcel(shape,ground,wet);
         }
 
         // Local +Z points at the road. Local +X runs against road travel on
@@ -966,6 +966,18 @@ namespace ProjectCounty.Foundation
             var blockers=new Paths64();
             CollectPropertyBlockers(bounds,blockers);
             return blockers.Count>0&&Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5;
+        }
+
+        bool ParcelBoundaryClear(Paths64 shape)
+        {
+            var bounds=FarmPlotGeometry.Bounds(shape);
+            var blockers=new Paths64();
+            CollectPropertyBlockers(bounds,blockers);
+            map.Farms.CollectTownBlockers(bounds,blockers);
+            if(Intersects(shape,blockers))return false;
+            foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
+                if(Intersects(shape,FarmPlotGeometry.Road(road)))return false;
+            return true;
         }
 
         internal void CollectPropertyBlockers(FarmBounds area,Paths64 result)

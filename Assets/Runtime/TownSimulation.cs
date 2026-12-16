@@ -452,8 +452,8 @@ namespace ProjectCounty.Foundation
                 var home=frontage.Home;
                 // Comparing sites can span frames. Recheck water and ownership
                 // before publishing the winner in case the surroundings changed.
-                if(planned?FitHome(site,town.Limits,wet,null,out home):
-                    !map.IsProcedural||ValidatePrepared(site,home,wet))
+                if(planned?FitHome(site,town.Limits,wet,null,out home):map.IsProcedural?
+                    ValidatePrepared(site,home,wet):ParcelBoundaryClear(FarmPlotGeometry.Paths(home.parcel.boundary)))
                 {
                     town.Add(home);
                     IndexHome(town,home);

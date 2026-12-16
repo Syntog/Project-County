@@ -147,16 +147,17 @@ namespace ProjectCounty.Foundation
 
         string BlockReport()
         {
-            var text=new StringBuilder("block,acres,survey,planned,built,geometryIssues,missingAccess,phaseExceptions,simulationSeconds,reason\n");
+            var text=new StringBuilder("block,acres,survey,planned,built,geometryIssues,missingAccess,phaseExceptions,simulationSeconds,reason,invalidShapes,roadOverlaps,propertyOverlaps\n");
             if(!map.Towns.CurrentBlocks)return text.AppendLine(",,pending").ToString();
             foreach(var b in map.Towns.Blocks)
             {
                 displays.TryGetValue(b,out var d);
                 if(d!=null&&d.Revision!=b.Revision)d=null;
                 string row=FormattableString.Invariant($"{b.Face.Key:X8},{b.Face.Area:F3},{(b.Ready?"ready":"pending")},{b.Lots.Count},{d?.Built},{d?.Issues},{d?.Missing},{d?.OutsideTarget}");
-                if(b.History.Count==0)text.AppendLine(row);
+                string details=FormattableString.Invariant($",{d?.InvalidShapes},{d?.RoadOverlaps},{d?.PropertyOverlaps}");
+                if(b.History.Count==0)text.AppendLine(row+",,"+details);
                 foreach(var item in b.History)
-                    text.AppendLine(row+FormattableString.Invariant($",{item.time:F2},{item.reason}"));
+                    text.AppendLine(row+FormattableString.Invariant($",{item.time:F2},{item.reason}")+details);
             }
             return text.ToString();
         }

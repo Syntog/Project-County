@@ -55,7 +55,8 @@ namespace ProjectCounty.Foundation
             internal readonly RuralProperty Rural;
             int connectedLanes;
             internal bool Connected(int index)=>(connectedLanes&(1<<index))!=0;
-            internal bool Proposed,Access,Invalid;
+            internal bool Proposed,Access,InvalidShape,RoadOverlap,PropertyOverlap;
+            internal bool Invalid=>InvalidShape||RoadOverlap||PropertyOverlap;
             internal int Compliance;
             internal double Area;
 
@@ -73,7 +74,7 @@ namespace ProjectCounty.Foundation
                     var target=TownSimulation.AcreRange(city.SettlementPhase(parcel?.Access??home.Point));
                     Compliance=Area<target.x?-1:Area>target.y?1:0;
                 }
-                Invalid=Area<.02||!Contains(paths,home.Point)||!HasWorkingWidth(paths,3);
+                InvalidShape=Area<.02||!Contains(paths,home.Point)||!HasWorkingWidth(paths,3);
                 if(parcel==null||!map.Roads.Roads.TryGetValue(parcel.roadId,out var road))return;
                 if(rural!=null)
                 {
@@ -84,7 +85,7 @@ namespace ProjectCounty.Foundation
                     {
                         var dwelling=rural.homes[i];
                         var lane=rural.lanes[i];
-                        if(!Contains(paths,dwelling.Point))Invalid=true;
+                        if(!Contains(paths,dwelling.Point))InvalidShape=true;
                         var entry=lane.points[0].Point;
                         var nearest=road.Nearest(entry).Point;
                         double dx=nearest.X-entry.X,dz=nearest.Z-entry.Z;
@@ -106,7 +107,7 @@ namespace ProjectCounty.Foundation
                 }
                 var bounds=Bounds(paths);
                 foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
-                    if(Overlaps(paths,Road(street))){Invalid=true;break;}
+                    if(Overlaps(paths,Road(street))){RoadOverlap=true;break;}
             }
         }
 
@@ -114,7 +115,7 @@ namespace ProjectCounty.Foundation
         internal readonly List<Shape> Isolated=new();
         internal readonly List<Lot> Lots=new();
         internal readonly int Revision;
-        internal int Built,Issues,Missing,OutsideTarget;
+        internal int Built,Issues,Missing,OutsideTarget,InvalidShapes,RoadOverlaps,PropertyOverlaps;
         internal double Used,Reserved,Available,Blocked;
 
         internal BlockDisplay(TerrainMap map,TownSimulation.Block block)
@@ -154,15 +155,21 @@ namespace ProjectCounty.Foundation
                 else{Isolated.Add(new Shape(part));Blocked+=Acres(part);}
             }
             Free=new Shape(free);
-            foreach(var lot in Lots)if(lot.Invalid)Issues++;
+            foreach(var lot in Lots)
+            {
+                if(lot.Invalid)Issues++;
+                if(lot.InvalidShape)InvalidShapes++;
+                if(lot.RoadOverlap)RoadOverlaps++;
+                if(lot.PropertyOverlap)PropertyOverlaps++;
+            }
 
             void Add(Lot lot)
             {
                 var paths=lot.Plot.Rings;
                 if(Overlaps(paths,occupied))
                 {
-                    lot.Invalid=true;
-                    foreach(var other in Lots)if(Overlaps(paths,other.Plot.Rings))other.Invalid=true;
+                    lot.PropertyOverlap=true;
+                    foreach(var other in Lots)if(Overlaps(paths,other.Plot.Rings))other.PropertyOverlap=true;
                 }
                 occupied.AddRange(paths);Lots.Add(lot);
                 if(lot.Proposed)Reserved+=lot.Area;else Used+=lot.Area;

@@ -603,6 +603,16 @@ public static class FoundationBuild
             string before=File.ReadAllText(file).Replace("\"farms\":[]","\"farms\":["+JsonUtility.ToJson(farm)+"]");
             File.WriteAllText(file,before);
             map.Load(file);
+            var checkBoundary=typeof(TownSimulation).GetMethod("ParcelBoundaryClear",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            bool Clear(Paths64 shape)=>(bool)checkBoundary.Invoke(map.Towns,new object[]{shape});
+            Paths64 Square(MapPoint center)=>new(){Polygon(new[]{
+                new FarmVertex(new MapPoint(center.X-5,center.Z-5)),new FarmVertex(new MapPoint(center.X+5,center.Z-5)),
+                new FarmVertex(new MapPoint(center.X+5,center.Z+5)),new FarmVertex(new MapPoint(center.X-5,center.Z+5))})};
+            var street=map.Roads.Roads[1];
+            Require(Clear(Square(At(190,200)))&&!Clear(Square(At(0,75)))&&
+                !Clear(Square(street.At(street.Length*.5f).Point)),
+                "Final parcel validation accepted a farm or road overlap, or rejected clear land.");
             double acreage=map.Farms.Farms[1].Acres;
             Require(session.PlaceTown(origin),"Manual founding could not use a curved street.");
             var town=map.Towns.Towns[1];

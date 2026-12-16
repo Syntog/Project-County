@@ -72,7 +72,7 @@ namespace ProjectCounty.Foundation
                 var claim=roadsideQueue[roadsideCursor++];
                 var lot=new BlockDisplay.Lot(map,claim);
                 foreach(var neighbor in map.Towns.ClaimsIn(claim.Bounds))
-                    if(neighbor!=claim&&FarmPlotGeometry.Overlaps(neighbor.Shape,claim.Shape)){lot.Invalid=true;break;}
+                    if(neighbor!=claim&&FarmPlotGeometry.Overlaps(neighbor.Shape,claim.Shape)){lot.PropertyOverlap=true;break;}
                 roadside.Add(claim,lot);
             }
         }
