@@ -149,7 +149,8 @@ namespace ProjectCounty.Foundation
                 yield return 0;
                 Add(new Lot(map,claim));Built++;
             }
-            foreach(var item in block.Lots.ToArray())
+            // A utilization preview can be built before the planner has a complete reservation set.
+            if(block.Ready)foreach(var item in block.Lots.ToArray())
             {
                 yield return 0;
                 Add(new Lot(map,item.home,Paths(item.home.parcel.boundary),true));

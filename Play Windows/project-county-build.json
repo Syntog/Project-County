@@ -1,5 +1,5 @@
 {
-    "id": "bd9fcd4e2b78488c96879091ee7250e8",
-    "title": "Reduce Land Utilization overlay stalls",
-    "releasedAt": "2026-12-16T01:29:06.7248660Z"
+    "id": "843d6150ac34460ea1907e6853d7c990",
+    "title": "Cache Land Utilization meshes and load blocks faster",
+    "releasedAt": "2026-12-16T02:03:29.0865951Z"
 }

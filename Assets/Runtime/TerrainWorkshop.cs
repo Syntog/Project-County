@@ -420,6 +420,7 @@ namespace ProjectCounty.Foundation
             Layout();
             if(!debugOptions&&!menuInput)ReadInputs();
             UpdateCamera();
+            UpdateUtilizationMeshes();
             roadView.UpdatePending(focus,range);
             RefreshOverviewRoads();
             UpdateCurrentAreas();
@@ -1575,6 +1576,9 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             SetWaterOverlays(false);
+            CancelBlockDisplay();
+            ClearUtilizationMeshes();
+            Destroy(utilizationMaterial);
             if(interfaceFont)Destroy(interfaceFont);
             DisposeWorldSetup();
             debugHistory?.Dispose();
