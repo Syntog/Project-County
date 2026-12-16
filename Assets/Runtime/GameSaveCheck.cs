@@ -62,6 +62,7 @@ namespace ProjectCounty.Foundation
                     fresh.Read(old.Single(e=>e.Path==legacy)).samples.Length==1,"Legacy save discovery failed.");
                 VerifyEconomy(root);
                 VerifyGeneratedWorld(root,first);
+                VerifyWaterArchive(root,map,state);
 
                 // Corrupt the payload while keeping the archive itself readable and internally consistent.
                 using(var zip=ZipFile.Open(second.Path,ZipArchiveMode.Update))
@@ -80,6 +81,49 @@ namespace ProjectCounty.Foundation
                 Debug.Log("Save archives passed: named slots, quicksave, backups, failures, legacy maps and tampering.");
             }
             finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        }
+
+        static void VerifyWaterArchive(string root,TerrainMap map,GameState state)
+        {
+            var saves=new GameSaves(root);
+            var bed=new float[WaterFlow.Count];
+            var depth=new float[WaterFlow.Count];
+            bed[11]=-2.375f;depth[11]=4.125f;
+            var frame=WaterFrame.Pack(new WaterFlow.TileKey(3,5),bed,depth);
+            saves.Write(map,new[]{frame},state,"Binary water snapshot");
+            var entry=saves.List().Single(e=>e.Name=="Binary water snapshot");
+            Require(saves.Read(entry).water.Single().samples==frame.samples,"The binary water round trip changed the saved samples.");
+            using(var zip=ZipFile.Open(entry.Path,ZipArchiveMode.Update))
+            {
+                var water=zip.GetEntry("water.bin");
+                using var stream=water.Open();
+                stream.Position=12;
+                stream.WriteByte(1);
+            }
+            try
+            {
+                saves.Read(entry);
+                throw new InvalidOperationException("A changed binary water tile passed its checksum.");
+            }
+            catch(InvalidDataException){}
+
+            // At this size the previous base64 representation alone exceeded 512 MiB.
+            const int tiles=50000;
+            Require((long)tiles*frame.samples.Length>512L*1024*1024,"The large water fixture is too small.");
+            saves.PrepareWrite(map,state,"Large water snapshot",null,false).Write(writer=>{
+                var bytes=Convert.FromBase64String(frame.samples);
+                writer.Write(tiles);
+                for(int i=0;i<tiles;i++)
+                {
+                    writer.Write(i%WaterFlow.TileCount);writer.Write(i/WaterFlow.TileCount);writer.Write(bytes);
+                }
+            });
+            var large=saves.List().Single(e=>e.Name=="Large water snapshot");
+            using var archive=ZipFile.OpenRead(large.Path);
+            Require(archive.GetEntry("water.bin").Length==4L+tiles*(8L+GameSaves.WaterBytes)&&
+                archive.GetEntry("map.json").Length<frame.samples.Length*10L,
+                "The large snapshot was truncated or copied into map JSON.");
+            Debug.Log("Water archive passed: exact sample round trip, checksum rejection, and 50,000 streamed tiles.");
         }
 
         static void VerifyEconomy(string root)

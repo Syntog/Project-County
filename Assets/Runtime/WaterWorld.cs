@@ -305,7 +305,7 @@ namespace ProjectCounty.Foundation
             Request(key);
         }
 
-        void SampleTerrain(long deadline,bool flush=false)
+        void SampleTerrain(long deadline,bool flush=false,bool saving=false)
         {
             // Reserve the second half of this frame's budget for existing
             // sample jobs and player pours, even during a long road survey.
@@ -374,17 +374,17 @@ namespace ProjectCounty.Foundation
                             solver.Pour(current.Key,index%WaterFlow.Side,index/WaterFlow.Side,depth);
                     });
                 }
-                if(!flush)break;
+                if(!flush&&(!saving||Stopwatch.GetTimestamp()>=deadline))break;
             }
         }
 
-        public void Update()
+        public void Update(bool saving=false)
         {
             long start=Stopwatch.GetTimestamp();
-            long budget=Math.Max(1,Stopwatch.Frequency/1350);
+            long budget=Math.Max(1,Stopwatch.Frequency/(saving?250:1350));
             for(int i=0;i<8&&needed.TryDequeue(out var request);i++)
                 if(authoritative&&request.epoch==revision&&!known.Contains(request.key))Request(request.key);
-            if(authoritative)SampleTerrain(start+budget);
+            if(authoritative)SampleTerrain(start+budget,saving:saving);
             int accepted=0;
             while(accepted<4&&finishedOrder.TryDequeue(out var completed))
             {
@@ -430,6 +430,20 @@ namespace ProjectCounty.Foundation
             if(!capture.Task.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("The water simulation did not finish saving.");
             return capture.Task.Result;
+        }
+
+        internal bool SaveTerrainReady=>farmEdits.Count==0&&job==null&&sampling.Count==0&&needed.IsEmpty;
+
+        internal Task WriteSave(GameSaves.PendingWrite save)
+        {
+            if(stopped)throw new ObjectDisposedException(nameof(WaterWorld));
+            if(!authoritative)throw new InvalidOperationException("Only the host can save water.");
+            var result=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Submit(()=>{
+                try {save.Write(solver.WriteSave);result.SetResult(true);}
+                catch(Exception error){result.SetException(error);}
+            });
+            return result.Task;
         }
 
         public WaterFrame[] Export()

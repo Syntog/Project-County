@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace ProjectCounty.Foundation
@@ -16,10 +17,14 @@ namespace ProjectCounty.Foundation
         Vector2 saveScroll;
         string saveName="",saveError="";
         bool focusSaveName;
+        (string name,GameSaves.Entry target,bool quick)? saveRequest;
+        int? savePreparationSpeed;
+        Task saveJob;
         GUIStyle saveLabel,saveNote,saveErrorStyle,saveStatus;
 
         bool HandleSaveShortcuts()
         {
+            if(saveRequest.HasValue&&saveMenu!=SaveMenu.Closed)return true;
             if(saveMenu!=SaveMenu.Closed)
             {
                 if(Input.GetKeyDown(KeyCode.Escape))
@@ -40,6 +45,7 @@ namespace ProjectCounty.Foundation
 
         void OpenSaveMenu(SaveMenu mode)
         {
+            if(saveRequest.HasValue){Notify("A save is in progress");return;}
             if(session?.IsGuest==true){Notify("Only the host can save or load the shared game");return;}
             if(tiles!=null)
             {
@@ -91,26 +97,59 @@ namespace ProjectCounty.Foundation
         void SaveGame(GameSaves.Entry target=null,bool quick=false)
         {
             if(session.IsGuest){Notify("Only the host can save the shared game");return;}
+            if(saveRequest.HasValue)return;
             FinishStroke();
             session.CloseStroke();
+            string name=target?.Name??saveName.Trim();
+            if(name.Length==0)name=(map.World?.Recipe.TypeName??"Cedar Coast")+" · "+DateTime.Now.ToString("MMM d, HH:mm:ss");
+            saveError="";
+            savePreparationSpeed=Clock.Speed;
+            Clock.SetSpeed(0);
+            saveRequest=(name,target,quick);
+            if(quick)Notify("Preparing quicksave…");
+        }
+
+        void UpdateSave()
+        {
+            if(!saveRequest.HasValue)return;
+            var (name,target,quick)=saveRequest.Value;
             try
             {
-                var frames=water.CaptureSave();
-                var game=new GameState{seconds=Clock.Seconds,speed=menuSpeed??Clock.Speed,resumeSpeed=previousSpeed,
-                    focusX=focus.X,focusZ=focus.Z,
-                    range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
-                    boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
-                    cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
-                    waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
-                    planningMask=planningMask,legendIndex=legendIndex};
-                string name=target?.Name??saveName.Trim();
-                if(name.Length==0)name=(map.World?.Recipe.TypeName??"Cedar Coast")+" · "+DateTime.Now.ToString("MMM d, HH:mm:ss");
-                saves.Write(map,frames,game,name,target,quick);
+                if(saveJob==null)
+                {
+                    if(!water.SaveTerrainReady)return;
+                    var game=new GameState{seconds=Clock.Seconds,speed=menuSpeed??savePreparationSpeed.Value,resumeSpeed=previousSpeed,
+                        focusX=focus.X,focusZ=focus.Z,
+                        range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
+                        boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
+                        cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
+                        waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
+                        planningMask=planningMask,legendIndex=legendIndex};
+                    saveJob=water.WriteSave(saves.PrepareWrite(map,game,name,target,quick));
+                    EndSavePreparation();
+                    if(quick)Notify("Writing quicksave…");
+                    return;
+                }
+                if(!saveJob.IsCompleted)return;
+                saveJob.GetAwaiter().GetResult();
                 session.RecordDebugAction(quick?"Game quicksaved":"Game saved");
                 if(!quick)CloseSaveMenu();
                 Notify(quick?"Quicksave complete":"Saved · "+name);
             }
-            catch(Exception error){ReportSaveError("Save failed",error);}
+            catch(Exception error)
+            {
+                EndSavePreparation();
+                ReportSaveError("Save failed",error);
+            }
+            saveRequest=null;
+            saveJob=null;
+        }
+
+        void EndSavePreparation()
+        {
+            if(!savePreparationSpeed.HasValue)return;
+            Clock.SetSpeed(savePreparationSpeed.Value);
+            savePreparationSpeed=null;
         }
 
         void LoadGame(GameSaves.Entry entry)
@@ -199,7 +238,12 @@ namespace ProjectCounty.Foundation
             var box=new Rect((w-width)*.5f,(h-height)*.5f,width,height);
             Frame(box);
             GUI.BeginGroup(box);
-            if(confirmSave!=null)DrawSaveConfirmation(saving);
+            if(saveRequest.HasValue)
+            {
+                GUI.Label(new Rect(24,18,600,42),"Saving game",title);
+                GUI.Label(new Rect(26,72,596,28),saveJob==null?"Preparing terrain and water…":"Writing the save archive…",body);
+            }
+            else if(confirmSave!=null)DrawSaveConfirmation(saving);
             else DrawSaveList(saving);
             GUI.EndGroup();
             GUI.matrix=previous;

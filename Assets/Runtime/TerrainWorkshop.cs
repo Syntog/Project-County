@@ -431,7 +431,8 @@ namespace ProjectCounty.Foundation
             tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range,surveyMode);
             tiles.Update(focus,origin,range,pitch);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
-            water.Update();
+            water.Update(savePreparationSpeed.HasValue);
+            UpdateSave();
             long waterEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();

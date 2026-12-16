@@ -151,6 +151,19 @@ namespace ProjectCounty.Foundation
             return frames;
         }
 
+        internal void WriteSave(System.IO.BinaryWriter writer)
+        {
+            writer.Write(tiles.Count);
+            int length=Count*sizeof(float);
+            var bytes=new byte[length*2];
+            foreach(var (key,tile) in tiles)
+            {
+                Buffer.BlockCopy(tile.Bed,0,bytes,0,length);
+                Buffer.BlockCopy(tile.Depth,0,bytes,length,length);
+                writer.Write(key.X);writer.Write(key.Z);writer.Write(bytes);
+            }
+        }
+
         public void Tick(int tileBudget=32,long surgeDeadline=long.MaxValue)
         {
             if(ActiveCount==0)return;
