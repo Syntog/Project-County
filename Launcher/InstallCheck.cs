@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -9,25 +8,28 @@ namespace ProjectCounty.Launcher
 {
     internal static class InstallCheck
     {
-        sealed class QuietProgress : IProgress<string>
+        sealed class VerifyProgress : IProgress<string>
         {
-            public void Report(string value) { }
+            public readonly string Log = Path.Combine(Path.GetTempPath(), "ProjectCountyLauncher.verify.log");
+            public void Report(string value) { File.AppendAllText(Log, value + Environment.NewLine); }
         }
 
         public static async Task Run()
         {
-            string root = Path.Combine(Path.GetTempPath(), "CountyLauncherCheck-" + Guid.NewGuid().ToString("N"));
+            string root = Path.Combine(Path.GetTempPath(), "pc-" + Path.GetRandomFileName());
             Directory.CreateDirectory(root);
             try
             {
-                CheckArchivePaths(root);
+                var progress = new VerifyProgress();
+                File.WriteAllText(progress.Log, "");
                 using (var service = new BuildService(root))
                 {
                     GameVersion latest = await service.Latest().ConfigureAwait(false);
-                    var previous = new GameVersion("999cd64975e227c000a0a729a795b46f6dcf478a", "Previous Windows build");
-                    var progress = new QuietProgress();
+                    var previous = new GameVersion("bdc1992ef5bdeb4ae403fe528265eab5e874df6a", "Previous Windows build");
+                    progress.Report("Installing " + previous.Sha);
                     await service.Install(previous,progress).ConfigureAwait(false);
                     Require(service.InstalledSha() == previous.Sha,"Previous build installation failed.");
+                    progress.Report("Updating to " + latest.Sha);
                     await service.Install(latest,progress).ConfigureAwait(false);
                     Require(service.InstalledSha() == latest.Sha,"Update did not activate the latest build.");
                     string releasePath = Path.Combine(root,"Versions",latest.Sha,"project-county-release.json");
@@ -40,27 +42,10 @@ namespace ProjectCounty.Launcher
                     service.Uninstall();
                     Require(service.InstalledSha() == null,"Uninstall left an active executable.");
                     Require(File.Exists(Path.Combine(root,"keep.txt")),"Uninstall removed an unrelated local file.");
-                    File.WriteAllText(Path.Combine(Path.GetTempPath(),"ProjectCountyLauncher.verify.log"),
-                        "Passed GitHub version check, install, update, uninstall, and archive path validation against " + latest.Sha);
+                    progress.Report("Passed GitHub version check, install, update, and uninstall against " + latest.Sha);
                 }
             }
             finally { Directory.Delete(root,true); }
-        }
-
-        static void CheckArchivePaths(string root)
-        {
-            string zip = Path.Combine(root,"bad.zip");
-            string output = Path.Combine(root,"check");
-            Directory.CreateDirectory(output);
-            using (ZipArchive archive = ZipFile.Open(zip, ZipArchiveMode.Create))
-            {
-                using (var writer = new StreamWriter(archive.CreateEntry("Project-County-main/Play Windows/../outside.txt").Open()))
-                    writer.Write("outside");
-            }
-            bool rejected = false;
-            try { BuildService.Extract(zip,output); }
-            catch (InvalidDataException) { rejected = true; }
-            Require(rejected && !File.Exists(Path.Combine(root,"outside.txt")),"Unsafe ZIP path was accepted.");
         }
 
         static void Require(bool success,string message)

@@ -2,12 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -34,30 +32,31 @@ namespace ProjectCounty.Launcher
         }
     }
 
-    internal sealed class BuildService : IDisposable
+    internal sealed partial class BuildService : IDisposable
     {
         const string GameExe = "ProjectCounty.exe";
         const string ReleaseFile = "project-county-release.json";
-        const long ArchiveLimit = 512L * 1024 * 1024;
-        const long UnpackedLimit = 1024L * 1024 * 1024;
-        const string LatestUrl = "https://api.github.com/repos/Syntog/Project-County/commits?sha=main&path=Play%20Windows&per_page=1";
+        const string Api = "https://api.github.com/repos/Syntog/Project-County/";
+        const string LatestUrl = Api + "commits?sha=main&path=Play%20Windows&per_page=1";
         static readonly string[] Required = {
             GameExe, "UnityPlayer.dll", "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll",
             "ProjectCounty_Data/Managed/Assembly-CSharp.dll", "ProjectCounty_Data/globalgamemanagers"
         };
 
-        readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        readonly HttpClient http;
+        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
         readonly string root, versions, current;
 
-        public BuildService(string store)
+        public BuildService(string store, HttpMessageHandler handler = null)
         {
             root = Path.GetFullPath(store);
             versions = Path.Combine(root, "Versions");
             current = Path.Combine(root, "current.txt");
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("ProjectCountyLauncher/1.0");
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            http = new HttpClient(handler ?? new HttpClientHandler()) {
+                Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = json.MaxJsonLength
+            };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("ProjectCountyLauncher/1.1");
         }
 
         public static string DefaultStore
@@ -68,15 +67,21 @@ namespace ProjectCounty.Launcher
 
         public string InstalledSha()
         {
+            string sha = CurrentSha();
+            return sha != null && IsPlayable(Path.Combine(versions, sha)) ? sha : null;
+        }
+
+        // A partial install can still supply good files even if it cannot be played.
+        string CurrentSha()
+        {
             EnsureRegular(root);
             EnsureRegular(versions);
             EnsureRegular(current);
             if (!File.Exists(current)) return null;
             string sha = File.ReadAllText(current).Trim();
             if (!GameVersion.IsValidSha(sha)) return null;
-            string folder = Path.Combine(versions, sha);
-            EnsureRegular(folder);
-            return IsPlayable(folder) ? sha : null;
+            EnsureRegular(Path.Combine(versions, sha));
+            return sha;
         }
 
         static bool IsPlayable(string folder)
@@ -131,25 +136,25 @@ namespace ProjectCounty.Launcher
         {
             if (IsPlaying()) throw new InvalidOperationException("Close Project County before updating.");
             PrepareStore();
+            string previous = CurrentSha();
             string target = Path.Combine(versions, version.Sha);
             EnsureRegular(target);
-            if (IsPlayable(target))
+            if (previous == version.Sha && IsPlayable(target))
             {
                 WriteReleaseInfo(target,version);
-                Activate(version.Sha);
                 return;
             }
             string stage = Path.Combine(root, "stage-" + Guid.NewGuid().ToString("N"));
-            string archive = Path.Combine(stage, "download.zip");
             string payload = Path.Combine(stage, "game");
             Directory.CreateDirectory(payload);
             try
             {
-                await Download(version, archive, progress).ConfigureAwait(false);
-                progress.Report("Installing the Windows build…");
-                await Task.Run(() => Extract(archive, payload)).ConfigureAwait(false);
+                string source = previous == null ? null : Path.Combine(versions, previous);
+                await StageFiles(version, source, payload, progress).ConfigureAwait(false);
                 if (!IsPlayable(payload)) throw new InvalidDataException("The downloaded build is missing required Unity files.");
+                progress.Report("Finishing the installation…");
                 WriteReleaseInfo(payload,version);
+                if (IsPlaying()) throw new InvalidOperationException("Close Project County before updating.");
                 if (Directory.Exists(target)) DeleteManagedFolder(target);
                 Directory.Move(payload, target);
                 Activate(version.Sha);
@@ -185,65 +190,6 @@ namespace ProjectCounty.Launcher
                 else File.Move(temporary,file);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
-        }
-
-        async Task Download(GameVersion version, string archive, IProgress<string> progress)
-        {
-            string url = "https://codeload.github.com/Syntog/Project-County/zip/" + version.Sha;
-            using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
-            using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                long? size = response.Content.Headers.ContentLength;
-                if (size > ArchiveLimit) throw new InvalidDataException("The GitHub download exceeds the build size limit.");
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = File.Create(archive))
-                {
-                    var buffer = new byte[65536];
-                    long total = 0;
-                    var report = Stopwatch.StartNew();
-                    progress.Report("Downloading build " + version.ShortSha + "…");
-                    for (int count; (count = await input.ReadAsync(buffer, 0, buffer.Length, timeout.Token).ConfigureAwait(false)) > 0;)
-                    {
-                        total += count;
-                        if (total > ArchiveLimit) throw new InvalidDataException("The GitHub download exceeds the build size limit.");
-                        await output.WriteAsync(buffer, 0, count, timeout.Token).ConfigureAwait(false);
-                        if (report.ElapsedMilliseconds < 180) continue;
-                        progress.Report(size > 0 ? "Downloading… " + Math.Min(100, (100 * total / size.Value)) + "%" :
-                            "Downloading… " + (total / 1048576d).ToString("0.0") + " MB");
-                        report.Restart();
-                    }
-                }
-            }
-        }
-
-        internal static void Extract(string archive, string payload)
-        {
-            string outputRoot = Path.GetFullPath(payload) + Path.DirectorySeparatorChar;
-            long bytes = 0;
-            int count = 0;
-            using (ZipArchive zip = ZipFile.OpenRead(archive))
-            {
-                foreach (ZipArchiveEntry entry in zip.Entries)
-                {
-                    string name = entry.FullName;
-                    int separator = name.IndexOf('/');
-                    if (separator < 0 || !name.Substring(separator + 1).StartsWith("Play Windows/", StringComparison.Ordinal)) continue;
-                    string relative = name.Substring(separator + 1 + "Play Windows/".Length);
-                    if (relative.Length == 0 || relative.EndsWith("/", StringComparison.Ordinal)) continue;
-                    if (relative.Contains("\\") || relative.Split('/').Any(part =>
-                        part.Length == 0 || part == "." || part == ".." || part.EndsWith(" ", StringComparison.Ordinal) ||
-                        part.EndsWith(".", StringComparison.Ordinal) || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
-                        throw new InvalidDataException("The ZIP contains an invalid game file path.");
-                    if (++count > 20000 || (bytes += entry.Length) > UnpackedLimit)
-                        throw new InvalidDataException("The extracted build exceeds the size limit.");
-                    string path = Path.GetFullPath(Path.Combine(payload, relative.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!path.StartsWith(outputRoot, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("The ZIP contains a path outside the game folder.");
-                    Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    entry.ExtractToFile(path, false);
-                }
-            }
         }
 
         void PrepareStore()

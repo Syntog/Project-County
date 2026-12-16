@@ -12,14 +12,24 @@ saved games. The launcher can play an installed build while offline.
 The `Play Windows` folder is also available for standalone play. Keep its
 files and folders alongside `ProjectCounty.exe`.
 
-Download the latest launcher executable to apply launcher updates. The
-launcher updates the installed game automatically.
+If you have an older launcher, replace `ProjectCountyLauncher.exe` once
+using the download above. Keep your existing game installation. On the
+next game update, the launcher checks the installed files and downloads
+only new, changed or missing files. If a download fails, you can still
+play the previous build.
 
 To rebuild the launcher on Windows, run `Launcher/build.ps1`. To publish a
 game update, rebuild the Unity player and commit the refreshed
 `Play Windows` folder to `main`. The launcher uses the latest commit that
 changed that folder as the build version and displays its commit message
-under **What’s new**.
+under **What’s new**. It checks each local file against the Git blob hash
+for that version. If Unity changes a packed asset file, the launcher
+downloads the whole changed file. Unchanged packs stay on disk.
+
+Run `Launcher/Tests/run.ps1` for offline update and rollback checks.
+`ProjectCountyLauncher.exe --verify` tests installation, update and
+uninstallation against GitHub in a temporary folder and logs progress
+to `%TEMP%\ProjectCountyLauncher.verify.log`.
 
 ## Open in Unity
 
