@@ -50,7 +50,8 @@ namespace ProjectCounty.Foundation
             sessionButton=new Rect(w-96,0,48,TopHeight);
             overlayButton=new Rect(sessionButton.x-145,0,145,TopHeight);
             simulationControls=new Rect(overlayButton.x-195,0,195,TopHeight);
-            toolbar=new Rect(Mathf.Round((w-500)*.5f),h-Edge-36,500,36);
+            float toolWidth=TabNames.Length*TabWidth;
+            toolbar=new Rect(Mathf.Round((w-toolWidth)*.5f),h-Edge-36,toolWidth,36);
             optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+(map.IsProcedural?8:7)*32);
             networkPanel=new Rect(w-Edge-318,TopHeight+8,318,166);
             areaPanel=new Rect(Edge,TopHeight+Edge,300,AreaDetailHeight);
@@ -68,7 +69,7 @@ namespace ProjectCounty.Foundation
             }
             statusRect=new Rect((w-statusWidth)*.5f,top-33,statusWidth,28);
             // Farm hover text must not suppress the map hit that caused it to appear.
-            if(statusWidth>0&&(Time.unscaledTime<noticeUntil||editing||roadTool||waterTool||PlacingCityItem))
+            if(statusWidth>0&&(Time.unscaledTime<noticeUntil||editing||roadTool||waterTool||PlacingCityItem||Measuring))
                 boundaryReservations.Add(statusRect);
             float miniWidth=Mathf.Clamp(Mathf.Round(w*.11f),146,186);
             float miniHeight=Mathf.Round(miniWidth/1.24f);
@@ -91,7 +92,7 @@ namespace ProjectCounty.Foundation
             if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
         }
 
-        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||boundaries.IsLabel(point);
+        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!Measuring&&boundaries.IsLabel(point));
         bool OnFixedInterface(Vector2 point)
         {
             foreach(var box in boundaryReservations)if(box.Contains(point))return true;
@@ -122,7 +123,15 @@ namespace ProjectCounty.Foundation
 
         void Glyph(Rect r,string name,Color color)
         {
-            if(Event.current.type!=EventType.Repaint||!hudArt.TryGetValue(name,out var image))return;
+            if(Event.current.type!=EventType.Repaint)return;
+            if(name=="ruler")
+            {
+                var ruler=new Rect(r.x,r.y+3,16,10);
+                Outline(ruler,color);
+                for(int i=1;i<=4;i++)Fill(new Rect(r.x+3*i,ruler.y,1,i%2==0?6:4),color);
+                return;
+            }
+            if(!hudArt.TryGetValue(name,out var image))return;
             GUI.DrawTexture(r,image,ScaleMode.ScaleToFit,true,0,color,0,0);
         }
 

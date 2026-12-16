@@ -4,8 +4,10 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class TerrainWorkshop
     {
-        static readonly string[] TabNames={"TERRAIN","ROADS","WATER","CITIES","FARMS"};
-        static readonly string[] TabIcons={"terrain","roads","water","cities","farms"};
+        const int MeasureTab=5;
+        internal const int TabWidth=100;
+        static readonly string[] TabNames={"TERRAIN","ROADS","WATER","CITIES","FARMS","MEASURE"};
+        static readonly string[] TabIcons={"terrain","roads","water","cities","farms","ruler"};
         static readonly string[] BrushIcons={"raise","lower","smooth","flatten"};
         static readonly string[] ModeNames={"Straight","Curved","Parallel"};
         static readonly string[] ModeIcons={"straight","curved","parallel"};
@@ -21,9 +23,11 @@ namespace ProjectCounty.Foundation
             surveyOpen=false;
             ResetRoadPlacement();
             ClearFarmPin();
-            if(index==4)
+            ClearMeasurement();
+            if(index==MeasureTab||index==4)
             {
-                farmInspectorClosed=false;
+                if(index==MeasureTab)measureArea=false;
+                else farmInspectorClosed=false;
                 selectedBlockPoint=null;
                 SelectArea(null);
             }
@@ -60,7 +64,7 @@ namespace ProjectCounty.Foundation
             Frame(toolbar);
             for(int i=0;i<TabNames.Length;i++)
             {
-                var r=new Rect(toolbar.x+i*100,toolbar.y,100,toolbar.height);
+                var r=new Rect(toolbar.x+i*TabWidth,toolbar.y,TabWidth,toolbar.height);
                 if(!Segment(r,TabNames[i],!collapsed&&activeTab==i,TabIcons[i]))continue;
                 if(!collapsed&&activeTab==i)CollapseTools();
                 else ChooseTab(i);
@@ -217,6 +221,7 @@ namespace ProjectCounty.Foundation
                 activeTab==3&&townPending?"Waiting for the host to confirm placement…":
                 range>EditDistance&&(editing||roadTool||PlacingCityItem||waterTool)?"Zoom closer to use this tool":
                 ReviewingAnnexation?"Click a parcel on the map or list to change the proposed boundary":
+                Measuring?MeasureHelp():
                 cityTool==CityTool.Place?"Click dry ground to start a city  ·  A street is added if needed":
                 cityTool==CityTool.Rural&&session.IsGuest?"Only the host can place rural properties":
                 cityTool==CityTool.Rural&&session.GeneratingRoads?"Waiting for roads to finish":

@@ -345,9 +345,18 @@ The `.county.bak` files are the previous copies.
 
 ### Signal interface
 
-- The bottom toolbar has **Terrain**, **Roads**, **Water**, **Cities** and **Farms**
-  tabs. Click the selected tab again to close its tray and stop using the tool.
+- The bottom toolbar has **Terrain**, **Roads**, **Water**, **Cities**, **Farms**
+  and **Measure** tabs. Click the selected tab again to close its tray and stop using the tool.
   Press Esc to dismiss an open panel or cancel a tool.
+- **Measure → Distance** starts with a click on the map. Move the mouse to read
+  straight-line miles, feet, compass bearing, elevation change and average grade
+  between the two points. Click again to keep the reading on the map.
+- **Measure → Area** uses a left drag between opposite corners. Release to keep
+  the rectangle. The readout gives acres, east–west and north–south dimensions
+  in feet, square feet and perimeter. Large areas also show square miles.
+  Both tools use horizontal map measurements at any zoom. Pan, rotate or zoom
+  to inspect a result. Start another measurement to replace it, or use **Clear**
+  or Esc. Measurements are local to your view and disappear when you change tools.
 - **Overlays** (O) opens a horizontal category bar. Choose a category to
   toggle individual layers in the panel on the right. Dots mark categories
   with visible layers. The number beside **Overlays** counts active layers.
@@ -488,9 +497,11 @@ map coverage, consistent terrain in different traversal orders, saved edits,
 and joining a seeded host. The Windows build runs this check automatically.
 The `-worldSmoke` option in the screenshot test player exercises the preview,
 regional detail, overlay controls, streamed tiles and switching maps.
-Run the test player with `-signalSmoke` to exercise all five tabs, seven road
+Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.
+Use `-measureSmoke` to check map picking, distance, acreage, pinned results
+and clearing. The two in-game screenshots are in `Build/world-measure-*.png`.
 
 Farm parcel clipping uses [Clipper2 2.0.0](https://www.nuget.org/packages/Clipper2/2.0.0)
 under the [Boost Software License](Assets/Plugins/Clipper2/License.txt).

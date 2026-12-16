@@ -311,32 +311,34 @@ namespace ProjectCounty.Foundation
                     }
                 }
             }
-            static void Dot(Vector3 p,Color c,float radius)
+        }
+
+        // Shared screen-space primitives for the map overlays. Call inside GL.QUADS.
+        static void Dot(Vector3 p,Color c,float radius)
+        {
+            GL.Color(c);
+            var x=Vector3.right*radius;var y=Vector3.up*radius;
+            Quad(p-x,p+y,p+x,p-y);
+        }
+        static void Stroke(Vector3 a,Vector3 b,Color c,float width,bool dash=false)
+        {
+            if(a.z<=0||b.z<=0)return;
+            var dir=b-a;dir.z=0;
+            float length=dir.magnitude;
+            if(length<.1f)return;
+            var offset=new Vector3(-dir.y,dir.x,0)*(width*.5f/length);
+            GL.Color(c);
+            if(!dash){Quad(a-offset,a+offset,b+offset,b-offset);return;}
+            for(int i=0;i<Math.Min(length,12000);i+=11)
             {
-                GL.Color(c);
-                var x=Vector3.right*radius;var y=Vector3.up*radius;
-                Quad(p-x,p+y,p+x,p-y);
+                var p=a+dir*(i/length);var q=a+dir*Mathf.Min(1,(i+6)/length);
+                Quad(p-offset,p+offset,q+offset,q-offset);
             }
-            static void Stroke(Vector3 a,Vector3 b,Color c,float width,bool dash=false)
-            {
-                if(a.z<=0||b.z<=0)return;
-                var dir=b-a;dir.z=0;
-                float length=dir.magnitude;
-                if(length<.1f)return;
-                var offset=new Vector3(-dir.y,dir.x,0)*(width*.5f/length);
-                GL.Color(c);
-                if(!dash){Quad(a-offset,a+offset,b+offset,b-offset);return;}
-                for(int i=0;i<Math.Min(length,12000);i+=11)
-                {
-                    var p=a+dir*(i/length);var q=a+dir*Mathf.Min(1,(i+6)/length);
-                    Quad(p-offset,p+offset,q+offset,q-offset);
-                }
-            }
-            static void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d)
-            {
-                if(a.z<=0||b.z<=0||c.z<=0||d.z<=0)return;
-                GL.Vertex3(a.x,a.y,0);GL.Vertex3(b.x,b.y,0);GL.Vertex3(c.x,c.y,0);GL.Vertex3(d.x,d.y,0);
-            }
+        }
+        static void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d)
+        {
+            if(a.z<=0||b.z<=0||c.z<=0||d.z<=0)return;
+            GL.Vertex3(a.x,a.y,0);GL.Vertex3(b.x,b.y,0);GL.Vertex3(c.x,c.y,0);GL.Vertex3(d.x,d.y,0);
         }
     }
 }

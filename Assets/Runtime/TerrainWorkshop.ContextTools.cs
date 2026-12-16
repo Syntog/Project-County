@@ -12,7 +12,7 @@ namespace ProjectCounty.Foundation
         void LayoutContextTools(float w,float h)
         {
             // The visible strips are also the hit masks. Map space around them stays interactive.
-            float width=activeTab switch {2=>waterTool?524:282,3=>625,4=>388,_=>500};
+            float width=activeTab switch {2=>waterTool?524:282,3=>625,4=>388,MeasureTab=>280,_=>500};
             contextRow=new Rect((w-width)*.5f,toolbar.y-37,width,32);
             boundaryReservations.Add(contextRow);
             contextSettings=inspector=default;
@@ -45,6 +45,7 @@ namespace ProjectCounty.Foundation
                 case 2:WaterTools();break;
                 case 3:CityTools();break;
                 case 4:FarmTools();break;
+                case MeasureTab:MeasureTools();break;
             }
         }
 

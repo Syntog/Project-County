@@ -161,6 +161,7 @@ namespace ProjectCounty.Foundation
 
         void RefreshRegion()
         {
+            ClearMeasurement();
             ClearFarmPin();
             boundaries.Select(null);
             seatLabels.Clear();
@@ -435,11 +436,11 @@ namespace ProjectCounty.Foundation
             waterView.Update(focus,origin,range);
             long waterMeshesEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             var pointer=new Vector2(Input.mousePosition.x,Screen.height-Input.mousePosition.y)/uiScale;
-            hoveredRural=hoverOnMap&&range<=2600&&!OnInterface(pointer)?map.Towns.RuralAt(hoveredPoint):null;
+            hoveredRural=!Measuring&&hoverOnMap&&range<=2600&&!OnInterface(pointer)?map.Towns.RuralAt(hoveredPoint):null;
             townView.Update(origin,hoveredRural!=null?-hoveredRural.id:selectedTown,range,focus);
             long townsViewEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             Vector3 mouse=Input.mousePosition;
-            hoveredFarm=hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
+            hoveredFarm=!Measuring&&hoverOnMap&&!OnInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale)?
                 map.Farms.At(hoveredPoint):null;
             farmView.Update(origin,focus,range,activeTab==4&&inspector.height>0?pinnedFarm??hoveredFarm:hoveredFarm,farmOverlay);
             debugHistory.Record(started,networkEnd,terrainStart,terrainEnd,waterEnd,waterMeshesEnd,
@@ -457,6 +458,7 @@ namespace ProjectCounty.Foundation
                 CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
             if(waterTool)return "Water";
             if(activeTab==4)return "Farms";
+            if(Measuring)return measureArea?"Measure area":"Measure distance";
             return editing?brushMode.ToString():"Explore";
         }
 
@@ -478,6 +480,7 @@ namespace ProjectCounty.Foundation
                     if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
                     else if(ReviewingAnnexation)EndAnnexationReview();
+                    else if(Measuring&&measureStart.HasValue)ClearMeasurement();
                     else if(activeTab==4&&pinnedFarm!=null)ClearFarmPin();
                     else if(roadTool&&(hasRoadStart||parallelRoad!=0||waitingForRoad))ResetRoadPlacement();
                     else CollapseTools();
@@ -560,6 +563,14 @@ namespace ProjectCounty.Foundation
                     UpdateCurrentAreas();
                     if(hoverOnMap)PinSurvey(hoveredPoint);
                 }
+                return;
+            }
+            if(Measuring)
+            {
+                bool available=!onInterface&&!orbit&&!pan;
+                if(available)UpdateCurrentAreas();
+                MeasurePointer(available&&hoverOnMap?hoveredPoint:null,
+                    Input.GetMouseButtonDown(0),Input.GetMouseButton(0),Input.GetMouseButtonUp(0));
                 return;
             }
             if(activeTab==4&&!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
@@ -929,7 +940,7 @@ namespace ProjectCounty.Foundation
         void Notify(string value){notice=value;noticeUntil=Time.unscaledTime+4;}
         void FitWorld()
         {
-            if(!surveyOpen)CollapseTools();
+            if(!surveyOpen&&!Measuring)CollapseTools();
             FrameRegion();
             Notify("Full region");
         }
@@ -1025,6 +1036,7 @@ namespace ProjectCounty.Foundation
             if(activeTab==4&&inspector.height>0&&pinnedFarm!=null&&(pinnedField!=null||range>=2500))
                 DrawSurveyPin(pinnedField?.Center??pinnedFarm.Home);
             DrawBoundaryLabels();
+            if(Measuring&&measureStart.HasValue)DrawMeasureReadout();
             if(ReviewingAnnexation)DrawAnnexNumbers();
             DrawDashboard();
             DrawTools();
@@ -1063,7 +1075,7 @@ namespace ProjectCounty.Foundation
             }
             // Keep the last map location available while the pointer moves onto its HUD buttons.
             if(OnFixedInterface(new Vector2(mouse.x,Screen.height-mouse.y)/uiScale))return;
-            Ray ray=cameraView.ScreenPointToRay(mouse);
+            Ray ray=Measuring?MeasureRay(mouse):cameraView.ScreenPointToRay(mouse);
             if(!hoverDirty&&hoverOrigin.X==origin.X&&hoverOrigin.Z==origin.Z&&
                 hoverRay.origin.Equals(ray.origin)&&hoverRay.direction.Equals(ray.direction))return;
             hoverDirty=false;
@@ -1078,6 +1090,13 @@ namespace ProjectCounty.Foundation
         }
 
         void InvalidateAreaHover(TerrainMap.SampleArea _) => hoverDirty=true;
+
+        static float MapSurface(TerrainMap map,MapPoint p)
+        {
+            float h=map.Height(p);
+            if(map.IsProcedural&&map.WaterAt(p.X,p.Z,out float level)!=0)h=Math.Max(h,level);
+            return Math.Max(WaterFlow.SeaLevel,h);
+        }
 
         public static bool TryHoverPoint(TerrainMap map,MapPoint origin,Ray ray,float distance,out MapPoint hit)
         {
@@ -1114,9 +1133,7 @@ namespace ProjectCounty.Foundation
             bool InSurface(double t)
             {
                 var p=Point(t);
-                float h=map.Height(p);
-                if(map.IsProcedural&&map.WaterAt(p.X,p.Z,out float level)!=0)h=Math.Max(h,level);
-                return start.y+direction.y*t<=Math.Max(WaterFlow.SeaLevel,h)+.005;
+                return start.y+direction.y*t<=MapSurface(map,p)+.005;
             }
 
             bool Clip(double start,double delta,double min,double max)
@@ -1166,7 +1183,8 @@ namespace ProjectCounty.Foundation
                 AreaTagWidth);
             foreach(var label in boundaries.Labels)
             {
-                if(GUI.Button(label.Box,AreaTagText(label.Area),AreaStyle(label.Area)))
+                if(Measuring)GUI.Label(label.Box,AreaTagText(label.Area),AreaStyle(label.Area));
+                else if(GUI.Button(label.Box,AreaTagText(label.Area),AreaStyle(label.Area)))
                     SelectArea(label.Area.Id);
             }
         }
@@ -1388,7 +1406,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation))return;
+            if(Event.current.type!=EventType.Repaint||(!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1463,6 +1481,7 @@ namespace ProjectCounty.Foundation
                 GL.End();
             }
             if(ReviewingAnnexation)DrawPlanning(annexation:true);
+            if(measureStart.HasValue)DrawMeasurement();
             GL.PopMatrix();
 
             Vector3 Project(MapPoint point,float height)=>cameraView.WorldToScreenPoint(point.RelativeTo(origin,height));

@@ -43,7 +43,8 @@ namespace ProjectCounty.Foundation
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
             bool fringe=Array.IndexOf(args,"-fringeSmoke")>=0;
-            bool world=fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool measure=Array.IndexOf(args,"-measureSmoke")>=0;
+            bool world=measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -71,6 +72,7 @@ namespace ProjectCounty.Foundation
                 (run as IDisposable)?.Dispose();
                 Application.logMessageReceived-=Log;
                 if(problem!=null)Debug.LogError(suite+" smoke failed: "+problem);
+                else if(measure)Debug.Log("Map measurement smoke passed.");
                 else if(fringe)Debug.Log("Town fringe smoke passed.");
                 else if(rural)Debug.Log("Rural smoke passed. Six properties, seven dwellings and one public road.");
                 else if(ranches)Debug.Log("Ranch smoke passed.");
@@ -517,6 +519,12 @@ namespace ProjectCounty.Foundation
             try
             {
                 Check(workshop&&Read<TerrainMap>("map")==null,"Expected title screen.");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-measureSmoke")>=0)
+                {
+                    var run=MeasureSmoke(workshop,target,Shot);
+                    while(run.MoveNext())yield return run.Current;
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-fringeSmoke")>=0)
                 {
                     var run=FringeSmoke(workshop,Shot);
@@ -1247,7 +1255,7 @@ namespace ProjectCounty.Foundation
                     Check(Read<MapPoint>("focus").Equals(city.Label),"The chosen seat was not the opening view.");
                     void Click(Vector2 point)=>PaintHud(workshop,target,point*Read<float>("uiScale"));
                     var toolbar=Read<Rect>("toolbar");
-                    Click(new Vector2(toolbar.x+toolbar.width*.7f,toolbar.center.y));
+                    Click(new Vector2(toolbar.x+TerrainWorkshop.TabWidth*3.5f,toolbar.center.y));
                     yield return null;
                     Click(Read<Rect>("inspector").position+new Vector2(194,21));
                     yield return null;
@@ -1755,7 +1763,7 @@ namespace ProjectCounty.Foundation
             PaintHud(workshop,hudTarget);
             Check(Read<bool>("collapsed")&&!Read<bool>("overlaysOpen"),"HUD did not start compact.");
             if(signal)Shot("00-workshop");
-            Slot("toolbar",0,5);
+            Tab(0);
             Click(Read<Rect>("overlayButton").center);
             bool original=Read<bool>("contours");
             Layer(4,0);
@@ -1777,7 +1785,7 @@ namespace ProjectCounty.Foundation
             Shot("02-flatten","contextRow","contextSettings");
 
             Slot("simulationControls",0,5);
-            Slot("toolbar",1,5);
+            Tab(1);
             yield return null;
             Check(session.SimulationSpeed==3,"Resume did not restore the previous rate.");
             Check(!Read<bool>("editing")&&Read<bool>("roadTool"),"Roads did not replace the terrain brush.");
@@ -1804,10 +1812,10 @@ namespace ProjectCounty.Foundation
                     "Road formation changed the selection or did not activate.");
             }
             Shot("03-roads","roadPalette","roadFormation","roadStructures","roadRemove");
-            Slot("toolbar",1,5);
+            Tab(1);
             Check(Read<bool>("collapsed")&&!Read<bool>("roadTool")&&!(bool)Call("OnFixedInterface",palette.center),
                 "Collapsing Roads retained an active tool or hidden hit area.");
-            Slot("toolbar",1,5);
+            Tab(1);
 
             float compact=Read<Rect>("navigation").width;
             var mini=Read<Rect>("overviewRect");
@@ -1818,7 +1826,7 @@ namespace ProjectCounty.Foundation
             Call("CloseMenus");
             for(int tab=2;tab<=4;tab++)
             {
-                Slot("toolbar",tab,5);
+                Tab(tab);
                 yield return null;
                 Check(Read<int>("activeTab")==tab,"Category click failed.");
                 Shot(new[]{"05-water","06-cities","07-farms"}[tab-2],"contextRow");
@@ -1853,6 +1861,11 @@ namespace ProjectCounty.Foundation
             ClickRow(308); // Automatic farms
             Check(session.AutomaticFarmsEnabled!=farms,"Farm growth toggle was ignored.");
             ClickRow(308);
+            Tab(5);
+            Check((string)Call("CaptureTool")=="Measure distance","Distance control failed to open.");
+            ClickRow(150);
+            Check((string)Call("CaptureTool")=="Measure area","Area control failed to open.");
+            if(signal)Shot("07-measure","contextRow");
             Click(Read<Rect>("overlayButton").center);
             Layer(0,0);
             Layer(0,1);
@@ -1872,7 +1885,7 @@ namespace ProjectCounty.Foundation
             Check(session.AutomaticFarmsEnabled==farms,"Clearing overlays changed farm growth.");
             if(signal)
             {
-                Slot("toolbar",1,5);
+                Tab(1);
                 Layer(0,1);
                 Slot("roadStructures",2,4);
                 Check(Read<RoadStructure>("roadStructure")==RoadStructure.Bridge,"Bridge tool missing.");
@@ -1889,7 +1902,7 @@ namespace ProjectCounty.Foundation
                 Click(Read<Rect>("sessionButton").center);
                 Check(Read<bool>("multiplayerOpen")&&!Read<bool>("menuOpen"),"Multiplayer menu did not replace workshop menu.");
                 Shot("10-multiplayer","networkPanel");
-                Debug.Log("Signal smoke passed: compact HUD, all five tabs, seven road types, formation and structure tools, overlays, pause, minimap and menus. "+folder);
+                Debug.Log("Signal smoke passed: compact HUD, all six tabs, seven road types, formation and structure tools, overlays, pause, minimap and menus. "+folder);
                 yield break;
             }
             Call("ChooseTab",0);
@@ -2018,6 +2031,11 @@ namespace ProjectCounty.Foundation
                 Call("Layout");
             }
             void Layer(int category,int row)=>ClickOverlay(workshop,hudTarget,category,row);
+            void Tab(int index)
+            {
+                var box=Read<Rect>("toolbar");
+                Click(new Vector2(box.x+TerrainWorkshop.TabWidth*(index+.5f),box.center.y));
+            }
             void Slot(string field,int index,int total)
             {
                 var box=Read<Rect>(field);
