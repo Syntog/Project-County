@@ -30,6 +30,9 @@ namespace ProjectCounty.Foundation
         bool legendExpanded=true;
         MapPoint? selectedBlockPoint;
         readonly Dictionary<Block,BlockDisplay> displays=new();
+        Block preparingBlock;
+        BlockDisplay preparingDisplay;
+        IEnumerator<byte> displaySteps;
         RoadBlocks shownNetwork;
         // Include existing roadside properties even when the street has no closed block.
         readonly Dictionary<TownSimulation.Claim,BlockDisplay.Lot> roadside=new();
@@ -45,7 +48,7 @@ namespace ProjectCounty.Foundation
             map.Towns.ParcelSurfaceChanged+=bounds=>{
                 if(bounds.Expanded(2700).Contains(roadsideCenter))roadsidesDirty=true;
             };
-            map.Reloaded+=()=>{selectedBlockPoint=null;roadside.Clear();roadsidesDirty=true;};
+            map.Reloaded+=()=>{selectedBlockPoint=null;roadside.Clear();roadsidesDirty=true;CancelBlockDisplay();};
         }
 
         void UpdateRoadsides(long until)
@@ -56,10 +59,15 @@ namespace ProjectCounty.Foundation
                 roadsideCenter=focus;roadsidesDirty=false;
                 roadsideCursor=0;roadsideQueue.Clear();
                 var box=new FarmBounds(focus.X-2700,focus.Z-2700,focus.X+2700,focus.Z+2700);
+                var nearbyBlocks=map.Towns.Blocks.FindAll(b=>b.Face.Box.Overlaps(box));
                 var retained=new HashSet<TownSimulation.Claim>();
                 foreach(var claim in map.Towns.ClaimsIn(box))
                 {
-                    if(claim.Boundary==null||BlockAt(claim.Home.Point)!=null)continue;
+                    if(claim.Boundary==null)continue;
+                    bool enclosed=false;
+                    foreach(var block in nearbyBlocks)
+                        if(block.Face.Contains(claim.Home.Point)){enclosed=true;break;}
+                    if(enclosed)continue;
                     if(roadside.ContainsKey(claim))retained.Add(claim);
                     else roadsideQueue.Add(claim);
                 }
@@ -81,7 +89,7 @@ namespace ProjectCounty.Foundation
         {
             planningMask^=1<<index;
             if(PlanningOn(index))legendIndex=index;
-            else if(planningMask==0){selectedBlockPoint=null;displays.Clear();roadside.Clear();roadsideQueue.Clear();roadsidesDirty=true;planHeights.Clear();}
+            else if(planningMask==0){selectedBlockPoint=null;displays.Clear();roadside.Clear();roadsideQueue.Clear();roadsidesDirty=true;planHeights.Clear();CancelBlockDisplay();}
             else if(!PlanningOn(legendIndex))NextLegend();
         }
         void NextLegend()
@@ -180,8 +188,23 @@ namespace ProjectCounty.Foundation
             while(!sim.StepNetwork())if(Timer.GetTimestamp()>=until)return;
             if(shownNetwork!=sim.Network)
             {
+                CancelBlockDisplay();
                 displays.Clear();shownNetwork=sim.Network;displayCursor=0;
                 roadside.Clear();roadsidesDirty=true;planHeights.Clear();
+            }
+            UpdateRoadsides(Math.Min(until,Timer.GetTimestamp()+Timer.Frequency/4000));
+            if(displaySteps!=null)
+            {
+                if(!VisibleBlock(preparingBlock)||preparingDisplay.Revision!=preparingBlock.Revision)
+                    CancelBlockDisplay();
+                else while(Timer.GetTimestamp()<until)
+                {
+                    if(displaySteps.MoveNext())continue;
+                    displays[preparingBlock]=preparingDisplay;
+                    CancelBlockDisplay();
+                    break;
+                }
+                if(displaySteps!=null)return;
             }
             int count=sim.Blocks.Count;
             for(int i=0;i<count&&Timer.GetTimestamp()<until;i++)
@@ -190,10 +213,20 @@ namespace ProjectCounty.Foundation
                 var b=sim.Blocks[displayCursor];
                 if(!VisibleBlock(b))continue;
                 if(!sim.StepPlan(b,session.WaterCover))continue;
-                if(!displays.TryGetValue(b,out var d)||d.Revision!=b.Revision)
-                    displays[b]=new BlockDisplay(map,b);
+                if(displays.TryGetValue(b,out var d)&&d.Revision==b.Revision)continue;
+                preparingBlock=b;
+                preparingDisplay=new BlockDisplay(b);
+                displaySteps=preparingDisplay.Build(map,b).GetEnumerator();
+                break;
             }
-            UpdateRoadsides(until);
+        }
+
+        void CancelBlockDisplay()
+        {
+            displaySteps?.Dispose();
+            displaySteps=null;
+            preparingBlock=null;
+            preparingDisplay=null;
         }
 
         void DrawPlanning(bool annexation=false)

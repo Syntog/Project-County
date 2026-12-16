@@ -17,6 +17,17 @@ namespace ProjectCounty.Foundation
             internal Shape(Paths64 paths)
             {
                 Rings=paths;
+                // Draw triangles as quads with a repeated vertex. This avoids scanning
+                // every edge at every vertex height for large disconnected land areas.
+                if(Clipper.Triangulate(paths,out var triangles,useDelaunay:false)==TriangulateResult.success)
+                {
+                    foreach(var triangle in triangles)
+                    {
+                        foreach(var point in triangle)Fill.Add(new MapPoint(point.X/Units,point.Y/Units));
+                        Fill.Add(Fill[^1]);
+                    }
+                    return;
+                }
                 var levels=new SortedSet<long>();
                 foreach(var path in paths)foreach(var p in path)levels.Add(p.Y);
                 var cuts=new List<(double low,double high)>();
@@ -118,28 +129,38 @@ namespace ProjectCounty.Foundation
         internal int Built,Issues,Missing,OutsideTarget,InvalidShapes,RoadOverlaps,PropertyOverlaps;
         internal double Used,Reserved,Available,Blocked;
 
-        internal BlockDisplay(TerrainMap map,TownSimulation.Block block)
+        internal BlockDisplay(TownSimulation.Block block)=>Revision=block.Revision;
+
+        internal IEnumerable<byte> Build(TerrainMap map,TownSimulation.Block block)
         {
-            Revision=block.Revision;
             var face=block.Face;
             Land=new Shape(face.Land);
-            if(face.Box.Width>5000||face.Box.Height>5000)return;
+            if(face.Box.Width>5000||face.Box.Height>5000)yield break;
+            yield return 0;
             var occupied=new Paths64();
             map.Farms.CollectTownBlockers(face.Box,occupied);
             Farmed=new Shape(Clipper.Intersect(face.Land,occupied,FillRule.NonZero));
             Used=Acres(Farmed.Rings);
+            var claims=new List<TownSimulation.Claim>();
             foreach(var claim in map.Towns.ClaimsIn(face.Box))
+                if(face.Contains(claim.Home.Point))claims.Add(claim);
+            foreach(var claim in claims)
             {
-                if(!face.Contains(claim.Home.Point))continue;
+                yield return 0;
                 Add(new Lot(map,claim));Built++;
             }
-            foreach(var item in block.Lots)
+            foreach(var item in block.Lots.ToArray())
+            {
+                yield return 0;
                 Add(new Lot(map,item.home,Paths(item.home.parcel.boundary),true));
+            }
 
             var free=new Paths64();
             var accessBand=Clipper.InflatePaths(face.Land,-2*Units,JoinType.Miter,EndType.Polygon);
+            var approaches=new Dictionary<RoadNetwork.Path,Paths64>();
             foreach(var part in Parts(ClipType.Difference,face.Land,occupied))
             {
+                yield return 0;
                 if(Acres(part)<.0001)continue;
                 // Contact with the *block perimeter* is required. A fence shared
                 // only with neighboring lots gives no public access.
@@ -148,7 +169,8 @@ namespace ProjectCounty.Foundation
                     foreach(var e in face.Edges)
                     {
                         if(e.Street.Road.type is RoadType.Interstate or RoadType.RegionalHighway or RoadType.DividedHighway)continue;
-                        var near=Clipper.InflatePaths(Road(e.Street),1.5*Units,JoinType.Miter,EndType.Polygon);
+                        if(!approaches.TryGetValue(e.Street,out var near))
+                            approaches[e.Street]=near=Clipper.InflatePaths(Road(e.Street),1.5*Units,JoinType.Miter,EndType.Polygon);
                         if(Acres(Clipper.Intersect(part,near,FillRule.NonZero))>.0018){reachable=true;break;}
                     }
                 if(reachable){free.AddRange(part);Available+=Acres(part);}
