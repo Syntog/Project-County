@@ -110,6 +110,7 @@ namespace ProjectCounty.Foundation
 
         public void Select(string id)
         {
+            if(id!=selectedId)dirty=true;
             selectedId=id;
             pinned.Clear();
             var area=Selected;
@@ -166,8 +167,10 @@ namespace ProjectCounty.Foundation
             float near=camera.nearClipPlane+.03f,far=camera.farClipPlane;
             if(Visible||StateLines)
                 foreach(int index in Visible?countyBorders:stateBorders)ProjectBorder(index,paths[index]);
-            if(SettlementLines)
+            if(SettlementLines&&Appearance(true,false,range,catalog.ZoomScale).Opacity>0)
                 foreach(int index in cityBorders)ProjectBorder(index,paths[index]);
+            else if(SettlementLines&&Selected is {IsCity:true})
+                foreach(int index in pinned)ProjectBorder(index,paths[index]);
 
             void ProjectBorder(int index,List<Segment> output)
             {
@@ -282,11 +285,20 @@ namespace ProjectCounty.Foundation
                         stateLabels.Add((state,box));
             }
             if(!Visible&&!SettlementLines)return;
+            // Give county names priority over seat names on dense surveys.
+            // At nation scale their anchors may be only a few pixels apart.
+            float span=float.PositiveInfinity;
+            if(map.World?.Recipe.counties>16)
+            {
+                float miles=Mathf.Sqrt((float)map.World.States.LandSquareMiles/map.World.Recipe.counties);
+                span=miles*1609.344f*viewport.height*camera.projectionMatrix.m11/(2*range);
+            }
             foreach(var area in labelOrder)
             {
                 bool city=area.IsCity;
                 if(!(city?SettlementLines:Visible))continue;
-                if(!city&&distance<60000)continue;
+                if(area.Id!=selectedId&&span<(city?165:110))continue;
+                if(!city&&distance<(map.World?.Recipe.counties>16?22000:60000))continue;
                 if(city&&!area.IsCountySeat&&!string.IsNullOrEmpty(area.CountyId))
                 {
                     float limit=area.SettlementType switch {
@@ -296,13 +308,14 @@ namespace ProjectCounty.Foundation
                 if(!Project(area.Label,out var anchor))continue;
                 float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
                 float height=city?17:21;
-                if(Place(anchor,width,height,out var box))labels.Add(new Label(area,box));
+                if(Place(anchor,width,height,out var box,span*.3f))labels.Add(new Label(area,box));
             }
 
-            bool Place(Vector2 anchor,float width,float height,out Rect box)
+            bool Place(Vector2 anchor,float width,float height,out Rect box,float maxShift=float.PositiveInfinity)
             {
                 foreach(var offset in LabelOffsets)
                 {
+                    if(Mathf.Abs(offset.x)>maxShift||Mathf.Abs(offset.y)>maxShift)continue;
                     Vector2 at=anchor+offset;
                     box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
                     if(box.xMin<viewport.xMin||box.xMax>viewport.xMax||

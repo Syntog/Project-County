@@ -1075,7 +1075,8 @@ namespace ProjectCounty.Foundation
             DrawHudStatus();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
-            uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port");
+            uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port")||
+                focused=="county-search"&&seatDirectory&&inspector.height>0&&activeTab==3;
             GUI.enabled=previousEnabled;
             if(debugOptions)DrawDebugOptions();
         }

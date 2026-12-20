@@ -23,11 +23,11 @@ namespace ProjectCounty.Foundation
             public readonly double LandSquareMiles,WaterSquareMiles;
             readonly double west,east,south,north;
 
-            internal State(int seed,int index,int counties,MapPoint label,MapPoint[] ring,double land,double water)
+            internal State(int seed,string name,int index,int counties,MapPoint label,MapPoint[] ring,double land,double water)
             {
                 Index=index;
                 Id="state-"+index;
-                Name=Names[(seed+index*7)%Names.Length];
+                Name=name??Names[(seed+index*7)%Names.Length];
                 CountyCount=counties;
                 Label=label;
                 Perimeter=Array.AsReadOnly(ring);

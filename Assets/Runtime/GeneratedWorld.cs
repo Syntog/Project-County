@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace ProjectCounty.Foundation
 {
@@ -15,30 +16,36 @@ namespace ProjectCounty.Foundation
         public readonly JurisdictionMap Counties;
         public readonly StateSurvey States;
         public readonly MapPoint Start;
-        readonly byte[] locations;
+        readonly ushort[] locations;
         const int N=WorldAtlas.Size;
         // Reference pitch for the original atlas displacement noise only.
         internal const double Cell=TerrainMap.Extent/N;
         public int CountyAt(int x,int z)=>locations[z*N+x];
         public int StateAt(int x,int z)=>States?.Owner(CountyAt(x,z)).Index??-1;
 
-        public static GeneratedWorld Generate(WorldRecipe recipe)
+        public static GeneratedWorld Generate(WorldRecipe recipe)=>Generate(recipe,default);
+
+        public static GeneratedWorld Generate(WorldRecipe recipe,CancellationToken token)
         {
             if(recipe==null||!recipe.Valid)throw new ArgumentException("Unsupported world settings.");
-            return new GeneratedWorld(recipe.Copy());
+            token.ThrowIfCancellationRequested();
+            return new GeneratedWorld(recipe.Copy(),token);
         }
 
-        GeneratedWorld(WorldRecipe r)
+        GeneratedWorld(WorldRecipe r,CancellationToken token)
         {
             Recipe=r;
             // Anchor the survey to the unamplified watershed so small changes
             // to terrain settings do not reshuffle entire counties.
-            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties,conversion=r.conversion};
-            var reference=WorldAtlas.Generate(original);
-            Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
-            Survey=new RegionalSurvey(Atlas);
-            Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States):
+            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=Math.Min(r.counties,16),conversion=r.conversion};
+            var reference=WorldAtlas.Generate(original,token);
+            token.ThrowIfCancellationRequested();
+            Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r,token);
+            token.ThrowIfCancellationRequested();
+            Survey=new RegionalSurvey(Atlas,token);
+            Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States,token):
                 WorldCounties.Survey(reference,r,out locations);
+            token.ThrowIfCancellationRequested();
             Start=ChooseStart();
             if(r.regionalRoads)
             {

@@ -125,15 +125,20 @@ namespace ProjectCounty.Foundation
 
         // A stratified survey keeps both distant islands and the interior in
         // contention. Select a local opportunity before comparing trade areas.
-        void Distribute(GeneratedWorld world,JurisdictionMap counties,byte[] ownership)
+        void Distribute(GeneratedWorld world,JurisdictionMap counties,ushort[] ownership)
         {
             var terrain=new TerrainMap(counties,world:world);
+            // Test the whole street width, including narrow channels between the
+            // frontage samples. Check this even with roads off so toggling them
+            // cannot rename, move or invalidate a settlement.
+            var streets=recipe.version>=9?new RegionalRouting(terrain,token):null;
             var candidates=new List<Site>();
             var local=new List<Site>[polygons.Count];
             for(int n=0;n<local.Length;n++)local[n]=new List<Site>();
             for(int z=0;z<N;z+=16)
             for(int x=0;x<N;x+=16)
             {
+                if(x==0)token.ThrowIfCancellationRequested();
                 Site best=default;
                 double priority=0;
                 for(int dz=0;dz<16;dz+=4)
@@ -157,14 +162,21 @@ namespace ProjectCounty.Foundation
             }
 
             var accepted=new List<(Point center,int rank)>();
+            var cityNames=recipe.version>=9?PlaceNames.Shuffle(PlaceNames.Cities,recipe.seed,0x43495459):null;
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             // A county's administrative center balances access and centrality.
             // Never award the role to the largest population during growth.
             for(int id=0;id<local.Length;id++)
             {
+                token.ThrowIfCancellationRequested();
                 var center=areas[id].label.Point;
                 double Merit(Site s)=>s.Score-.09*Math.Sqrt(Square(s.Center.X-center.X/Cell)+Square(s.Center.Z-center.Z/Cell));
-                local[id].Sort((a,b)=>Merit(b)!=Merit(a)?Merit(b).CompareTo(Merit(a)):a.Index.CompareTo(b.Index));
+                int Compare(Site a,Site b)
+                {
+                    int byMerit=Merit(b).CompareTo(Merit(a));
+                    return byMerit!=0?byMerit:a.Index.CompareTo(b.Index);
+                }
+                local[id].Sort(Compare);
                 bool placed=false;
                 foreach(var s in local[id])
                 {
@@ -172,6 +184,30 @@ namespace ProjectCounty.Foundation
                     if(!TrySite(s,rank,true))continue;
                     placed=true;
                     break;
+                }
+                // A 16-cell sample may go to the county on the opposite bank.
+                // Search the remaining interior before declaring a seat impossible.
+                if(!placed&&recipe.version>=9)
+                {
+                    var interior=new List<Site>();
+                    Rows(polygons[id],1,(z,left,right)=>{
+                        if(z<8||z>=N-8)return;
+                        for(int x=Math.Max(left,8);x<Math.Min(right,N-8);x++)
+                        {
+                            int i=z*N+x;
+                            if(ownership[i]!=id||atlas.Water[i]!=0)continue;
+                            var s=Evaluate(world,i,id);
+                            if(s.Reason!=null)interior.Add(s);
+                        }
+                    });
+                    interior.Sort(Compare);
+                    foreach(var s in interior)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if(!TrySite(s,1,true))continue;
+                        placed=true;
+                        break;
+                    }
                 }
                 if(!placed)throw new InvalidOperationException($"No usable county seat in {recipe.Code}, county {id}.");
             }
@@ -181,6 +217,7 @@ namespace ProjectCounty.Foundation
             // support independent villages away from the regional centers.
             foreach(var s in candidates)
             {
+                token.ThrowIfCancellationRequested();
                 if(Roll(s.Index,3)>Math.Clamp((s.Score-36)*.00034,.001,.018))continue;
                 double draw=Roll(s.Index,4);
                 int rank=s.Score>=72&&draw<.17?4:s.Score>=63&&draw<.42?3:s.Score>=54?2:1;
@@ -191,6 +228,7 @@ namespace ProjectCounty.Foundation
             int anchors=accepted.Count;
             foreach(var s in candidates)
             {
+                token.ThrowIfCancellationRequested();
                 if(Roll(s.Index,5)>.085||s.Score<35)continue;
                 double distance=double.PositiveInfinity;
                 for(int k=0;k<anchors;k++)distance=Math.Min(distance,Separation(s.Center,accepted[k].center));
@@ -202,6 +240,7 @@ namespace ProjectCounty.Foundation
             double Separation(Point a,Point b)=>Math.Sqrt(Square(a.X-b.X)+Square(a.Z-b.Z))*Cell/Mile;
             bool TrySite(Site site,int rank,bool seat)
             {
+                if(cityNames!=null&&accepted.Count>=cityNames.Length)return false;
                 Point p=site.Center;
                 double radius=Radius(Steps-1)*Scale[rank];
                 double spacing=NearMiles[rank]+Roll(site.Index,7)*(FarMiles[rank]-NearMiles[rank]);
@@ -211,8 +250,12 @@ namespace ProjectCounty.Foundation
                     if(gap<=(radius+Radius(Steps-1)*Scale[prior.rank])*Cell/Mile)return false;
                     if(!seat&&prior.rank==rank&&gap<spacing)return false;
                 }
-                if(!Clear(polygons[site.County],p,radius+.1)||!Usable(terrain,Metres(p).Point,seat))return false;
-                string name=seat?Cities[(recipe.seed+site.County*11)%Cities.Length]:LocalName(site,names);
+                var center=Metres(p).Point;
+                if(!Clear(polygons[site.County],p,radius+.1)||!Usable(terrain,center,seat))return false;
+                if(streets!=null&&!RegionalRoads.HasStarterStreet(streets,center))return false;
+                // Seats are allocated first. Give each site a distinct name without a retry loop.
+                string name=cityNames!=null?cityNames[accepted.Count]:
+                    seat?Cities[(recipe.seed+site.County*11)%Cities.Length]:LocalName(site,names);
                 names.Add(name);
                 borders.Add(new Border{points=TraceCity(p,Scale[rank])});
                 areas.Add(new Area{id=seat?"city-"+site.County:"site-"+site.Index,name=name,city=true,

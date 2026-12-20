@@ -16,12 +16,12 @@ namespace ProjectCounty.Foundation
             drainage=new byte[N*N],room=new byte[N*N];
         readonly float AcresPerCell;
 
-        internal RegionalSurvey(WorldAtlas world)
+        internal RegionalSurvey(WorldAtlas world,System.Threading.CancellationToken token=default)
         {
             atlas=world;
             Cell=(float)world.CellSize;
             AcresPerCell=Cell*Cell/4046.8564f;
-            var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount-1,1,8)};
+            var options=new ParallelOptions{CancellationToken=token,MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount-1,1,8)};
             // Finish every grade before reading any neighbours' results.
             Parallel.For(0,N,options,z=>{
                 var h=world.Surface;

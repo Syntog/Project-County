@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using Vertex=ProjectCounty.Foundation.JurisdictionMap.Vertex;
 using Border=ProjectCounty.Foundation.JurisdictionMap.Border;
@@ -18,26 +19,32 @@ namespace ProjectCounty.Foundation
         readonly WorldAtlas basis,atlas;
         readonly WorldRecipe recipe;
         readonly List<Ring> polygons=new();
-        readonly byte[] region=new byte[N*N];
+        readonly CancellationToken token;
+        readonly ushort[] region=new ushort[N*N];
+        // A dense survey needs enough buildable interior for one seat per county.
+        // Only county cuts use this sample. State geometry never depends on density.
+        bool[] seatLand;
         readonly HashSet<Point> junctions=new();
         readonly List<Border> borders=new();
         readonly List<Area> areas=new();
 
-        TerrainSurvey(WorldAtlas basis,WorldAtlas atlas,WorldRecipe recipe)
+        TerrainSurvey(WorldAtlas basis,WorldAtlas atlas,WorldRecipe recipe,CancellationToken token)
         {
-            this.basis=basis;this.atlas=atlas;this.recipe=recipe;
+            this.basis=basis;this.atlas=atlas;this.recipe=recipe;this.token=token;
         }
 
-        public static JurisdictionMap Build(WorldAtlas basis,GeneratedWorld world,out byte[] pixels,out StateSurvey states)
+        public static JurisdictionMap Build(WorldAtlas basis,GeneratedWorld world,out ushort[] pixels,out StateSurvey states,CancellationToken token)
         {
-            var survey=new TerrainSurvey(basis,world.Atlas,world.Recipe);
+            var survey=new TerrainSurvey(basis,world.Atlas,world.Recipe,token);
             var rim=new Ring{new(0,0),new(N,0),new(N,N),new(0,N)};
             survey.polygons.Add(rim);
             survey.junctions.UnionWith(rim);
             StateSurvey.State[] regions=null;
-            if(world.Recipe.version>=8)regions=survey.SurveyStates(rim);
+            if(world.Recipe.version>=8)regions=survey.SurveyStates(rim,world);
             else survey.Divide(rim,world.Recipe.counties);
-            pixels=new byte[N*N];
+            // Once the final cut is made, reuse the split tags for permanent ownership.
+            pixels=survey.region;
+            Array.Clear(pixels,0,pixels.Length);
             var counties=survey.Publish(pixels,world);
             states=regions==null?null:new StateSurvey(regions,counties,world.Recipe.counties);
             return counties;
@@ -114,12 +121,12 @@ namespace ProjectCounty.Foundation
             var land=new List<int>();
             Rows(ring,8,(z,left,right)=>{
                 for(int x=left;x<right;x+=8)
-                    if(basis.Water[z*N+x]==0)land.Add(z*N+x);
+                    if(seatLand==null?basis.Water[z*N+x]==0:seatLand[(z/8)*(N/8)+x/8])land.Add(z*N+x);
             });
             return land;
         }
 
-        StateSurvey.State[] SurveyStates(Ring rim)
+        StateSurvey.State[] SurveyStates(Ring rim,GeneratedWorld world)
         {
             // Finish every state first. The county count must never affect
             // a route, a trunk river choice, or a state-to-state junction.
@@ -160,12 +167,24 @@ namespace ProjectCounty.Foundation
                 counts[next]++;
             }
 
+            if(recipe.counties>16)
+            {
+                seatLand=new bool[(N/8)*(N/8)];
+                for(int z=8;z<N-8;z+=8)
+                for(int x=8;x<N-8;x+=8)
+                {
+                    int i=z*N+x;
+                    if(atlas.Water[i]==0&&world.Survey.CellAt(x,z).Grade<=8&&Evaluate(world,i,0).Reason!=null)
+                        seatLand[(z/8)*(N/8)+x/8]=true;
+                }
+            }
+            var stateNames=recipe.version>=9?PlaceNames.Shuffle(PlaceNames.States,recipe.seed,0x53544154):null;
             var states=new StateSurvey.State[roots.Length];
             var counties=new List<Ring>(recipe.counties);
             double unit=Square((double)recipe.ExtentMiles/N)/255;
             for(int i=0;i<roots.Length;i++)
             {
-                states[i]=new StateSurvey.State(recipe.seed,i,counts[i],labels[i],outlines[i],
+                states[i]=new StateSurvey.State(recipe.seed,stateNames?[i],i,counts[i],labels[i],outlines[i],
                     land[i]*unit,water[i]*unit);
                 Divide(roots[i],counts[i],counties);
             }
@@ -177,12 +196,13 @@ namespace ProjectCounty.Foundation
 
         void Divide(Ring ring,int count,List<Ring> leaves=null)
         {
+            token.ThrowIfCancellationRequested();
             if(count==1){leaves?.Add(ring);return;}
             var land=Land(ring);
             // The two banks can have different tributaries. Ignore landmarks
             // beyond the parent divide so each side meets it independently.
             // Each successful split increases the tag, so no clear is needed.
-            byte tag=(byte)polygons.Count;
+            ushort tag=(ushort)polygons.Count;
             Rows(ring,1,(z,x,end)=>Array.Fill(region,tag,z*N+x,end-x));
             int first=count/2;
             var xs=new int[N];var zs=new int[N];
@@ -373,7 +393,8 @@ namespace ProjectCounty.Foundation
                 }
                 var lower=vertical?Half(end,start):Half(start,end);
                 int n=Land(lower).Count;
-                if(n<32*first||landCount-n<32*(count-first))continue;
+                int minimum=seatLand==null?32:4;
+                if(n<minimum*first||landCount-n<minimum*(count-first))continue;
                 double imbalance=Math.Abs((double)n/landCount-(double)first/count);
                 if(imbalance>=best)continue;
                 best=imbalance;
@@ -406,12 +427,14 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        JurisdictionMap Publish(byte[] pixels,GeneratedWorld world)
+        JurisdictionMap Publish(ushort[] pixels,GeneratedWorld world)
         {
             // Split once at each junction, not once per atlas cell.
+            var countyNames=recipe.version>=9?PlaceNames.Shuffle(PlaceNames.Counties,recipe.seed,0x434f554e):null;
             var shared=new Dictionary<(Point,Point),int>();
             for(int id=0;id<polygons.Count;id++)
             {
+                token.ThrowIfCancellationRequested();
                 var polygon=polygons[id];
                 var ring=new List<int>();
                 int start=0;
@@ -432,13 +455,13 @@ namespace ProjectCounty.Foundation
                     }
                     start=k;
                 }
-                Rows(polygon,1,(z,x,until)=>Array.Fill(pixels,(byte)id,z*N+x,until-x));
+                Rows(polygon,1,(z,x,until)=>Array.Fill(pixels,(ushort)id,z*N+x,until-x));
                 var sites=Land(polygon);
                 Point label;
                 Area city=null;
                 if(recipe.version>=6)label=CountyLabel(sites);
                 else city=City(polygon,sites,id,out label);
-                areas.Add(new Area{id="county-"+id,name=WorldCounties.CountyName(recipe.seed,id),
+                areas.Add(new Area{id="county-"+id,name=countyNames?[id]??WorldCounties.CountyName(recipe.seed,id),
                     label=Metres(label),ring=ring.ToArray()});
                 if(city!=null)areas.Add(city);
             }

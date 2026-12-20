@@ -48,12 +48,27 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW8** worlds start with four states and eight counties. Choose **2–4 states**
-and **4–16 counties** for the whole nation. The survey uses major rivers, ridges
+New **PCW9** worlds start with four states and eight counties. Choose **2–4 states**
+and **4–300 counties** for the whole nation. The survey uses major rivers, ridges
 and straight survey lines to divide the land into states, then draws counties
 inside each one. Every state gets at least one county. Additional counties are
 allocated by land area. Each county has a permanent seat. Other sites range
 from hamlets to regional cities.
+
+Type the number into the **Counties** field, or use the plus and minus
+buttons. Hold Shift to change it by ten. Above 16 counties, the survey
+checks for buildable land as it divides each state. The preview shows
+fewer labels and markers at national scale. Zoom in to see local sites.
+Use **County finder** to look up a county or its seat by name, then choose
+the result to start there. With county lines visible, click land to select
+its county seat. For a 300-county example, paste `PCW9-PL-360183-50-50-50-50-300-04`.
+
+The [offline name lists](Assets/Runtime/PlaceNames.cs) include 200 state names,
+1,000 county names and 2,500 settlement names. Each list is shuffled separately
+from the seed, with no repeated names within a map. State names draw on North
+American states, provinces, territories and geographic features. Counties and
+settlements use names selected from the [2024 U.S. Census Gazetteer files](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html).
+The game assigns these names to fictional locations.
 
 Changing the county count keeps the state lines fixed. Changing either count
 preserves terrain, water and fertility, but can relocate settlements and roads.
@@ -64,7 +79,8 @@ Choose **Pin current map** to compare another seed or slider setting with the
 current one. Drag the divider to inspect differences. Toggle **Fertility**,
 **State lines**, **County lines** and **Settlements** independently.
 Hover over a state to see its land, water and county count. Blue lines separate
-states and gold lines mark counties. Squares mark county seats. Circles mark other sites. Zoom to 2× for villages or 4× for hamlets.
+states and gold lines mark counties. Squares mark county seats. Circles mark other
+sites. Villages appear from 2× and hamlets from 4× when there is room.
 Click a marker on the current map to inspect its limits at 16× and choose
 the opening view. This choice leaves the world code and all sites unchanged.
 Clicking the pinned comparison map only changes the zoom. Drag to pan.
@@ -86,7 +102,7 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW8-RV-004812-84-36-67-50-11-03-R` is a River Valley map with seed
+For example, `PCW9-RV-004812-84-36-67-50-11-03-R` is a River Valley map with seed
 004812, four sliders in display order, 11 counties, three states and regional roads. Save the
 game to preserve sculpting and construction.
 
@@ -98,11 +114,11 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW7 saves and full codes keep their original surveys.**
-PCW1–6 remain 1,000 miles across. PCW7 remains 500 miles across. To try a
+**PCW1 through PCW8 saves and full codes keep their original names and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7 and PCW8 remain 500 miles across. To try a
 new survey, paste a full code into **New world**, choose **Apply**, then choose
-**Add states** for PCW7 or the 500-mile upgrade for earlier versions.
-The new preview has its own PCW8 code. Buildings and edits stay in the original save.
+**More counties** for PCW8, **Add states** for PCW7 or the 500-mile upgrade for earlier versions.
+The new preview has its own PCW9 code. Buildings and edits stay in the original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -160,7 +176,8 @@ below another street gives no automatic connection or driveway access.
 
 ## System 02 · Settlement distribution
 
-Open **Cities → City directory → County seats**. Select a county to see its
+Open **Cities → City directory → County seats**. Worlds with more than 16 counties
+have a search field for the county or seat name. Select a county to see its
 settlements, or select a seat to visit it. The site panel shows its survey
 classification, the geographic reason for its location, and its parent county.
 The **Developed** tab lists settlements that already have homes.
@@ -260,7 +277,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6, PCW7 or PCW8 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW9 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.

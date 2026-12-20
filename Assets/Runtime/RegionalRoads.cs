@@ -10,13 +10,14 @@ namespace ProjectCounty.Foundation
     // routes, but only the coordinator chooses links, assigns IDs and makes joins.
     public sealed partial class RegionalRoads
     {
+        // The survey and the final local street fallback must check the same corridor.
+        internal const double StarterReach=75;
         readonly TerrainMap draft;
         readonly RegionalRouting survey;
         readonly RoadNetwork roads=new(){RegionalAccess=true};
         readonly CancellationToken token;
         readonly Action<float,string> progress;
         readonly List<Center> centers=new();
-        readonly List<Link> candidates=new();
         readonly List<RoadNetwork.Path> rural=new();
         readonly GeneratedWorld world;
         readonly int workers=Math.Clamp(Environment.ProcessorCount/3,1,5);
@@ -43,8 +44,7 @@ namespace ProjectCounty.Foundation
         sealed class Link
         {
             internal Center A,B;
-            internal double Cost,Length;
-            internal bool Tried;
+            internal double Length;
             internal int From,To;
             internal List<RoadRecord> Route;
         }
@@ -95,34 +95,7 @@ namespace ProjectCounty.Foundation
                 if(area.IsCity)MainStreet(area);
             if(centers.Count==0)throw new InvalidOperationException("No dry streets were found.");
             Report(.08f,"Comparing valleys, passes and river crossings");
-            TradeRoutes();
-            var components=new Components(centers.Count);
-            for(int pass=0;pass<3;pass++)
-            {
-                // The first pass chooses a low-cost forest. If water or a steep
-                // grade rules out a link, retry with a different pair of towns.
-                var proposed=new Components(components);
-                var batch=new List<Link>();
-                foreach(var e in candidates)
-                {
-                    if(e.Tried||!proposed.Join(e))continue;
-                    batch.Add(e);
-                }
-                if(batch.Count==0)break;
-                SurveyBatch(batch,components,pass==0?.08f:.51f+(pass-1)*.08f,
-                    pass==0?.43f:.08f);
-            }
-            // A few later links give freight a second approach to busy centers.
-            var relief=new List<Link>();
-            var used=new HashSet<int>();
-            foreach(var e in candidates)
-            {
-                if(e.Tried||e.A.Rank+e.B.Rank<5||e.Length>125000||
-                    e.A.Links>=4||e.B.Links>=4||used.Contains(e.A.Index)||used.Contains(e.B.Index))continue;
-                relief.Add(e);used.Add(e.A.Index);used.Add(e.B.Index);
-                if(relief.Count>=Math.Max(2,centers.Count/16))break;
-            }
-            if(relief.Count!=0)SurveyBatch(relief,components,.67f,.05f);
+            ConnectTowns();
             ConnectRegions();
             Report(.93f,"Joining local streets to regional approaches");
             foreach(var center in centers)TownStreets(center);
@@ -132,10 +105,57 @@ namespace ProjectCounty.Foundation
             return roads;
         }
 
+        void ConnectTowns()
+        {
+            var candidates=TradeRoutes();
+            var components=new Components(centers.Count);
+            for(int pass=0;pass<3;pass++)
+            {
+                token.ThrowIfCancellationRequested();
+                // The first pass chooses a low-cost forest. If water or a steep
+                // grade rules out a link, retry with a different pair of towns.
+                var proposed=new Components(components);
+                var batch=new List<Link>();
+                candidates.RemoveAll(edge=>
+                {
+                    if(!proposed.Join(edge.from,edge.to))return false;
+                    var a=centers[edge.from];var b=centers[edge.to];
+                    batch.Add(new Link{A=a,B=b,Length=Separation(a.Point,b.Point)});
+                    return true;
+                });
+                if(batch.Count==0)break;
+                SurveyBatch(batch,components,pass==0?.08f:.51f+(pass-1)*.08f,
+                    pass==0?.43f:.08f);
+            }
+            // A few later links give freight a second approach to busy centers.
+            var relief=new List<Link>();
+            var used=new HashSet<int>();
+            foreach(var (_,from,to) in candidates)
+            {
+                var a=centers[from];var b=centers[to];
+                if(a.Rank+b.Rank<5||a.Links>=4||b.Links>=4||used.Contains(from)||used.Contains(to))continue;
+                double length=Separation(a.Point,b.Point);
+                if(length>125000)continue;
+                relief.Add(new Link{A=a,B=b,Length=length});used.Add(from);used.Add(to);
+                if(relief.Count>=Math.Max(2,centers.Count/16))break;
+            }
+            if(relief.Count!=0)SurveyBatch(relief,components,.67f,.05f);
+        }
+
         void Report(float fraction,string text)
         {
             token.ThrowIfCancellationRequested();
             progress?.Invoke(fraction,text);
+        }
+
+        internal static bool HasStarterStreet(RegionalRouting survey,MapPoint center)
+        {
+            // Either orientation is enough. Keep viable valley and waterfront
+            // settlements even if the other street would cross a stream.
+            return survey.TrySurface(new MapPoint(center.X-StarterReach,center.Z),
+                       new MapPoint(center.X+StarterReach,center.Z),RoadType.LocalStreet,out _)||
+                   survey.TrySurface(new MapPoint(center.X,center.Z-StarterReach),
+                       new MapPoint(center.X,center.Z+StarterReach),RoadType.LocalStreet,out _);
         }
 
         void MainStreet(Area area)
@@ -149,14 +169,13 @@ namespace ProjectCounty.Foundation
             if(area.IsCountySeat)c.Rank=Math.Max(2,rank);
             double angle=(((int)(area.PhaseAngle*1000)%11)-5)*.096;
             if(world.Recipe.type=="PL"&&c.Index%3!=0)angle=0;
-            // A survey guaranteed dry east-west frontage, even if the preferred
-            // grid follows a ridge or rotated town plat and will not fit.
-            for(int attempt=0;attempt<5;attempt++)
+            // If the wider routes fail, use the local street reserved by PCW9.
+            for(int attempt=0;attempt<(world.Recipe.version>=9?7:5);attempt++)
             {
-                double a=attempt switch{0=>angle,1=>-angle,2=>Math.PI*.5,_=>0};
+                double a=attempt switch{0=>angle,1=>-angle,2 or 6=>Math.PI*.5,_=>0};
                 c.X=Math.Cos(a);c.Z=Math.Sin(a);
-                c.Reach=attempt switch {3=>115,4=>72,_=>90+c.Rank*15};
-                var type=c.Rank>=3?RoadType.Arterial:c.Rank>=2?RoadType.Collector:RoadType.LocalStreet;
+                c.Reach=attempt switch {3=>115,4=>72,5 or 6=>StarterReach,_=>90+c.Rank*15};
+                var type=attempt>=5||c.Rank<2?RoadType.LocalStreet:c.Rank>=3?RoadType.Arterial:RoadType.Collector;
                 if(!Surface(c.Offset(-c.Reach),c.Offset(c.Reach),type,0,0,out c.Main))continue;
                 if(c.Rank>0)
                     Surface(c.Offset(0,-c.Reach*.82),c.Offset(0,c.Reach*.82),
@@ -167,8 +186,11 @@ namespace ProjectCounty.Foundation
             throw new InvalidOperationException("No usable road alignment at "+area.Name+".");
         }
 
-        void TradeRoutes()
+        List<(double cost,int from,int to)> TradeRoutes()
         {
+            // Dense surveys compare hundreds of thousands of pairs. Keep only
+            // their sort keys here and allocate route objects for selected links.
+            var candidates=new List<(double cost,int from,int to)>();
             // Compare only plausible neighbors. Penalize broad water and rough
             // watersheds before paying for a high resolution road alignment.
             const int n=WorldAtlas.Size;
@@ -194,11 +216,12 @@ namespace ProjectCounty.Foundation
                     }
                     if(wet>steps*.63&&length>22000)continue;
                     double cost=(length+ascent*11+wet*9500)/(1+.042*(a.Rank+b.Rank));
-                    candidates.Add(new Link{A=a,B=b,Length=length,Cost=cost});
+                    candidates.Add((cost,a.Index,b.Index));
                 }
             }
-            candidates.Sort((a,b)=>a.Cost!=b.Cost?a.Cost.CompareTo(b.Cost):
-                a.A.Index!=b.A.Index?a.A.Index.CompareTo(b.A.Index):a.B.Index.CompareTo(b.B.Index));
+            token.ThrowIfCancellationRequested();
+            candidates.Sort();
+            return candidates;
         }
 
         void SurveyBatch(List<Link> batch,Components components,float start,float span)
@@ -227,7 +250,6 @@ namespace ProjectCounty.Foundation
             foreach(var link in batch)
             {
                 token.ThrowIfCancellationRequested();
-                link.Tried=true;
                 if(!RedundantLink(link)&&(TrySharedApproach(link)||link.Route is {Count:>0}&&Install(link)))
                 {
                     components.Join(link);
@@ -259,6 +281,7 @@ namespace ProjectCounty.Foundation
             int initial=roads.NextId,previous=link.From;
             for(int i=0;i<link.Route.Count;i++)
             {
+                token.ThrowIfCancellationRequested();
                 var road=link.Route[i];
                 road.id=roads.NextId;
                 road.startRoadId=previous;

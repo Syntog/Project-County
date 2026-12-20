@@ -10,7 +10,8 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class WorldRecipe
     {
-        public const int CurrentVersion=8;
+        public const int CurrentVersion=9;
+        public const int MaxCounties=300;
         public const int MinStates=2,MaxStates=4;
         // Keep the native terrain grid pitch. PCW7 starts one level deeper in the quadtree.
         internal int RootLevel=>version>=7?1:0;
@@ -33,7 +34,7 @@ namespace ProjectCounty.Foundation
             (conversion==LandConversion.Unrestricted?"-U":"")+(regionalRoads?"-R":"");
         public bool Valid=>version>=1&&version<=CurrentVersion&&TypeName!=null&&seed>=0&&seed<=999999&&
             InRange(rivers)&&InRange(lakes)&&InRange(hills)&&InRange(ocean)&&
-            (HasOcean||ocean==50)&&counties>=4&&counties<=16&&
+            (HasOcean||ocean==50)&&counties>=4&&counties<=(version>=9?MaxCounties:16)&&
             (version<8||states>=MinStates&&states<=MaxStates&&states<=counties)&&
             (conversion==LandConversion.Organic||conversion==LandConversion.Unrestricted)&&(!regionalRoads||version>=6);
         static bool InRange(int n)=>n>=0&&n<=100;
@@ -46,7 +47,7 @@ namespace ProjectCounty.Foundation
             string[] parts=(roads?code[..^2]:code).Split('-');
             // Legacy codes retain their exact spelling. The optional suffix is a
             // land-use decision only. It never enters the physical terrain seed.
-            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,"PCW7"=>7,"PCW8"=>8,_=>0};
+            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,"PCW7"=>7,"PCW8"=>8,"PCW9"=>9,_=>0};
             int fields=generation>=8?9:8;
             bool unrestricted=parts.Length==fields+1&&parts[fields]=="U";
             if((parts.Length!=fields&&!unrestricted)||parts[2].Length!=6)return false;

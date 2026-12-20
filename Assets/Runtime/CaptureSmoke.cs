@@ -47,7 +47,8 @@ namespace ProjectCounty.Foundation
             bool blocks=Array.IndexOf(args,"-blockSmoke")>=0;
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
             bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
-            bool world=setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool dense=Array.IndexOf(args,"-denseSmoke")>=0;
+            bool world=dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -92,6 +93,7 @@ namespace ProjectCounty.Foundation
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(setup)Debug.Log("World setup smoke passed.");
+                else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -655,6 +657,80 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 Call("OpenWorldSetup");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-denseSmoke")>=0)
+                {
+                    Write("draft",new WorldRecipe{type="PL",seed=360183,counties=299});
+                    Call("RequestPreview",true);
+                    Call("UpdatePreview");
+                    var obsolete=Read<System.Threading.Tasks.Task>("previewTask");
+                    var token=Read<System.Threading.CancellationTokenSource>("previewCancel").Token;
+                    while(!obsolete.IsCompleted&&obsolete.Status!=System.Threading.Tasks.TaskStatus.Running)yield return null;
+                    Check(!obsolete.IsCompleted,"Expected the 299-county worker to be running.");
+                    Call("SetCountyCount",300);
+                    Check(token.IsCancellationRequested,"Changing the county count left the previous survey running.");
+                    while(!Ready())yield return null;
+                    var densePreview=Read<object>("preview");
+                    var nation=(GeneratedWorld)densePreview.GetType().GetField("World").GetValue(densePreview);
+                    Check(obsolete.IsCompleted&&nation.Recipe.counties==300&&!nation.Recipe.regionalRoads,"Stale survey shown.");
+                    string size=Screen.width+"x"+Screen.height;
+                    Shot("dense-"+size);
+                    float factor=Read<float>("uiScale"),width=Screen.width/factor,height=Screen.height/factor;
+                    var surface=TerrainWorkshop.PreviewChart(width,height);
+                    void ClickDense(Vector2 p)=>PaintHud(workshop,target,p*Read<float>("uiScale"));
+                    var districts=nation.Counties;
+                    JurisdictionMap.Area chosenSeat=null;
+                    foreach(int number in new[]{255,256})
+                    {
+                        var district=districts.Find("county-"+number);
+                        chosenSeat=districts.SeatOf(district);
+                        Check(chosenSeat!=null&&districts.CountyAt(chosenSeat.Label)==district,"County seat ownership changed.");
+                        Call("FilterPreview",district.Id);
+                        ClickDense(new Vector2((surface.xMax+width)*.5f,529+(height-750)*.75f));
+                        Check(Read<JurisdictionMap.Area>("previewStart")==chosenSeat&&Read<float>("previewZoom")==16,
+                            "County finder did not select "+district.Name);
+                        var offset=new Vector2((float)(chosenSeat.Label.X/nation.ExtentMetres),(float)(chosenSeat.Label.Z/nation.ExtentMetres))
+                            -Read<Vector2>("previewCenter");
+                        var pin=surface.center+new Vector2(offset.x,-offset.y)*(surface.width*16);
+                        Write("previewStart",null);
+                        ClickDense(pin);
+                        Check(Read<JurisdictionMap.Area>("previewStart")==chosenSeat,"Wrong marker selected for "+district.Name);
+                        while(!(bool)type.GetProperty("HasRegion",flags).GetValue(workshop))
+                        {
+                            Call("UpdateRegion");
+                            Check(!Read<bool>("regionFailed"),"High-resolution county preview failed.");
+                            yield return null;
+                        }
+                        Shot("dense-seat-"+number+"-"+size,hover:pin*factor);
+                        Debug.Log($"Preview {district.Id} {district.Name} / {chosenSeat.Name}");
+                    }
+                    Check(Accept()==nation,"Creation replaced the selected survey.");
+                    while(!Visible(TerrainMap.Depth-2))yield return null;
+                    Check(Read<MapPoint>("focus").Equals(chosenSeat.Label),"Opening camera missed the chosen seat.");
+                    var bar=Read<Rect>("toolbar");
+                    ClickDense(new Vector2(bar.x+TerrainWorkshop.TabWidth*3.5f,bar.center.y));
+                    yield return null;
+                    ClickDense(Read<Rect>("inspector").position+new Vector2(194,21));
+                    yield return null;
+                    Check(Read<bool>("seatDirectory")&&Read<IList>("countySeats").Count==300,"Incomplete county directory.");
+                    Shot("dense-directory-"+size);
+                    foreach(int number in new[]{255,256})
+                    {
+                        var district=districts.Find("county-"+number);
+                        var targetSeat=districts.SeatOf(district);
+                        Call("FilterCountySeats",district.Name);
+                        ClickDense(Read<Rect>("inspector").position+new Vector2(204,111));
+                        yield return null;
+                        Check(Read<JurisdictionOverlay>("boundaries").Selected?.Id==targetSeat.Id&&
+                            Read<MapPoint>("focus").Equals(targetSeat.Label),"Directory opened the wrong seat for "+district.Name);
+                        Call("SelectArea",(object)null);
+                        yield return null;
+                    }
+                    Call("CollapseTools");
+                    Call("FitWorld");
+                    for(int i=0;i<10;i++)yield return null;
+                    Shot("dense-nation-"+size);
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-setupSmoke")>=0)
                 {
                     int initialSeed=Read<WorldRecipe>("draft").seed;
@@ -696,7 +772,7 @@ namespace ProjectCounty.Foundation
                     Check(Read<WorldRecipe>("draft").ExtentMiles==1000,"Legacy code lost its scale.");
                     Shot("compare-"+suffix);
                     Click(right-65,445+(h-750)*.75f+46);
-                    Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the PCW8 map.");
+                    Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the original map.");
                     Click(right+65,445+(h-750)*.75f+46);
                     Check(Read<object>("reference")==null,"Unpin failed.");
                     int seed=original.seed;

@@ -76,6 +76,7 @@ public static class WorldGenerationCheck
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
         VerifyStates();
+        VerifyLargeSurvey();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
             "lost the PCW6 settlement survey or leading zeros");
@@ -181,8 +182,7 @@ public static class WorldGenerationCheck
     public static void VerifyStates()
     {
         const string code="PCW8-RV-004812-84-36-67-50-11-03";
-        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.states==3&&recipe.counties==11&&
-            new WorldRecipe().Code=="PCW8-CO-360183-50-50-50-50-08-04",
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.states==3&&recipe.counties==11,
             "state and county counts must round trip in new world codes");
         Require(WorldRecipe.TryParse(code+"-U-R",out var full)&&full.Code==code+"-U-R"&&
             !WorldRecipe.TryParse("PCW7-RV-004812-84-36-67-50-11-03",out _)&&
@@ -191,6 +191,8 @@ public static class WorldGenerationCheck
 
         var original=GeneratedWorld.Generate(recipe);
         Check(original);
+        Require(original.States.Areas[0].Name=="Marquette"&&original.Counties.Find("county-0").Name=="Mason County"&&
+            original.Counties.Find("city-0").Name=="Ridgemont","a PCW8 state, county or seat was renamed");
         var map=new TerrainMap(world:original,manualRoadsOnly:true);
         var path=Path.Combine(Path.GetTempPath(),"County-states-"+Guid.NewGuid().ToString("N")+".json");
         try
@@ -217,6 +219,133 @@ public static class WorldGenerationCheck
         Check(GeneratedWorld.Generate(new WorldRecipe{type="MT",hills=100,counties=4}));
         Check(GeneratedWorld.Generate(new WorldRecipe{type="AR",counties=16}));
         Debug.Log("State surveys passed for river valleys, mountains and islands, including county changes and save replay.");
+    }
+
+    [MenuItem("Project County/Verify 300 Counties")]
+    public static void VerifyLargeSurvey()
+    {
+        const string code="PCW9-PL-360183-50-50-50-50-300-04";
+        Require(new WorldRecipe().Code=="PCW9-CO-360183-50-50-50-50-08-04","new world default changed");
+        for(int v=1;v<=8;v++)
+        {
+            string prefix=$"PCW{v}-PL-360183-50-50-50-50-",suffix=v==8?"-04":"";
+            string old=prefix+"16"+suffix;
+            Require(WorldRecipe.TryParse(old,out var prior)&&prior.Code==old&&prior.counties==16&&
+                !WorldRecipe.TryParse(prefix+"17"+suffix,out _),"legacy county range changed in "+old);
+        }
+        foreach(int n in new[]{4,8,16,17,99,100,254,255,256,299,300})
+        {
+            string full=$"PCW9-PL-360183-50-50-50-50-{n:D2}-04-U-R";
+            Require(WorldRecipe.TryParse(full,out var parsed)&&parsed.counties==n&&parsed.Code==full,
+                "incorrect county count or options in "+full);
+        }
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.counties==300&&
+            !WorldRecipe.TryParse("PCW9-PL-360183-50-50-50-50-03-02",out _)&&
+            !WorldRecipe.TryParse("PCW9-PL-360183-50-50-50-50-301-04",out _),"invalid county limits");
+        var states=Names(PlaceNames.States,200);
+        var counties=Names(PlaceNames.Counties,1000," County");
+        var cities=Names(PlaceNames.Cities,2500);
+        static HashSet<string> Names(IReadOnlyList<string> names,int expected,string suffix="")
+        {
+            Require(names.Count==expected,"unexpected number of place names, expected "+expected);
+            var unique=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(string name in names)
+                Require(!string.IsNullOrWhiteSpace(name)&&name.Trim()==name&&name.EndsWith(suffix,StringComparison.Ordinal)&&
+                    name.Length<=80&&unique.Add(name),"invalid or duplicate place name: "+name);
+            return unique;
+        }
+
+        try
+        {
+            GeneratedWorld.Generate(recipe,new CancellationToken(true));
+            throw new InvalidOperationException("A cancelled county preview finished generation.");
+        }
+        catch(OperationCanceledException){}
+        long before=GC.GetTotalMemory(true);
+        var timer=Stopwatch.StartNew();
+        var preview=GeneratedWorld.Generate(recipe);
+        timer.Stop();
+        long retained=GC.GetTotalMemory(true)-before;
+        Debug.Log($"300 counties generated in {timer.Elapsed.TotalSeconds:F2}s, managed heap delta {retained/1048576.0:F1} MiB.");
+        Check(preview);
+        Require(preview.Counties.Find("county-255").Name=="Rockbridge County"&&
+            preview.Counties.Find("city-255").Name=="Freedom"&&
+            preview.Counties.Find("county-256").Name=="Hocking County"&&
+            preview.Counties.Find("city-256").Name=="Sunset"&&
+            preview.States.StateFor(preview.Counties.Find("county-256")).Name=="Superior",
+            "PCW9 names changed across the 255/256 boundary");
+        foreach(var state in preview.States.Areas)
+            Require(states.Remove(state.Name),"unknown or reused state name: "+state.Name);
+        foreach(var area in preview.Counties.Areas)
+            Require((area.IsCity?cities:counties).Remove(area.Name),"unknown or reused place name: "+area.Name);
+        var sparse=recipe.Copy();
+        sparse.counties=8;
+        CompareStates(preview,GeneratedWorld.Generate(sparse));
+        var map=new TerrainMap(world:preview,manualRoadsOnly:true);
+        VerifyCountyPicks(map);
+        // One claimed seat and one free seat on opposite sides of the old
+        // byte limit. Both must retain their own residents after restoration.
+        using(var session=new TerrainSession(map))
+        {
+            foreach(int index in new[]{255,256})
+            {
+                var seat=map.Jurisdictions.Find("city-"+index);
+                Require(SurveyCheck.Street(session,seat.Label,225,out var road)&&session.BuildRoad(road)&&
+                    session.PlaceTown(seat.Label),"could not found "+seat.Id);
+            }
+            var town=map.Towns.InArea("city-255");
+            Require(town!=null&&session.ManageCity(town.Id,MunicipalAction.Claim,town.MunicipalRevision),
+                "could not claim the first seat");
+        }
+
+        var restored=GameSaveCheck.RestoreSurvey(map,preview.Counties.Find("city-256"));
+        VerifyReplay(restored);
+        var remote=new TerrainMap();
+        using var host=new TerrainSession(restored);
+        using var guest=new TerrainSession(remote);
+        host.SetSimulationSpeed(0);
+        host.Host(0);
+        guest.Join("127.0.0.1",host.Port);
+        timer.Restart();
+        while(!guest.Ready&&timer.ElapsedMilliseconds<60000)
+        {host.Pump();guest.Pump();Thread.Sleep(10);}
+        Require(guest.Ready,"300 county join failed: "+guest.Status);
+        VerifyReplay(remote);
+        Require(!guest.CanManageCity(remote.Towns.InArea("city-255"))&&guest.CanManageCity(remote.Towns.InArea("city-256")),
+            "joining a large survey mixed up authority for the neighboring IDs");
+        Debug.Log("300 counties passed preview, founding, seat claims, save/load and multiplayer.");
+
+        void VerifyReplay(TerrainMap copy)
+        {
+            Compare(map,copy);
+            CompareStates(preview,copy.World);
+            VerifyCountyPicks(copy);
+            for(int i=255;i<=256;i++)
+            {
+                var town=copy.Towns.InArea("city-"+i);
+                Require(town!=null&&town.Claimed==(i==255)&&town.Residents>0&&
+                    town.ResidentsByCounty.TryGetValue("county-"+i,out int residents)&&residents==town.Residents,
+                    "wrong claim or resident ownership for city-"+i);
+            }
+        }
+    }
+
+    static void VerifyCountyPicks(TerrainMap map)
+    {
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(int i=0;i<300;i++)
+        {
+            var county=map.Jurisdictions.Find("county-"+i);
+            var seat=map.Jurisdictions.SeatOf(county);
+            Require(county!=null&&names.Add(county.Name)&&seat!=null&&seat.Id=="city-"+i&&
+                seat.IsCountySeat&&seat.CountyId==county.Id,"wrong name or seat for county-"+i);
+            var p=seat.Label;
+            int x=(int)(p.X/map.World.CellSize),z=(int)(p.Z/map.World.CellSize);
+            Require(map.World.CountyAt(x,z)==i&&map.Jurisdictions.CountyAt(p)==county&&
+                map.Jurisdictions.CountyAt(county.Label)==county&&map.Jurisdictions.CityAt(p)==seat&&
+                map.World.States.StateAt(p)==map.World.States.StateFor(county),
+                "county ownership or selection mismatch for "+county.Id);
+        }
     }
 
     static void CompareStates(GeneratedWorld a,GeneratedWorld b)

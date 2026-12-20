@@ -77,7 +77,7 @@ namespace ProjectCounty.Foundation
         [MenuItem("Project County/Verify Regional Road Water Clearance")]
         public static void VerifyWaterClearance()
         {
-            // The largest county count and wet settings make short shoreline
+            // The original maximum and wet settings make short shoreline
             // clips more likely. Sample both edges every five meters as well.
             Check(new WorldRecipe{type="GL",seed=742196,counties=16,rivers=80,lakes=100,regionalRoads=true},surfaceStep:5);
             Check(new WorldRecipe{type="MX",seed=192356,counties=16,rivers=90,hills=96,ocean=78,regionalRoads=true},surfaceStep:5);
@@ -86,12 +86,44 @@ namespace ProjectCounty.Foundation
             Debug.Log("System 04 water clearance sweep passed. Great Lakes, mixed, coastal and rolling hills.");
         }
 
+        [MenuItem("Project County/Verify Regional Roads in 300 Counties")]
+        public static void VerifyDense()
+        {
+            var recipe=new WorldRecipe{version=9,type="PL",seed=360183,counties=300,states=4,regionalRoads=true};
+            Check(recipe,save:true,liveCities:true,surfaceStep:0);
+            // A narrow tributary near a site on this seed passed the original
+            // 25 m frontage samples but left no room for a starting road.
+            var valley=GeneratedWorld.Generate(new WorldRecipe{version=9,type="RV",seed=360183,
+                counties=300,hills=100,regionalRoads=true});
+            var survey=new RegionalRouting(new TerrainMap(world:valley,manualRoadsOnly:true),default);
+            foreach(var site in valley.Counties.Areas.Where(a=>a.IsCity))
+            {
+                Require(RegionalRoads.HasStarterStreet(survey,site.Label),"no starter street at "+site.Name);
+            }
+            Debug.Log("System 04 passed. All 300 county seats served, road edits restored and network replicated.");
+        }
+
         static ulong Check(WorldRecipe recipe,bool save=false,bool liveCities=false,int surfaceStep=15)
         {
             Require(WorldRecipe.TryParse(recipe.Code,out var parsed)&&parsed.regionalRoads&&parsed.Code==recipe.Code,
                 "the regional recipe did not round trip");
             var world=GeneratedWorld.Generate(parsed);
             var map=new TerrainMap(world:world,manualRoadsOnly:true);
+            if(recipe.counties>16)
+            {
+                Require(world.Counties.Areas.Where(a=>a.IsCountySeat).Select(a=>a.CountyId).Distinct().Count()==recipe.counties,
+                    "the road survey is missing seats");
+                // Cancel after constructing the town streets. A retry must
+                // start clean, without installing any partial network.
+                using var stop=new System.Threading.CancellationTokenSource();
+                try
+                {
+                    RegionalRoads.Build(world,stop.Token,(fraction,_)=>{if(fraction>0)stop.Cancel();});
+                    throw new InvalidOperationException("The cancelled road survey returned a partial network.");
+                }
+                catch(OperationCanceledException error)when(error.CancellationToken==stop.Token){}
+                Require(!map.StarterRoadsInitialized&&map.Roads.Roads.Count==0,"cancellation modified the map");
+            }
             var clock=Stopwatch.StartNew();
             map.InstallRegionalRoads(RegionalRoads.Build(world));
             clock.Stop();
@@ -511,9 +543,13 @@ namespace ProjectCounty.Foundation
         static TownRecord[] FoundSeats(TerrainMap map,TerrainSession session,Dictionary<int,int> components)
         {
             int labels=0;
-            foreach(var area in map.BaseJurisdictions.Areas)
+            // Serve every settlement, but limit the number of simulated player
+            // cities in the growth and multiplayer portion of a dense survey.
+            var sites=map.BaseJurisdictions.Areas.Where(a=>a.IsCountySeat);
+            if(map.World.Recipe.counties>16)
+                sites=sites.OrderByDescending(a=>a.CountyId is "county-255" or "county-256").Take(16);
+            foreach(var area in sites)
             {
-                if(!area.IsCountySeat)continue;
                 labels++;
                 session.PlaceTown(area.Label);
             }

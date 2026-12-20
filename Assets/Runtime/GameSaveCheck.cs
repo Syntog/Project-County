@@ -83,6 +83,30 @@ namespace ProjectCounty.Foundation
             finally {if(Directory.Exists(root))Directory.Delete(root,true);}
         }
 
+        // Reopen a real archive without a current map. The recipe must rebuild
+        // the survey before resolving the saved camera and city references.
+        public static TerrainMap RestoreSurvey(TerrainMap source,JurisdictionMap.Area seat)
+        {
+            string root=Path.Combine(Path.GetTempPath(),"ProjectCountySurvey-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                var saves=new GameSaves(root);
+                var game=new GameState{focusX=seat.Label.X,focusZ=seat.Label.Z,range=1600,pitch=65,
+                    boundaries=true,stateLines=true,settlementLines=true};
+                saves.Write(source,null,game,"Large county survey");
+                var file=saves.Read(saves.List().Single());
+                var restored=new TerrainMap();
+                restored.LoadSave(file);
+                var center=new MapPoint(file.game.focusX,file.game.focusZ);
+                Require(file.game.boundaries&&file.game.stateLines&&file.game.settlementLines&&
+                    restored.Jurisdictions.CityAt(center)?.Id==seat.Id&&
+                    restored.Jurisdictions.CountyAt(center)?.Id==seat.CountyId,
+                    "Large survey lost its focused seat, county or boundary layers.");
+                return restored;
+            }
+            finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+        }
+
         // Share the generated fixtures with WorldGenerationCheck. Loading
         // alternates sizes in one live session, like switching named saves.
         public static void VerifyScale(GeneratedWorld legacy,GeneratedWorld compact)

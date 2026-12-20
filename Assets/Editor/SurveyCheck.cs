@@ -145,7 +145,7 @@ public static class SurveyCheck
         }
     }
 
-    static bool Street(TerrainSession session,MapPoint p,double reach,out RoadRequest road)
+    internal static bool Street(TerrainSession session,MapPoint p,double reach,out RoadRequest road)
     {
         for(int i=0;i<4;i++)
         {

@@ -100,7 +100,7 @@ namespace ProjectCounty.Foundation
             {
                 if(!marker.Area.IsCountySeat||preview.World.States!=null&&!showCities)continue;
                 var at=new Vector2(chart.x+marker.Center.x*size,chart.yMax-marker.Center.y*size);
-                SiteSymbol(at,6,true);
+                SiteSymbol(at,draft.counties>48?3:6,true);
             }
             float pulse=12+Mathf.PingPong(Time.unscaledTime*8,6);
             Fill(new Rect(chosen.x-pulse,chosen.y-pulse,2*pulse,2*pulse),new Color(1,.78f,.24f,.38f),pulse);

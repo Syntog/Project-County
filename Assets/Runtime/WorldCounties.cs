@@ -16,11 +16,11 @@ namespace ProjectCounty.Foundation
             "Thorn","Union","Valley","Willow","York"};
         internal static string CountyName(int seed,int id)=>Names[(seed+id*7)%Names.Length]+" County";
 
-        public static JurisdictionMap Survey(WorldAtlas atlas,WorldRecipe recipe,out byte[] ownership)
+        public static JurisdictionMap Survey(WorldAtlas atlas,WorldRecipe recipe,out ushort[] ownership)
         {
             int count=recipe.counties;
             int seed=recipe.seed;
-            var pixels=ownership=new byte[N*N];
+            var pixels=ownership=new ushort[N*N];
             var borders=new List<Border>();
             var ids=new Dictionary<(int,int),int>();
             var areas=new List<Area>();
@@ -148,7 +148,7 @@ namespace ProjectCounty.Foundation
                         for(int col=low;col<high;col++)
                         {
                             int index=row*N+col;
-                            pixels[index]=(byte)id;
+                            pixels[index]=(ushort)id;
                             double dx=col+.5-(u+x)*Stride*.5,dz=row+.5-(v+z)*Stride*.5;
                             double score=dx*dx+dz*dz+(atlas.Water[index]!=0?N*N*3:0);
                             if(score>=best)continue;

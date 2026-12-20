@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -114,7 +115,9 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        public static WorldAtlas Generate(WorldRecipe r)
+        public static WorldAtlas Generate(WorldRecipe r)=>Generate(r,default);
+
+        internal static WorldAtlas Generate(WorldRecipe r,CancellationToken token)
         {
             if(r==null)throw new ArgumentNullException(nameof(r));
             var shape=Preset(r.type);
@@ -122,9 +125,11 @@ namespace ProjectCounty.Foundation
             int rivers=r.rivers,lakes=r.lakes,hills=r.hills,ocean=r.ocean;
             lock(gate)
             {
+                token.ThrowIfCancellationRequested();
                 if(cached==null||cached.Shape!=shape||cached.Key!=key)
-                    cached=new Watershed(shape,key);
-                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r);
+                    cached=new Watershed(shape,key,token);
+                token.ThrowIfCancellationRequested();
+                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r,token);
             }
         }
 
@@ -205,7 +210,7 @@ namespace ProjectCounty.Foundation
             readonly double[] centre, radius;
             readonly bool vertical;
 
-            public Watershed(Landform shape,uint key)
+            public Watershed(Landform shape,uint key,CancellationToken token)
             {
                 Key=key;Shape=shape;
                 Tidal=shape==Landform.Coastal||shape==Landform.Mixed||shape==Landform.Islands;
@@ -229,8 +234,10 @@ namespace ProjectCounty.Foundation
                         radius[i]=Step*(1.55+.48*noise.At(t/50,0,54));
                     }
                 }
-                Parallel.For(0,Size,workers,z=>MakeRow(z,noise,soil,basins));
-                RouteWater();
+                Parallel.For(0,Size,new ParallelOptions{MaxDegreeOfParallelism=workers.MaxDegreeOfParallelism,
+                    CancellationToken=token},z=>MakeRow(z,noise,soil,basins));
+                RouteWater(token);
+                token.ThrowIfCancellationRequested();
                 ChooseLakeDepths();
             }
 
@@ -377,7 +384,7 @@ namespace ProjectCounty.Foundation
             // FIFO height buckets implement a priority flood. A depression
             // receives its rim elevation, so a lake has one flat water level.
             // Flow follows previously removed cells, never uphill or in cycles.
-            void RouteWater()
+            void RouteWater(CancellationToken token)
             {
                 int[] head=new int[65536],tail=new int[65536],links=Links,order=new int[Count];
                 int[] offsets={-Size,1,Size,-1,1-Size,Size+1,Size-1,-Size-1};
@@ -399,6 +406,7 @@ namespace ProjectCounty.Foundation
                     {
                         int i=entry-1,x=i&Mask,down=-1,bestDrop=-1;
                         uint tie=0;
+                        if((count&16383)==0)token.ThrowIfCancellationRequested();
                         order[count++]=i;
                         for(int k=0;k<8;k++)
                         {
@@ -489,7 +497,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,WorldRecipe recipe)
+        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,WorldRecipe recipe,CancellationToken token)
         {
             // The cached watershed has no physical scale. Previews of old and
             // new codes can share it while using independent survey distances.
@@ -542,10 +550,12 @@ namespace ProjectCounty.Foundation
                         HighPeaks?RaiseHighlands(original+3):level+3;
                 }
             });
+            token.ThrowIfCancellationRequested();
             if(Alpine)ShapeFoothills();
             var fresh=Distances(false);
             var salt=baseMap.Tidal?Distances(true):null;
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));
+            token.ThrowIfCancellationRequested();
             if(version>=3)Shores=new WorldShorelines(this,baseMap.Links,baseMap.Flow,baseMap.Key,workers);
         }
 
