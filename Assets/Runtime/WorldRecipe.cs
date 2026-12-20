@@ -10,12 +10,13 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class WorldRecipe
     {
-        public const int CurrentVersion=7;
+        public const int CurrentVersion=8;
+        public const int MinStates=2,MaxStates=4;
         // Keep the native terrain grid pitch. PCW7 starts one level deeper in the quadtree.
         internal int RootLevel=>version>=7?1:0;
         public int ExtentMiles=>1000>>RootLevel;
         public double ExtentMetres=>TerrainMap.Extent/(1<<RootLevel);
-        public int version=CurrentVersion,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8;
+        public int version=CurrentVersion,seed=360183,rivers=50,lakes=50,hills=50,ocean=50,counties=8,states=4;
         public string type="CO";
         public LandConversion conversion;
         public bool regionalRoads;
@@ -28,10 +29,12 @@ namespace ProjectCounty.Foundation
         };
         public string Code=>FormattableString.Invariant(
             $"PCW{version}-{type}-{seed:D6}-{rivers:D2}-{lakes:D2}-{hills:D2}-{(HasOcean?ocean:50):D2}-{counties:D2}")+
+            (version>=8?FormattableString.Invariant($"-{states:D2}"):"")+
             (conversion==LandConversion.Unrestricted?"-U":"")+(regionalRoads?"-R":"");
         public bool Valid=>version>=1&&version<=CurrentVersion&&TypeName!=null&&seed>=0&&seed<=999999&&
             InRange(rivers)&&InRange(lakes)&&InRange(hills)&&InRange(ocean)&&
             (HasOcean||ocean==50)&&counties>=4&&counties<=16&&
+            (version<8||states>=MinStates&&states<=MaxStates&&states<=counties)&&
             (conversion==LandConversion.Organic||conversion==LandConversion.Unrestricted)&&(!regionalRoads||version>=6);
         static bool InRange(int n)=>n>=0&&n<=100;
         public static bool TryParse(string text,out WorldRecipe recipe)
@@ -43,14 +46,16 @@ namespace ProjectCounty.Foundation
             string[] parts=(roads?code[..^2]:code).Split('-');
             // Legacy codes retain their exact spelling. The optional suffix is a
             // land-use decision only. It never enters the physical terrain seed.
-            bool unrestricted=parts.Length==9&&parts[8]=="U";
-            if((parts.Length!=8&&!unrestricted)||parts[2].Length!=6)return false;
-            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,"PCW7"=>7,_=>0};
+            int generation=parts[0] switch {"PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,"PCW6"=>6,"PCW7"=>7,"PCW8"=>8,_=>0};
+            int fields=generation>=8?9:8;
+            bool unrestricted=parts.Length==fields+1&&parts[fields]=="U";
+            if((parts.Length!=fields&&!unrestricted)||parts[2].Length!=6)return false;
             var r=new WorldRecipe {version=generation,type=parts[1],regionalRoads=roads};
             if(unrestricted)r.conversion=LandConversion.Unrestricted;
             bool Read(int i,out int n)=>int.TryParse(parts[i],NumberStyles.None,CultureInfo.InvariantCulture,out n);
             if(!Read(2,out r.seed)||!Read(3,out r.rivers)||!Read(4,out r.lakes)||!Read(5,out r.hills)||
-                !Read(6,out r.ocean)||!Read(7,out r.counties)||!r.Valid)return false;
+                !Read(6,out r.ocean)||!Read(7,out r.counties)||
+                generation>=8&&(parts[8].Length!=2||!Read(8,out r.states))||!r.Valid)return false;
             recipe=r;
             return true;
         }

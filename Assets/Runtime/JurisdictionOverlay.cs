@@ -51,6 +51,8 @@ namespace ProjectCounty.Foundation
             internal Label(JurisdictionMap.Area area,Rect box){Area=area;Box=box;}
         }
 
+        internal static readonly Color StateColor=new Color32(163,226,255,255);
+        internal static readonly Color StateShadow=new Color32(18,39,60,255);
         static readonly Color CountyColor=new(.99f,.80f,.48f);
         static readonly Color CityColor=new(.55f,.98f,.86f);
         static readonly Vector2[] LabelOffsets={
@@ -59,7 +61,8 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,List<Segment>> paths=new();
         readonly Dictionary<int,SurveyPath> survey=new();
         readonly Plane[] frustum=new Plane[6];
-        readonly List<int> cityBorders=new(),countyBorders=new();
+        readonly List<int> cityBorders=new(),countyBorders=new(),stateBorders=new();
+        readonly List<(StateSurvey.State State,Rect Box)> stateLabels=new();
         readonly HashSet<int> pinned=new(),seen=new();
         readonly List<Label> labels=new();
         readonly List<JurisdictionMap.Area> labelOrder=new();
@@ -75,7 +78,14 @@ namespace ProjectCounty.Foundation
         MapPoint previousOrigin;
         public IReadOnlyList<Label> Labels=>labels;
         public JurisdictionMap.Area Selected=>map.Jurisdictions.Find(selectedId);
+        public IReadOnlyList<(StateSurvey.State State,Rect Box)> StateLabels=>stateLabels;
+        // Older maps have a single coupled county and city layer.
         public bool Visible {get;set;}=true;
+        bool states=true,settlements=true;
+        public bool StateLines {get=>map.World?.States!=null&&states;set=>states=value;}
+        public bool SettlementLines {get=>map.World?.States==null?Visible:settlements;set=>settlements=value;}
+        int Layers=>(Visible?1:0)|(SettlementLines?2:0)|(StateLines?4:0);
+        int previousLayers;
 
         public JurisdictionOverlay(TerrainMap map)
         {
@@ -110,8 +120,9 @@ namespace ProjectCounty.Foundation
 
         public bool IsLabel(Vector2 pointer)
         {
-            if(!Visible)return false;
-            foreach(var label in labels)if(label.Box.Contains(pointer))return true;
+            if(StateLines)foreach(var label in stateLabels)if(label.Box.Contains(pointer))return true;
+            foreach(var label in labels)
+                if((label.Area.IsCity?SettlementLines:Visible)&&label.Box.Contains(pointer))return true;
             return false;
         }
 
@@ -124,6 +135,8 @@ namespace ProjectCounty.Foundation
                 paths.Clear();survey.Clear();countyBorders.Clear();cityBorders.Clear();
                 AddBorders(false,countyBorders);
                 AddBorders(true,cityBorders);
+                stateBorders.Clear();
+                if(map.World?.States!=null)stateBorders.AddRange(map.World.States.BorderIds);
                 labelOrder.Clear();
                 labelOrder.AddRange(catalog.Areas);
                 labelOrder.Sort((a,b)=>
@@ -133,11 +146,13 @@ namespace ProjectCounty.Foundation
                 });
                 dirty=true;
             }
-            if(!Visible)return;
-            if(!dirty&&width==previousWidth&&height==previousHeight&&range==previousRange&&
+            int layers=Layers;
+            if(layers==0)return;
+            if(!dirty&&layers==previousLayers&&width==previousWidth&&height==previousHeight&&range==previousRange&&
                 camera.transform.position==previousPosition&&camera.transform.rotation==previousRotation&&
                 previousOrigin.X==origin.X&&previousOrigin.Z==origin.Z)return;
             dirty=false;
+            previousLayers=layers;
             previousWidth=width;previousHeight=height;previousRange=range;
             previousPosition=camera.transform.position;previousRotation=camera.transform.rotation;previousOrigin=origin;
             if(survey.Count>0)
@@ -149,7 +164,10 @@ namespace ProjectCounty.Foundation
                 GeometryUtility.CalculateFrustumPlanes(projection*camera.worldToCameraMatrix,frustum);
             }
             float near=camera.nearClipPlane+.03f,far=camera.farClipPlane;
-            foreach(var pair in paths)ProjectBorder(pair.Key,pair.Value);
+            if(Visible||StateLines)
+                foreach(int index in Visible?countyBorders:stateBorders)ProjectBorder(index,paths[index]);
+            if(SettlementLines)
+                foreach(int index in cityBorders)ProjectBorder(index,paths[index]);
 
             void ProjectBorder(int index,List<Segment> output)
             {
@@ -249,15 +267,25 @@ namespace ProjectCounty.Foundation
             area.SettlementType switch {"Town"=>3,"Village"=>4,"Hamlet"=>5,_=>2};
 
         public void PlaceLabels(Camera camera,MapPoint focus,MapPoint origin,float range,float scale,
-            Rect viewport,IReadOnlyList<Rect> reserved,Func<JurisdictionMap.Area,float> labelWidth)
+            Rect viewport,IReadOnlyList<Rect> reserved,Func<JurisdictionMap.Area,float> labelWidth,
+            Func<StateSurvey.State,float> stateWidth)
         {
             labels.Clear();
-            if(!Visible||catalog==null)return;
+            stateLabels.Clear();
+            if(Layers==0||catalog==null)return;
             float distance=range/catalog.ZoomScale;
             if(distance<8000)return;
+            if(StateLines&&distance>=85000)
+            {
+                foreach(var state in map.World.States.Areas)
+                    if(Project(state.Label,out var anchor)&&Place(anchor,stateWidth(state),25,out var box))
+                        stateLabels.Add((state,box));
+            }
+            if(!Visible&&!SettlementLines)return;
             foreach(var area in labelOrder)
             {
                 bool city=area.IsCity;
+                if(!(city?SettlementLines:Visible))continue;
                 if(!city&&distance<60000)continue;
                 if(city&&!area.IsCountySeat&&!string.IsNullOrEmpty(area.CountyId))
                 {
@@ -268,18 +296,21 @@ namespace ProjectCounty.Foundation
                 if(!Project(area.Label,out var anchor))continue;
                 float width=Mathf.Clamp(labelWidth(area),city?49:68,210);
                 float height=city?17:21;
+                if(Place(anchor,width,height,out var box))labels.Add(new Label(area,box));
+            }
+
+            bool Place(Vector2 anchor,float width,float height,out Rect box)
+            {
                 foreach(var offset in LabelOffsets)
                 {
                     Vector2 at=anchor+offset;
-                    var box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
+                    box=new Rect(at.x-width*.5f,at.y-height*.5f,width,height);
                     if(box.xMin<viewport.xMin||box.xMax>viewport.xMax||
                         box.yMin<viewport.yMin||box.yMax>viewport.yMax)continue;
-                    if(Available(box,reserved))
-                    {
-                        labels.Add(new Label(area,box));
-                        break;
-                    }
+                    if(Available(box,reserved))return true;
                 }
+                box=default;
+                return false;
             }
 
             bool Project(MapPoint point,out Vector2 location)
@@ -296,13 +327,14 @@ namespace ProjectCounty.Foundation
         bool Available(Rect box,IReadOnlyList<Rect> reserved)
         {
             foreach(var rect in reserved)if(box.Overlaps(rect))return false;
+            foreach(var label in stateLabels)if(box.Overlaps(label.Box))return false;
             foreach(var label in labels)if(box.Overlaps(label.Box))return false;
             return true;
         }
 
         public void Draw(int width,int height,float range,bool phaseView=false)
         {
-            if(!Visible||catalog==null||Event.current.type!=EventType.Repaint||!material.SetPass(0))return;
+            if(Layers==0||catalog==null||Event.current.type!=EventType.Repaint||!material.SetPass(0))return;
             GL.PushMatrix();
             GL.LoadPixelMatrix(0,width,height,0);
             GL.Begin(GL.QUADS);
@@ -313,10 +345,18 @@ namespace ProjectCounty.Foundation
                 float distance=Fade(75000,1600000,range);
                 countyStyle=new LineStyle(Mathf.Lerp(2.2f,1.15f,distance),Mathf.Lerp(.85f,.74f,distance));
             }
-            DrawGroup(countyBorders,countyStyle,phaseView?Color.gray:CountyColor);
-            DrawGroup(cityBorders,Appearance(true,false,range,catalog.ZoomScale),phaseView?Color.white:CityColor);
+            if(Visible)DrawGroup(countyBorders,countyStyle,phaseView?Color.gray:CountyColor);
+            if(StateLines)
+            {
+                float widthPixels=Mathf.Lerp(3.6f,2.25f,Fade(75000,1050000,range));
+                foreach(int id in stateBorders)
+                    DrawBorder(paths[id],new LineStyle(widthPixels+2.5f,.92f),StateShadow);
+                foreach(int id in stateBorders)
+                    DrawBorder(paths[id],new LineStyle(widthPixels,1),StateColor);
+            }
+            if(SettlementLines)DrawGroup(cityBorders,Appearance(true,false,range,catalog.ZoomScale),phaseView?Color.white:CityColor);
             var selected=Selected;
-            if(selected!=null)
+            if(selected!=null&&(selected.IsCity?SettlementLines:Visible))
             {
                 seen.Clear();
                 var style=Appearance(selected.IsCity,true,range,catalog.ZoomScale);

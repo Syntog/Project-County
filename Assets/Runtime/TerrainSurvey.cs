@@ -28,15 +28,19 @@ namespace ProjectCounty.Foundation
             this.basis=basis;this.atlas=atlas;this.recipe=recipe;
         }
 
-        public static JurisdictionMap Build(WorldAtlas basis,GeneratedWorld world,out byte[] pixels)
+        public static JurisdictionMap Build(WorldAtlas basis,GeneratedWorld world,out byte[] pixels,out StateSurvey states)
         {
             var survey=new TerrainSurvey(basis,world.Atlas,world.Recipe);
             var rim=new Ring{new(0,0),new(N,0),new(N,N),new(0,N)};
             survey.polygons.Add(rim);
             survey.junctions.UnionWith(rim);
-            survey.Divide(rim,world.Recipe.counties);
+            StateSurvey.State[] regions=null;
+            if(world.Recipe.version>=8)regions=survey.SurveyStates(rim);
+            else survey.Divide(rim,world.Recipe.counties);
             pixels=new byte[N*N];
-            return survey.Publish(pixels,world);
+            var counties=survey.Publish(pixels,world);
+            states=regions==null?null:new StateSurvey(regions,counties,world.Recipe.counties);
+            return counties;
         }
 
         static int Index(int x,int z)=>Math.Clamp(z,0,N-1)*N+Math.Clamp(x,0,N-1);
@@ -115,9 +119,65 @@ namespace ProjectCounty.Foundation
             return land;
         }
 
-        void Divide(Ring ring,int count)
+        StateSurvey.State[] SurveyStates(Ring rim)
         {
-            if(count==1)return;
+            // Finish every state first. The county count must never affect
+            // a route, a trunk river choice, or a state-to-state junction.
+            Divide(rim,recipe.states);
+            var roots=polygons.ToArray();
+            var land=new long[roots.Length];
+            var water=new long[roots.Length];
+            var outlines=new Point[roots.Length][];
+            var labels=new Point[roots.Length];
+            for(int i=0;i<roots.Length;i++)
+            {
+                var ring=roots[i];
+                labels[i]=Metres(CountyLabel(Land(ring))).Point;
+                // County T-junctions will insert vertices in both neighbouring
+                // rings. Snapshot the permanent state boundary before that.
+                var points=outlines[i]=new Point[ring.Count+1];
+                for(int k=0;k<ring.Count;k++)points[k]=Metres(ring[k]).Point;
+                points[^1]=points[0];
+                Rows(ring,1,(z,x,end)=>{
+                    for(int cell=z*N+x;cell<z*N+end;cell++)
+                    {
+                        int wet=atlas.Shores.Coverage(cell);
+                        land[i]+=255-wet;
+                        water[i]+=wet;
+                    }
+                });
+            }
+
+            // Reserve a county for every state. Distribute the rest by dry
+            // area using odd divisors, breaking ties in stable survey order.
+            var counts=new int[roots.Length];
+            Array.Fill(counts,1);
+            for(int n=roots.Length;n<recipe.counties;n++)
+            {
+                int next=0;
+                for(int i=1;i<roots.Length;i++)
+                    if(land[i]*(2*counts[next]+1)>land[next]*(2*counts[i]+1))next=i;
+                counts[next]++;
+            }
+
+            var states=new StateSurvey.State[roots.Length];
+            var counties=new List<Ring>(recipe.counties);
+            double unit=Square((double)recipe.ExtentMiles/N)/255;
+            for(int i=0;i<roots.Length;i++)
+            {
+                states[i]=new StateSurvey.State(recipe.seed,i,counts[i],labels[i],outlines[i],
+                    land[i]*unit,water[i]*unit);
+                Divide(roots[i],counts[i],counties);
+            }
+            // Use the same order for county IDs, atlas ownership and edge picks.
+            polygons.Clear();
+            polygons.AddRange(counties);
+            return states;
+        }
+
+        void Divide(Ring ring,int count,List<Ring> leaves=null)
+        {
+            if(count==1){leaves?.Add(ring);return;}
             var land=Land(ring);
             // The two banks can have different tributaries. Ignore landmarks
             // beyond the parent divide so each side meets it independently.
@@ -133,7 +193,7 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<N;i++)if((target-=bins[i])<0)return i;
                 return N/2;
             }
-            bool trunk=atlas.ValleyTrunk!=null&&count==recipe.counties;
+            bool trunk=atlas.ValleyTrunk!=null&&polygons.Count==1;
             bool vertical=Quantile(xs,.93)-Quantile(xs,.07)>Quantile(zs,.93)-Quantile(zs,.07);
             if(trunk)
             {
@@ -153,8 +213,8 @@ namespace ProjectCounty.Foundation
                 if(!Cut(ring,course,vertical,land.Count,first,count,out var left,out var right))continue;
                 polygons.Remove(ring);
                 polygons.Add(left);polygons.Add(right);
-                Divide(left,first);
-                Divide(right,count-first);
+                Divide(left,first,leaves);
+                Divide(right,count-first,leaves);
                 return;
             }
             throw new InvalidOperationException("No continuous land division for "+recipe.Code);

@@ -92,12 +92,13 @@ namespace ProjectCounty.Foundation
             Frame(shell);
             var chart=new Rect(shell.x+16,shell.y+16,size,size);
             GUI.DrawTexture(chart,preview.Terrain);
-            GUI.DrawTexture(chart,preview.Borders);
+            if(preview.World.States==null||showBorders)GUI.DrawTexture(chart,preview.Borders);
+            if(showStates&&preview.StateBorders)GUI.DrawTexture(chart,preview.StateBorders);
             var start=StartLocation(preview);
             var chosen=new Vector2(chart.x+start.x*size,chart.yMax-start.y*size);
             foreach(var marker in preview.Cities)
             {
-                if(!marker.Area.IsCountySeat)continue;
+                if(!marker.Area.IsCountySeat||preview.World.States!=null&&!showCities)continue;
                 var at=new Vector2(chart.x+marker.Center.x*size,chart.yMax-marker.Center.y*size);
                 SiteSymbol(at,6,true);
             }

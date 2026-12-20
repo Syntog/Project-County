@@ -13,12 +13,14 @@ namespace ProjectCounty.Foundation
         public readonly RegionalSurvey Survey;
         public WorldShorelines Shores=>Atlas.Shores;
         public readonly JurisdictionMap Counties;
+        public readonly StateSurvey States;
         public readonly MapPoint Start;
         readonly byte[] locations;
         const int N=WorldAtlas.Size;
         // Reference pitch for the original atlas displacement noise only.
         internal const double Cell=TerrainMap.Extent/N;
         public int CountyAt(int x,int z)=>locations[z*N+x];
+        public int StateAt(int x,int z)=>States?.Owner(CountyAt(x,z)).Index??-1;
 
         public static GeneratedWorld Generate(WorldRecipe recipe)
         {
@@ -35,7 +37,7 @@ namespace ProjectCounty.Foundation
             var reference=WorldAtlas.Generate(original);
             Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r);
             Survey=new RegionalSurvey(Atlas);
-            Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations):
+            Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States):
                 WorldCounties.Survey(reference,r,out locations);
             Start=ChooseStart();
             if(r.regionalRoads)

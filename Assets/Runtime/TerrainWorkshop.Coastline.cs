@@ -226,10 +226,23 @@ namespace ProjectCounty.Foundation
             float stats=simulationControls.x-238;
             float x=60;
             string name=(map.World?.Recipe.TypeName??"Cedar Coast").ToUpperInvariant();
-            float nameWidth=Mathf.Min(TextWidth(name,17,true)+15,stats-x-260);
-            Text(new Rect(x,0,nameWidth,TopHeight),name,17,Paper,bold:true);
-            x+=nameWidth;
             var county=hoverOnMap?currentCounty:map.Jurisdictions.CountyAt(focus);
+            var state=map.World?.States?.StateFor(county);
+            float stateWidth=state==null?0:TextWidth(state.Name,13,true)+24;
+            float nameWidth=TextWidth(name,17,true)+15;
+            if(nameWidth+stateWidth+260<=stats-x)
+            {
+                Text(new Rect(x,0,nameWidth,TopHeight),name,17,Paper,bold:true);
+                x+=nameWidth;
+            }
+            if(state!=null)
+            {
+                Fill(new Rect(x,12,1,16),Line);
+                var stateName=new Rect(x+2,0,stateWidth-4,TopHeight);
+                if(Hit(stateName,"Show state areas"))OpenStateOverview(state);
+                Text(stateName,state.Name,13,StateLine,TextAnchor.MiddleCenter,true);
+                x+=stateWidth;
+            }
             var town=map.Towns.At(hoverOnMap?hoveredPoint:focus);
             var city=hoverOnMap?currentCity:map.Jurisdictions.CityAt(focus);
             string countyName=county?.Name??"Outside county limits";
@@ -266,6 +279,7 @@ namespace ProjectCounty.Foundation
         {
             menuOpen=debugMenu=multiplayerOpen=overlaysOpen=miniExpanded=false;
             overlayCategory=-1;
+            inspectedState=null;
             if(Event.current!=null)GUI.FocusControl(null);
             uiTextFocused=false;
         }
@@ -291,7 +305,8 @@ namespace ProjectCounty.Foundation
             {
                 case 0:
                     boundaries.Visible=!boundaries.Visible;
-                    if(!boundaries.Visible)SelectArea(null);
+                    if(!boundaries.Visible&&(map.World?.States==null||boundaries.Selected is {IsCity:false}))
+                        SelectArea(null);
                     break;
                 case 1:roadOverlay=!roadOverlay;break;
                 case 2:farmOverlay=!farmOverlay;break;

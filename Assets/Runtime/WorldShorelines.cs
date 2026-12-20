@@ -169,7 +169,7 @@ namespace ProjectCounty.Foundation
 
         // Downsample area, not signed distance. Thin channels can still
         // cover a fraction of an overview pixel even when its centre is dry.
-        internal byte Coverage(int i)
+        public byte Coverage(int i)
         {
             int start=(i/N*Resolution+i%N)*4;
             if(Distance[start]==0||Distance[start]==255)

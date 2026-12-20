@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -74,6 +75,7 @@ public static class WorldGenerationCheck
         Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
+        VerifyStates();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
             "lost the PCW6 settlement survey or leading zeros");
@@ -155,8 +157,8 @@ public static class WorldGenerationCheck
     static void VerifyNewScale(GeneratedWorld legacy)
     {
         const string code="PCW7-RV-004812-84-36-67-50-11";
-        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==new WorldRecipe().version,
-            "new worlds must use PCW7 and preserve leading zeros");
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==7,
+            "lost the PCW7 survey or leading zeros");
         var preview=GeneratedWorld.Generate(recipe);
         Require(legacy.ExtentMetres==1609344&&legacy.Recipe.ExtentMiles==1000&&
             preview.ExtentMetres==804672&&recipe.ExtentMiles==500&&preview.CellSize*WorldAtlas.Size==804672,
@@ -173,6 +175,135 @@ public static class WorldGenerationCheck
         LandSuitabilityCheck.VerifyScale(legacy,map);
         GameSaveCheck.VerifyScale(legacy,preview);
         Debug.Log("Verified PCW7 replay, 250,000 square miles, watershed, settlements and survey.");
+    }
+
+    [MenuItem("Project County/Verify State Survey")]
+    public static void VerifyStates()
+    {
+        const string code="PCW8-RV-004812-84-36-67-50-11-03";
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.states==3&&recipe.counties==11&&
+            new WorldRecipe().Code=="PCW8-CO-360183-50-50-50-50-08-04",
+            "state and county counts must round trip in new world codes");
+        Require(WorldRecipe.TryParse(code+"-U-R",out var full)&&full.Code==code+"-U-R"&&
+            !WorldRecipe.TryParse("PCW7-RV-004812-84-36-67-50-11-03",out _)&&
+            !WorldRecipe.TryParse("PCW8-RV-004812-84-36-67-50-11-01",out _)&&
+            !WorldRecipe.TryParse("PCW8-RV-004812-84-36-67-50-11-05",out _),"invalid state count or code suffix");
+
+        var original=GeneratedWorld.Generate(recipe);
+        Check(original);
+        var map=new TerrainMap(world:original,manualRoadsOnly:true);
+        var path=Path.Combine(Path.GetTempPath(),"County-states-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(path);
+            var restored=new TerrainMap();
+            restored.Load(path);
+            Compare(map,restored);
+            CompareStates(original,restored.World);
+            VerifyPartition(restored.World);
+        }
+        finally {if(File.Exists(path))File.Delete(path);}
+
+        var sparse=recipe.Copy();
+        sparse.counties=4;
+        var fewer=GeneratedWorld.Generate(sparse);
+        Check(fewer);
+        CompareStates(original,fewer);
+        var pair=recipe.Copy();
+        pair.states=2;
+        var alternate=GeneratedWorld.Generate(pair);
+        Check(alternate);
+        CompareTerrain(map,new TerrainMap(world:alternate,manualRoadsOnly:true));
+        Check(GeneratedWorld.Generate(new WorldRecipe{type="MT",hills=100,counties=4}));
+        Check(GeneratedWorld.Generate(new WorldRecipe{type="AR",counties=16}));
+        Debug.Log("State surveys passed for river valleys, mountains and islands, including county changes and save replay.");
+    }
+
+    static void CompareStates(GeneratedWorld a,GeneratedWorld b)
+    {
+        Require(a.States.Areas.Count==b.States.Areas.Count,"state count changed");
+        foreach(var state in a.States.Areas)
+        {
+            var copy=b.States.Areas[state.Index];
+            Require(copy.Id==state.Id&&copy.Name==state.Name&&copy.Label.Equals(state.Label)&&
+                copy.LandSquareMiles==state.LandSquareMiles&&copy.WaterSquareMiles==state.WaterSquareMiles&&
+                copy.Perimeter.Count==state.Perimeter.Count,"state identity, area or border changed: "+state.Name);
+            for(int i=0;i<state.Perimeter.Count;i++)
+                Require(copy.Perimeter[i].Equals(state.Perimeter[i]),"state line moved during county subdivision or replay");
+        }
+    }
+
+    static void VerifyPartition(GeneratedWorld world)
+    {
+        var survey=world.States;
+        int count=world.Recipe.states;
+        Require(survey!=null&&survey.Areas.Count==count,"wrong number of states");
+        Require(Math.Abs(survey.LandSquareMiles+survey.WaterSquareMiles-250000)<.000001,
+            "state surveys do not cover the nation");
+        var ids=new HashSet<string>();
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var counties=new int[count];
+        var area=new double[count];
+        var owner=new int[world.Recipe.counties];
+        for(int i=0;i<owner.Length;i++)
+        {
+            var county=world.Counties.Find("county-"+i);
+            var state=survey.StateFor(county);
+            Require(state!=null&&survey.StateAt(county.Label)==state&&
+                survey.StateFor(world.Counties.SeatOf(county))==state,"missing state or seat for "+county.Name);
+            // Check both endpoints and the middle of every signed border.
+            // A county can share a state line but it cannot cross one.
+            foreach(int edge in county.Ring)
+            {
+                var border=world.Counties.BorderPoints(Math.Abs(edge)-1);
+                Require(state.Contains(border[0].Point)&&state.Contains(border[^1].Point)&&
+                    state.Contains(border[border.Count/2].Point),"county crosses a state border: "+county.Name);
+            }
+            owner[i]=state.Index;
+            counties[state.Index]++;
+            area[state.Index]+=county.SquareMiles;
+        }
+        foreach(var city in world.Counties.Areas)
+        {
+            if(!city.IsCity)continue;
+            var state=survey.StateFor(world.Counties.Find(city.CountyId));
+            Require(state!=null&&survey.StateFor(city)==state&&survey.StateAt(city.Label)==state,
+                "settlement and county disagree on state: "+city.Name);
+        }
+
+        // Match every atlas cell, including islands and open water, against
+        // its county's parent. Recount fractional water coverage independently.
+        const int n=WorldAtlas.Size;
+        var land=new long[count];
+        var water=new long[count];
+        for(int z=0;z<n;z++)
+        for(int x=0;x<n;x++)
+        {
+            int id=world.StateAt(x,z);
+            if(id<0||id>=count||id!=owner[world.CountyAt(x,z)])
+                throw new InvalidOperationException($"State and county diverge at {x}, {z} in {world.Recipe.Code}.");
+            int wet=world.Shores.Coverage(z*n+x);
+            water[id]+=wet;
+            land[id]+=255-wet;
+        }
+        double unitArea=Math.Pow(world.Recipe.ExtentMiles/(double)n,2)/255;
+        foreach(var state in survey.Areas)
+        {
+            int i=state.Index;
+            Require(survey.Areas[i]==state&&!string.IsNullOrWhiteSpace(state.Id)&&ids.Add(state.Id)&&
+                !string.IsNullOrWhiteSpace(state.Name)&&names.Add(state.Name)&&survey.StateAt(state.Label)==state,
+                "state has no unique identity or misplaced label");
+            Require(counties[i]>0&&state.CountyCount==counties[i]&&land[i]>0&&
+                Math.Abs(state.LandSquareMiles-land[i]*unitArea)<.000001&&
+                Math.Abs(state.WaterSquareMiles-water[i]*unitArea)<.000001,"incorrect totals for "+state.Name);
+            var ring=state.Perimeter;
+            Require(ring.Count>=4&&ring[0].Equals(ring[^1]),"open state perimeter");
+            double twiceArea=0;
+            for(int k=1;k<ring.Count;k++)
+                twiceArea+=ring[k-1].X*ring[k].Z-ring[k].X*ring[k-1].Z;
+            Require(Math.Abs(Math.Abs(twiceArea)*.5/(1609.344*1609.344)-area[i])<.001,
+                "county geometry does not fill "+state.Name);
+        }
     }
 
     static void VerifyPreviousSurvey(GeneratedWorld current)
@@ -306,9 +437,14 @@ public static class WorldGenerationCheck
     {
         Require(a.World.Recipe.Code==b.World?.Recipe.Code&&a.Height(a.StartingPoint)==b.Height(a.StartingPoint),
             "map recipe or player edits did not survive");
-        Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
         Require(a.Jurisdictions.ToJson()==b.Jurisdictions.ToJson(),"city or county geometry changed on reload");
         if(a.World.Recipe.version>=6)SurveyCheck.CompareSites(a,b);
+        CompareTerrain(a,b);
+    }
+
+    static void CompareTerrain(TerrainMap a,TerrainMap b)
+    {
+        Require(Fingerprint(a.Atlas)==Fingerprint(b.Atlas),"full atlas mismatch");
         Require(ShoreHash(a.World)==ShoreHash(b.World),"shoreline differs after reconstruction");
         Require(HeadwaterCheck.Fingerprint(a.World.Shores.Streams)==HeadwaterCheck.Fingerprint(b.World.Shores.Streams),
             "stream geometry or water levels changed after reconstruction");
@@ -334,6 +470,8 @@ public static class WorldGenerationCheck
         Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
         if(world.Recipe.version>=5)SurveyCheck.Verify(world,map);
         else Require(world.Counties.Areas.Count==world.Recipe.counties,"legacy county count mismatch");
+        if(world.Recipe.version>=8)VerifyPartition(world);
+        else Require(world.States==null,"legacy survey gained states");
         double area=0;
         foreach(var county in world.Counties.Areas)if(!county.IsCity)area+=county.SquareMiles;
         Require(Math.Abs(area-(world.Recipe.version>=7?250000:1000000))<.001,"counties do not cover the full map");
@@ -351,6 +489,8 @@ public static class WorldGenerationCheck
             float h=map.Height(p);
             Require(float.IsFinite(h)&&h>=TerrainMap.MinHeight&&h<=TerrainMap.MaxHeight,"height outside limits");
             Require(world.Counties.CountyAt(p)?.Id=="county-"+world.CountyAt(x,z),"preview and playable counties differ");
+            if(world.States!=null)
+                Require(world.States.StateAt(p)?.Index==world.StateAt(x,z),"preview and playable states differ");
         }
         Debug.Log("Verified "+world.Recipe.Code);
     }

@@ -122,6 +122,7 @@ namespace ProjectCounty.Foundation
                         focusX=focus.X,focusZ=focus.Z,
                         range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
                         boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
+                        stateLines=boundaries.StateLines,settlementLines=boundaries.SettlementLines,
                         cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
                         waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
                         planningMask=planningMask,legendIndex=legendIndex};
@@ -177,6 +178,9 @@ namespace ProjectCounty.Foundation
                 framingRegion=game?.framingRegion??false;
                 contours=game?.contours??false;
                 boundaries.Visible=game?.boundaries??true;
+                boundaries.StateLines=game?.stateLines??true;
+                boundaries.SettlementLines=game?.settlementLines??true;
+                inspectedState=null;
                 roadOverlay=game?.roadOverlay??false;
                 farmOverlay=game?.farmOverlay??false;
                 cityPhases.enabled=game?.cityPhases??false;

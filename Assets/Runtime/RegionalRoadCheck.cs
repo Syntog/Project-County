@@ -25,7 +25,7 @@ namespace ProjectCounty.Foundation
             var legacy=recipe.Copy();
             legacy.regionalRoads=false;
             Require(recipe.Code==legacy.Code+"-R"&&WorldRecipe.TryParse(legacy.Code,out var old)&&
-                !old.regionalRoads&&!WorldRecipe.TryParse(legacy.Code.Replace($"PCW{legacy.version}","PCW5")+"-R",out _)&&
+                !old.regionalRoads&&!WorldRecipe.TryParse(new WorldRecipe{version=5}.Code+"-R",out _)&&
                 !WorldRecipe.TryParse(recipe.Code+"-R",out _),"incompatible road layer in a legacy or malformed code");
             var unrestricted=recipe.Copy();
             unrestricted.conversion=LandConversion.Unrestricted;
@@ -97,13 +97,13 @@ namespace ProjectCounty.Foundation
             clock.Stop();
             var roads=map.Roads;
             Require(roads.ExtentMetres==recipe.ExtentMetres,"road network uses a different scale from the map");
-            if(recipe.version==7)
+            if(recipe.version>=7)
             {
                 var crossing=new RoadRecord{id=roads.NextId,type=RoadType.RuralGravel,
                     x0=map.ExtentMetres-50,x1=map.ExtentMetres+50,z0=500,z1=500,y0=100,y1=100};
                 var older=new WorldRecipe{version=6};
                 Require(RoadNetwork.ValidRecord(crossing,older.ExtentMetres)&&!roads.Add(crossing,false),
-                    "a road crossing the PCW7 edge must only fit the older, larger map");
+                    "a road crossing the 500-mile edge must only fit the older, larger map");
             }
             if(recipe.Code==SwitchbackCapture)CheckSwitchbacks(roads);
             if(recipe.Code==EntranceCapture)CheckEntrances(map);

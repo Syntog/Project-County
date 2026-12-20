@@ -46,26 +46,38 @@ map between world settings and a map overview with land area and layer controls.
 Choose Coastal, Plains, Mountains, Rolling Hills, Great Lakes, River Valley,
 Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
-Rivers, Lakes,
-Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
-Pick 4–16 counties. New worlds use **PCW7**. County lines follow river bends
-and mountain crests where possible. Each county has a permanent seat.
-Other surveyed sites range from hamlets to regional cities.
-The terrain sliders can adjust borders and city sites before you create the
-world. Sculpting in the game leaves the survey in place.
+Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
+
+New **PCW8** worlds start with four states and eight counties. Choose **2–4 states**
+and **4–16 counties** for the whole nation. The survey uses major rivers, ridges
+and straight survey lines to divide the land into states, then draws counties
+inside each one. Every state gets at least one county. Additional counties are
+allocated by land area. Each county has a permanent seat. Other sites range
+from hamlets to regional cities.
+
+Changing the county count keeps the state lines fixed. Changing either count
+preserves terrain, water and fertility, but can relocate settlements and roads.
+Terrain sliders can adjust the survey before creation. Sculpting during play
+leaves the survey in place.
 
 Choose **Pin current map** to compare another seed or slider setting with the
 current one. Drag the divider to inspect differences. Toggle **Fertility**,
-**County lines** and **Settlements** independently. Squares mark county
-seats. Circles mark other sites. Zoom to 2× for villages or 4× for hamlets.
+**State lines**, **County lines** and **Settlements** independently.
+Hover over a state to see its land, water and county count. Blue lines separate
+states and gold lines mark counties. Squares mark county seats. Circles mark other sites. Zoom to 2× for villages or 4× for hamlets.
 Click a marker on the current map to inspect its limits at 16× and choose
 the opening view. This choice leaves the world code and all sites unchanged.
 Clicking the pinned comparison map only changes the zoom. Drag to pan.
 With comparison off, hold a view at 4× or closer for a more detailed survey.
-At 16× the preview samples the terrain at about 49 m intervals in PCW7.
+At 16× the preview samples the terrain at about 49 m intervals on 500-mile maps.
 **Locate starting point** shows the dry site where the camera will open.
 
-**Create world** keeps the approved terrain and county layout. The game
+**Create world** keeps the approved terrain, states and counties. Open
+**Overlays → Boundaries** or click a blue state name to compare state and
+national totals. Select a state row to center the camera on that state.
+Areas use the original survey, including partial water coverage along shores.
+
+The game
 loads finer terrain as you explore, down to about 12.3 m between elevation
 samples. Choose **Regional** to start with roads or **No roads** to lay out
 the whole network yourself. Higher fertility gives
@@ -74,8 +86,8 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW7-RV-004812-84-36-67-50-11-R` is a River Valley map with seed
-004812, the four slider values in display order, 11 counties and regional roads. Save the
+For example, `PCW8-RV-004812-84-36-67-50-11-03-R` is a River Valley map with seed
+004812, four sliders in display order, 11 counties, three states and regional roads. Save the
 game to preserve sculpting and construction.
 
 Follow a river inland and zoom in to see its tributaries divide into creeks and small springs.
@@ -86,11 +98,11 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW6 saves and full codes keep their original 1,000 × 1,000 miles.**
-To try the same settings at 500 miles, paste the full code into **New world**,
-choose **Apply**, then **Use 500 miles** (or **Use 500 miles and surveyed sites**
-on older maps). This generates a new PCW7 preview. Borders, settlements and roads
-can change. Buildings and terrain edits stay in your original save.
+**PCW1 through PCW7 saves and full codes keep their original surveys.**
+PCW1–6 remain 1,000 miles across. PCW7 remains 500 miles across. To try a
+new survey, paste a full code into **New world**, choose **Apply**, then choose
+**Add states** for PCW7 or the 500-mile upgrade for earlier versions.
+The new preview has its own PCW8 code. Buildings and edits stay in the original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -248,7 +260,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 or PCW7 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6, PCW7 or PCW8 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.

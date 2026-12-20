@@ -5,7 +5,7 @@ namespace ProjectCounty.Foundation
     public sealed partial class TerrainWorkshop
     {
         // Category order is independent of the layer indices shared with the building tools.
-        const int RoadGroup=0,PhaseGroup=3,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
+        const int RoadGroup=0,BoundaryGroup=2,PhaseGroup=3,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
         static readonly (string label,string heading,int layer)[] OverlayGroups={
             ("Roads","ROAD OVERLAYS",1),("Farms","FARM OVERLAYS",2),("Boundaries","BOUNDARIES",0),
             ("City phases","CITY PHASES",3),("Terrain","TERRAIN OVERLAYS",4),
@@ -15,11 +15,26 @@ namespace ProjectCounty.Foundation
         int overlayCategory=-1;
         Rect overlayPanel;
         bool waterDepthOverlay,shorelineOverlay;
+        StateSurvey.State inspectedState;
+        const int StateRow=27;
+
+        void OpenStateOverview(StateSurvey.State state)
+        {
+            CloseMenus();
+            overlaysOpen=true;
+            overlayCategory=BoundaryGroup;
+            inspectedState=state;
+        }
 
         int ActiveLayerCount()
         {
             int count=(SoilVisible?1:0)+(structureOverlay?1:0)+(waterDepthOverlay?1:0)+(shorelineOverlay?1:0);
             if(surveyOpen)count++;
+            if(map.World?.States!=null)
+            {
+                if(boundaries.StateLines)count++;
+                if(boundaries.SettlementLines)count++;
+            }
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))count++;
             return count;
         }
@@ -29,11 +44,17 @@ namespace ProjectCounty.Foundation
             waterDepthOverlay=shorelineOverlay=structureOverlay=false;
             surveyOpen=false;
             tiles.Fertility=showFertility=false;
+            if(map.World?.States!=null)
+            {
+                boundaries.StateLines=boundaries.SettlementLines=false;
+                if(boundaries.Selected is {IsCity:true})SelectArea(null);
+            }
             // Use the normal toggles to release selected blocks and county information.
             for(int i=0;i<LayerTitles.Length+PlanningTitles.Length;i++)if(LayerOn(i))ToggleLayer(i);
         }
 
         bool CategoryActive(int i)=>i switch {
+            BoundaryGroup=>boundaries.Visible||boundaries.StateLines||boundaries.SettlementLines,
             PlanningGroup=>planningMask!=0,
             WaterGroup=>waterDepthOverlay||shorelineOverlay,
             _=>LayerOn(OverlayGroups[i].layer)||(i==RoadGroup&&structureOverlay)||(i==TerrainGroup&&(SoilVisible||surveyOpen))
@@ -56,6 +77,7 @@ namespace ProjectCounty.Foundation
             int rows=overlayCategory switch {
                 PlanningGroup=>PlanningTitles.Length,
                 RoadGroup or WaterGroup=>2,
+                BoundaryGroup when map.World?.States!=null=>3,
                 TerrainGroup when map.IsProcedural=>3,
                 _=>1
             };
@@ -63,11 +85,13 @@ namespace ProjectCounty.Foundation
                 PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
                 TerrainGroup when SoilVisible=>31,
                 PhaseGroup when cityPhases.enabled=>172,
+                BoundaryGroup when map.World?.States!=null=>StateRow*(2+map.World.States.Areas.Count),
                 RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0),
                 WaterGroup when waterDepthOverlay=>31,
                 _=>0
             };
-            float panelWidth=overlayCategory==PlanningGroup?312:overlayCategory==PhaseGroup?286:244;
+            float panelWidth=overlayCategory==BoundaryGroup&&map.World?.States!=null?346:
+                overlayCategory==PlanningGroup?312:overlayCategory==PhaseGroup?286:244;
             overlayPanel=new Rect(overlayControls.xMax-panelWidth,overlayControls.yMax+6,
                 panelWidth,OverlayHeader+rows*OverlayRow+legend+OverlayFooter);
             boundaryReservations.Add(overlayPanel);
@@ -84,6 +108,7 @@ namespace ProjectCounty.Foundation
                 string icon=i==PlanningGroup?"layers":i==WaterGroup?"water":LayerIcons[group.layer];
                 if(Segment(tab,group.label,active,icon,trailing:10))
                 {
+                    inspectedState=null;
                     overlayCategory=active?-1:i;
                     return;
                 }
@@ -98,6 +123,7 @@ namespace ProjectCounty.Foundation
             Text(new Rect(x+12,y,width-48,OverlayHeader),category.heading,13,Accent,bold:true);
             if(IconButton(new Rect(overlayPanel.xMax-30,y+3,26,26),"close","Close options"))
             {
+                inspectedState=null;
                 overlayCategory=-1;
                 return;
             }
@@ -108,6 +134,17 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<PlanningTitles.Length;i++)
                     if(Option(PlanningTitles[i],PlanningOn(i)))TogglePlanning(i);
                 DrawPlanLegend(x,y);
+            }
+            else if(overlayCategory==BoundaryGroup&&map.World?.States!=null)
+            {
+                if(Option("County lines",boundaries.Visible,Warm))ToggleLayer(0);
+                if(Option("States",boundaries.StateLines,StateLine))boundaries.StateLines=!boundaries.StateLines;
+                if(Option("Settlements",boundaries.SettlementLines,Mint))
+                {
+                    boundaries.SettlementLines=!boundaries.SettlementLines;
+                    if(!boundaries.SettlementLines&&boundaries.Selected is {IsCity:true})SelectArea(null);
+                }
+                DrawStateTable(x,y,width);
             }
             else if(overlayCategory==WaterGroup)
             {
@@ -159,13 +196,15 @@ namespace ProjectCounty.Foundation
             if(available&&Hit(clear))ClearOverlays();
             Text(clear,"Clear all overlays",12,available?Accent:Muted,TextAnchor.MiddleCenter);
 
-            bool Option(string label,bool on)
+            bool Option(string label,bool on,Color? swatch=null)
             {
                 var r=new Rect(x+1,y,width-2,OverlayRow);
                 y+=OverlayRow;
                 Fill(new Rect(r.x,r.y,r.width,1),Line);
                 bool clicked=Hit(r);
-                Text(new Rect(r.x+11,r.y,r.width-44,r.height),label,13,Paper);
+                if(swatch.HasValue)Fill(new Rect(r.x+11,r.center.y-2,15,4),swatch.Value);
+                float inset=swatch.HasValue?35:11;
+                Text(new Rect(r.x+inset,r.y,r.width-inset-33,r.height),label,13,Paper);
                 var box=new Rect(r.xMax-26,r.center.y-7,14,14);
                 Fill(box,on?Accent:Muted);
                 if(on)Glyph(box,"check",Ink);
@@ -178,6 +217,40 @@ namespace ProjectCounty.Foundation
                 float left=x+13+column*109,top=y+2+24*row;
                 Fill(new Rect(left,top+10,12,4),RoadColor(type));
                 Text(new Rect(left+18,top,90,24),label,12,Paper);
+            }
+        }
+
+        void DrawStateTable(float x,float y,float width)
+        {
+            var survey=map.World.States;
+            var active=inspectedState??survey.StateFor(hoverOnMap?currentCounty:map.Jurisdictions.CountyAt(focus));
+            Fill(new Rect(x,y,width,1),Line);
+            Row("STATE","COUNTIES","LAND  mi²","WATER  mi²",Muted,11);
+            foreach(var state in survey.Areas)
+            {
+                var box=new Rect(x+1,y,width-2,StateRow);
+                if(state==active)Fill(box,JurisdictionOverlay.StateShadow);
+                if(Hit(box,"Go to "+state.Name))
+                {
+                    inspectedState=state;
+                    SetFocus(state.Label.X,state.Label.Z);
+                    range=Mathf.Clamp(range,180000,420000);
+                    heading=0;pitch=90;
+                }
+                Row(state.Name,state.CountyCount.ToString(),state.LandSquareMiles.ToString("N0"),
+                    state.WaterSquareMiles.ToString("N0"),state==active?JurisdictionOverlay.StateColor:Paper,13);
+            }
+            Fill(new Rect(x,y,width,1),Line);
+            Row("Nation",map.World.Recipe.counties.ToString(),survey.LandSquareMiles.ToString("N0"),
+                survey.WaterSquareMiles.ToString("N0"),Muted,13);
+
+            void Row(string name,string counties,string land,string water,Color color,int size)
+            {
+                Text(new Rect(x+12,y,110,StateRow),name,size,color,bold:true);
+                Text(new Rect(x+122,y,60,StateRow),counties,size,color,TextAnchor.MiddleRight);
+                Text(new Rect(x+184,y,73,StateRow),land,size,color,TextAnchor.MiddleRight);
+                Text(new Rect(x+259,y,75,StateRow),water,size,color,TextAnchor.MiddleRight);
+                y+=StateRow;
             }
         }
 

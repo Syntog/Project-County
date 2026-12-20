@@ -98,10 +98,16 @@ namespace ProjectCounty.Foundation
             public bool Contains(MapPoint point,bool includeEdge=true)
             {
                 if(point.X<minX||point.X>maxX||point.Z<minZ||point.Z>maxZ)return false;
+                return Contains(Perimeter,point,includeEdge);
+            }
+
+            // State and county edges share this exact point-on-edge convention.
+            internal static bool Contains(IReadOnlyList<MapPoint> perimeter,MapPoint point,bool includeEdge)
+            {
                 bool inside=false;
-                for(int i=1;i<Perimeter.Count;i++)
+                for(int i=1;i<perimeter.Count;i++)
                 {
-                    var a=Perimeter[i-1];var b=Perimeter[i];
+                    var a=perimeter[i-1];var b=perimeter[i];
                     if(Math.Abs(Cross(a,b,point))<.00001&&
                         point.X>=Math.Min(a.X,b.X)&&point.X<=Math.Max(a.X,b.X)&&
                         point.Z>=Math.Min(a.Z,b.Z)&&point.Z<=Math.Max(a.Z,b.Z))return includeEdge;
@@ -183,6 +189,7 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<string,Area> seats=new(StringComparer.Ordinal);
         readonly Dictionary<string,IReadOnlyList<Area>> neighbors=new(StringComparer.Ordinal);
         public readonly IReadOnlyList<Area> Areas;
+        readonly IReadOnlyList<Area> surveyCounties;
         public string MapId=>definition.mapId;
         public float ZoomScale=>definition.zoomScale;
 
@@ -294,6 +301,9 @@ namespace ProjectCounty.Foundation
                     !county.Contains(area.Label,false)||!seats.TryAdd(county.Id,area))
                     throw new ArgumentException("Invalid or duplicate county seat.");
             }
+            // For PCW8, resolve an exact boundary hit in the same order as
+            // the state survey. Keep the public catalog and legacy picks unchanged.
+            if(recipe?.version>=8)surveyCounties=areas.FindAll(area=>!area.IsCity);
             areas.Sort((a,b)=>string.CompareOrdinal(a.Id,b.Id));
             Areas=areas.AsReadOnly();
         }
@@ -306,7 +316,8 @@ namespace ProjectCounty.Foundation
 
         Area At(MapPoint point,bool city)
         {
-            foreach(var area in Areas)if(area.IsCity==city&&area.Contains(point))return area;
+            foreach(var area in city?Areas:surveyCounties??Areas)
+                if(area.IsCity==city&&area.Contains(point))return area;
             return null;
         }
 

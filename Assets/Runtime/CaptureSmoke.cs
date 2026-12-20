@@ -674,10 +674,20 @@ namespace ProjectCounty.Foundation
                         "World setup inspectors or preview cropped.");
                     float right=(chart.xMax+w)*.5f;
                     void Click(float x,float y)=>PaintHud(workshop,target,new Vector2(x,y)*scale);
-                    Click(right,253+(h-750)*.5f+44);
-                    Check(Read<bool>("showSoil"),"Fertility control missed.");
+                    float layer=281+(h-750)*.5f+13.5f;
+                    void Toggle(int i)=>Click(right,layer+i*27);
+                    Check(original.states==4&&Read<bool>("showStates"),"New maps must show states.");
+                    Toggle(1);
+                    Check(!Read<bool>("showStates")&&Read<bool>("showCities")&&Read<bool>("showBorders"),
+                        "State lines changed the other layers.");
+                    Toggle(1);Toggle(2);Toggle(3);
+                    Check(Read<bool>("showStates")&&!Read<bool>("showBorders")&&!Read<bool>("showCities"),
+                        "Could not isolate the state survey.");
+                    Shot("states-"+suffix,hover:chart.center*scale);
+                    Toggle(2);Toggle(3);Toggle(0);
+                    Check(Read<bool>("showSoil")&&Read<bool>("showStates"),"Fertility control missed.");
                     Shot("soil-"+suffix);
-                    Click(right,253+(h-750)*.5f+44);
+                    Toggle(0);
                     Click(right,445+(h-750)*.75f+46);
                     Check(Read<object>("reference")!=null,"Comparison control missed.");
                     Write("seedEntry","PCW6-PL-123456-50-50-50-50-08-R");
@@ -686,9 +696,15 @@ namespace ProjectCounty.Foundation
                     Check(Read<WorldRecipe>("draft").ExtentMiles==1000,"Legacy code lost its scale.");
                     Shot("compare-"+suffix);
                     Click(right-65,445+(h-750)*.75f+46);
-                    Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the PCW7 map.");
+                    Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the PCW8 map.");
                     Click(right+65,445+(h-750)*.75f+46);
                     Check(Read<object>("reference")==null,"Unpin failed.");
+                    int seed=original.seed;
+                    Click(chart.x*.5f-70,536+(h-750)*.8f);
+                    var changed=Read<WorldRecipe>("draft");
+                    Check(changed.states==3&&changed.counties==8&&changed.seed==seed,"State count changed the seed or county count.");
+                    while(!Ready())yield return null;
+                    Shot("three-states-"+suffix);
                     Click(right,h-40);
                     Check(Read<float>("previewZoom")==8,"Locate start control missed.");
                     Click(chart.x*.5f-Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f+44,h-40);
@@ -1357,6 +1373,27 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<36;i++)yield return null;
                 Check(Read<bool>("framingRegion")&&Visible(0),"Full map did not render.");
                 Shot("full");
+                var overlay=Read<JurisdictionOverlay>("boundaries");
+                Check(map.World.States==displayed.States&&overlay.StateLines&&overlay.SettlementLines&&
+                    overlay.StateLabels.Count>0,"The state survey or layer did not reach the playable map.");
+                if(!Read<bool>("overlaysOpen"))Call("ToggleOverlays");
+                PaintHud(workshop,target);
+                ClickOverlay(workshop,target,2,1);
+                Check(!overlay.StateLines&&overlay.Visible&&overlay.SettlementLines,"State toggle affected another boundary layer.");
+                ClickOverlay(workshop,target,2,1);
+                ClickOverlay(workshop,target,2,0);
+                ClickOverlay(workshop,target,2,2);
+                Check(overlay.StateLines&&!overlay.Visible&&!overlay.SettlementLines,"Could not isolate playable states.");
+                Shot("states-play");
+                ClickOverlay(workshop,target,2,0);
+                ClickOverlay(workshop,target,2,2);
+                Call("CloseMenus");
+                Shot("states-restored");
+                var stateLabel=overlay.StateLabels[0];
+                PaintHud(workshop,target,stateLabel.Box.center*Read<float>("uiScale"));
+                Check(Read<StateSurvey.State>("inspectedState")==stateLabel.State,"State name did not open its area table.");
+                Shot("state-directory");
+                Call("CloseMenus");
                 Check(map.Jurisdictions.CityAt(city.Label)==city,"The preview and game use different city limits.");
                 Call("SetFocus",city.Label.X,city.Label.Z);
                 Write("range",19800f);

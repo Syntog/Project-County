@@ -164,6 +164,8 @@ namespace ProjectCounty.Foundation
             ClearMeasurement();
             ClearFarmPin();
             boundaries.Select(null);
+            inspectedState=null;
+            if(map.World?.States!=null)boundaries.Visible=boundaries.StateLines=boundaries.SettlementLines=true;
             seatLabels.Clear();
             countySeats.Clear();
             directoryCatalog=null;
@@ -1203,7 +1205,14 @@ namespace ProjectCounty.Foundation
         {
             boundaries.PlaceLabels(cameraView,focus,origin,range,uiScale,
                 new Rect(0,0,Screen.width/uiScale,Screen.height/uiScale),boundaryReservations,
-                AreaTagWidth);
+                AreaTagWidth,state=>TextWidth(state.Name,16,true)+24);
+            foreach(var (state,box) in boundaries.StateLabels)
+            {
+                Fill(box,StateInk);
+                if(!Measuring&&Hit(box,"Show state areas"))OpenStateOverview(state);
+                Fill(new Rect(box.x,box.yMax-2,box.width,2),StateLine);
+                Text(box,state.Name,16,StateLine,TextAnchor.MiddleCenter,true);
+            }
             foreach(var label in boundaries.Labels)
             {
                 if(Measuring)GUI.Label(label.Box,AreaTagText(label.Area),AreaStyle(label.Area));
@@ -1237,7 +1246,11 @@ namespace ProjectCounty.Foundation
             }
             FinishStroke();
             selectedTown=0;
-            if(id!=null)boundaries.Visible=true;
+            if(id!=null)
+            {
+                if(map.World?.States!=null&&map.Jurisdictions.Find(id)?.IsCity==true)boundaries.SettlementLines=true;
+                else boundaries.Visible=true;
+            }
             boundaries.Select(id);
             areaScroll=Vector2.zero;
         }
@@ -1251,7 +1264,8 @@ namespace ProjectCounty.Foundation
             surveyOpen=false;
             if(map.Towns.Towns.TryGetValue(id,out var town))
             {
-                boundaries.Visible=true;
+                if(map.World?.States!=null)boundaries.SettlementLines=true;
+                else boundaries.Visible=true;
                 boundaries.Select(town.Limits.Id);
             }
             else boundaries.Select(null);

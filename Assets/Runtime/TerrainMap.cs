@@ -23,6 +23,7 @@ namespace ProjectCounty.Foundation
         public float range,heading,pitch;
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
         public bool showFertility,structureOverlay,waterDepthOverlay,shorelineOverlay;
+        public bool stateLines,settlementLines;
         public int planningMask,legendIndex;
 
         internal bool Valid(double extent)=>seconds>=0&&seconds<=TimeSpan.MaxValue.TotalSeconds&&speed is 0 or 1 or 3 or 5 or 10&&
