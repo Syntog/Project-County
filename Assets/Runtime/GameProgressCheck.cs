@@ -12,6 +12,8 @@ namespace ProjectCounty.Foundation
             const double start=7800;
             var map=new TerrainMap(manualRoadsOnly:true);
             using var session=new TerrainSession(map);
+            Require(!session.AutomaticFarmsEnabled,"Automatic farms started enabled in a new world.");
+            Require(session.SetAutomaticFarms(true),"Could not enable automatic farms.");
             double z=TerrainMap.Extent*.5;
             var center=new MapPoint(TerrainMap.ShoreX(z)+17000,z+9500);
             map.BeginStroke();map.Dab(center,850,1,1.5f,BrushMode.Flatten,100);map.EndStroke();
@@ -42,7 +44,9 @@ namespace ProjectCounty.Foundation
                 session.SetSimulationSpeed(1);
                 map.Farms.Advance(previous,_=>true);
                 map.Towns.Advance(previous,_=>true);
+                session.SetAutomaticFarms(false);
                 session.LoadSave(saved);
+                Require(session.AutomaticFarmsEnabled,"Loading lost the enabled automatic farms setting.");
                 Require(session.Clock.Seconds>=state.seconds&&session.Clock.Seconds<state.seconds+10&&
                     session.SimulationSpeed==5,"The session clock did not resume at the saved time and speed.");
                 Require(map.Roads.NextId==3&&map.ManualRoadsOnly&&map.Towns.Towns[1].Homes[0].parcel.roadId==1,
@@ -113,6 +117,9 @@ namespace ProjectCounty.Foundation
             malformed.rural.wait=0;
             malformed.farmSchedule.roads=new[]{1,1};
             Reject(malformed,"farm survey queue");
+
+            map.ReplaceRemote(map.BaseJurisdictions);
+            Require(!session.AutomaticFarmsEnabled,"A new world inherited automatic farms from the previous session.");
         }
 
         static void Reject(TerrainMap.SaveFile file,string field)

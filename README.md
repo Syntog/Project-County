@@ -48,12 +48,13 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW9** worlds start with four states and eight counties. Choose **2–4 states**
+New **PCW10** worlds start with four states and eight counties. Choose **2–4 states**
 and **4–300 counties** for the whole nation. The survey uses major rivers, ridges
 and straight survey lines to divide the land into states, then draws counties
-inside each one. Every state gets at least one county. Additional counties are
-allocated by land area. Each county has a permanent seat. Other sites range
-from hamlets to regional cities.
+inside each one. Where a border follows a river, it traces the channel around
+bends. Incoming borders join it at a shared point. Every state gets at least
+one county. Land area determines how many more each state receives. Each
+county has a permanent seat. Other sites range from hamlets to regional cities.
 
 Type the number into the **Counties** field, or use the plus and minus
 buttons. Hold Shift to change it by ten. Above 16 counties, the survey
@@ -61,7 +62,7 @@ checks for buildable land as it divides each state. The preview shows
 fewer labels and markers at national scale. Zoom in to see local sites.
 Use **County finder** to look up a county or its seat by name, then choose
 the result to start there. With county lines visible, click land to select
-its county seat. For a 300-county example, paste `PCW9-PL-360183-50-50-50-50-300-04`.
+its county seat. For a 300-county example, paste `PCW10-PL-360183-50-50-50-50-300-04`.
 
 The [offline name lists](Assets/Runtime/PlaceNames.cs) include 200 state names,
 1,000 county names and 2,500 settlement names. Each list is shuffled separately
@@ -102,7 +103,7 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW9-RV-004812-84-36-67-50-11-03-R` is a River Valley map with seed
+For example, `PCW10-RV-004812-84-36-67-50-11-03-R` is a River Valley map with seed
 004812, four sliders in display order, 11 counties, three states and regional roads. Save the
 game to preserve sculpting and construction.
 
@@ -114,11 +115,13 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW8 saves and full codes keep their original names and surveys.**
-PCW1–6 remain 1,000 miles across. PCW7 and PCW8 remain 500 miles across. To try a
+**PCW1 through PCW9 saves and full codes keep their original names and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7 through PCW9 remain 500 miles across. To try a
 new survey, paste a full code into **New world**, choose **Apply**, then choose
-**More counties** for PCW8, **Add states** for PCW7 or the 500-mile upgrade for earlier versions.
-The new preview has its own PCW9 code. Buildings and edits stay in the original save.
+**Refine borders** for PCW9, **More counties** for PCW8, **Add states** for PCW7
+or the 500-mile upgrade for PCW6. The new preview has its own PCW10 code.
+County assignments, settlements and roads can change. Buildings and edits
+stay in the original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -277,7 +280,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW9 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW10 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -308,10 +311,12 @@ for soil, slope, water, city limits and available land. At creation it
 budgets up to 1,800 roadside farms and 100 outlying farms. A difficult map
 can support fewer. Those budgets apply only to the initial survey.
 
-**Farms → Automatic farms** lets new holdings form while you play, including
-in previously saved procedural worlds. A map started with **No roads** needs
-a suitable public road before farms can appear. Existing holdings retain
-their location, land use, boundaries and access when a save is reopened.
+**Automatic farms** starts off in new worlds. Regional maps still include
+starter farms. Turn on **Farms → Automatic farms** to let new holdings form
+and existing fields expand as you play. Saves remember this setting. A map
+started with **No roads** needs a suitable public road before farms can appear.
+Existing holdings retain their location, land use, boundaries and access when
+a save is reopened.
 
 - Nearby farms can share a gravel road and branch off before the farmhouse.
   The survey weighs new road length, grades, crossings and the spacing of

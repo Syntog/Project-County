@@ -77,6 +77,7 @@ public static class WorldGenerationCheck
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
         VerifyStates();
         VerifyLargeSurvey();
+        BoundaryGeometryCheck.Verify();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
             "lost the PCW6 settlement survey or leading zeros");
@@ -224,8 +225,7 @@ public static class WorldGenerationCheck
     [MenuItem("Project County/Verify 300 Counties")]
     public static void VerifyLargeSurvey()
     {
-        const string code="PCW9-PL-360183-50-50-50-50-300-04";
-        Require(new WorldRecipe().Code=="PCW9-CO-360183-50-50-50-50-08-04","new world default changed");
+        Require(new WorldRecipe().Code=="PCW10-CO-360183-50-50-50-50-08-04","new world default changed");
         for(int v=1;v<=8;v++)
         {
             string prefix=$"PCW{v}-PL-360183-50-50-50-50-",suffix=v==8?"-04":"";
@@ -233,15 +233,23 @@ public static class WorldGenerationCheck
             Require(WorldRecipe.TryParse(old,out var prior)&&prior.Code==old&&prior.counties==16&&
                 !WorldRecipe.TryParse(prefix+"17"+suffix,out _),"legacy county range changed in "+old);
         }
+        VerifyDenseCode(9);
+        VerifyDenseCode(10);
+    }
+
+    static void VerifyDenseCode(int version)
+    {
+        string prefix=$"PCW{version}-PL-360183-50-50-50-50-";
+        string code=prefix+"300-04";
         foreach(int n in new[]{4,8,16,17,99,100,254,255,256,299,300})
         {
-            string full=$"PCW9-PL-360183-50-50-50-50-{n:D2}-04-U-R";
+            string full=prefix+$"{n:D2}-04-U-R";
             Require(WorldRecipe.TryParse(full,out var parsed)&&parsed.counties==n&&parsed.Code==full,
                 "incorrect county count or options in "+full);
         }
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.counties==300&&
-            !WorldRecipe.TryParse("PCW9-PL-360183-50-50-50-50-03-02",out _)&&
-            !WorldRecipe.TryParse("PCW9-PL-360183-50-50-50-50-301-04",out _),"invalid county limits");
+            !WorldRecipe.TryParse(prefix+"03-02",out _)&&!WorldRecipe.TryParse(prefix+"301-04",out _)&&
+            !WorldRecipe.TryParse(prefix+"300",out _),"invalid county limits or state field in "+code);
         var states=Names(PlaceNames.States,200);
         var counties=Names(PlaceNames.Counties,1000," County");
         var cities=Names(PlaceNames.Cities,2500);
@@ -266,14 +274,14 @@ public static class WorldGenerationCheck
         var preview=GeneratedWorld.Generate(recipe);
         timer.Stop();
         long retained=GC.GetTotalMemory(true)-before;
-        Debug.Log($"300 counties generated in {timer.Elapsed.TotalSeconds:F2}s, managed heap delta {retained/1048576.0:F1} MiB.");
+        Debug.Log($"PCW{version} 300 counties generated in {timer.Elapsed.TotalSeconds:F2}s, managed heap delta {retained/1048576.0:F1} MiB.");
         Check(preview);
         Require(preview.Counties.Find("county-255").Name=="Rockbridge County"&&
             preview.Counties.Find("city-255").Name=="Freedom"&&
             preview.Counties.Find("county-256").Name=="Hocking County"&&
             preview.Counties.Find("city-256").Name=="Sunset"&&
             preview.States.StateFor(preview.Counties.Find("county-256")).Name=="Superior",
-            "PCW9 names changed across the 255/256 boundary");
+            $"PCW{version} names changed across the 255/256 boundary");
         foreach(var state in preview.States.Areas)
             Require(states.Remove(state.Name),"unknown or reused state name: "+state.Name);
         foreach(var area in preview.Counties.Areas)
@@ -313,7 +321,7 @@ public static class WorldGenerationCheck
         VerifyReplay(remote);
         Require(!guest.CanManageCity(remote.Towns.InArea("city-255"))&&guest.CanManageCity(remote.Towns.InArea("city-256")),
             "joining a large survey mixed up authority for the neighboring IDs");
-        Debug.Log("300 counties passed preview, founding, seat claims, save/load and multiplayer.");
+        Debug.Log($"PCW{version} 300 counties passed preview, founding, seat claims, save/load and multiplayer.");
 
         void VerifyReplay(TerrainMap copy)
         {

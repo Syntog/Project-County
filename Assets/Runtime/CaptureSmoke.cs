@@ -48,7 +48,8 @@ namespace ProjectCounty.Foundation
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
             bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
             bool dense=Array.IndexOf(args,"-denseSmoke")>=0;
-            bool world=dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool boundary=Array.IndexOf(args,"-boundarySmoke")>=0;
+            bool world=boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -61,7 +62,7 @@ namespace ProjectCounty.Foundation
                         problem??=message+"\n"+trace;
                 }
                 Application.logMessageReceived+=Log;
-                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional?360:180);
+                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional||boundary?360:180);
                 var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry,farmPace):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
@@ -94,6 +95,7 @@ namespace ProjectCounty.Foundation
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(setup)Debug.Log("World setup smoke passed.");
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
+                else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -657,6 +659,54 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 Call("OpenWorldSetup");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-boundarySmoke")>=0)
+                {
+                    // Revisit the six original shore, confluence and lake views at 2560 x 1385.
+                    // Use -boundaryCode to compare the same camera path with the original PCW9 survey.
+                    var args=Environment.GetCommandLineArgs();
+                    int option=Array.IndexOf(args,"-boundaryCode");
+                    string code=option>=0&&option+1<args.Length?args[option+1]:"PCW10-CO-731946-50-50-50-50-300-04-R";
+                    Check(WorldRecipe.TryParse(code,out var recipe),"Invalid boundary survey code.");
+                    Write("draft",recipe);
+                    Call("RequestPreview",true);
+                    while(!Ready())yield return null;
+                    var world=Accept();
+                    while(Read<object>("roadPlan")!=null)yield return null;
+                    Check(Read<string>("roadPlanError")==null,"Road generation failed for "+code);
+                    while(Read<TerrainMap>("map")?.World!=world)yield return null;
+                    Read<TerrainSession>("session").SetSimulationSpeed(0);
+                    Check(!Read<TerrainSession>("session").AutomaticFarmsEnabled,"New world started with automatic farms on.");
+                    var lines=Read<JurisdictionOverlay>("boundaries");
+                    Check(lines.Visible&&lines.StateLines&&lines.SettlementLines,"Expected all three boundary layers.");
+                    var stream=Read<TerrainTiles>("tiles");
+                    int shot=0;
+                    foreach(var view in new[]{
+                        (county:"Sebastian",x:550659.74227,z:127324.45977,range:5399.9976f,pitch:83.970016f,heading:-91.16004f),
+                        (county:"Sebastian",x:516268.52662,z:170103.49346,range:3285.3584f,pitch:83.970016f,heading:-91.16004f),
+                        (county:"Sebastian",x:524750.29150,z:194365.54900,range:6923.0742f,pitch:83.970016f,heading:-91.16004f),
+                        (county:"Sarasota",x:544366.18959,z:236676.36941,range:11379.1494f,pitch:89.10002f,heading:61.95997f),
+                        (county:"Clare",x:549045.65499,z:335080.65090,range:8875.7363f,pitch:52.245014f,heading:254.35001f),
+                        (county:"Pickett",x:594091.04375,z:490500.59469,range:18703.4004f,pitch:73.17003f,heading:282.73022f)})
+                    {
+                        string name=view.county+" County";
+                        foreach(var area in world.Counties.Areas)
+                            if(!area.IsCity&&area.Name==name){Call("SelectArea",area.Id);break;}
+                        Check(lines.Selected?.Name==name,"Missing selected county: "+name);
+                        Call("SetFocus",view.x,view.z);
+                        Write("heading",view.heading);
+                        Write("pitch",view.pitch);
+                        Write("range",view.range);
+                        int quiet=0;
+                        for(int i=0;i<360&&quiet<5;i++)
+                        {
+                            yield return null;
+                            quiet=stream.LastMeshBuildCount==0?quiet+1:0;
+                        }
+                        Check(Visible(9)&&Read<float>("range")==view.range,"Camera did not settle in "+name);
+                        Shot("boundary-"+(++shot));
+                    }
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-denseSmoke")>=0)
                 {
                     Write("draft",new WorldRecipe{type="PL",seed=360183,counties=299});
@@ -741,7 +791,7 @@ namespace ProjectCounty.Foundation
                         "Opening New world repeated the starting seed.");
                     Debug.Log($"Fresh opening seeds {initialSeed:D6}, {original.seed:D6}");
                     while(!Ready())yield return null;
-                    Check(original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    Check(original.version==10&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
                     string suffix=Screen.width+"x"+Screen.height;
                     Shot("setup-"+suffix);
                     float scale=Read<float>("uiScale"),w=Screen.width/scale,h=Screen.height/scale;
@@ -783,6 +833,13 @@ namespace ProjectCounty.Foundation
                     Shot("three-states-"+suffix);
                     Click(right,h-40);
                     Check(Read<float>("previewZoom")==8,"Locate start control missed.");
+                    const string legacy="PCW9-CO-731946-50-50-50-50-300-04-R";
+                    Write("seedEntry",legacy);
+                    Call("LoadSeedEntry");
+                    Check(Read<WorldRecipe>("draft").Code==legacy,"A PCW9 code was upgraded without consent.");
+                    Click(chart.x*.5f+Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f-46,49);
+                    Check(Read<WorldRecipe>("draft").Code=="PCW10-CO-731946-50-50-50-50-300-04-R",
+                        "Refine borders did not preserve the original world settings.");
                     Click(chart.x*.5f-Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f+44,h-40);
                     Check(Read<object>("draft")==null,"Cancel failed.");
                     yield break;

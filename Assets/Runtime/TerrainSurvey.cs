@@ -403,6 +403,7 @@ namespace ProjectCounty.Foundation
                 from=start;to=end;
             }
             if(left==null)return false;
+            if(recipe.version>=10)RefineCut(ring,course,vertical,first,count,ref from,ref to,ref left,ref right);
 
             // Insert each new T-junction into the neighbour on the other side
             // of the old edge. Both owners will reference one signed polyline.

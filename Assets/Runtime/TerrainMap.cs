@@ -105,7 +105,7 @@ namespace ProjectCounty.Foundation
         public FarmSimulation Farms {get;}
         public LandSuitability Suitability {get;}
         public LandConversion ConversionPolicy=>World?.Recipe.conversion??LandConversion.Organic;
-        public bool AutomaticFarmsEnabled {get;internal set;}=true;
+        public bool AutomaticFarmsEnabled {get;internal set;}
         internal bool ManualRoadsOnly {get;set;}
         internal bool StarterRoadsInitialized {get;set;}
         public JurisdictionMap Jurisdictions {get;private set;}
@@ -461,7 +461,7 @@ namespace ProjectCounty.Foundation
             return samples;
         }
 
-        internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=false,
+        internal void ReplaceRemote(JurisdictionMap jurisdictions,bool automaticFarmsOff=true,
             bool starterRoadsInitialized=false,GeneratedWorld world=null,double seconds=0,int foundingCursor=0,double foundingWait=0,
             RuralState rural=null)
         {

@@ -30,6 +30,7 @@ namespace ProjectCounty.Foundation
             var map=FarmSimulation.BuildRegion(world,CancellationToken.None,null);
             var farms=map.Farms.Farms;
             Debug.Log($"System 05 {recipe.Code} built {farms.Count} farms and {map.Roads.Roads.Count} road segments in {timer.Elapsed.TotalSeconds:F2}s");
+            Require(!map.AutomaticFarmsEnabled,"regional generation enabled automatic farm growth");
             Require(farms.Count>=(edit?40:5),"missing regional holdings");
             var uses=new HashSet<FarmLand>();
             var counties=new HashSet<string>();

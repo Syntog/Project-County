@@ -748,8 +748,11 @@ namespace ProjectCounty.Foundation
             Glyph(new Rect(x,19,38,38),"crest",Accent);
             Text(new Rect(x+50,14,width-50,30),"New world",24,Paper,bold:true);
             Text(new Rect(x+50,41,width-50,21),$"{draft.ExtentMiles:N0} × {draft.ExtentMiles:N0} miles",15,Muted);
-            if(draft.version is 6 or 7 or 8&&!SeedPending&&SetupLink(new Rect(x+width-100,36,100,26),
-                draft.version==8?"More counties":draft.version==7?"Add states":"500 mi + states"))
+            if(draft.version>=6&&draft.version<WorldRecipe.CurrentVersion&&!SeedPending&&
+                SetupLink(new Rect(x+width-104,36,104,26),draft.version switch
+                {
+                    6=>"500 mi + states",7=>"Add states",8=>"More counties",_=>"Refine borders"
+                }))
                 Upgrade();
 
             float y=77+gap;
