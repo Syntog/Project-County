@@ -46,7 +46,8 @@ namespace ProjectCounty.Foundation
             bool measure=Array.IndexOf(args,"-measureSmoke")>=0;
             bool blocks=Array.IndexOf(args,"-blockSmoke")>=0;
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
-            bool world=lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
+            bool world=setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -90,6 +91,7 @@ namespace ProjectCounty.Foundation
                 else if(phaseSmoke)Debug.Log("City phase smoke passed.");
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
+                else if(setup)Debug.Log("World setup smoke passed.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -158,7 +160,7 @@ namespace ProjectCounty.Foundation
             if(!guest.Ready||guest.AutomaticFarmsEnabled||!AllCitiesConnected(mirror))
             {Fail("A late multiplayer guest did not receive the network and farm toggle.");yield break;}
             const int manualRoadId=100000;
-            var manualStart=new MapPoint(TerrainMap.Extent*.8,TerrainMap.Extent*.7);
+            var manualStart=new MapPoint(map.ExtentMetres*.8,map.ExtentMetres*.7);
             var manualEnd=new MapPoint(manualStart.X+110,manualStart.Z);
             var manual=new RoadRecord{id=manualRoadId,type=RoadType.LocalStreet,x0=manualStart.X,z0=manualStart.Z,
                 x1=manualEnd.X,z1=manualEnd.Z,y0=map.GroundHeight(manualStart),y1=map.GroundHeight(manualEnd)};
@@ -653,8 +655,51 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 Call("OpenWorldSetup");
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-setupSmoke")>=0)
+                {
+                    int initialSeed=Read<WorldRecipe>("draft").seed;
+                    Call("DisposeWorldSetup");
+                    Call("OpenWorldSetup");
+                    var original=Read<WorldRecipe>("draft");
+                    Check(original.seed!=initialSeed&&original.seed>=0&&original.seed<=999999,
+                        "Opening New world repeated the starting seed.");
+                    Debug.Log($"Fresh opening seeds {initialSeed:D6}, {original.seed:D6}");
+                    while(!Ready())yield return null;
+                    Check(original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    string suffix=Screen.width+"x"+Screen.height;
+                    Shot("setup-"+suffix);
+                    float scale=Read<float>("uiScale"),w=Screen.width/scale,h=Screen.height/scale;
+                    Rect chart=TerrainWorkshop.PreviewChart(w,h);
+                    Check(chart.width==chart.height&&chart.x>=310&&w-chart.xMax>=269&&chart.y>=0,
+                        "World setup inspectors or preview cropped.");
+                    float right=(chart.xMax+w)*.5f;
+                    void Click(float x,float y)=>PaintHud(workshop,target,new Vector2(x,y)*scale);
+                    Click(right,253+(h-750)*.5f+44);
+                    Check(Read<bool>("showSoil"),"Fertility control missed.");
+                    Shot("soil-"+suffix);
+                    Click(right,253+(h-750)*.5f+44);
+                    Click(right,445+(h-750)*.75f+46);
+                    Check(Read<object>("reference")!=null,"Comparison control missed.");
+                    Write("seedEntry","PCW6-PL-123456-50-50-50-50-08-R");
+                    Call("LoadSeedEntry");
+                    while(!Ready())yield return null;
+                    Check(Read<WorldRecipe>("draft").ExtentMiles==1000,"Legacy code lost its scale.");
+                    Shot("compare-"+suffix);
+                    Click(right-65,445+(h-750)*.75f+46);
+                    Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the PCW7 map.");
+                    Click(right+65,445+(h-750)*.75f+46);
+                    Check(Read<object>("reference")==null,"Unpin failed.");
+                    Click(right,h-40);
+                    Check(Read<float>("previewZoom")==8,"Locate start control missed.");
+                    Click(chart.x*.5f-Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f+44,h-40);
+                    Check(Read<object>("draft")==null,"Cancel failed.");
+                    yield break;
+                }
                 if(regional)
                 {
+                    // Keep the road fixtures deterministic even though the editor opens on a fresh seed.
+                    Write("seedEntry","360183");
+                    Call("LoadSeedEntry");
                     Check(Read<WorldRecipe>("draft").regionalRoads,"Regional roads should be enabled for new worlds.");
                     bool phaseSmoke=Array.IndexOf(Environment.GetCommandLineArgs(),"-cityPhaseSmoke")>=0;
                     if(mountain||farmPace||phaseSmoke)
@@ -1238,7 +1283,7 @@ namespace ProjectCounty.Foundation
                 var displayed=(GeneratedWorld)preview.GetType().GetField("World").GetValue(preview);
                 var city=displayed.Counties.Find("city-0");
                 Check(city!=null&&city.IsCity&&Read<bool>("showCities"),"Missing initial city.");
-                Write("previewCenter",new Vector2((float)(city.Label.X/TerrainMap.Extent),(float)(city.Label.Z/TerrainMap.Extent)));
+                Write("previewCenter",new Vector2((float)(city.Label.X/displayed.ExtentMetres),(float)(city.Label.Z/displayed.ExtentMetres)));
                 Call("ClampPreview");
                 while(!(bool)type.GetProperty("HasRegion",flags).GetValue(workshop))
                 {
@@ -1249,7 +1294,7 @@ namespace ProjectCounty.Foundation
                 if(settlements)
                 {
                     float scale=Read<float>("uiScale");
-                    var center=new Vector2(Screen.width*.5f+57*scale,Screen.height*.5f);
+                    var center=TerrainWorkshop.PreviewChart(Screen.width/scale,Screen.height/scale).center*scale;
                     PaintHud(workshop,target,center);
                     Check(city.IsCountySeat&&Read<JurisdictionMap.Area>("previewStart")==city,
                         "The preview marker did not choose the county seat.");
@@ -1326,7 +1371,7 @@ namespace ProjectCounty.Foundation
                 for(int i=n*n/4;i<n*n/3;i++)
                     if(first.Atlas.Water[i]==0&&first.Atlas.Water[i+1]==3&&i%n>n/2&&i%n<n-2){site=i;break;}
                 Check(site>=0,"No river bank in reference seed.");
-                Call("SetFocus",(site%n+.5)*GeneratedWorld.Cell,(site/n+.5)*GeneratedWorld.Cell);
+                Call("SetFocus",(site%n+.5)*first.CellSize,(site/n+.5)*first.CellSize);
                 Write("range",1260f);
                 Write("pitch",48f);
                 yield return null;
@@ -1390,7 +1435,7 @@ namespace ProjectCounty.Foundation
                     Write("heading",0f);
                     Write("pitch",90f);
                     var stream=Read<TerrainTiles>("tiles");
-                    Call("SetFocus",(view.x+.5)*GeneratedWorld.Cell,(view.z+.5)*GeneratedWorld.Cell);
+                    Call("SetFocus",(view.x+.5)*map.World.CellSize,(view.z+.5)*map.World.CellSize);
                     Write("range",view.range);
                     // Do not photograph a parent mesh while its children are streaming.
                     int quiet=0;
@@ -1419,14 +1464,14 @@ namespace ProjectCounty.Foundation
                 int peak=0;
                 for(int i=1;i<next.Atlas.Ground.Length;i++)
                     if(next.Atlas.Ground[i]>next.Atlas.Ground[peak])peak=i;
-                double summitX=(peak%n+.5)*GeneratedWorld.Cell,summitZ=(peak/n+.5)*GeneratedWorld.Cell;
+                double summitX=(peak%n+.5)*next.CellSize,summitZ=(peak/n+.5)*next.CellSize;
                 if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
                 foreach(var view in new[]{
                     (name:"peaks",x:1164,z:790,range:74000f,pitch:21f),
                     (name:"foothills",x:1154,z:812,range:37000f,pitch:26f),
                     (name:"cliffs",x:1160,z:762,range:19000f,pitch:32f)})
                 {
-                    Call("SetFocus",(view.x+.5)*GeneratedWorld.Cell,(view.z+.5)*GeneratedWorld.Cell);
+                    Call("SetFocus",(view.x+.5)*map.World.CellSize,(view.z+.5)*map.World.CellSize);
                     Write("heading",180f);
                     Write("range",view.range);
                     Write("pitch",view.pitch);
@@ -1443,7 +1488,7 @@ namespace ProjectCounty.Foundation
                 var oldRange=Accept();
                 while(map.World!=oldRange)yield return null;
                 if((bool)Call("LayerOn",0))Call("ToggleLayer",0);
-                Call("SetFocus",1164.5*GeneratedWorld.Cell,790.5*GeneratedWorld.Cell);
+                Call("SetFocus",1164.5*oldRange.CellSize,790.5*oldRange.CellSize);
                 Write("heading",180f);
                 Write("range",74000f);
                 Write("pitch",21f);

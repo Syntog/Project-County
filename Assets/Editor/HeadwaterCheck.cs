@@ -10,22 +10,29 @@ public static class HeadwaterCheck
         if(!ok)throw new InvalidOperationException("Headwaters: "+message);
     }
 
-    public static uint Fingerprint(HeadwaterNetwork streams)
+    public static uint Fingerprint(HeadwaterNetwork streams,float scale=1)
     {
         uint hash=2166136261u;
         void Add(float value)=>hash=unchecked((hash^(uint)BitConverter.SingleToInt32Bits(value))*16777619u);
         for(int i=0;i<streams.Count;i++)
         {
             var s=streams[i];
-            Add(s.X0);Add(s.Z0);Add(s.R0);Add(s.H0);
-            Add(s.X1);Add(s.Z1);Add(s.R1);Add(s.H1);
+            Add(s.X0*scale);Add(s.Z0*scale);Add(s.R0*scale);Add(s.H0);
+            Add(s.X1*scale);Add(s.Z1*scale);Add(s.R1*scale);Add(s.H1);
         }
         return hash;
     }
 
-    public static void VerifyDenseMountains()
+    public static void CompareScale(HeadwaterNetwork old,HeadwaterNetwork current)
     {
-        var world=GeneratedWorld.Generate(new WorldRecipe{type="MT",rivers=100,hills=100});
+        // Only horizontal coordinates and channel widths halve. Heights stay in metres.
+        Require(current.CellSize*2==old.CellSize&&current.Count==old.Count&&current.Count>0&&
+            Fingerprint(current,2)==Fingerprint(old),"stream positions, widths or water levels changed with scale");
+    }
+
+    public static void VerifyDenseMountains(int version=WorldRecipe.CurrentVersion)
+    {
+        var world=GeneratedWorld.Generate(new WorldRecipe{version=version,type="MT",rivers=100,hills=100});
         var streams=world.Shores.Streams;
         // The GPU index is stored in a 32-bit float. Stay within its integer precision.
         Require(streams.ReferenceCount<(1<<24),"stream bins exceed texture addressing precision");
@@ -42,7 +49,8 @@ public static class HeadwaterCheck
     {
         var streams=world.Shores.Streams;
         Require(streams!=null&&streams.Sources.Length>0,"no catchments");
-        uint hash=Fingerprint(streams);
+        Require(streams.CellSize==world.CellSize,"stream index has the wrong pitch");
+        uint hash=Fingerprint(streams,world.Recipe.version>=7?2:1);
         Require(hash==0xb11e337cu,"PCW4 stream fingerprint changed to "+hash.ToString("X8"));
         Debug.Log($"Headwaters {streams.Sources.Length} roots, {streams.Forks} forks, {streams.Springs} springs, "+
             $"{streams.Count} segments, fingerprint {hash:X8}");

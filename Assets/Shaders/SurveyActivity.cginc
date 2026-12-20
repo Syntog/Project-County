@@ -44,7 +44,7 @@ inline float2 SurveyActivity(float2 p,float footprint)
     UNITY_BRANCH
     if(_ActivityLayout.x>0)
     {
-        float density=_ActivityLayout.x/1609344.0;
+        float density=_ActivityLayout.x/_MapExtent;
         float2 cell=p*density;
         float level=log2(clamp(footprint*density,1,min(32,_ActivityLayout.x)));
         value=ActivityLevel(cell,floor(level));

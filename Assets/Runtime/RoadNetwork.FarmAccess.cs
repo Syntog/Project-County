@@ -32,7 +32,7 @@ namespace ProjectCounty.Foundation
                         leg.id=nextId;
                         leg.startRoadId=entry;
                         leg.farmConnector=true;
-                        if(!ValidShape(leg))return false;
+                        if(!ValidShape(leg,ExtentMetres))return false;
                         blueprint=Check(map,new Path(leg),wet,preview:false);
                     }
                     else
@@ -52,7 +52,7 @@ namespace ProjectCounty.Foundation
                 }
                 var farm=farmRecord(entry);
                 if(farm==null||farm.accessRoad!=entry||map.Farms.Farms.ContainsKey(farm.id)||
-                    !FarmSimulation.ValidSnapshot(new[]{farm}))
+                    !FarmSimulation.ValidSnapshot(new[]{farm},ExtentMetres))
                     return false;
                 branch=PrepareFarmAccess(staged,out var affected,out var junctions);
                 if(surveyed!=null&&(!HasNetworkAccess(staged[^1])||!map.Farms.CanWork(farm)))return false;
@@ -94,13 +94,13 @@ namespace ProjectCounty.Foundation
                     return new Blueprint(null,"The gravel route encounters a steep slope.");
             var record=new RoadRecord{type=RoadType.RuralGravel,farmConnector=true,startRoadId=start.Id,endRoadId=end.Id,
                 x0=start.Point.X,z0=start.Point.Z,x1=target.X,z1=target.Z,y0=profile[0],y1=profile[^1],groundProfile=profile};
-            return ValidShape(record)?Check(map,new Path(record),wet):new Blueprint(null,"The farm connector cannot fit here.");
+            return ValidShape(record,ExtentMetres)?Check(map,new Path(record),wet):new Blueprint(null,"The farm connector cannot fit here.");
         }
 
         internal bool ReceiveFarmAccess(TerrainMap map,RoadRecord[] records,FarmRecord farm)
         {
             if(records==null||records.Length==0||farm==null||records[^1].id!=farm.accessRoad||
-                map.Farms.Farms.ContainsKey(farm.id)||!FarmSimulation.ValidSnapshot(new[]{farm}))return false;
+                map.Farms.Farms.ContainsKey(farm.id)||!FarmSimulation.ValidSnapshot(new[]{farm},ExtentMetres))return false;
             var staged=new List<Path>(records.Length);
             int previousNextId=nextId,entry=records[0].startRoadId;
             bool committed=false,branch=false;
@@ -125,7 +125,7 @@ namespace ProjectCounty.Foundation
 
         bool StageFarmLeg(RoadRecord road,int connectedRoad,List<Path> staged,Path checkedPath=null)
         {
-            if(!roads.TryGetValue(connectedRoad,out var other)||!ValidRecord(road)||roads.ContainsKey(road.id))return false;
+            if(!roads.TryGetValue(connectedRoad,out var other)||!ValidRecord(road,ExtentMetres)||roads.ContainsKey(road.id))return false;
             if(staged.Count==0&&road.farmConnector)IndexNetworks();
             var path=checkedPath??new Path(road);
             Register(path,false,staged:true);

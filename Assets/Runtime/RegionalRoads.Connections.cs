@@ -27,7 +27,7 @@ namespace ProjectCounty.Foundation
         void ConnectRegions()
         {
             const int n=WorldAtlas.Size;
-            const double cell=GeneratedWorld.Cell;
+            double cell=world.CellSize;
             int Index(MapPoint p)=>(int)(p.X/cell)+(int)(p.Z/cell)*n;
             int[] land=null;
             var tried=new HashSet<(int,int)>();
@@ -161,7 +161,7 @@ namespace ProjectCounty.Foundation
             int next=0;
             foreach(var c in centers)
             {
-                int start=(int)(c.Point.X/GeneratedWorld.Cell)+(int)(c.Point.Z/GeneratedWorld.Cell)*n;
+                int start=(int)(c.Point.X/world.CellSize)+(int)(c.Point.Z/world.CellSize)*n;
                 if(region[start]!=0)continue;
                 region[start]=++next;
                 queue.Enqueue(start);

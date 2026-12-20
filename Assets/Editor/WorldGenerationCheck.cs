@@ -41,7 +41,7 @@ public static class WorldGenerationCheck
     {
         // Same reach as the overhead captures. Follow a 28 km run through
         // two switchbacks. A diagonal cell pinch or dry gap fails this check.
-        const double spacing=TerrainMap.Extent/WorldAtlas.Size;
+        double spacing=world.CellSize;
         int previousFirst=-1,previousLast=-1;
         for(int a=-18*16;a<=18*16;a++)
         {
@@ -71,15 +71,16 @@ public static class WorldGenerationCheck
     {
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
-        Require(!WorldRecipe.TryParse("PCW7-PL-000000-50-50-50-50-08",out _)&&
+        Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&
             !WorldRecipe.TryParse("PCW1-MT-000000-50-50-50-20-08",out _)&&
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
         string code="PCW6-RV-004812-84-36-67-50-11";
-        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==new WorldRecipe().version,
-            "new games must use the current settlement survey and preserve leading zeros");
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
+            "lost the PCW6 settlement survey or leading zeros");
         var world=GeneratedWorld.Generate(recipe);
         VerifyPreviousSurvey(world);
-        var standard=GeneratedWorld.Generate(new WorldRecipe{type="RV",seed=4812,counties=11});
+        VerifyNewScale(world);
+        var standard=GeneratedWorld.Generate(new WorldRecipe{version=6,type="RV",seed=4812,counties=11});
         Check(world);
         int same=0,total=0;
         for(int z=0;z<WorldAtlas.Size;z+=19)
@@ -122,25 +123,56 @@ public static class WorldGenerationCheck
         }
         finally {if(File.Exists(path))File.Delete(path);}
 
+        foreach(int version in new[]{6,7})
         foreach(string type in new[]{"CO","PL","MT","RH","GL","AR","MX"})
         {
-            var r=new WorldRecipe{type=type,counties=type=="AR"?16:type=="PL"?4:8,hills=type=="MT"?100:50};
+            var r=new WorldRecipe{version=version,type=type,counties=type=="AR"?16:type=="PL"?4:8,hills=type=="MT"?100:50};
             var sample=GeneratedWorld.Generate(r);
             Check(sample);
             if(type=="PL")SurveyCheck.GrowNeighbors(sample);
             if(type=="CO")
             {
                 SurveyCheck.FoundCity(sample);
-                VerifyCoast(sample);
+                if(version==6)VerifyCoast(sample);
                 HeadwaterCheck.Verify(sample);
             }
             if(type=="MT")
             {
-                VerifySlopes(sample);
-                HeadwaterCheck.VerifyDenseMountains();
+                if(version==6)VerifySlopes(sample);
+                HeadwaterCheck.VerifyDenseMountains(version);
             }
         }
         Debug.Log("Procedural worlds verified for all eight landscapes, shorelines, spawn, soil and county coverage.");
+    }
+
+    [MenuItem("Project County/Verify 500-mile World")]
+    public static void VerifyScale()
+    {
+        Require(WorldRecipe.TryParse("PCW6-RV-004812-84-36-67-50-11",out var recipe),"lost PCW6 code");
+        VerifyNewScale(GeneratedWorld.Generate(recipe));
+    }
+
+    static void VerifyNewScale(GeneratedWorld legacy)
+    {
+        const string code="PCW7-RV-004812-84-36-67-50-11";
+        Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==new WorldRecipe().version,
+            "new worlds must use PCW7 and preserve leading zeros");
+        var preview=GeneratedWorld.Generate(recipe);
+        Require(legacy.ExtentMetres==1609344&&legacy.Recipe.ExtentMiles==1000&&
+            preview.ExtentMetres==804672&&recipe.ExtentMiles==500&&preview.CellSize*WorldAtlas.Size==804672,
+            "incorrect physical scale");
+        Require(Fingerprint(preview.Atlas)==Fingerprint(legacy.Atlas)&&ShoreHash(preview)==ShoreHash(legacy),
+            "changing scale moved a watershed or changed the soil");
+        HeadwaterCheck.CompareScale(legacy.Shores.Streams,preview.Shores.Streams);
+        Check(preview);
+        var map=new TerrainMap(world:preview,manualRoadsOnly:true);
+        var replay=new TerrainMap(world:GeneratedWorld.Generate(recipe),manualRoadsOnly:true);
+        Require(map.ExtentMetres==804672&&map.StartingPoint.Equals(replay.StartingPoint),
+            "inconsistent starting point or map extent");
+        Compare(map,replay);
+        LandSuitabilityCheck.VerifyScale(legacy,map);
+        GameSaveCheck.VerifyScale(legacy,preview);
+        Debug.Log("Verified PCW7 replay, 250,000 square miles, watershed, settlements and survey.");
     }
 
     static void VerifyPreviousSurvey(GeneratedWorld current)
@@ -194,7 +226,7 @@ public static class WorldGenerationCheck
         for(int i=1;i<ground.Length;i++)if(ground[i]>ground[peak])peak=i;
         Require(ground[peak]==WorldAtlas.PeakLimit,"alpine terrain cannot reach the maximum height");
         const int n=WorldAtlas.Size;
-        const double cell=TerrainMap.Extent/n;
+        double cell=highest.CellSize;
         var summit=new MapPoint((peak%n+.5)*cell,(peak/n+.5)*cell);
         float height=new TerrainMap(world:highest).Height(summit);
         Require(height>32000&&height<=WorldAtlas.PeakLimit,"streamed alpine summit is outside limits");
@@ -208,7 +240,7 @@ public static class WorldGenerationCheck
         static double SteepFraction(WorldAtlas atlas)
         {
             const int n=WorldAtlas.Size;
-            double rise=2*TerrainMap.Extent/n*Math.Tan(35*Math.PI/180);
+            double rise=2*atlas.CellSize*Math.Tan(35*Math.PI/180);
             int mountains=0,steep=0;
             var h=atlas.Surface;
             for(int z=1;z<n-1;z++)
@@ -262,7 +294,7 @@ public static class WorldGenerationCheck
         var highWorld=GeneratedWorld.Generate(high);
         Require(highWorld.Atlas.Ground[peak]==36000,"highest terrain setting cannot reach the new limit");
         const int n=WorldAtlas.Size;
-        const double cell=TerrainMap.Extent/n;
+        double cell=highWorld.CellSize;
         var point=new MapPoint((peak%n+.5)*cell,(peak/n+.5)*cell);
         var map=new TerrainMap(world:highWorld);
         float height=map.Height(point);
@@ -283,7 +315,7 @@ public static class WorldGenerationCheck
         // Visit a different set of tiles in reverse order. None of the finer
         // features may depend on the order in which the camera reached them.
         var heights=new float[1024];
-        MapPoint At(int i)=>new(i*1543.63,(i*39059.7)%TerrainMap.Extent);
+        MapPoint At(int i)=>new(i*1543.63%a.ExtentMetres,(i*39059.7)%a.ExtentMetres);
         for(int i=0;i<heights.Length;i++)heights[i]=a.Height(At(i));
         for(int i=heights.Length-1;i>=0;i--)
         {
@@ -304,8 +336,8 @@ public static class WorldGenerationCheck
         else Require(world.Counties.Areas.Count==world.Recipe.counties,"legacy county count mismatch");
         double area=0;
         foreach(var county in world.Counties.Areas)if(!county.IsCity)area+=county.SquareMiles;
-        Require(Math.Abs(area-1000000)<.001,"counties do not cover the full map");
-        const double spacing=TerrainMap.Extent/WorldAtlas.Size;
+        Require(Math.Abs(area-(world.Recipe.version>=7?250000:1000000))<.001,"counties do not cover the full map");
+        double spacing=world.CellSize;
         for(int z=5;z<WorldAtlas.Size;z+=43)
         for(int x=5;x<WorldAtlas.Size;x+=31)
         {

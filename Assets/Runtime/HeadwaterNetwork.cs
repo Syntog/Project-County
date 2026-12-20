@@ -8,7 +8,7 @@ namespace ProjectCounty.Foundation
     public sealed class HeadwaterNetwork
     {
         const int N=WorldAtlas.Size;
-        const float Cell=(float)GeneratedWorld.Cell;
+        public readonly float CellSize;
         internal readonly int[] Offsets=new int[N*N+1],Indices;
         internal readonly Segment[] Segments;
         public readonly int[] Sources;
@@ -39,7 +39,7 @@ namespace ProjectCounty.Foundation
             public Hit(float margin,float radius,float head){Margin=margin;Radius=radius;Head=head;}
         }
 
-        static int Bin(float v)=>Math.Clamp((int)(v/Cell),0,N-1);
+        int Bin(float v)=>Math.Clamp((int)(v/CellSize),0,N-1);
 
         internal bool Sample(double x,double z,out Hit result)
         {
@@ -65,6 +65,7 @@ namespace ProjectCounty.Foundation
         internal HeadwaterNetwork(WorldAtlas atlas,int[] links,int[] flow,WorldAtlas.Noise noise,
             List<int> sources,Func<int,RiverCurves.Knot> mainKnot,Func<int,int> previous)
         {
+            CellSize=(float)atlas.CellSize;
             Sources=sources.ToArray();
             var segments=new List<Segment>();
             var pending=new Stack<(int cell,Point here,Point below)>();
@@ -98,12 +99,12 @@ namespace ProjectCounty.Foundation
                     WorldShorelines.Displacement(noise,u,v,out double dx,out double dz);
                     u=a-dx;v=b-dz;
                 }
-                return new Point((float)((u+.5)*Cell/4),(float)((v+.5)*Cell/4),radius,head);
+                return new Point((float)((u+.5)*CellSize/4),(float)((v+.5)*CellSize/4),radius,head);
             }
             Point Main(int i)
             {
                 var k=mainKnot(i);
-                return Anchor(k.X,k.Z,k.R*Cell*.88f,atlas.Surface[i]);
+                return Anchor(k.X,k.Z,k.R*CellSize*.88f,atlas.Surface[i]);
             }
 
             foreach(int root in Sources)
@@ -121,8 +122,8 @@ namespace ProjectCounty.Foundation
                     if(j<0)
                     {
                         int x=cursor%N,z=cursor/N;
-                        var outlet=new Point(x==0?0:x==N-1?N*Cell:join.X,
-                            z==0?0:z==N-1?N*Cell:join.Z,join.R,join.H);
+                        var outlet=new Point(x==0?0:x==N-1?N*CellSize:join.X,
+                            z==0?0:z==N-1?N*CellSize:join.Z,join.R,join.H);
                         Bend(join,outlet,last,outlet,segments,null);
                         break;
                     }

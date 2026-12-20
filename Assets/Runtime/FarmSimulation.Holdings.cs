@@ -111,7 +111,7 @@ namespace ProjectCounty.Foundation
 
         internal bool CanReceiveFarm(FarmRecord record)
         {
-            if(!Valid(record))return false;
+            if(!Valid(record,map.ExtentMetres))return false;
             int manager=record.operatorId==0?record.id:record.operatorId;
             if(farms.TryGetValue(record.id,out var current)&&current.OperatorId!=manager)return false;
             return manager==record.id||farms.TryGetValue(manager,out var leader)&&leader.OperatorId==manager;

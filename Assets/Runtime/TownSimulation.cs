@@ -582,22 +582,22 @@ namespace ProjectCounty.Foundation
             return records;
         }
 
-        internal static bool Valid(TownRecord record)
+        internal static bool Valid(TownRecord record,double extent=TerrainMap.Extent)
         {
-            if(record==null||record.id<=0||record.id==int.MaxValue||!ValidPoint(new MapPoint(record.x,record.z))||
+            if(record==null||record.id<=0||record.id==int.MaxValue||!ValidPoint(new MapPoint(record.x,record.z),extent)||
                 !double.IsFinite(record.wait)||record.wait< -3600||record.wait>3600||
                 !ValidDecision(record.decision)||
-                record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality)||
+                record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality,extent)||
                 (record.automatic?record.halfSize is <60 or >600:record.halfSize!=0)||
                 record.roads==null||record.roads.Length<1)return false;
             foreach(int road in record.roads)if(road<=0)return false;
             foreach(var home in record.homes)
-                if(!ValidHome(home)||record.automatic&&home.parcel?.boundary is not {Length:>0})return false;
+                if(!ValidHome(home,extent)||record.automatic&&home.parcel?.boundary is not {Length:>0})return false;
             return true;
         }
 
-        static bool ValidHome(TownHome home)=>ValidPoint(home.Point)&&float.IsFinite(home.heading)&&
-            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel)&&
+        static bool ValidHome(TownHome home,double extent)=>ValidPoint(home.Point,extent)&&float.IsFinite(home.heading)&&
+            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel,extent)&&
             (home.type==HousingType.House||home.parcel?.ranchId is null or 0);
 
         static bool ValidDecision(TownGrowthDecision decision)=>decision.review>=0&&
@@ -610,7 +610,7 @@ namespace ProjectCounty.Foundation
             switch(decision.action)
             {
                 case "Built home":
-                    if(decision.homeIndex!=town.Homes.Count||!ValidHome(home)||
+                    if(decision.homeIndex!=town.Homes.Count||!ValidHome(home,map.ExtentMetres)||
                         home.parcel?.roadId!=decision.roadId)throw new ArgumentException("Invalid new city property.");
                     town.Add(home);
                     IndexHome(town,home);
@@ -638,17 +638,17 @@ namespace ProjectCounty.Foundation
             Changed?.Invoke(town);
         }
 
-        internal static bool ValidSnapshot(TownRecord[] records)
+        internal static bool ValidSnapshot(TownRecord[] records,double extent=TerrainMap.Extent)
         {
             if(records==null)return true;
             var seen=new HashSet<int>();
-            foreach(var record in records)if(!Valid(record)||!seen.Add(record.id))return false;
+            foreach(var record in records)if(!Valid(record,extent)||!seen.Add(record.id))return false;
             return true;
         }
 
         internal void Receive(TownRecord record)
         {
-            if(!Valid(record))
+            if(!Valid(record,map.ExtentMetres))
                 throw new ArgumentException("Invalid town update.");
             var town=Read(record);
             if(towns.TryGetValue(town.Id,out var previous))
@@ -709,7 +709,8 @@ namespace ProjectCounty.Foundation
             seed=(seed^(seed>>15))*0x846ca68bu;
             return seed^(seed>>16);
         }
-        static bool ValidPoint(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
-            p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
+        bool ValidPoint(MapPoint p)=>ValidPoint(p,map.ExtentMetres);
+        static bool ValidPoint(MapPoint p,double extent)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
+            p.X>=0&&p.Z>=0&&p.X<=extent&&p.Z<=extent;
     }
 }

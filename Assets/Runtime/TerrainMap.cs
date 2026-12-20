@@ -25,18 +25,23 @@ namespace ProjectCounty.Foundation
         public bool showFertility,structureOverlay,waterDepthOverlay,shorelineOverlay;
         public int planningMask,legendIndex;
 
-        internal bool Valid=>seconds>=0&&seconds<=TimeSpan.MaxValue.TotalSeconds&&speed is 0 or 1 or 3 or 5 or 10&&
+        internal bool Valid(double extent)=>seconds>=0&&seconds<=TimeSpan.MaxValue.TotalSeconds&&speed is 0 or 1 or 3 or 5 or 10&&
             resumeSpeed is 1 or 3 or 5 or 10&&
             planningMask is >=0 and <128&&legendIndex is >=0 and <7&&
             (planningMask==0||(planningMask&(1<<legendIndex))!=0)&&
-            focusX>=0&&focusX<=TerrainMap.Extent&&focusZ>=0&&focusZ<=TerrainMap.Extent&&
-            range>=28&&range<=TerrainMap.Extent*128&&float.IsFinite(heading)&&pitch>=18&&pitch<=90;
+            focusX>=0&&focusX<=extent&&focusZ>=0&&focusZ<=extent&&
+            range>=28&&range<=extent*128&&float.IsFinite(heading)&&pitch>=18&&pitch<=90;
     }
 
     public sealed class TerrainMap
     {
         public const int GeneratorVersion = 1;
+        // Cedar Coast and PCW1-6 use the full grid. These constants define its
+        // dimensions, not the bounds of the currently loaded world.
         public const double Extent = 1609344;
+        public int RootLevel=>World?.Recipe.RootLevel??0;
+        public int SampleCount=>Samples>>RootLevel;
+        public double ExtentMetres=>World?.ExtentMetres??Extent;
         public const int Depth = 12;
         public const int TileResolution = 32;
         public const int Samples = (1 << Depth) * TileResolution;
@@ -146,6 +151,7 @@ namespace ProjectCounty.Foundation
         {
             if(World==world)return;
             World=world;
+            Roads.ExtentMetres=ExtentMetres;
             Roads.RegionalAccess=world?.Recipe.regionalRoads==true;
             baseSamples.Clear();
             WorldChanged?.Invoke();
@@ -158,6 +164,7 @@ namespace ProjectCounty.Foundation
         {
             ManualRoadsOnly=manualRoadsOnly;
             World=world;
+            Roads.ExtentMetres=ExtentMetres;
             Roads.RegionalAccess=world?.Recipe.regionalRoads==true;
             Jurisdictions=BaseJurisdictions=jurisdictions??world?.Counties??JurisdictionMap.CedarCoast();
             Towns=new TownSimulation(this);
@@ -256,7 +263,7 @@ namespace ProjectCounty.Foundation
         static long Key(int x,int z) => ((long)x << 32) | (uint)z;
         static int X(long key) => (int)(key >> 32);
         static int Z(long key) => (int)key;
-        static int ClampSample(int value) => Mathf.Clamp(value,0,Samples);
+        int ClampSample(int value) => Mathf.Clamp(value,0,SampleCount);
         public float Sample(int x,int z)
         {
             x=ClampSample(x); z=ClampSample(z);
@@ -285,7 +292,7 @@ namespace ProjectCounty.Foundation
 
         float Height(MapPoint point,bool graded,Dictionary<long,float> samples=null)
         {
-            double sx=Math.Max(0,Math.Min(Samples,point.X/Spacing)), sz=Math.Max(0,Math.Min(Samples,point.Z/Spacing));
+            double sx=Math.Max(0,Math.Min(SampleCount,point.X/Spacing)), sz=Math.Max(0,Math.Min(SampleCount,point.Z/Spacing));
             int x=(int)sx,z=(int)sz;
             float tx=(float)(sx-x),tz=(float)(sz-z);
             if(!graded)
@@ -466,16 +473,16 @@ namespace ProjectCounty.Foundation
             Roads.Replace(null);
             Towns.Replace(null,seconds,0,null,foundingCursor,foundingWait,rural);
             Farms.Replace(null);
-            Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+            Changed?.Invoke(new SampleArea(0,0,SampleCount,SampleCount));
         }
 
         internal void ApplyRemote(SavedSample[] samples)
         {
             if(samples.Length==0)return;
-            int minX=Samples,minZ=Samples,maxX=0,maxZ=0;
+            int minX=SampleCount,minZ=SampleCount,maxX=0,maxZ=0;
             foreach(var sample in samples)
             {
-                if(sample.x<0||sample.z<0||sample.x>Samples||sample.z>Samples||
+                if(sample.x<0||sample.z<0||sample.x>SampleCount||sample.z>SampleCount||
                     !float.IsFinite(sample.height)||sample.height<MinHeight||sample.height>MaxHeight)
                     throw new ArgumentException("Invalid remote elevation.");
                 Write(sample.x,sample.z,sample.height);
@@ -496,7 +503,7 @@ namespace ProjectCounty.Foundation
 
         internal string CreateSave(WaterFrame[] water,GameState game=null)
         {
-            if(game!=null&&!game.Valid)throw new InvalidDataException("Cannot save an invalid camera or simulation clock.");
+            if(game!=null&&!game.Valid(ExtentMetres))throw new InvalidDataException("Cannot save an invalid camera or simulation clock.");
             // Reserve the older terrain-only formats for maps without simulation data.
             var towns=Towns.Export();
             var rural=Towns.ExportRural();
@@ -530,6 +537,12 @@ namespace ProjectCounty.Foundation
             bool seeded=!string.IsNullOrEmpty(file.worldCode);
             if(seeded ? file.generator!=SeededGenerator||file.version<SeededMapVersion : file.generator!=GeneratorVersion)
                 throw new InvalidDataException("This save uses an unsupported world generator.");
+            // Validate against the incoming recipe, even when switching to a larger map.
+            WorldRecipe recipe=null;
+            if(seeded&&(!WorldRecipe.TryParse(file.worldCode,out recipe)||recipe.Code!=file.worldCode))
+                throw new InvalidDataException("Unsupported world seed.");
+            double extent=recipe?.ExtentMetres??Extent;
+            int sampleCount=Samples>>(recipe?.RootLevel??0);
             // Version 7 denotes seeded terrain exports and early Cedar Coast full games.
             // The Cedar Coast economy preview also used v8 for standalone maps. It
             // wrote workplaces but had no next-road counter or game state.
@@ -544,38 +557,38 @@ namespace ProjectCounty.Foundation
             }
             else
             {
-                if(file.game==null||!file.game.Valid)
+                if(file.game==null||!file.game.Valid(extent))
                     throw new InvalidDataException("The save contains an invalid camera or simulation clock.");
                 if(file.roads==null||file.towns==null||file.farms==null||
                     file.nextRoadId<1||file.nextTownTurn<0||file.nextTownTurn>=Math.Max(1,file.towns.Length)||
-                    file.farmSchedule==null||!file.farmSchedule.Valid(file.nextRoadId,file.farms.Length))
+                    file.farmSchedule==null||!file.farmSchedule.Valid(file.nextRoadId,file.farms.Length,extent))
                     throw new InvalidDataException("The save contains invalid simulation progress.");
             }
             var keys=new HashSet<long>();
             foreach(SavedSample sample in file.samples)
             {
-                if(sample.x<0 || sample.x>Samples || sample.z<0 || sample.z>Samples ||
+                if(sample.x<0 || sample.x>sampleCount || sample.z<0 || sample.z>sampleCount ||
                     !float.IsFinite(sample.height) || sample.height<MinHeight || sample.height>MaxHeight||
                     !keys.Add(Key(sample.x,sample.z)))
                     throw new InvalidDataException("The map save contains an invalid elevation sample.");
             }
             var roadIds=new HashSet<int>();
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
-                if(!RoadNetwork.ValidRecord(road)||!roadIds.Add(road.id)||file.game!=null&&road.id>=file.nextRoadId)
+                if(!RoadNetwork.ValidRecord(road,extent)||!roadIds.Add(road.id)||file.game!=null&&road.id>=file.nextRoadId)
                     throw new InvalidDataException("The map save contains an invalid road segment.");
-            if(!TownSimulation.ValidSnapshot(file.towns))throw new InvalidDataException("The map save contains an invalid town.");
-            if(!FarmSimulation.ValidSnapshot(file.farms))throw new InvalidDataException("The map save contains invalid farm properties.");
+            if(!TownSimulation.ValidSnapshot(file.towns,extent))throw new InvalidDataException("The map save contains an invalid town.");
+            if(!FarmSimulation.ValidSnapshot(file.farms,extent))throw new InvalidDataException("The map save contains invalid farm properties.");
             // Unity can instantiate a missing reference with every field zeroed.
             // Older maps should start with the normal rural growth defaults.
             if(file.version<RuralMapVersion)file.rural=null;
-            else if(file.rural==null||!TownSimulation.ValidRural(file.rural,roadIds))
+            else if(file.rural==null||!TownSimulation.ValidRural(file.rural,roadIds,extent))
                 throw new InvalidDataException("The map save contains invalid rural properties or growth progress.");
             if(!ValidFounding(file.foundingCursor,file.foundingWait)||
-                !TownSimulation.ValidWorkplaces(file.workplaces,roadIds,file.towns,file.farms))
+                !TownSimulation.ValidWorkplaces(file.workplaces,roadIds,file.towns,file.farms,extent))
                 throw new InvalidDataException("The map save contains invalid workplaces or settlement progress.");
             if(!TownSimulation.RuralClaimsFit(file.rural,file.towns,file.workplaces,file.farms))
                 throw new InvalidDataException("A rural property overlaps other occupied land.");
-            if(!WaterFrame.ValidSnapshot(file.water))throw new InvalidDataException("The map save contains invalid water data.");
+            if(!WaterFrame.ValidSnapshot(file.water,sampleCount/WaterFlow.Side))throw new InvalidDataException("The map save contains invalid water data.");
             file.validatedWorld=ResolveWorld(file.worldCode,current?.World);
             file.validatedJurisdictions=file.validatedWorld?.Counties??
                 (file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
@@ -603,7 +616,7 @@ namespace ProjectCounty.Foundation
             Towns.Replace(file.towns,seconds,file.nextTownTurn,file.workplaces,file.foundingCursor,file.foundingWait,file.rural);
             Farms.Replace(file.farms,seconds,file.farmSchedule);
             Towns.RefreshEconomy();
-            Changed?.Invoke(new SampleArea(0,0,Samples,Samples));
+            Changed?.Invoke(new SampleArea(0,0,SampleCount,SampleCount));
             beforeReloaded?.Invoke();
             Reloaded?.Invoke();
             return file.water;

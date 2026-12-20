@@ -22,12 +22,12 @@ namespace ProjectCounty.Foundation
             return new WaterFrame{x=key.X,z=key.Z,samples=Convert.ToBase64String(bytes)};
         }
 
-        internal static bool ValidSnapshot(WaterFrame[] frames)
+        internal static bool ValidSnapshot(WaterFrame[] frames,int tileCount=WaterFlow.TileCount)
         {
             if(frames==null)return true;
             var keys=new HashSet<WaterFlow.TileKey>();
             foreach(var frame in frames)
-                if(frame==null||!keys.Add(frame.Key)||!frame.Unpack(out _,out _))return false;
+                if(frame==null||!frame.Key.InBounds(tileCount)||!keys.Add(frame.Key)||!frame.Unpack(out _,out _))return false;
             return true;
         }
 
@@ -73,6 +73,7 @@ namespace ProjectCounty.Foundation
         }
 
         readonly TerrainMap terrain;
+        int TilesPerSide=>terrain.SampleCount/WaterFlow.Side;
         readonly WaterFlow solver=new();
         readonly AutoResetEvent signal=new(false);
         readonly ConcurrentQueue<Action> commands=new();
@@ -111,6 +112,7 @@ namespace ProjectCounty.Foundation
         public WaterWorld(TerrainMap terrain,SimulationClock clock=null)
         {
             this.terrain=terrain;
+            solver.TilesPerSide=TilesPerSide;
             Clock=clock??new SimulationClock();
             Clock.SpeedChanged+=WakeWorker;
             terrain.Changed+=TerrainEdited;
@@ -203,19 +205,19 @@ namespace ProjectCounty.Foundation
             commands.Enqueue(action);signal.Set();
         }
 
-        public static WaterFlow.TileKey TileAt(double x,double z) =>
-            new(Math.Min(WaterFlow.TileCount-1,(int)(x/TileMeters)),Math.Min(WaterFlow.TileCount-1,(int)(z/TileMeters)));
+        public static WaterFlow.TileKey TileAt(double x,double z,int count=WaterFlow.TileCount) =>
+            new(Math.Min(count-1,(int)(x/TileMeters)),Math.Min(count-1,(int)(z/TileMeters)));
 
         void Request(WaterFlow.TileKey key)
         {
-            if(key.Valid&&queued.Add(key))sampling.Enqueue(key);
+            if(key.InBounds(TilesPerSide)&&queued.Add(key))sampling.Enqueue(key);
         }
 
         void TerrainEdited(TerrainMap.SampleArea area)
         {
             if(!authoritative)return;
             // Whole-map replacement is handled by the save/session restore path.
-            if(area.MinX==0&&area.MinZ==0&&area.MaxX==TerrainMap.Samples&&area.MaxZ==TerrainMap.Samples)return;
+            if(area.MinX==0&&area.MinZ==0&&area.MaxX==terrain.SampleCount&&area.MaxZ==terrain.SampleCount)return;
             // A farm can publish dozens of legs at once. Survey their wet
             // perimeters on the water sampling budget, including on save.
             if(terrain.Roads.PublishingFarmAccess&&terrain.IsProcedural)
@@ -229,8 +231,8 @@ namespace ProjectCounty.Foundation
 
         IEnumerator<byte> RequestTerrain(TerrainMap.SampleArea area)
         {
-            int x0=Math.Max(0,(area.MinX-2)/WaterFlow.Side),x1=Math.Min(WaterFlow.TileCount-1,(area.MaxX+2)/WaterFlow.Side);
-            int z0=Math.Max(0,(area.MinZ-2)/WaterFlow.Side),z1=Math.Min(WaterFlow.TileCount-1,(area.MaxZ+2)/WaterFlow.Side);
+            int x0=Math.Max(0,(area.MinX-2)/WaterFlow.Side),x1=Math.Min(TilesPerSide-1,(area.MaxX+2)/WaterFlow.Side);
+            int z0=Math.Max(0,(area.MinZ-2)/WaterFlow.Side),z1=Math.Min(TilesPerSide-1,(area.MaxZ+2)/WaterFlow.Side);
             if(terrain.IsProcedural)
             {
                 // A shoreline or channel can approach an edit from any side.
@@ -271,7 +273,7 @@ namespace ProjectCounty.Foundation
             void WetEdge(int x,int z,int dx,int dz)
             {
                 var key=new WaterFlow.TileKey(x,z);
-                if(!key.Valid||known.Contains(key)||queued.Contains(key))return;
+                if(!key.InBounds(TilesPerSide)||known.Contains(key)||queued.Contains(key))return;
                 const double edge=.5-.5/WaterFlow.Side;
                 for(int i=0;i<WaterFlow.Side;i++)
                 {
@@ -288,7 +290,7 @@ namespace ProjectCounty.Foundation
         public void Pour(double x,double z,float cubicMeters)
         {
             if(!authoritative||!double.IsFinite(x)||!double.IsFinite(z)||!float.IsFinite(cubicMeters)||
-                x<0||x>=TerrainMap.Extent||z<0||z>=TerrainMap.Extent||cubicMeters<=0||cubicMeters>MaxPourVolume)return;
+                x<0||x>=terrain.ExtentMetres||z<0||z>=terrain.ExtentMetres||cubicMeters<=0||cubicMeters>MaxPourVolume)return;
             int gx=(int)(x/TerrainMap.Spacing),gz=(int)(z/TerrainMap.Spacing);
             var key=new WaterFlow.TileKey(gx/WaterFlow.Side,gz/WaterFlow.Side);
             int cx=gx%WaterFlow.Side,cz=gz%WaterFlow.Side;
@@ -457,7 +459,7 @@ namespace ProjectCounty.Foundation
 
         public void Receive(WaterFrame frame)
         {
-            if(authoritative||frame==null||!frame.Key.Valid)return;
+            if(authoritative||frame==null||!frame.Key.InBounds(TilesPerSide))return;
             if(!remotePending.ContainsKey(frame.Key))remoteOrder.Enqueue(frame.Key);
             remotePending[frame.Key]=frame;
         }
@@ -476,12 +478,13 @@ namespace ProjectCounty.Foundation
             while(farmEdits.TryDequeue(out var edit))edit.Dispose();
             sampling.Clear();queued.Clear();known.Clear();restored.Clear();sources.Clear();pendingPours.Clear();job=null;
             surfaces.Clear();remotePending.Clear();remoteOrder.Clear();
-            Submit(()=>{solver.Clear();workerSurfaces.Clear();workerSurfaceOrder.Clear();workerRevision=epoch;});
+            int tileCount=TilesPerSide;
+            Submit(()=>{solver.Clear();solver.TilesPerSide=tileCount;workerSurfaces.Clear();workerSurfaceOrder.Clear();workerRevision=epoch;});
             Reset?.Invoke();
             if(frames==null)return;
             foreach(WaterFrame frame in frames)
             {
-                if(frame==null||!frame.Unpack(out var bed,out var depth))continue;
+                if(frame==null||!frame.Key.InBounds(TilesPerSide)||!frame.Unpack(out var bed,out var depth))continue;
                 var surface=new Surface(bed,depth,frame);
                 surfaces[frame.Key]=surface;Changed?.Invoke(frame.Key);
                 if(authoritative){restored[frame.Key]=surface;Request(frame.Key);}

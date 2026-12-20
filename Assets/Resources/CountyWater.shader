@@ -3,6 +3,7 @@ Shader "County/Water"
     Properties
     {
         _DynamicWater("Streamed surface", Float) = 0
+        [HideInInspector] _MapExtent("Map width (metres)", Float) = 804672
         _SmoothShores("Use signed shorelines", Float) = 0
         _ShoreDistance("Shore distance", 2D) = "black" {}
         [HideInInspector] _CountyStreamGrid("Stream offsets", 2D) = "black" {}

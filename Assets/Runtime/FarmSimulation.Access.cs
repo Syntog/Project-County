@@ -21,7 +21,7 @@ namespace ProjectCounty.Foundation
 
         bool CanFoundAt(MapPoint home,Func<MapPoint,bool> wet)
         {
-            if(home.X<YardHalf||home.Z<YardHalf||home.X>TerrainMap.Extent-YardHalf||home.Z>TerrainMap.Extent-YardHalf)
+            if(home.X<YardHalf||home.Z<YardHalf||home.X>map.ExtentMetres-YardHalf||home.Z>map.ExtentMetres-YardHalf)
                 return false;
             while(foundingCooldowns.TryPeek(out var cooled)&&cooled.until<=now)foundingCooldowns.Dequeue();
             foreach(var recent in foundingCooldowns)
@@ -36,7 +36,7 @@ namespace ProjectCounty.Foundation
             for(int attempt=0;attempt<3;attempt++)
             {
                 uint seed=unchecked((uint)++regionSite*2654435761u+(uint)nextId*2246822519u+(uint)(map.World?.Recipe.seed??0));
-                var home=SampleFarmSite(seed,out double spacing,out int nearbyLimit);
+                var home=SampleFarmSite(seed,out double spacing,out int nearbyLimit,map.ExtentMetres);
                 if(!RoomForFarmGroup(home,spacing,nearbyLimit))continue;
                 if(candidates==null)
                 {
@@ -56,19 +56,19 @@ namespace ProjectCounty.Foundation
             return false;
         }
 
-        internal static MapPoint SampleFarmSite(uint seed,out double spacing,out int nearbyLimit)
+        internal static MapPoint SampleFarmSite(uint seed,out double spacing,out int nearbyLimit,double extent=TerrainMap.Extent)
         {
             double roll=FarmPlotGeometry.Roll(seed^0xb414405bu);
             if(roll<.28)
             {
                 spacing=5500+6500*FarmPlotGeometry.Roll(seed^0xf3d42ab1u);
                 nearbyLimit=1;
-                return new MapPoint(FarmPlotGeometry.Roll(seed^0xf991fd97u)*TerrainMap.Extent,
-                    FarmPlotGeometry.Roll(seed^0x51a47125u)*TerrainMap.Extent);
+                return new MapPoint(FarmPlotGeometry.Roll(seed^0xf991fd97u)*extent,
+                    FarmPlotGeometry.Roll(seed^0x51a47125u)*extent);
             }
 
             const int regionsPerSide=14;
-            const double regionSize=TerrainMap.Extent/regionsPerSide;
+            double regionSize=extent/regionsPerSide;
             int x=(int)(FarmPlotGeometry.Roll(seed^0x329b7e47u)*regionsPerSide);
             int z=(int)(FarmPlotGeometry.Roll(seed^0xd235a1ebu)*regionsPerSide);
             uint region=unchecked((uint)(1+x+z*regionsPerSide)*2654435761u);
@@ -229,7 +229,7 @@ namespace ProjectCounty.Foundation
                 {
                     if((i&127)==0)token.ThrowIfCancellationRequested();
                     var point=Mix(a,b,i/(double)steps);
-                    if(point.X<10||point.Z<10||point.X>TerrainMap.Extent-10||point.Z>TerrainMap.Extent-10)return false;
+                    if(point.X<10||point.Z<10||point.X>terrain.ExtentMetres-10||point.Z>terrain.ExtentMetres-10)return false;
                     float height=Height(point);
                     if(height<2||terrain.InitialWater(point.X,point.Z)==1&&height<terrain.WaterLevel(point.X,point.Z)||
                         i>0&&Math.Abs(height-previous)>Math.Max(3,distance/steps*.19))return false;

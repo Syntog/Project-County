@@ -2,7 +2,6 @@ StructuredBuffer<int2> _Cells;
 StructuredBuffer<int> _Members;
 StructuredBuffer<float4> _Cities;
 StructuredBuffer<float2> _Vertices;
-float _MapExtent;
 float4 _PhaseShape;
 float2 _PhaseCore;
 int _GridSize;

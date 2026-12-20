@@ -154,7 +154,7 @@ namespace ProjectCounty.Foundation
 
         // Probe the actual uploaded bytes without keeping a second snapshot.
         // Match the shader's base level even at a seam beside an empty page.
-        internal Vector2 At(MapPoint point)
+        internal Vector2 At(MapPoint point,double extentMetres)
         {
             if(resolution==0)return Vector2.zero;
             var table=pages.GetPixelData<byte>(0);
@@ -166,8 +166,8 @@ namespace ProjectCounty.Foundation
                 int i=Offset(u,v,table[page],table[page+1],width);
                 return new Vector2(data[i],data[i+1])*(1f/255);
             }
-            double x=Math.Clamp(point.X*resolution/TerrainMap.Extent-.5,0,resolution-1);
-            double z=Math.Clamp(point.Z*resolution/TerrainMap.Extent-.5,0,resolution-1);
+            double x=Math.Clamp(point.X*resolution/extentMetres-.5,0,resolution-1);
+            double z=Math.Clamp(point.Z*resolution/extentMetres-.5,0,resolution-1);
             int x0=(int)x,z0=(int)z,x1=Math.Min(x0+1,resolution-1),z1=Math.Min(z0+1,resolution-1);
             float t=(float)(x-x0);
             return Vector2.Lerp(Vector2.Lerp(Read(x0,z0),Read(x1,z0),t),

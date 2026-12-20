@@ -14,7 +14,7 @@ namespace ProjectCounty.Foundation
     internal sealed partial class TerrainSurvey
     {
         const int N=WorldAtlas.Size;
-        const double Cell=GeneratedWorld.Cell;
+        double Cell=>atlas.CellSize;
         readonly WorldAtlas basis,atlas;
         readonly WorldRecipe recipe;
         readonly List<Ring> polygons=new();
@@ -40,7 +40,7 @@ namespace ProjectCounty.Foundation
         }
 
         static int Index(int x,int z)=>Math.Clamp(z,0,N-1)*N+Math.Clamp(x,0,N-1);
-        static Vertex Metres(Point p)=>new(){x=p.X*Cell,z=p.Z*Cell};
+        Vertex Metres(Point p)=>new(){x=p.X*Cell,z=p.Z*Cell};
         static double Along(Point p,bool vertical)=>vertical?p.Z:p.X;
         static double Across(Point p,bool vertical)=>vertical?p.X:p.Z;
         static Point At(double along,double across,bool vertical)=>vertical?new(across,along):new(along,across);

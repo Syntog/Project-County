@@ -48,7 +48,7 @@ namespace ProjectCounty.Foundation
             // Industrial sites can also go on unincorporated land. Use the same setbacks,
             // grade, water, junction and parcel checks as a residential property.
             if(!FitParcel(candidate,null,plaza?"factory_plaza":"factory",frontage,depth,plaza?3240:810,
-                1,.92f,.95f,wet,null,out site,null)||!ValidParcel(site.parcel))
+                1,.92f,.95f,wet,null,out site,null)||!ValidParcel(site.parcel,map.ExtentMetres))
             {
                 error=$"Needs {frontage} m of clear, level frontage.";
                 return false;
@@ -59,7 +59,7 @@ namespace ProjectCounty.Foundation
 
         internal void AddWorkplace(Workplace workplace)
         {
-            if(workplaces.Count>=MaximumWorkplaces||!ValidWorkplace(workplace)||
+            if(workplaces.Count>=MaximumWorkplaces||!ValidWorkplace(workplace,map.ExtentMetres)||
                 !map.Roads.Roads.TryGetValue(workplace.site.parcel.roadId,out var path)||!HasFrontage(path))
                 throw new ArgumentException("Invalid workplace or missing access road.");
             var claim=new Claim(workplace.site);
@@ -76,10 +76,10 @@ namespace ProjectCounty.Foundation
 
         internal Workplace[] ExportWorkplaces()=>workplaces.ToArray();
 
-        static bool ValidWorkplace(Workplace item)
+        static bool ValidWorkplace(Workplace item,double extent)
         {
             if(item==null||item.kind is not (IndustryKind.Factory or IndustryKind.Plaza)||
-                !ValidHome(item.site)||item.site.parcel?.boundary is not {Length:>0})return false;
+                !ValidHome(item.site,extent)||item.site.parcel?.boundary is not {Length:>0})return false;
             var parcel=item.site.parcel;
             if(parcel.template!=(item.kind==IndustryKind.Plaza?"factory_plaza":"factory"))return false;
             var shape=FarmPlotGeometry.Paths(parcel.boundary);
@@ -92,14 +92,14 @@ namespace ProjectCounty.Foundation
             Math.Abs(Clipper.Area(Clipper.Intersect(a,b,FillRule.NonZero)))>.5;
 
         // Validate the candidate snapshot before replacing the running simulation.
-        internal static bool ValidWorkplaces(Workplace[] items,HashSet<int> roadIds,TownRecord[] towns,FarmRecord[] farms)
+        internal static bool ValidWorkplaces(Workplace[] items,HashSet<int> roadIds,TownRecord[] towns,FarmRecord[] farms,double extent=TerrainMap.Extent)
         {
             if(items==null||items.Length==0)return true;
             if(items.Length>MaximumWorkplaces)return false;
             var industrial=new List<Claim>();
             foreach(var item in items)
             {
-                if(!ValidWorkplace(item)||!roadIds.Contains(item.site.parcel.roadId))return false;
+                if(!ValidWorkplace(item,extent)||!roadIds.Contains(item.site.parcel.roadId))return false;
                 var claim=new Claim(item.site);
                 if(Occupied(claim.Shape))return false;
                 industrial.Add(claim);

@@ -40,11 +40,15 @@ at runtime. A Windows build is available under `Build/Windows` after running
 
 ## Create a world
 
-Choose **New world** on the title screen. Each region measures 1,000 × 1,000 miles.
+Choose **New world** on the title screen. New regions measure **500 × 500 miles**
+(250,000 square miles including water). The full-window editor shows the square
+map between world settings and a map overview with land area and layer controls.
 Choose Coastal, Plains, Mountains, Rolling Hills, Great Lakes, River Valley,
-Archipelago or Mixed. Enter six digits or choose **New seed**. Rivers, Lakes,
+Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
+Choose **New seed** to roll again, or enter six digits to revisit a seed.
+Rivers, Lakes,
 Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
-Pick 4–16 counties. New worlds use **PCW6**. County lines follow river bends
+Pick 4–16 counties. New worlds use **PCW7**. County lines follow river bends
 and mountain crests where possible. Each county has a permanent seat.
 Other surveyed sites range from hamlets to regional cities.
 The terrain sliders can adjust borders and city sites before you create the
@@ -58,7 +62,7 @@ Click a marker on the current map to inspect its limits at 16× and choose
 the opening view. This choice leaves the world code and all sites unchanged.
 Clicking the pinned comparison map only changes the zoom. Drag to pan.
 With comparison off, hold a view at 4× or closer for a more detailed survey.
-At 16× the preview samples the terrain at about 98 m intervals.
+At 16× the preview samples the terrain at about 49 m intervals in PCW7.
 **Locate starting point** shows the dry site where the camera will open.
 
 **Create world** keeps the approved terrain and county layout. The game
@@ -70,7 +74,7 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW6-RV-004812-84-36-67-50-11-R` is a River Valley map with seed
+For example, `PCW7-RV-004812-84-36-67-50-11-R` is a River Valley map with seed
 004812, the four slider values in display order, 11 counties and regional roads. Save the
 game to preserve sculpting and construction.
 
@@ -82,11 +86,11 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW5 saves and full codes keep their original surveys.**
-To try the new survey with the same settings, paste the full code into **New world**,
-choose **Apply**, then **Use surveyed settlements (PCW6)**. PCW5 retains its
-terrain, water and county boundaries. Earlier versions may gain newer streams and
-mountains. Buildings and terrain edits remain in your original save.
+**PCW1 through PCW6 saves and full codes keep their original 1,000 × 1,000 miles.**
+To try the same settings at 500 miles, paste the full code into **New world**,
+choose **Apply**, then **Use 500 miles** (or **Use 500 miles and surveyed sites**
+on older maps). This generates a new PCW7 preview. Borders, settlements and roads
+can change. Buildings and terrain edits stay in your original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -244,7 +248,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 or PCW7 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.

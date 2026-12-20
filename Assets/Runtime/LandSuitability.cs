@@ -87,7 +87,7 @@ namespace ProjectCounty.Foundation
             routes=new LandAccess(map);
         }
 
-        static bool InBounds(MapPoint p)=>p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
+        bool InBounds(MapPoint p)=>p.X>=0&&p.Z>=0&&p.X<=map.ExtentMetres&&p.Z<=map.ExtentMetres;
 
         bool Flooded(MapPoint p)=>SurfaceWater!=null&&SurfaceWater(p);
 
@@ -207,7 +207,7 @@ namespace ProjectCounty.Foundation
         public bool CanBuild(MapPoint center,Vector2 axis,float width,float depth,Func<MapPoint,bool> wet)
         {
             if(!InBounds(center)||!float.IsFinite(width)||!float.IsFinite(depth)||width<=0||depth<=0||
-                width>TerrainMap.Extent||depth>TerrainMap.Extent||!(axis.sqrMagnitude>0))return false;
+                width>map.ExtentMetres||depth>map.ExtentMetres||!(axis.sqrMagnitude>0))return false;
             axis.Normalize();
             if(!(axis.sqrMagnitude>=.99f)||GradeAt(center,map.GroundHeight(center))>=25)return false;
             int nx=2*(int)Math.Ceiling(width/8),nz=2*(int)Math.Ceiling(depth/8);
@@ -219,7 +219,7 @@ namespace ProjectCounty.Foundation
                 var q=new MapPoint(center.X+axis.x*u-axis.y*v,center.Z+axis.y*u+axis.x*v);
                 if(!InBounds(q)||(wet??SurfaceWater)?.Invoke(q)==true)return false;
                 var bank=map.World?.Shores;
-                if(bank!=null?bank.Signed(q.X,q.Z)*GeneratedWorld.Cell>=-3:map.WaterKind(q.X,q.Z)!=0)return false;
+                if(bank!=null?bank.Signed(q.X,q.Z)*bank.CellSize>=-3:map.WaterKind(q.X,q.Z)!=0)return false;
                 float h=map.GroundHeight(q);
                 lo=Math.Min(lo,h);hi=Math.Max(hi,h);
             }

@@ -227,7 +227,7 @@ namespace ProjectCounty.Foundation
             }
             Shader.SetGlobalFloat("_CountyWaterMaskEnabled",local?1:0);
             if(!local)return;
-            var center=WaterWorld.TileAt(focus.X,focus.Z);
+            var center=WaterWorld.TileAt(focus.X,focus.Z,terrain.SampleCount/WaterFlow.Side);
             int x0=center.X-MaskSide/2,z0=center.Z-MaskSide/2;
             if(x0!=maskX||z0!=maskZ)
             {
@@ -348,7 +348,7 @@ namespace ProjectCounty.Foundation
                     double dx=Math.Cos(angle),dz=Math.Sin(angle);
                     double reach=range*.9+120;
                     var end=new MapPoint(focus.X+reach*dx,focus.Z+reach*dz);
-                    if(end.X<0||end.Z<0||end.X>TerrainMap.Extent||end.Z>TerrainMap.Extent||Ocean(end)==ocean)continue;
+                    if(end.X<0||end.Z<0||end.X>terrain.ExtentMetres||end.Z>terrain.ExtentMetres||Ocean(end)==ocean)continue;
                     var a=ocean?focus:end;
                     var b=ocean?end:focus;
                     for(int step=0;step<10;step++)
@@ -371,7 +371,7 @@ namespace ProjectCounty.Foundation
             bool Ocean(MapPoint point)=>terrain.WaterKind(point.X,point.Z)==1&&terrain.Height(point)<WaterFlow.SeaLevel;
             for(int i=0;i<5;i++)
             {
-                double z=Math.Max(0,Math.Min(TerrainMap.Extent,focus.Z+(i-2)*range*.32f));
+                double z=Math.Max(0,Math.Min(terrain.ExtentMetres,focus.Z+(i-2)*range*.32f));
                 double approximate=TerrainMap.ShoreX(z);
                 // Bracket the actual beach. Skip inland dry cuts and elevated coast.
                 double a=approximate-160,b=approximate+160;
@@ -489,8 +489,8 @@ namespace ProjectCounty.Foundation
                 if(original!=0)
                 {
                     float level=original==1?terrain.WaterLevel(px,pz):WaterFlow.SeaLevel;
-                    baseBed=(terrain.UneditedSample(Mathf.Clamp(sx+1,0,TerrainMap.Samples),Mathf.Clamp(sz,0,TerrainMap.Samples))+
-                        terrain.UneditedSample(Mathf.Clamp(sx,0,TerrainMap.Samples),Mathf.Clamp(sz+1,0,TerrainMap.Samples)))*.5f;
+                    baseBed=(terrain.UneditedSample(Mathf.Clamp(sx+1,0,terrain.SampleCount),Mathf.Clamp(sz,0,terrain.SampleCount))+
+                        terrain.UneditedSample(Mathf.Clamp(sx,0,terrain.SampleCount),Mathf.Clamp(sz+1,0,terrain.SampleCount)))*.5f;
                     baseDepth=Mathf.Max(0,level-baseBed);
                 }
             }

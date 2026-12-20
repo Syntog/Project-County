@@ -22,7 +22,7 @@ public static class SurveyCheck
         int banks=0,sites=0,wet=0,ridges=0,survey=0,longest=0;
         double area=0;
         const int N=WorldAtlas.Size;
-        const double cell=TerrainMap.Extent/N;
+        double cell=world.CellSize;
         for(int i=0;i<count;i++)
         {
             var county=map.Find("county-"+i);
@@ -41,14 +41,14 @@ public static class SurveyCheck
             }
             foreach(int edge in county.Ring)Require(edges.Add(edge),"duplicate directed edge");
         }
-        Require(Math.Abs(area-1000000)<.001,"county partition has a gap or overlap");
+        Require(Math.Abs(area-world.Recipe.ExtentMiles*world.Recipe.ExtentMiles)<.001,"county partition has a gap or overlap");
         foreach(int edge in edges)
         {
             var line=map.BorderPoints(Math.Abs(edge)-1);
             if(!edges.Contains(-edge))
             {
                 foreach(var p in line)
-                    Require(p.x==0||p.z==0||p.x==TerrainMap.Extent||p.z==TerrainMap.Extent,"one-sided county edge");
+                    Require(p.x==0||p.z==0||p.x==world.ExtentMetres||p.z==world.ExtentMetres,"one-sided county edge");
                 continue;
             }
             if(edge<0)continue;
@@ -87,6 +87,7 @@ public static class SurveyCheck
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seats=new HashSet<string>();
         int counties=0,sites=0,remote=0;
+        double outlying=world.ExtentMetres/4;
         foreach(var area in map.Areas)
         {
             if(!area.IsCity){counties++;continue;}
@@ -112,7 +113,7 @@ public static class SurveyCheck
                 $"{area.Id} on {world.Recipe.Code} is wet or unbuildable (grade {land.Grade}, drainage {land.Drainage})");
             Require(Street(session,p,100,out _),"no usable street through "+area.Id+" on "+world.Recipe.Code);
             double dx=p.X-world.Start.X,dz=p.Z-world.Start.Z;
-            if(dx*dx+dz*dz>250*250*1609.344*1609.344)remote++;
+            if(dx*dx+dz*dz>outlying*outlying)remote++;
         }
         Require(counties==world.Recipe.counties&&seats.Count==counties,"missing county or designated seat");
         for(int i=0;i<counties;i++)
@@ -120,10 +121,10 @@ public static class SurveyCheck
             var county=map.Find("county-"+i);
             Require(map.SeatOf(county)==map.Find("city-"+i),"the founding seat lost its ID in "+county.Id);
         }
-        if(world.Recipe.Code=="PCW6-RV-004812-84-36-67-50-11")
+        if(world.Recipe.Code is "PCW6-RV-004812-84-36-67-50-11" or "PCW7-RV-004812-84-36-67-50-11")
             Require(types.Count>=3&&remote>0&&sites>counties,"the River Valley lacks varied, outlying settlements");
         Debug.Log($"System 02 {world.Recipe.Code}: {sites} surveyed sites, {seats.Count} seats, {types.Count} types, "+
-            $"{remote} beyond 250 miles from ({world.Start.X:F0}, {world.Start.Z:F0}). "+string.Join(", ",types));
+            $"{remote} beyond {world.Recipe.ExtentMiles/4} miles from ({world.Start.X:F0}, {world.Start.Z:F0}). "+string.Join(", ",types));
     }
 
     public static void CompareSites(TerrainMap original,TerrainMap replay)

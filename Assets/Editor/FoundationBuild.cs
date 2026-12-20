@@ -1001,24 +1001,25 @@ public static class FoundationBuild
     public static void VerifyMapCamera()
     {
         float extent=(float)TerrainMap.Extent;
-        var center=new MapPoint(extent*.5,extent*.5);
         var pivot=new GameObject("Map framing test",typeof(Camera));
         try
         {
             var camera=pivot.GetComponent<Camera>();
             camera.fieldOfView=49;
             camera.nearClipPlane=.25f;
+            foreach(float size in new[]{extent,(float)new WorldRecipe().ExtentMetres})
             foreach(float aspect in new[]{.56f,1,1.78f,2.4f})
             {
+                var origin=new MapPoint(size*.5,size*.5);
                 camera.aspect=aspect;
-                float range=TerrainWorkshop.RegionDistance(camera.fieldOfView,aspect,0);
+                float range=TerrainWorkshop.RegionDistance(camera.fieldOfView,aspect,0,size);
                 camera.transform.SetPositionAndRotation(new Vector3(0,range,0),Quaternion.Euler(90,0,0));
-                camera.farClipPlane=TerrainWorkshop.MapFarClip(center,camera.transform.position,camera.transform.forward);
-                foreach(float x in new[]{0f,extent})
-                foreach(float z in new[]{0f,extent})
+                camera.farClipPlane=TerrainWorkshop.MapFarClip(origin,camera.transform.position,camera.transform.forward,size);
+                foreach(float x in new[]{0f,size})
+                foreach(float z in new[]{0f,size})
                 foreach(float y in new[]{TerrainMap.MinHeight,TerrainMap.MaxHeight})
                 {
-                    var visible=camera.WorldToViewportPoint(new MapPoint(x,z).RelativeTo(center,y));
+                    var visible=camera.WorldToViewportPoint(new MapPoint(x,z).RelativeTo(origin,y));
                     Require(visible.x>=.045f&&visible.x<=.955f&&visible.y>=.045f&&visible.y<=.955f&&
                         visible.z>camera.nearClipPlane&&visible.z<camera.farClipPlane,
                         "The fully zoomed-out view cuts off a map corner.");
@@ -1035,7 +1036,7 @@ public static class FoundationBuild
                 "A close, shallow camera still cuts off visible distant terrain.");
         }
         finally {UnityEngine.Object.DestroyImmediate(pivot);}
-        Debug.Log("Map camera passed: all four corners at four aspect ratios, plus distant terrain from a local shallow angle.");
+        Debug.Log("Map camera passed: both sizes, all four corners at four aspect ratios, plus distant terrain from a local shallow angle.");
     }
 
     [MenuItem("Project County/Verify County and City Boundaries")]

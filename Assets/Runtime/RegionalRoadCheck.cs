@@ -25,7 +25,7 @@ namespace ProjectCounty.Foundation
             var legacy=recipe.Copy();
             legacy.regionalRoads=false;
             Require(recipe.Code==legacy.Code+"-R"&&WorldRecipe.TryParse(legacy.Code,out var old)&&
-                !old.regionalRoads&&!WorldRecipe.TryParse(legacy.Code.Replace("PCW6","PCW5")+"-R",out _)&&
+                !old.regionalRoads&&!WorldRecipe.TryParse(legacy.Code.Replace($"PCW{legacy.version}","PCW5")+"-R",out _)&&
                 !WorldRecipe.TryParse(recipe.Code+"-R",out _),"incompatible road layer in a legacy or malformed code");
             var unrestricted=recipe.Copy();
             unrestricted.conversion=LandConversion.Unrestricted;
@@ -96,6 +96,15 @@ namespace ProjectCounty.Foundation
             map.InstallRegionalRoads(RegionalRoads.Build(world));
             clock.Stop();
             var roads=map.Roads;
+            Require(roads.ExtentMetres==recipe.ExtentMetres,"road network uses a different scale from the map");
+            if(recipe.version==7)
+            {
+                var crossing=new RoadRecord{id=roads.NextId,type=RoadType.RuralGravel,
+                    x0=map.ExtentMetres-50,x1=map.ExtentMetres+50,z0=500,z1=500,y0=100,y1=100};
+                var older=new WorldRecipe{version=6};
+                Require(RoadNetwork.ValidRecord(crossing,older.ExtentMetres)&&!roads.Add(crossing,false),
+                    "a road crossing the PCW7 edge must only fit the older, larger map");
+            }
             if(recipe.Code==SwitchbackCapture)CheckSwitchbacks(roads);
             if(recipe.Code==EntranceCapture)CheckEntrances(map);
             Require(map.StarterRoadsInitialized&&roads.Roads.Count>0,"the completed map opened without roads");
@@ -107,7 +116,7 @@ namespace ProjectCounty.Foundation
             foreach(var road in roads.Roads.Values)
             {
                 var r=road.Road;
-                Require(r.generated&&r.type!=RoadType.Interstate&&RoadNetwork.ValidRecord(r),
+                Require(r.generated&&r.type!=RoadType.Interstate&&RoadNetwork.ValidRecord(r,map.ExtentMetres),
                     $"unexpected starting road {r.id} ({r.type})");
                 kinds.Add(r.type);
                 distance+=road.Length;
@@ -584,7 +593,7 @@ namespace ProjectCounty.Foundation
         {
             var map=new TerrainMap();
             using var session=new TerrainSession(map);
-            double middle=TerrainMap.Extent*.5;
+            double middle=map.ExtentMetres*.5;
             var center=new MapPoint(TerrainMap.ShoreX(middle)+21500,middle+8000);
             MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
             map.BeginStroke();map.Dab(center,1900,1,7,BrushMode.Flatten,100);map.EndStroke();

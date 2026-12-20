@@ -177,22 +177,22 @@ namespace ProjectCounty.Foundation
             const double step=TerrainMap.Spacing;
             for(int site=0;site<81;site++)
             {
-                int x0=TerrainMap.Samples/2+(site%9-4)*1024;
-                int z0=TerrainMap.Samples/2+(site/9-4)*1024;
+                int x0=map.SampleCount/2+(site%9-4)*1024;
+                int z0=map.SampleCount/2+(site/9-4)*1024;
                 var center=new MapPoint(x0*step,z0*step);
                 if(world.Counties.Areas.Any(a=>a.IsCity&&a.maxX>=center.X-2400&&a.minX<=center.X+2400&&
                     a.maxZ>=center.Z-500&&a.minZ<=center.Z+4200))continue;
                 bool dry=true;
                 for(int z=-40;z<=340&&dry;z+=10)
                 for(int x=-190;x<=190;x+=10)
-                    if(world.Shores.Signed((x0+x)*step,(z0+z)*step)*GeneratedWorld.Cell>=-135){dry=false;break;}
+                    if(world.Shores.Signed((x0+x)*step,(z0+z)*step)*world.CellSize>=-135){dry=false;break;}
                 if(!dry)continue;
                 origin=center;
                 var edits=new List<TerrainMap.SavedSample>();
                 for(int z=-40;z<=340;z++)
                 for(int x=-190;x<=190;x++)edits.Add(new TerrainMap.SavedSample{x=x0+x,z=z0+z,height=120});
                 map.ApplyRemote(edits.ToArray());
-                var network=new RoadNetwork();
+                var network=new RoadNetwork{ExtentMetres=map.ExtentMetres};
                 var west=new MapPoint(center.X-2200,center.Z);
                 bool Add(int id,RoadType type,MapPoint end)=>network.Add(new RoadRecord{id=id,type=type,generated=true,
                     x0=west.X,z0=west.Z,x1=end.X,z1=end.Z,y0=120.45f,y1=120.45f});

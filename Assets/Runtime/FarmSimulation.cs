@@ -647,7 +647,10 @@ namespace ProjectCounty.Foundation
         {
             var bounds=FarmPlotGeometry.Bounds(paths);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))
-                if(FarmPlotGeometry.Overlaps(paths,plot.Paths))return false;
+                // Centimetre clipping can round a shared, sloping edge differently
+                // in each direction. Keep older seeds' original acceptance rule.
+                if(FarmPlotGeometry.Overlaps(paths,plot.Paths)||
+                    map.World?.Recipe.version>=7&&FarmPlotGeometry.Overlaps(plot.Paths,paths))return false;
             return !map.Towns.OverlapsProperty(paths);
         }
 
@@ -711,7 +714,7 @@ namespace ProjectCounty.Foundation
         }
 
         FarmPlotGeometry.WorkableGround WorkableLand(Func<MapPoint,bool> wet)=>new(
-            point=>Dry(point,wet)&&map.Jurisdictions.CityAt(point)==null,
+            point=>Dry(point,wet)&&!(map.World?.Recipe.version>=7&&NearBank(point))&&map.Jurisdictions.CityAt(point)==null,
             point=>map.GroundGradient(point,TerrainMap.Spacing*2).sqrMagnitude<=.29f*.29f);
 
         bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet,Plot transferring=null)
@@ -730,7 +733,7 @@ namespace ProjectCounty.Foundation
             return !map.IsProcedural||map.Suitability.CanBuild(home,Vector2.right,yardWidth,yardWidth,wet);
         }
 
-        bool Dry(MapPoint p,Func<MapPoint,bool> wet)=>p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent&&
+        bool Dry(MapPoint p,Func<MapPoint,bool> wet)=>InMap(p.X,p.Z)&&
             map.GroundHeight(p)>1.8f&&(wet==null||!wet(p));
     }
 }

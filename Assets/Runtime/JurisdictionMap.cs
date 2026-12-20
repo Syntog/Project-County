@@ -178,6 +178,7 @@ namespace ProjectCounty.Foundation
 
         static JurisdictionMap cedarCoast,legacyCedarCoast;
         readonly Definition definition;
+        readonly double extent;
         readonly Dictionary<string,Area> byId=new(StringComparer.Ordinal);
         readonly Dictionary<string,Area> seats=new(StringComparer.Ordinal);
         readonly Dictionary<string,IReadOnlyList<Area>> neighbors=new(StringComparer.Ordinal);
@@ -216,8 +217,8 @@ namespace ProjectCounty.Foundation
         {
             var existing=CityAt(center);
             if(existing!=null)return existing;
-            double west=Math.Max(0,center.X-halfSize),east=Math.Min(TerrainMap.Extent,center.X+halfSize);
-            double south=Math.Max(0,center.Z-halfSize),north=Math.Min(TerrainMap.Extent,center.Z+halfSize);
+            double west=Math.Max(0,center.X-halfSize),east=Math.Min(extent,center.X+halfSize);
+            double south=Math.Max(0,center.Z-halfSize),north=Math.Min(extent,center.Z+halfSize);
             var label=new Vertex{x=(west+east)*.5,z=(south+north)*.5};
             return new Area(new AreaDefinition{id="town-"+id,name="Town "+id,city=true,label=label,ring=Array.Empty<int>()},
                 new[]{new MapPoint(west,south),new MapPoint(east,south),new MapPoint(east,north),
@@ -253,6 +254,7 @@ namespace ProjectCounty.Foundation
                 definition.areas==null||!derived&&(definition.borders.Length>4096||definition.areas.Length>512))
                 throw new ArgumentException("Invalid jurisdiction map.");
             this.definition=definition;
+            extent=WorldRecipe.TryParse(definition.mapId,out var recipe)?recipe.ExtentMetres:TerrainMap.Extent;
             foreach(var border in definition.borders)
             {
                 if(border?.points==null||border.points.Length<2||border.points.Length>8192)
@@ -318,8 +320,8 @@ namespace ProjectCounty.Foundation
         }
 
         static bool Same(MapPoint a,MapPoint b)=>a.X==b.X&&a.Z==b.Z;
-        static bool InMap(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
-            p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
+        bool InMap(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
+            p.X>=0&&p.Z>=0&&p.X<=extent&&p.Z<=extent;
         static double Cross(MapPoint a,MapPoint b,MapPoint c)=>(b.X-a.X)*(c.Z-a.Z)-(b.Z-a.Z)*(c.X-a.X);
     }
 }

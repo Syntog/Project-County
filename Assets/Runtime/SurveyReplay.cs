@@ -26,7 +26,6 @@ namespace ProjectCounty.Foundation
                 if(camera+4>=Args.Length)throw new ArgumentException("Expected -surveyCamera X Z pitch heading.");
                 double Number(int offset)=>double.Parse(Args[camera+offset],CultureInfo.InvariantCulture);
                 view=new GameState{focusX=Number(1),focusZ=Number(2),pitch=(float)Number(3),heading=(float)Number(4),range=8500};
-                if(!view.Valid)throw new ArgumentException("Invalid survey camera.");
             }
             return workshop.ReplaySurvey(Args[Index+1],view,shot);
         }
@@ -44,6 +43,7 @@ namespace ProjectCounty.Foundation
             framingRegion=false;
             if(view!=null)
             {
+                if(!view.Valid(map.ExtentMetres))throw new ArgumentException("Invalid survey camera.");
                 SetFocus(view.focusX,view.focusZ);
                 pitch=view.pitch;
                 heading=view.heading;

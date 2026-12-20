@@ -49,7 +49,7 @@ namespace ProjectCounty.Foundation
                 data[i*2+1]=new Vector4(line.X1,line.Z1,line.R1,line.H1);
             }
             segments.Apply(false,true);
-            layout=new Vector4(N,pairs,1f/rows,(float)GeneratedWorld.Cell/128);
+            layout=new Vector4(N,pairs,1f/rows,streams.CellSize/128);
         }
 
         static Texture2D DataTexture(int w,int h,TextureFormat format,string name)=>

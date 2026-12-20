@@ -1100,12 +1100,12 @@ namespace ProjectCounty.Foundation
             for(int x=(int)(bounds.Left/ClaimBucket);x<=(int)(bounds.Right/ClaimBucket);x++)yield return ClaimKey(x,z);
         }
 
-        static bool ValidParcel(TownParcel parcel)
+        static bool ValidParcel(TownParcel parcel,double extent=TerrainMap.Extent)
         {
             if(parcel?.boundary==null||parcel.boundary.Length==0)return parcel==null||
                 parcel.ranchId==0&&parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
             if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||parcel.stories is <1 or >4||
-                !ValidPoint(parcel.Access)||!(parcel.frontage>=5&&parcel.frontage<=400)||
+                !ValidPoint(parcel.Access,extent)||!(parcel.frontage>=5&&parcel.frontage<=400)||
                 !(parcel.buildingWidth>=1&&parcel.buildingWidth<=200)||!(parcel.buildingDepth>=1&&parcel.buildingDepth<=200)||
                 parcel.boundary.Length>12)return false;
             if(parcel.ranchId!=0)
@@ -1118,7 +1118,7 @@ namespace ProjectCounty.Foundation
             foreach(var ring in parcel.boundary)
             {
                 if(ring?.points==null||ring.points.Length is <3 or >260)return false;
-                foreach(var p in ring.points)if(!ValidPoint(p.Point))return false;
+                foreach(var p in ring.points)if(!ValidPoint(p.Point,extent))return false;
             }
             return true;
         }

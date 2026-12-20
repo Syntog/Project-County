@@ -66,7 +66,6 @@ namespace ProjectCounty.Foundation
             Upload(ref indices,"_Members",members.ToArray(),4);
             Upload(ref cities,"_Cities",records.ToArray(),16);
             Upload(ref edges,"_Vertices",vertices.ToArray(),8);
-            material.SetFloat("_MapExtent",(float)TerrainMap.Extent);
             material.SetInt("_GridSize",GridSize);
             material.SetVector("_PhaseShape",new Vector4(JurisdictionMap.Area.PhaseLobe2,JurisdictionMap.Area.PhaseLobe3,
                 JurisdictionMap.Area.PhaseCoreBoost,JurisdictionMap.Area.PhaseTransitionEnd));
@@ -74,7 +73,7 @@ namespace ProjectCounty.Foundation
             catalog=next;
         }
 
-        static int Cell(double value)=>Mathf.Clamp((int)(value*GridSize/TerrainMap.Extent),0,GridSize-1);
+        int Cell(double value)=>Mathf.Clamp((int)(value*GridSize/map.ExtentMetres),0,GridSize-1);
 
         void Upload<T>(ref ComputeBuffer buffer,string property,T[] data,int stride) where T:struct
         {

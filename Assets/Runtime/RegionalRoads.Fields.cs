@@ -82,7 +82,7 @@ namespace ProjectCounty.Foundation
             double Score(double angle)
             {
                 var p=Along(entry.Point,angle,reach);
-                if(p.X<0||p.X>TerrainMap.Extent||p.Z<0||p.Z>TerrainMap.Extent)return double.MinValue;
+                if(p.X<0||p.X>draft.ExtentMetres||p.Z<0||p.Z>draft.ExtentMetres)return double.MinValue;
                 return world.Fertility(p.X,p.Z)-Math.Abs(draft.GroundHeight(p)-entry.Height);
             }
             if(Score(direction+Math.PI)>Score(direction))direction+=Math.PI;

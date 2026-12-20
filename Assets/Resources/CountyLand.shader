@@ -7,6 +7,7 @@ Shader "County/Land"
         _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
         _Procedural("Generated world", Float) = 0
+        [HideInInspector] _MapExtent("Map width (metres)", Float) = 804672
         _MapView("Overhead map tint", Float) = 0
         _HighPeaks("Extended mountain relief", Float) = 0
         _Alpine("Slope-based mountain materials", Float) = 0
@@ -54,6 +55,7 @@ Shader "County/Land"
             float2 _CountyWaterOverlay;
             float4 _CountyWaterMaskArea;
             sampler2D _ShoreDistance, _WaterCoverage, _CountyWaterMask;
+            float4 _WaterCoverage_TexelSize;
             sampler2D _SurveyAtlas, _SurveyDetail, _SurveyPrevious;
             float _Survey, _SurveyBlend, _SurveyLocal, _SurveyAreaWeight;
             float4 _SurveyWindow, _SurveyOldWindow, _SurveyStop0, _SurveyStop1, _SurveyStop2, _SurveyStop3, _SurveyStop4;
@@ -348,7 +350,7 @@ Shader "County/Land"
                 {
                     // Coarse tiles use the same full-resolution watershed as
                     // the preview. The fine mesh carries local soil and trees.
-                    float4 cover=tex2D(_WorldCover,p/1609344.0);
+                    float4 cover=tex2D(_WorldCover,p/_MapExtent);
                     float distant=max(smoothstep(13000,34000,distanceToView),smoothstep(.50,1,input.color.b));
                     float landFraction=max(1-cover.r,.001);
                     float altitude=cover.b/landFraction;
@@ -372,7 +374,7 @@ Shader "County/Land"
                     UNITY_BRANCH
                     if(_Survey>.5)
                     {
-                        float2 terrain=tex2D(_SurveyAtlas,p/1609344.0).rg;
+                        float2 terrain=tex2D(_SurveyAtlas,p/_MapExtent).rg;
                         float baseline=saturate(terrain.r/max(.001,terrain.g));
                         float2 activity=SurveyActivity(p,footprint);
                         float area=lerp(baseline,1,activity.g);
@@ -407,12 +409,15 @@ Shader "County/Land"
                         float aa=max(.05,.64*fwidth(shore));
                         float coverage=smoothstep(-aa,aa,shore);
                         float remote=smoothstep(240,720,footprint);
-                        float area=CountySurfaceTexture(_WaterCoverage,p,dx,dz,1609344.0).r;
+                        float area=CountySurfaceTexture(_WaterCoverage,p,dx,dz,_MapExtent).r;
                         coverage=lerp(coverage,area,remote);
 
                         // Step 16 and coarser have no water mesh. On fine tiles
                         // let the physical sheet take over as the camera nears.
-                        float regionWeight=max(step(.2,input.color.b),smoothstep(4000,9500,distanceToView));
+                        // Blue stores spacing in atlas cells. Step 8 is ~98 m
+                        // and step 16 is ~196 m regardless of the map width.
+                        float spacing=input.color.b*(_MapExtent*_WaterCoverage_TexelSize.x);
+                        float regionWeight=max(step(150,spacing),smoothstep(4000,9500,distanceToView));
                         float2 page=(input.world.xz-_CountyWaterMaskArea.xy)*_CountyWaterMaskArea.z;
                         bool simulated=_CountyWaterMaskEnabled>.5&&all(page>=0)&&all(page<1)&&
                             tex2Dlod(_CountyWaterMask,float4(page,0,0)).r>0;
@@ -423,7 +428,6 @@ Shader "County/Land"
                             float mask=CountyStreamCoverage(creek.xy,footprint);
                             // Keep the channel continuous when it falls between
                             // mesh vertices. The water sheet draws over this tint.
-                            float spacing=input.color.b*(128*_CountyStreamLayout.w);
                             float weight=max(regionWeight,1-smoothstep(.8,1.6,creek.y/max(1,spacing)));
                             // A simulated page owns edits. Only keep sub-cell
                             // streams on ground still at their original head.

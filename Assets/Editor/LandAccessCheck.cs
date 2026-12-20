@@ -5,12 +5,32 @@ using UnityEngine;
 
 public static class LandAccessCheck
 {
+    public static void VerifyBounds(TerrainMap map)
+    {
+        double edge=map.ExtentMetres;
+        foreach(double x in new[]{0,edge})
+        foreach(double z in new[]{0,edge})
+            if(map.Suitability.At(x,z).Access.Road!=0)
+                throw new InvalidOperationException("Empty map granted road access at the rim.");
+        void Outside(double x,double z)
+        {
+            try {map.Suitability.At(x,z);}
+            catch(ArgumentOutOfRangeException){return;}
+            throw new InvalidOperationException($"Survey returned access outside {edge} m at {x}, {z}.");
+        }
+        Outside(-1,0);
+        Outside(0,-1);
+        Outside(edge+1,edge);
+        Outside(edge,edge+1);
+    }
+
     // Build through the same tools as the player. The street between the two
     // approaches runs underneath the bridge and above the tunnel. Only the
     // west and east streets may join the raised and buried routes.
     public static void Run()
     {
         var map=new TerrainMap(manualRoadsOnly:true);
+        VerifyBounds(map);
         using var session=new TerrainSession(map);
         var origin=map.Jurisdictions.Find("kingsford").Label;
         MapPoint At(int x,int z)=>new(origin.X+x,origin.Z+z);

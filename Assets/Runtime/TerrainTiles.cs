@@ -56,7 +56,7 @@ namespace ProjectCounty.Foundation
         readonly Texture2D surfaceDetail;
         Texture2D worldCover,shoreDistance,waterCoverage;
         StreamTextures streamTextures;
-        const int AtlasStride=TerrainMap.Samples/WorldAtlas.Size;
+        int AtlasStride=>map.SampleCount/WorldAtlas.Size;
         const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
         readonly Dictionary<Tile,Surface> tiles = new();
@@ -114,7 +114,7 @@ namespace ProjectCounty.Foundation
             woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.WorldChanged+=ResetWorld;
-            if(map.IsProcedural)ResetWorld();
+            ResetWorld();
             map.Changed+=Invalidate;
             map.Roads.Changed+=RoadChanged;
             map.Roads.Reset+=RoadsReset;
@@ -136,6 +136,9 @@ namespace ProjectCounty.Foundation
             DestroyGeometry(shoreDistance);
             DestroyGeometry(waterCoverage);
             worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
+            ground.SetFloat("_MapExtent",(float)map.ExtentMetres);
+            woodland.SetFloat("_MapExtent",(float)map.ExtentMetres);
+            water.SetFloat("_MapExtent",(float)map.ExtentMetres);
             var shores=map.World?.Shores;
             streamTextures?.Dispose();
             streamTextures=StreamTextures.Bind(shores?.Streams,ground,water);
@@ -288,7 +291,7 @@ namespace ProjectCounty.Foundation
 
         void Prepare(MapPoint focus,float distance)
         {
-            var rootTile=new Tile(0,0,0);
+            var rootTile=new Tile(0,0,map.RootLevel);
             Ensure(rootTile);
             next.Clear();splits.Clear();
             Select(rootTile,focus,distance);
@@ -599,10 +602,10 @@ namespace ProjectCounty.Foundation
 
         int StepAt(int x,int z)
         {
-            if(x<0||z<0||x>=TerrainMap.Samples||z>=TerrainMap.Samples)return 0;
+            if(x<0||z<0||x>=map.SampleCount||z>=map.SampleCount)return 0;
             long key=((long)x<<32)|(uint)z;
             if(joinSteps.TryGetValue(key,out int found))return found;
-            for(int level=0;level<=TerrainMap.Depth;level++)
+            for(int level=map.RootLevel;level<=TerrainMap.Depth;level++)
             {
                 int size=TerrainMap.Samples>>level;
                 var candidate=new Tile(x/size*size,z/size*size,level);
@@ -869,7 +872,7 @@ namespace ProjectCounty.Foundation
 
             Vector2 ReadLevel(int x,int z)
             {
-                if(x<0||z<0||x>TerrainMap.Samples||z>TerrainMap.Samples)
+                if(x<0||z<0||x>map.SampleCount||z>map.SampleCount)
                     return new Vector2(float.PositiveInfinity,-.5f);
                 // Interpolate distance to the same shore that carved the terrain.
                 // A binary mask here gives stair steps along diagonals.

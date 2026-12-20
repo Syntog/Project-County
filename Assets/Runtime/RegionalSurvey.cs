@@ -8,17 +8,19 @@ namespace ProjectCounty.Foundation
     public sealed class RegionalSurvey
     {
         const int N=WorldAtlas.Size;
-        const float Cell=(float)GeneratedWorld.Cell;
+        readonly float Cell;
         readonly WorldAtlas atlas;
         // Four bytes per atlas cell (16 MiB per world). Grade in quarter-percent
         // steps, water and drainage in percent, 5x5 connected count + port flag.
         readonly byte[] grade=new byte[N*N],fresh=new byte[N*N],
             drainage=new byte[N*N],room=new byte[N*N];
-        internal const float AcresPerCell=Cell*Cell/4046.8564f;
+        readonly float AcresPerCell;
 
         internal RegionalSurvey(WorldAtlas world)
         {
             atlas=world;
+            Cell=(float)world.CellSize;
+            AcresPerCell=Cell*Cell/4046.8564f;
             var options=new ParallelOptions{MaxDegreeOfParallelism=Math.Clamp(Environment.ProcessorCount-1,1,8)};
             // Finish every grade before reading any neighbours' results.
             Parallel.For(0,N,options,z=>{

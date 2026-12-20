@@ -52,7 +52,7 @@ namespace ProjectCounty.Foundation
             }
             int sx=(int)(home.X/LaneCell),sz=(int)(home.Z/LaneCell);
             var seen=new HashSet<RoadNetwork.Path>();
-            for(int ring=0;ring<=TerrainMap.Extent/LaneCell+1&&seen.Count<indexedLanes;ring++)
+            for(int ring=0;ring<=map.ExtentMetres/LaneCell+1&&seen.Count<indexedLanes;ring++)
             {
                 // All target penalties are non-negative. Once an unvisited
                 // cell cannot beat the worst retained candidate we are done.

@@ -222,7 +222,7 @@ namespace ProjectCounty.Foundation
                     else if(atlas.Water[offset+1]==3||atlas.Water[offset-1]==3||
                         atlas.Water[offset+WorldAtlas.Size]==3||atlas.Water[offset-WorldAtlas.Size]==3)h=-1;
                 }
-                else h=TerrainMap.BaseHeight(x*TerrainMap.Extent/size,z*TerrainMap.Extent/size);
+                else h=TerrainMap.BaseHeight(x*map.ExtentMetres/size,z*map.ExtentMetres/size);
                 pixels[z*size+x]=h<=0?new Color(.12f,.31f,.37f):
                     Color.Lerp(new Color(.29f,.47f,.33f),new Color(.68f,.65f,.43f),Mathf.Clamp01(h/450));
             }
@@ -308,9 +308,9 @@ namespace ProjectCounty.Foundation
                 if(z>0)roadPixels[i-size]=color;
                 if(z<size-1)roadPixels[i+size]=color;
             }
-            static Vector2Int Project(MapPoint p)=>new(
-                Mathf.Clamp((int)(p.X/TerrainMap.Extent*size),0,size-1),
-                Mathf.Clamp((int)(p.Z/TerrainMap.Extent*size),0,size-1));
+            Vector2Int Project(MapPoint p)=>new(
+                Mathf.Clamp((int)(p.X/map.ExtentMetres*size),0,size-1),
+                Mathf.Clamp((int)(p.Z/map.ExtentMetres*size),0,size-1));
         }
 
         static readonly int WaterOverlayId=Shader.PropertyToID("_CountyWaterOverlay");
@@ -326,7 +326,7 @@ namespace ProjectCounty.Foundation
                 previousFocus=focus;
                 focusHeight=map.Height(focus);
             }
-            if(framingRegion)range=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight);
+            if(framingRegion)range=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight,map.ExtentMetres);
             Vector3 center=focus.RelativeTo(origin,focusHeight);
             Vector3 position=center-rotation*Vector3.forward*range;
             var under=new MapPoint(origin.X+position.x,origin.Z+position.z);
@@ -339,22 +339,22 @@ namespace ProjectCounty.Foundation
             }
             cameraView.transform.SetPositionAndRotation(position,rotation);
             cameraView.nearClipPlane=Mathf.Max(.25f,range*.00045f);
-            cameraView.farClipPlane=MapFarClip(origin,position,rotation*Vector3.forward);
+            cameraView.farClipPlane=MapFarClip(origin,position,rotation*Vector3.forward,map.ExtentMetres);
             cityPhases.Origin=origin;
             roadView.MoveOrigin(origin);
         }
 
-        public static float RegionDistance(float fieldOfView,float aspect,float centerHeight)
+        public static float RegionDistance(float fieldOfView,float aspect,float centerHeight,double extentMetres=TerrainMap.Extent)
         {
             float halfField=Mathf.Tan(fieldOfView*.5f*Mathf.Deg2Rad)*Mathf.Min(1,aspect);
             // Leave a margin around all four sides, including at the highest elevation.
-            return (float)TerrainMap.Extent*.5f/(halfField*.9f)+TerrainMap.MaxHeight-centerHeight;
+            return (float)extentMetres*.5f/(halfField*.9f)+TerrainMap.MaxHeight-centerHeight;
         }
 
-        public static float MapFarClip(MapPoint origin,Vector3 position,Vector3 forward)
+        public static float MapFarClip(MapPoint origin,Vector3 position,Vector3 forward,double extentMetres=TerrainMap.Extent)
         {
             // The far plane measures forward depth, so choose the map corner furthest along that axis.
-            var farCorner=new MapPoint(forward.x>=0?TerrainMap.Extent:0,forward.z>=0?TerrainMap.Extent:0);
+            var farCorner=new MapPoint(forward.x>=0?extentMetres:0,forward.z>=0?extentMetres:0);
             float height=forward.y>=0?TerrainMap.MaxHeight:TerrainMap.MinHeight;
             return Mathf.Max(90000,Vector3.Dot(farCorner.RelativeTo(origin,height)-position,forward)+4000);
         }
@@ -532,7 +532,7 @@ namespace ProjectCounty.Foundation
                 if(wheel!=0)
                 {
                     float zoom=range*Mathf.Pow(.78f,wheel);
-                    float limit=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight);
+                    float limit=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight,map.ExtentMetres);
                     if(wheel<0&&zoom>=limit)FrameRegion();
                     else
                     {
@@ -785,7 +785,7 @@ namespace ProjectCounty.Foundation
         void SetFocus(double x,double z)
         {
             framingRegion=false;
-            focus=new MapPoint(Math.Max(0,Math.Min(TerrainMap.Extent,x)),Math.Max(0,Math.Min(TerrainMap.Extent,z)));
+            focus=new MapPoint(Math.Clamp(x,0,map.ExtentMetres),Math.Clamp(z,0,map.ExtentMetres));
         }
         void Move(float east,float north)
         {
@@ -815,7 +815,7 @@ namespace ProjectCounty.Foundation
                 }
                 p=ray.GetPoint(b);
                 hit=new MapPoint(origin.X+p.x,origin.Z+p.z);
-                return hit.X>=0&&hit.Z>=0&&hit.X<=TerrainMap.Extent&&hit.Z<=TerrainMap.Extent;
+                return hit.X>=0&&hit.Z>=0&&hit.X<=map.ExtentMetres&&hit.Z<=map.ExtentMetres;
             }
             return false;
         }
@@ -960,7 +960,7 @@ namespace ProjectCounty.Foundation
 
         void FrameRegion()
         {
-            focus=new MapPoint(TerrainMap.Extent*.5,TerrainMap.Extent*.5);
+            focus=new MapPoint(map.ExtentMetres*.5,map.ExtentMetres*.5);
             framingRegion=true;heading=0;pitch=90;
         }
 
@@ -1128,7 +1128,7 @@ namespace ProjectCounty.Foundation
             var direction=ray.direction;
             double x=origin.X+start.x,z=origin.Z+start.z;
             double first=0,last=distance;
-            if(!Clip(x,direction.x,0,TerrainMap.Extent)||!Clip(z,direction.z,0,TerrainMap.Extent)||
+            if(!Clip(x,direction.x,0,map.ExtentMetres)||!Clip(z,direction.z,0,map.ExtentMetres)||
                 !Clip(start.y,direction.y,WaterFlow.SeaLevel,TerrainMap.MaxHeight+1))return false;
 
             double clear=first,t=first;
@@ -1150,8 +1150,8 @@ namespace ProjectCounty.Foundation
                 t=Math.Min(last,t+Math.Clamp(t*.035,4,3200));
             }
 
-            MapPoint Point(double t)=>new(Math.Clamp(x+direction.x*t,0,TerrainMap.Extent),
-                Math.Clamp(z+direction.z*t,0,TerrainMap.Extent));
+            MapPoint Point(double t)=>new(Math.Clamp(x+direction.x*t,0,map.ExtentMetres),
+                Math.Clamp(z+direction.z*t,0,map.ExtentMetres));
 
             bool InSurface(double t)
             {

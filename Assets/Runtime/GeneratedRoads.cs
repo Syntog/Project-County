@@ -62,9 +62,10 @@ namespace ProjectCounty.Foundation
             Status="Receiving the road network…";
             cancellation=new CancellationTokenSource();
             var token=cancellation.Token;
+            double extent=map.ExtentMetres;
             planning=Task.Run(()=>
             {
-                var network=new RoadNetwork();
+                var network=new RoadNetwork{ExtentMetres=extent};
                 foreach(var road in roads)
                 {
                     token.ThrowIfCancellationRequested();
@@ -267,7 +268,7 @@ namespace ProjectCounty.Foundation
 
             bool Water(MapPoint p)
             {
-                if(p.X<8||p.Z<8||p.X>TerrainMap.Extent-8||p.Z>TerrainMap.Extent-8)return true;
+                if(p.X<8||p.Z<8||p.X>draft.ExtentMetres-8||p.Z>draft.ExtentMetres-8)return true;
                 byte source=draft.InitialWater(p.X,p.Z);
                 if(source==0)return false;
                 return Ground(p)<draft.WaterLevel(p.X,p.Z)+.18f;
@@ -330,8 +331,8 @@ namespace ProjectCounty.Foundation
             {
                 int minX=(int)Math.Max(1,Math.Floor((Math.Min(a.X,b.X)-margin)/SearchStep));
                 int minZ=(int)Math.Max(1,Math.Floor((Math.Min(a.Z,b.Z)-margin)/SearchStep));
-                int maxX=(int)Math.Min(TerrainMap.Extent/SearchStep-1,Math.Ceiling((Math.Max(a.X,b.X)+margin)/SearchStep));
-                int maxZ=(int)Math.Min(TerrainMap.Extent/SearchStep-1,Math.Ceiling((Math.Max(a.Z,b.Z)+margin)/SearchStep));
+                int maxX=(int)Math.Min(draft.ExtentMetres/SearchStep-1,Math.Ceiling((Math.Max(a.X,b.X)+margin)/SearchStep));
+                int maxZ=(int)Math.Min(draft.ExtentMetres/SearchStep-1,Math.Ceiling((Math.Max(a.Z,b.Z)+margin)/SearchStep));
                 var pending=new SortedSet<(double score,int order,int x,int z)>();
                 int order=0;
                 var costs=new Dictionary<(int x,int z),double>();

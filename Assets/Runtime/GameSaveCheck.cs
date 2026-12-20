@@ -83,6 +83,84 @@ namespace ProjectCounty.Foundation
             finally {if(Directory.Exists(root))Directory.Delete(root,true);}
         }
 
+        // Share the generated fixtures with WorldGenerationCheck. Loading
+        // alternates sizes in one live session, like switching named saves.
+        public static void VerifyScale(GeneratedWorld legacy,GeneratedWorld compact)
+        {
+            string root=Path.Combine(Path.GetTempPath(),"ProjectCountyScale-"+Guid.NewGuid().ToString("N"));
+            var saves=new GameSaves(root);
+            try
+            {
+                var large=new TerrainMap(manualRoadsOnly:true,world:legacy);
+                var map=new TerrainMap(manualRoadsOnly:true,world:compact);
+                var oldGame=SaveCorner(large,1609344,131072);
+                var newGame=SaveCorner(map,804672,65536);
+                using var water=new WaterWorld(map);
+                using var session=new TerrainSession(map,water);
+                Restore(oldGame,1609344,4095);
+                Restore(newGame,804672,2047);
+
+                // The incoming recipe must set the limits even when a larger
+                // map is open. Exercise both old JSON and binary water storage.
+                newGame.game.focusZ++;
+                Reject(()=>TerrainMap.ParseSave(JsonUtility.ToJson(newGame),large),"camera");
+                newGame.game.focusZ--;
+                int x=newGame.samples[0].x;
+                newGame.samples[0].x=65537;
+                Reject(()=>TerrainMap.ParseSave(JsonUtility.ToJson(newGame),large),"elevation");
+                newGame.samples[0].x=x;
+                newGame.water[0].z=2048;
+                Reject(()=>TerrainMap.ParseSave(JsonUtility.ToJson(newGame),large),"JSON water");
+                const string name="Outside 500 miles";
+                saves.PrepareWrite(map,newGame.game,name,null,false).Write(writer=>{
+                    writer.Write(1);writer.Write(2048);writer.Write(0);writer.Write(new byte[GameSaves.WaterBytes]);
+                });
+                Reject(()=>saves.Read(saves.List().Single(e=>e.Name==name),map),"binary water");
+                Debug.Log("PCW6 and PCW7 saves passed: corner edits, camera, water limits and world switching.");
+
+                void Restore(TerrainMap.SaveFile file,double extent,int lastTile)
+                {
+                    session.LoadSave(file);
+                    var edge=new MapPoint(extent,extent);
+                    Require(map.World.Recipe.Code==file.worldCode&&map.ExtentMetres==extent&&map.Roads.ExtentMetres==extent&&
+                        map.Height(edge)==file.samples.Single(s=>s.x==map.SampleCount&&s.z==map.SampleCount).height&&
+                        water.Surfaces.Count==1&&water.Surfaces.ContainsKey(new WaterFlow.TileKey(lastTile,lastTile)),
+                        "Switching map sizes lost the last terrain sample or water tile.");
+                    bool Hover(float dx)=>TerrainWorkshop.TryHoverPoint(map,edge,
+                        new Ray(new Vector3(dx,40000,0),Vector3.down),41000,out _);
+                    Require(Hover(0)&&!Hover(1),"Camera picking crossed the loaded map edge.");
+                }
+            }
+            finally {if(Directory.Exists(root))Directory.Delete(root,true);}
+
+            TerrainMap.SaveFile SaveCorner(TerrainMap terrain,double extent,int n)
+            {
+                var corner=new MapPoint(extent,extent);
+                float original=terrain.Height(corner);
+                terrain.BeginStroke();
+                terrain.Dab(corner,50,1,7,BrushMode.Flatten,original>100?40:180);
+                terrain.EndStroke();
+                Require(terrain.SampleCount==n&&terrain.Height(corner)!=original&&
+                    terrain.Export().All(p=>p.x<=n&&p.z<=n),"A brush crossed the map edge.");
+                var key=WaterWorld.TileAt(extent,extent,n/WaterFlow.Side);
+                var frame=WaterFrame.Pack(key,new float[WaterFlow.Count],new float[WaterFlow.Count]);
+                var game=new GameState{focusX=extent,focusZ=extent,range=960,pitch=55};
+                string name="Edge "+terrain.World.Recipe.ExtentMiles;
+                saves.Write(terrain,new[]{frame},game,name);
+                var file=saves.Read(saves.List().Single(e=>e.Name==name),terrain);
+                Require(file.game.focusX==extent&&file.game.focusZ==extent&&file.worldCode==terrain.World.Recipe.Code,
+                    "A saved camera or map code changed at the world edge.");
+                return file;
+            }
+
+            static void Reject(Action read,string field)
+            {
+                try {read();}
+                catch(InvalidDataException){return;}
+                throw new InvalidOperationException("PCW7 accepted out-of-bounds "+field+".");
+            }
+        }
+
         static void VerifyWaterArchive(string root,TerrainMap map,GameState state)
         {
             var saves=new GameSaves(root);

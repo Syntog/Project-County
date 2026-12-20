@@ -11,8 +11,10 @@ namespace ProjectCounty.Foundation
     {
         public const int Size=2048;
         public const float PeakLimit=36000;
+        public readonly double ExtentMetres,CellSize;
         public readonly bool HighPeaks,Alpine;
         internal readonly uint DetailKey;
+        internal readonly double DetailScale;
         public readonly WorldShorelines Shores;
         internal readonly bool[] ValleyTrunk;
 
@@ -122,7 +124,7 @@ namespace ProjectCounty.Foundation
             {
                 if(cached==null||cached.Shape!=shape||cached.Key!=key)
                     cached=new Watershed(shape,key);
-                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r.version,r.seed);
+                return new WorldAtlas(cached,rivers,lakes,hills,ocean,r);
             }
         }
 
@@ -487,9 +489,15 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,int version,int seed)
+        WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,WorldRecipe recipe)
         {
-            DetailKey=GeneratedWorld.DetailSeed(seed);
+            // The cached watershed has no physical scale. Previews of old and
+            // new codes can share it while using independent survey distances.
+            ExtentMetres=recipe.ExtentMetres;
+            CellSize=ExtentMetres/Size;
+            DetailScale=TerrainMap.Extent/ExtentMetres;
+            DetailKey=GeneratedWorld.DetailSeed(recipe.seed);
+            int version=recipe.version;
             HighPeaks=version>=2;
             Alpine=version>=4;
             ValleyTrunk=baseMap.ValleyTrunk;

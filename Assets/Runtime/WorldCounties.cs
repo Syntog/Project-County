@@ -58,8 +58,8 @@ namespace ProjectCounty.Foundation
                     return delta*.33/Stride;
                 }
                 grid[Key(x,z)]=new Vertex {
-                    x=(u+(x>0&&x<D?Pull(true):0))*TerrainMap.Extent/D,
-                    z=(v+(z>0&&z<D?Pull(false):0))*TerrainMap.Extent/D
+                    x=(u+(x>0&&x<D?Pull(true):0))*atlas.ExtentMetres/D,
+                    z=(v+(z>0&&z<D?Pull(false):0))*atlas.ExtentMetres/D
                 };
             }
 
@@ -72,7 +72,7 @@ namespace ProjectCounty.Foundation
                 int land=0;
                 for(int b=2;b<Stride;b+=4)
                 for(int a=2;a<Stride;a+=4)
-                    if(atlas.Water[Pixel((int)(p.x/GeneratedWorld.Cell)+a,(int)(p.z/GeneratedWorld.Cell)+b)]==0)land++;
+                    if(atlas.Water[Pixel((int)(p.x/atlas.CellSize)+a,(int)(p.z/atlas.CellSize)+b)]==0)land++;
                 sums[Key(x+1,z+1)]=land+sums[Key(x,z+1)]+sums[Key(x+1,z)]-sums[Key(x,z)];
             }
             int Mass(int x,int z,int u,int v)=>sums[Key(u,v)]-sums[Key(x,v)]-sums[Key(u,z)]+sums[Key(x,z)];
@@ -95,7 +95,7 @@ namespace ProjectCounty.Foundation
                     for(int p=start;p<end;p++)
                     {
                         var corner=grid[vertical?Key(s,p):Key(p,s)];
-                        int k=Pixel((int)(corner.x/GeneratedWorld.Cell),(int)(corner.z/GeneratedWorld.Cell));
+                        int k=Pixel((int)(corner.x/atlas.CellSize),(int)(corner.z/atlas.CellSize));
                         penalty-=(atlas.Water[k]==3?.13:Math.Max(0,atlas.Ground[k])*.000022)/(end-start);
                     }
                     if(penalty<best){best=penalty;split=s;}
@@ -133,12 +133,12 @@ namespace ProjectCounty.Foundation
                 for(int row=Math.Max(0,(z-4)*Stride);row<Math.Min(N,(v+4)*Stride);row++)
                 {
                     cuts.Clear();
-                    double north=(row+.5)*GeneratedWorld.Cell;
+                    double north=(row+.5)*atlas.CellSize;
                     for(int e=1;e<vertices.Count;e++)
                     {
                         var a=vertices[e-1];var b=vertices[e];
                         if((a.z>north)==(b.z>north))continue;
-                        cuts.Add((a.x+(b.x-a.x)*((north-a.z)/(b.z-a.z)))/GeneratedWorld.Cell);
+                        cuts.Add((a.x+(b.x-a.x)*((north-a.z)/(b.z-a.z)))/atlas.CellSize);
                     }
                     cuts.Sort();
                     for(int k=1;k<cuts.Count;k+=2)
@@ -152,7 +152,7 @@ namespace ProjectCounty.Foundation
                             double dx=col+.5-(u+x)*Stride*.5,dz=row+.5-(v+z)*Stride*.5;
                             double score=dx*dx+dz*dz+(atlas.Water[index]!=0?N*N*3:0);
                             if(score>=best)continue;
-                            best=score;label=new Vertex{x=(col+.5)*GeneratedWorld.Cell,z=north};
+                            best=score;label=new Vertex{x=(col+.5)*atlas.CellSize,z=north};
                         }
                     }
                 }

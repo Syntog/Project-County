@@ -59,7 +59,7 @@ namespace ProjectCounty.Foundation
                     uint seed=unchecked(key+(uint)sample*2654435761u);
                     double spacing=920;
                     int limit=1;
-                    var site=trunk==null?SampleFarmSite(seed,out spacing,out limit):OutlyingNeighbor(trunk,seed);
+                    var site=trunk==null?SampleFarmSite(seed,out spacing,out limit,map.ExtentMetres):OutlyingNeighbor(trunk,seed);
                     if(!InMap(site.X,site.Z)||Wet(site)||!RoomForFarmGroup(site,spacing,limit)||!CanFoundAt(site,Wet))continue;
                     int score=map.Suitability.AgricultureAt(site.X,site.Z);
                     if(score<=best)continue;

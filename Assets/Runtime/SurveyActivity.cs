@@ -31,7 +31,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal void Invalidate()=>dirty=true;
-        internal Vector2 At(MapPoint point)=>texture.At(point);
+        internal Vector2 At(MapPoint point)=>texture.At(point,map.ExtentMetres);
 
         // A moving camera never changes the grid. Limit the size of a
         // snapshot for very large regions using only the scale of development.
@@ -44,14 +44,14 @@ namespace ProjectCounty.Foundation
             foreach(var town in map.Towns.Towns.Values)
                 area+=Math.Min(41000000,200000+100000.0*town.HouseholdCount);
             area+=map.Farms.Farms.Count*640000.0+map.Towns.Workplaces.Count*15000000.0;
-            int n=32768;
-            while(n>WorldAtlas.Size&&area>600000*Math.Pow(TerrainMap.Extent/n,2))n/=2;
+            int n=map.SampleCount/4;
+            while(n>WorldAtlas.Size&&area>600000*Math.Pow(map.ExtentMetres/n,2))n/=2;
             return n;
         }
 
         IEnumerable<int> Frontage()
         {
-            double pitch=TerrainMap.Extent/resolution;
+            double pitch=map.ExtentMetres/resolution;
             double pad=RoadNetwork.MaximumFootprint/pitch+.5;
             var visited=new HashSet<int>();
             foreach(var road in map.Roads.Roads.Values)
@@ -118,7 +118,7 @@ namespace ProjectCounty.Foundation
             if(sampling!=null)
             {
                 long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/(Ready?1000:500);
-                double pitch=TerrainMap.Extent/resolution;
+                double pitch=map.ExtentMetres/resolution;
                 while(sampling.MoveNext())
                 {
                     int key=sampling.Current;
@@ -134,20 +134,21 @@ namespace ProjectCounty.Foundation
             var sources=new List<AreaInfluence>(AreaInfluence.Sources(map,use));
             var roads=use==LandUse.Agriculture?null:samples;
             int size=resolution;
+            double cellPitch=map.ExtentMetres/size;
             cancel=new CancellationTokenSource();
             var token=cancel.Token;
-            pending=Task.Run(()=>Bake(survey,use,size,roads,sources,token),token);
+            pending=Task.Run(()=>Bake(survey,use,size,cellPitch,roads,sources,token),token);
         }
 
         // R adds the actual gain from frontage to the property estimate.
         // G smooths access over the neighbourhood. The tent integrates to 1,
         // so empty land counts too and one road never paints a whole town.
-        static SurveyActivityTexture.Packed Bake(RegionalSurvey survey,LandUse use,int n,
+        static SurveyActivityTexture.Packed Bake(RegionalSurvey survey,LandUse use,int n,double pitch,
             Dictionary<int,SiteAccess> roads,List<AreaInfluence> sources,CancellationToken token)
         {
             var cells=new Dictionary<int,Vector2>();
-            double pitch=TerrainMap.Extent/n;
-            int radius=Math.Max(1,n/8192);
+            // Give a neighbourhood the same physical radius on every map.
+            int radius=Math.Max(1,(int)Math.Round(16*TerrainMap.Spacing/pitch));
             float norm=1f/(radius*radius*radius*radius);
             if(roads!=null)foreach(var pair in roads)
             {

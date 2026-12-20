@@ -160,7 +160,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=29; // Town growth can establish a rural property.
+        const int ProtocolVersion=30; // All peers must understand PCW7 map bounds.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -663,9 +663,9 @@ namespace ProjectCounty.Foundation
         static long NewTerrainEditPrefix()=>(long)(BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(),0)&0x7fffffff)
             <<TerrainEditSequenceBits;
 
-        static bool Valid(Dab dab) =>
+        bool Valid(Dab dab) =>
             double.IsFinite(dab.x)&&double.IsFinite(dab.z)&&dab.x>=0&&dab.z>=0&&
-            dab.x<=TerrainMap.Extent&&dab.z<=TerrainMap.Extent&&
+            dab.x<=map.ExtentMetres&&dab.z<=map.ExtentMetres&&
             float.IsFinite(dab.radius)&&dab.radius>=24&&dab.radius<=1600&&
             float.IsFinite(dab.strength)&&dab.strength>=0&&dab.strength<=1&&
             float.IsFinite(dab.seconds)&&dab.seconds>0&&dab.seconds<=.16f&&
@@ -848,7 +848,7 @@ namespace ProjectCounty.Foundation
         internal static float SurfaceAt(TerrainMap map,IReadOnlyDictionary<WaterFlow.TileKey,WaterWorld.Surface> surfaces,
             MapPoint point,bool includeNatural)
         {
-            var key=WaterWorld.TileAt(point.X,point.Z);
+            var key=WaterWorld.TileAt(point.X,point.Z,map.SampleCount/WaterFlow.Side);
             if(surfaces!=null&&surfaces.TryGetValue(key,out var surface)&&surface.Depth!=null)
             {
                 int x=(int)(point.X/TerrainMap.Spacing)-key.X*WaterFlow.Side;

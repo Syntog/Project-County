@@ -184,13 +184,15 @@ namespace ProjectCounty.Foundation
             return excluded.Count==0?shape:Clipper.Difference(shape,excluded,FillRule.NonZero);
         }
 
+        // Leave more than a sampling diagonal between the field and the
+        // bank, including headwaters that fit between terrain samples.
+        bool NearBank(MapPoint p)=>map.World?.Shores is { } shores&&
+            shores.Signed(p.X,p.Z)*shores.CellSize>=-1.5*TerrainMap.Spacing;
+
         bool RegionalDry(MapPoint p)
         {
             if(!InMap(p.X,p.Z))return false;
-            // Include small headwaters between terrain samples in the setback.
-            var shores=map.World.Shores;
-            if(shores!=null&&shores.Signed(p.X,p.Z)*GeneratedWorld.Cell>=-1.5*TerrainMap.Spacing)return false;
-            return map.GroundHeight(p)>1.8f&&(shores!=null||map.WaterKind(p.X,p.Z)==0);
+            return !NearBank(p)&&map.GroundHeight(p)>1.8f&&(map.World.Shores!=null||map.WaterKind(p.X,p.Z)==0);
         }
 
         // Large open plains need no clipping. Use a conservative buffer wider
@@ -209,7 +211,7 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<=nx;i++)
             {
                 double x=bounds.Left+i*dx,z=bounds.Bottom+j*dz;
-                if(world.Shores.Signed(x,z)*GeneratedWorld.Cell>=-1.6*step)return false;
+                if(world.Shores.Signed(x,z)*world.CellSize>=-1.6*step)return false;
                 float height=world.Height(x,z);
                 if(height<9||i>0&&Math.Abs(previous[i-1]-height)>.16*dx||
                     j>0&&Math.Abs(previous[i]-height)>.16*dz)return false;

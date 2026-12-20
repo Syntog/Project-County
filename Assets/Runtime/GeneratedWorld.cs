@@ -8,13 +8,15 @@ namespace ProjectCounty.Foundation
     {
         public readonly WorldRecipe Recipe;
         public readonly WorldAtlas Atlas;
+        public double ExtentMetres=>Atlas.ExtentMetres;
+        public double CellSize=>Atlas.CellSize;
         public readonly RegionalSurvey Survey;
         public WorldShorelines Shores=>Atlas.Shores;
         public readonly JurisdictionMap Counties;
         public readonly MapPoint Start;
         readonly byte[] locations;
-        readonly uint key;
         const int N=WorldAtlas.Size;
+        // Reference pitch for the original atlas displacement noise only.
         internal const double Cell=TerrainMap.Extent/N;
         public int CountyAt(int x,int z)=>locations[z*N+x];
 
@@ -27,7 +29,6 @@ namespace ProjectCounty.Foundation
         GeneratedWorld(WorldRecipe r)
         {
             Recipe=r;
-            key=DetailSeed(r.seed);
             // Anchor the survey to the unamplified watershed so small changes
             // to terrain settings do not reshuffle entire counties.
             var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=r.counties,conversion=r.conversion};
@@ -66,7 +67,7 @@ namespace ProjectCounty.Foundation
                 double dx=x-N*.5,dz=z-N*.5;
                 double score=Atlas.Fertility[i]*.15-(dx*dx+dz*dz)*.00012-Math.Max(0,h-160)*.05;
                 if(score+22<=bestScore)continue;
-                if(Shores!=null&&Shores.Signed((x+.5)*Cell,(z+.5)*Cell)>-.5f)continue;
+                if(Shores!=null&&Shores.Signed((x+.5)*CellSize,(z+.5)*CellSize)>-.5f)continue;
                 float variation=0;
                 bool wet=false,near=false;
                 for(int a=-1;a<=1;a++)
@@ -81,7 +82,7 @@ namespace ProjectCounty.Foundation
                 if(score>bestScore){bestScore=score;best=i;}
             }
             if(best<0)throw new InvalidOperationException("No dry starting point found.");
-            return new MapPoint((best%N+.5)*Cell,(best/N+.5)*Cell);
+            return new MapPoint((best%N+.5)*CellSize,(best/N+.5)*CellSize);
         }
 
         static uint Mix(uint value)
@@ -98,7 +99,7 @@ namespace ProjectCounty.Foundation
         static float Smooth(float t)=>t*t*(3-2*t);
         static float Corner(uint h)=>(Mix(h)>>8)*(1f/8388608)-1;
         internal static uint DetailSeed(int seed)=>Mix((uint)seed+0x4317bu);
-        float Noise(double x,double z,double period,uint salt)=>Noise(key,x,z,period,salt);
+        float Noise(double x,double z,double period,uint salt)=>Noise(Atlas.DetailKey,x,z,period,salt);
         static float Noise(uint key,double x,double z,double period,uint salt)
         {
             x/=period;z/=period;
@@ -112,14 +113,15 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        // Deform the coordinate field, never the drainage graph. At most 100 m
-        // per axis on a 786 m atlas cell. PCW3 uses this lookup for terrain
-        // and water levels, and an independent world-space bank contour.
-        void Grid(double x,double z,out int i,out float u,out float v)=>Grid(key,x,z,out i,out u,out v);
+        // Evaluate the displacement in the original atlas coordinates so its
+        // offsets stay proportional to cell size. Ground detail stays in metres.
+        void Grid(double x,double z,out int i,out float u,out float v)=>Grid(Atlas,x,z,out i,out u,out v);
 
-        static void Grid(uint key,double x,double z,out int i,out float u,out float v)
+        static void Grid(WorldAtlas atlas,double x,double z,out int i,out float u,out float v)
         {
-            x=Math.Clamp(x,0,TerrainMap.Extent);z=Math.Clamp(z,0,TerrainMap.Extent);
+            uint key=atlas.DetailKey;
+            x=Math.Clamp(x,0,atlas.ExtentMetres)*atlas.DetailScale;
+            z=Math.Clamp(z,0,atlas.ExtentMetres)*atlas.DetailScale;
             double a=(x+78*Noise(key,x,z,2048,51)+17*Noise(key,x,z,294,76)+5*Noise(key,x,z,71,81))/Cell-.5;
             double b=(z+78*Noise(key,x,z,1710,82)+17*Noise(key,x,z,318,97)+5*Noise(key,x,z,86,18))/Cell-.5;
             a=Math.Clamp(a,0,N-1);b=Math.Clamp(b,0,N-1);
@@ -201,9 +203,9 @@ namespace ProjectCounty.Foundation
                 return legacy;
             }
             margin=Shores.MainBank(x,z);
-            if(Shores.Streams!=null&&Shores.Streams.Sample(x,z,out var creek)&&creek.Margin>margin*Cell)
+            if(Shores.Streams!=null&&Shores.Streams.Sample(x,z,out var creek)&&creek.Margin>margin*CellSize)
             {
-                margin=creek.Margin/(float)Cell;
+                margin=creek.Margin/(float)CellSize;
                 level=creek.Head;
                 depth=Math.Clamp(.26f+.024f*creek.Radius,.26f,4f);
                 float valley=Clamp((level-300)/1700);
@@ -228,7 +230,7 @@ namespace ProjectCounty.Foundation
             return Shores==null?margin:Math.Clamp(margin,-.5f,.5f);
         }
 
-        // Use a cubic profile over the foothills so the 786 m atlas lattice
+        // Use a cubic profile over the foothills so the atlas lattice
         // leaves no sharp changes of slope between the streamed vertices.
         static float Cubic(float a,float b,float c,float d,float t)
         {
@@ -237,7 +239,7 @@ namespace ProjectCounty.Foundation
         }
         internal static float StreamGrade(WorldAtlas atlas,float x,float z)
         {
-            Grid(atlas.DetailKey,x,z,out int i,out float u,out float v);
+            Grid(atlas,x,z,out int i,out float u,out float v);
             var g=atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
             return Math.Clamp(Foothill(g,i,u,v,h)-2,.3f,WorldAtlas.PeakLimit-1);

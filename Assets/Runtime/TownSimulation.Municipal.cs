@@ -288,7 +288,7 @@ namespace ProjectCounty.Foundation
 
         internal void ReceiveMunicipality(int id,MunicipalRecord record)
         {
-            if(!towns.TryGetValue(id,out var town)||record==null||!ValidPolicy(record)||
+            if(!towns.TryGetValue(id,out var town)||record==null||!ValidPolicy(record,map.ExtentMetres)||
                 record.revision<=town.MunicipalRevision)throw new ArgumentException("Invalid municipal update.");
             bool expanded=record.outline is {Length:>0}&&!SameOutline(town.policy.outline,record.outline);
             if(expanded&&!ContainsPrevious(town.Limits,record.outline))
@@ -305,7 +305,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static bool ValidPolicy(MunicipalRecord record)
+        static bool ValidPolicy(MunicipalRecord record,double extent)
         {
             if(record==null)return true;
             bool pending=record.parcels is {Length:>0};
@@ -313,10 +313,10 @@ namespace ProjectCounty.Foundation
                 record.pressure is <-9 or >2||record.capacity<0||record.parcels?.Length>6||
                 (pending||record.restricted)&&string.IsNullOrEmpty(record.owner)||
                 record.restricted&&pending||record.deferred&&!pending||
-                record.outline is {Length:>0}&&!ValidMunicipalPolygon(record.outline,4096))return false;
+                record.outline is {Length:>0}&&!ValidMunicipalPolygon(record.outline,4096,extent))return false;
             if(pending)foreach(var parcel in record.parcels)
                 if(parcel==null||parcel.name==null||parcel.name.Length>96||parcel.farms<0||
-                    parcel.properties<0||parcel.homes<0||!ValidMunicipalPolygon(parcel.points,1024))return false;
+                    parcel.properties<0||parcel.homes<0||!ValidMunicipalPolygon(parcel.points,1024,extent))return false;
             return true;
         }
 

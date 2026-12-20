@@ -76,6 +76,7 @@ namespace ProjectCounty.Foundation
         {
             this.world=world;this.token=token;this.progress=progress;
             draft=new TerrainMap(world:world,manualRoadsOnly:true);
+            roads.ExtentMetres=world.ExtentMetres;
             survey=new RegionalRouting(draft,token);
         }
 
@@ -83,7 +84,7 @@ namespace ProjectCounty.Foundation
         {
             if(world==null)throw new ArgumentNullException(nameof(world));
             token.ThrowIfCancellationRequested();
-            if(!world.Recipe.regionalRoads)return new RoadNetwork();
+            if(!world.Recipe.regionalRoads)return new RoadNetwork{ExtentMetres=world.ExtentMetres};
             return new RegionalRoads(world,token,progress).Build();
         }
 
@@ -186,7 +187,7 @@ namespace ProjectCounty.Foundation
                     for(int k=0;k<=steps;k++)
                     {
                         double t=k/(double)steps;
-                        int i=(int)((a.Point.X+t*dx)/GeneratedWorld.Cell)+n*(int)((a.Point.Z+t*dz)/GeneratedWorld.Cell);
+                        int i=(int)((a.Point.X+t*dx)/world.CellSize)+n*(int)((a.Point.Z+t*dz)/world.CellSize);
                         if(atlas.Water[i]!=0)wet++;
                         if(k>0)ascent+=Math.Abs(atlas.Surface[i]-previous);
                         previous=atlas.Surface[i];

@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 namespace ProjectCounty.Foundation
 {
-    // A cell is ~786 m across. The atlas still owns drainage and levels.
+    // The atlas owns drainage, survey scale and levels.
     // This field owns the sub-cell bank position for every tile, zoom and
     // gameplay query. One byte per texel, 128 at the bank, positive inward.
     public sealed class WorldShorelines
@@ -12,9 +12,14 @@ namespace ProjectCounty.Foundation
         public const int Resolution=N*4;
         public readonly byte[] Distance=new byte[Resolution*Resolution];
         public readonly HeadwaterNetwork Streams;
+        public readonly double CellSize;
+        readonly double extent,texelsPerMetre;
 
         internal WorldShorelines(WorldAtlas atlas,int[] links,int[] flow,uint key,ParallelOptions workers)
         {
+            extent=atlas.ExtentMetres;
+            texelsPerMetre=Resolution/extent;
+            CellSize=atlas.CellSize;
             var field=new byte[Distance.Length];
             Basins(atlas,field,workers);
             var noise=new WorldAtlas.Noise(key^0x735f97u);
@@ -132,9 +137,8 @@ namespace ProjectCounty.Foundation
         {
             readonly int i,j,k,l;
             readonly float a,b,c,d;
-            public Spline(double metres,int stride)
+            public Spline(double p,int stride)
             {
-                double p=Math.Clamp(metres,0,TerrainMap.Extent)*(Resolution/TerrainMap.Extent)-.5;
                 int cell=(int)Math.Floor(p);
                 float t=(float)(p-cell),u=1-t;
                 i=Math.Max(0,cell-1)*stride;j=Math.Max(0,cell)*stride;
@@ -152,14 +156,15 @@ namespace ProjectCounty.Foundation
         {
             float margin=MainBank(x,z);
             if(Streams!=null&&Streams.Sample(x,z,out var creek))
-                margin=Math.Max(margin,creek.Margin/(float)GeneratedWorld.Cell);
+                margin=Math.Max(margin,creek.Margin/(float)CellSize);
             return margin;
         }
 
         internal float MainBank(double x,double z)
         {
-            var row=new Spline(z,Resolution);
-            return (row.Read(Distance,new Spline(x,1))-128)/128f;
+            var row=new Spline(Math.Clamp(z,0,extent)*texelsPerMetre-.5,Resolution);
+            var col=new Spline(Math.Clamp(x,0,extent)*texelsPerMetre-.5,1);
+            return (row.Read(Distance,col)-128)/128f;
         }
 
         // Downsample area, not signed distance. Thin channels can still

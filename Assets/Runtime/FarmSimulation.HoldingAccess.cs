@@ -128,7 +128,7 @@ namespace ProjectCounty.Foundation
 
         internal bool CanWork(FarmRecord record,Plot transfer=null)
         {
-            if(record?.parcels==null||record.parcels.Length==0||!Valid(record))return false;
+            if(record?.parcels==null||record.parcels.Length==0||!Valid(record,map.ExtentMetres))return false;
             var fields=new List<AccessField>(record.parcels.Length);
             foreach(var parcel in record.parcels)
                 if(parcel.land!=FarmLand.Verge)

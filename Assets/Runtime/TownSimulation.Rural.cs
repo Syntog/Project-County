@@ -59,17 +59,17 @@ namespace ProjectCounty.Foundation
             if(state!=null)foreach(var property in state.properties)AddRural(property,false);
         }
 
-        internal static bool ValidRural(RuralState state,HashSet<int> roadIds=null)
+        internal static bool ValidRural(RuralState state,HashSet<int> roadIds=null,double extent=TerrainMap.Extent)
         {
             if(state==null)return true;
             if(state.properties==null||state.cursor<0||!double.IsFinite(state.wait)||state.wait<0||state.wait>3600)return false;
             int id=1;
             foreach(var p in state.properties)
-                if(!ValidRuralProperty(p,id++,roadIds))return false;
+                if(!ValidRuralProperty(p,id++,roadIds,extent))return false;
             return true;
         }
 
-        static bool ValidRuralProperty(RuralProperty p,int id,HashSet<int> roads)
+        static bool ValidRuralProperty(RuralProperty p,int id,HashSet<int> roads,double extent)
         {
             if(p==null||p.id!=id||(uint)p.layout>(uint)RuralLayout.Pair||
                 p.homes==null||p.homes.Length!=(p.layout==RuralLayout.Pair?2:1)||
@@ -78,10 +78,10 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<p.homes.Length;i++)
             {
                 var home=p.homes[i];var parcel=home.parcel;var lane=p.lanes[i];
-                if(!ValidHome(home)||home.type!=HousingType.House||parcel==null||parcel.ranchId<=0||
+                if(!ValidHome(home,extent)||home.type!=HousingType.House||parcel==null||parcel.ranchId<=0||
                     parcel.template!="country_home"||roads!=null&&!roads.Contains(parcel.roadId)||
                     lane?.points is not {Length:>=3 and <=192}||!(lane.width>=2&&lane.width<=8))return false;
-                foreach(var v in lane.points)if(!ValidPoint(v.Point))return false;
+                foreach(var v in lane.points)if(!ValidPoint(v.Point,extent))return false;
                 var footprint=FarmPlotGeometry.Paths(parcel.boundary);
                 if(i==0)
                 {
@@ -95,14 +95,14 @@ namespace ProjectCounty.Foundation
                 var end=RuralPoint(home,ranch.DriveWidth>0?ranch.DriveX:0,ranch.Depth*.5f+6);
                 if(DistanceSquared(parcel.Access,lane.points[0].Point)>.01||
                     DistanceSquared(end,lane.points[^1].Point)>.01||
-                    !YardInside(shape,home)||!ContainsRuralLane(shape,lane))return false;
+                    !YardInside(shape,home)||!ContainsRuralLane(shape,lane,extent))return false;
             }
             return p.homes.Length==1||IndependentSites(p);
         }
 
         internal bool ReceiveRural(RuralProperty property)
         {
-            if(!ValidRuralProperty(property,ruralProperties.Count+1,null)||
+            if(!ValidRuralProperty(property,ruralProperties.Count+1,null,map.ExtentMetres)||
                 !map.Roads.Roads.TryGetValue(property.homes[0].parcel.roadId,out var path)||!HasFrontage(path))return false;
             foreach(var h in property.homes)
                 if(DistanceSquared(path.Nearest(h.parcel.Access).Point,h.parcel.Access)>.25)return false;

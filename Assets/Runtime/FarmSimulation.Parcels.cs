@@ -100,7 +100,7 @@ namespace ProjectCounty.Foundation
                     !farm.byId.ContainsKey(change.removedParcel)||!removed.Add((change.farmId,change.removedParcel)))
                     return false;
                 foreach(var parcel in change.parcels)
-                    if(!ValidParcel(parcel)||!claimed.Add((change.farmId,parcel.id))||
+                    if(!ValidParcel(parcel,map.ExtentMetres)||!claimed.Add((change.farmId,parcel.id))||
                         (parcel.id!=change.removedParcel&&farm.byId.ContainsKey(parcel.id)))return false;
             }
             return true;
@@ -168,7 +168,7 @@ namespace ProjectCounty.Foundation
 
         internal void Receive(FarmRecord record)
         {
-            if(!Valid(record))return;
+            if(!Valid(record,map.ExtentMetres))return;
             if(!farms.TryGetValue(record.id,out var farm))
             {
                 farm=new Farm(record,now);
@@ -287,14 +287,14 @@ namespace ProjectCounty.Foundation
             public Cooldown[] cooldowns;
             public bool wasSimulating,preferGrowth;
 
-            internal bool Valid(int nextRoadId,int farmCount)
+            internal bool Valid(int nextRoadId,int farmCount,double extent=TerrainMap.Extent)
             {
                 if(!(surveyWait>=0&&surveyWait<=2&&foundingWait>=0&&foundingWait<=2)||
                     surveyTurn<0||regionSite<0||roads==null||cooldowns==null||cooldowns.Length>farmCount)return false;
                 var seen=new HashSet<int>();
                 foreach(int id in roads)if(id<=0||id>=nextRoadId||!seen.Add(id))return false;
                 foreach(var entry in cooldowns)
-                    if(!InMap(entry.x,entry.z)||!(entry.wait>=0&&entry.wait<=5))return false;
+                    if(!InMap(entry.x,entry.z,extent)||!(entry.wait>=0&&entry.wait<=5))return false;
                 return true;
             }
         }
@@ -332,31 +332,31 @@ namespace ProjectCounty.Foundation
             preferGrowth=saved.preferGrowth;
         }
 
-        static bool Valid(FarmRecord record)
+        static bool Valid(FarmRecord record,double extent)
         {
             if(record==null||record.id<=0||record.id==int.MaxValue||record.operatorId<0||record.accessRoad<=0||record.review<0||
-                record.nextParcel<0||record.nextParcel==int.MaxValue||!InMap(record.x,record.z)||
+                record.nextParcel<0||record.nextParcel==int.MaxValue||!InMap(record.x,record.z,extent)||
                 !float.IsFinite(record.heading)||!double.IsFinite(record.wait)||
                 record.wait<0||record.wait>GrowthInterval||record.fields==null&&record.parcels==null)return false;
             if(!Legacy(record))
             {
                 var ids=new HashSet<int>();
                 if(record.parcels!=null)foreach(var parcel in record.parcels)
-                    if(!ValidParcel(parcel)||!ids.Add(parcel.id))return false;
+                    if(!ValidParcel(parcel,extent)||!ids.Add(parcel.id))return false;
                 return true;
             }
             foreach(var cell in record.fields)
             {
-                if(cell.x<0||cell.z<0||(cell.x+1d)*LegacyFieldSize>TerrainMap.Extent||
-                    (cell.z+1d)*LegacyFieldSize>TerrainMap.Extent)return false;
+                if(cell.x<0||cell.z<0||(cell.x+1d)*LegacyFieldSize>extent||
+                    (cell.z+1d)*LegacyFieldSize>extent)return false;
                 if(cell.outline==null||cell.outline.Length==0)continue;
                 if(cell.outline.Length is <3 or >128)return false;
-                foreach(var vertex in cell.outline)if(!InMap(vertex.x,vertex.z))return false;
+                foreach(var vertex in cell.outline)if(!InMap(vertex.x,vertex.z,extent))return false;
             }
             return true;
         }
 
-        internal static bool ValidParcel(FarmParcel parcel)
+        internal static bool ValidParcel(FarmParcel parcel,double extent=TerrainMap.Extent)
         {
             if(parcel==null||parcel.id<=0||parcel.id>=int.MaxValue-1||
                 (uint)parcel.land>(uint)FarmLand.Orchard||!float.IsFinite(parcel.rowAngle)||parcel.rings==null||
@@ -364,20 +364,21 @@ namespace ProjectCounty.Foundation
             foreach(var ring in parcel.rings)
             {
                 if(ring?.points==null||ring.points.Length is <3 or >8192)return false;
-                foreach(var p in ring.points)if(!InMap(p.x,p.z))return false;
+                foreach(var p in ring.points)if(!InMap(p.x,p.z,extent))return false;
             }
             return true;
         }
 
-        static bool InMap(double x,double z)=>double.IsFinite(x)&&double.IsFinite(z)&&x>=0&&z>=0&&
-            x<=TerrainMap.Extent&&z<=TerrainMap.Extent;
+        bool InMap(double x,double z)=>InMap(x,z,map.ExtentMetres);
+        static bool InMap(double x,double z,double extent)=>double.IsFinite(x)&&double.IsFinite(z)&&x>=0&&z>=0&&
+            x<=extent&&z<=extent;
 
-        internal static bool ValidSnapshot(FarmRecord[] records)
+        internal static bool ValidSnapshot(FarmRecord[] records,double extent=TerrainMap.Extent)
         {
             if(records==null)return true;
             var ids=new HashSet<int>();
             foreach(var record in records)
-                if(!Valid(record)||!ids.Add(record.id))return false;
+                if(!Valid(record,extent)||!ids.Add(record.id))return false;
             foreach(var record in records)
                 if(record.operatorId!=0&&record.operatorId!=record.id)ids.Remove(record.id);
             foreach(var record in records)

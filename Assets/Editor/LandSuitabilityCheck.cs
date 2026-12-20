@@ -41,12 +41,54 @@ public static class LandSuitabilityCheck
         Debug.Log("System 01 passed: seed, slope, soil, channel, connected acres, access, growth policies and restored use.");
     }
 
+    public static void VerifyScale(GeneratedWorld legacy,TerrainMap map)
+    {
+        const int N=WorldAtlas.Size;
+        // A full 5 x 5 dry neighbourhood now spans a quarter of its former acreage.
+        const double fullAcres=25*640.0*500*500/(N*N);
+        int fields=0,banks=0,steeper=0;
+        var world=map.World;
+        var h=world.Atlas.Surface;
+        for(int z=2;z<N-2;z+=11)
+        for(int x=2;x<N-2;x+=13)
+        {
+            var before=legacy.Survey.CellAt(x,z);
+            var after=world.Survey.CellAt(x,z);
+            Require(before.Wet==after.Wet&&before.Fertility==after.Fertility&&
+                before.FreshWater==after.FreshWater&&before.Drainage==after.Drainage,
+                "rescaling changed the soil or moisture at a survey cell");
+            if(after.Wet)continue;
+            int i=z*N+x;
+            double rise=Math.Max(Math.Max(Math.Abs(h[i]-h[i-1]),Math.Abs(h[i]-h[i+1])),
+                Math.Max(Math.Abs(h[i]-h[i-N]),Math.Abs(h[i]-h[i+N])));
+            double percent=Math.Min(63.75,rise*100/world.CellSize);
+            Require(Math.Abs(after.Grade-percent)<=.12501,"regional grade does not reflect horizontal distance");
+            if(after.Grade>before.Grade)steeper++;
+            Require(after.ConnectedAcres<=fullAcres+.001,"connected acreage exceeds the survey window");
+            if(Math.Abs(after.ConnectedAcres-fullAcres)<.001)
+            {
+                Require(Math.Abs(after.ConnectedAcres*4-before.ConnectedAcres)<.001,"dry field acreage did not scale");
+                fields++;
+            }
+            if(after.FreshWater<=0)continue;
+            var local=map.Suitability.At((x+.5)*world.CellSize,(z+.5)*world.CellSize);
+            if(local.Wet)continue;
+            Require(local.FreshWater>=after.FreshWater&&local.Drainage<=after.Drainage,
+                "local water survey used the wrong regional cell");
+            banks++;
+        }
+        Require(fields>0&&banks>0&&steeper>0,"missing full fields, freshwater banks or steeper gradients");
+        CheckWater(map);
+        LandAccessCheck.VerifyBounds(map);
+    }
+
     static void CheckSeed(TerrainMap a,TerrainMap b,TerrainMap other)
     {
         var clock=Stopwatch.StartNew();
         int dry=0,wet=0;
         const int N=WorldAtlas.Size;
-        const double cell=TerrainMap.Extent/N;
+        double cell=a.World.CellSize;
+        double fieldThreshold=3800*Math.Pow(a.World.Recipe.ExtentMiles/1000.0,2);
         SiteSurvey low=default,high=default;
         for(int z=0;z<N;z+=11)
         for(int x=0;x<N;x+=13)
@@ -56,7 +98,7 @@ public static class LandSuitabilityCheck
                 "the same physical settings produced different terrain surveys");
             if(s.Wet){wet++;continue;}
             dry++;
-            if(s.Grade<=3&&s.ConnectedAcres>3800&&s.FreshWater==0&&s.Drainage==1)
+            if(s.Grade<=3&&s.ConnectedAcres>fieldThreshold&&s.FreshWater==0&&s.Drainage==1)
             {
                 if(low.Fertility==0||s.Fertility<low.Fertility)low=s;
                 if(s.Fertility>high.Fertility)high=s;
@@ -107,7 +149,7 @@ public static class LandSuitabilityCheck
     static void CheckWater(TerrainMap map)
     {
         const int N=WorldAtlas.Size;
-        const double cell=TerrainMap.Extent/N;
+        double cell=map.World.CellSize;
         for(int z=1;z<N-1;z++)
         for(int x=1;x<N-1;x++)
         {

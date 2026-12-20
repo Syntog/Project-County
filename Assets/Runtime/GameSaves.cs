@@ -179,11 +179,16 @@ namespace ProjectCounty.Foundation
                 throw new InvalidDataException("This save is damaged. Try its previous copy.");
             var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current);
             if(file.game==null)throw new InvalidDataException("This save is missing its game state.");
-            if(header.format==Format)file.water=ReadWater(zip,header.waterSha256);
+            if(header.format==Format)
+            {
+                // The active map may be a different size from the incoming save.
+                int tilesPerSide=WaterFlow.TileCount>>(file.validatedWorld?.Recipe.RootLevel??0);
+                file.water=ReadWater(zip,header.waterSha256,tilesPerSide);
+            }
             return file;
         }
 
-        static WaterFrame[] ReadWater(ZipArchive zip,string checksum)
+        static WaterFrame[] ReadWater(ZipArchive zip,string checksum,int tilesPerSide)
         {
             var entry=zip.GetEntry("water.bin");
             if(entry==null||entry.Length<sizeof(int))throw new InvalidDataException("Missing saved water data.");
@@ -191,7 +196,7 @@ namespace ProjectCounty.Foundation
             using var stream=new CryptoStream(entry.Open(),hash,CryptoStreamMode.Read);
             using var reader=new BinaryReader(stream);
             int count=reader.ReadInt32();
-            if(count<0||count>(long)WaterFlow.TileCount*WaterFlow.TileCount||
+            if(count<0||count>(long)tilesPerSide*tilesPerSide||
                 entry.Length!=sizeof(int)+(long)count*(2*sizeof(int)+WaterBytes))
                 throw new InvalidDataException("Invalid saved water size.");
             var frames=new List<WaterFrame>();
@@ -202,7 +207,7 @@ namespace ProjectCounty.Foundation
             {
                 int x=reader.ReadInt32(),z=reader.ReadInt32();
                 var key=new WaterFlow.TileKey(x,z);
-                if(!key.Valid||!keys.Add(key))throw new InvalidDataException("Invalid saved water tile.");
+                if(!key.InBounds(tilesPerSide)||!keys.Add(key))throw new InvalidDataException("Invalid saved water tile.");
                 int offset=0;
                 while(offset<bytes.Length)
                 {

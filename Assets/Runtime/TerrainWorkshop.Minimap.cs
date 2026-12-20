@@ -46,7 +46,7 @@ namespace ProjectCounty.Foundation
                 FinishStroke();
                 ResetRoadPlacement();
                 Vector2 point=Rect.PointToNormalized(overviewRect,mouse);
-                SetFocus(point.x*TerrainMap.Extent,(1-point.y)*TerrainMap.Extent);
+                SetFocus(point.x*map.ExtentMetres,(1-point.y)*map.ExtentMetres);
                 range=Mathf.Min(range,25000);
                 pitch=57;
             }
@@ -69,7 +69,7 @@ namespace ProjectCounty.Foundation
 
         void ZoomMinimap(float factor)
         {
-            float limit=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight);
+            float limit=RegionDistance(cameraView.fieldOfView,cameraView.aspect,focusHeight,map.ExtentMetres);
             if(factor>1&&range*factor>=limit)FrameRegion();
             else
             {
@@ -109,8 +109,8 @@ namespace ProjectCounty.Foundation
             Fill(new Rect(center.x-3,center.y-3,6,6),Accent,3);
 
             Vector2 Project(double x,double z)=>new(
-                overviewRect.x+(float)(x/TerrainMap.Extent)*overviewRect.width,
-                overviewRect.yMax-(float)(z/TerrainMap.Extent)*overviewRect.height);
+                overviewRect.x+(float)(x/map.ExtentMetres)*overviewRect.width,
+                overviewRect.yMax-(float)(z/map.ExtentMetres)*overviewRect.height);
         }
     }
 }

@@ -57,7 +57,7 @@ namespace ProjectCounty.Foundation
 
             var proposals=new List<AnnexParcel>(6);
             var taken=new Paths64(city);
-            var world=Land.Box(new FarmBounds(0,0,TerrainMap.Extent,TerrainMap.Extent));
+            var world=Land.Box(new FarmBounds(0,0,map.ExtentMetres,map.ExtentMetres));
             foreach(var f in fronts)
             {
                 if(proposals.Count>=6)break;
@@ -184,7 +184,7 @@ namespace ProjectCounty.Foundation
                 if((mask&(1<<i))==0)continue;
                 var points=parcels[i]?.points;
                 error="A proposal has an invalid boundary.";
-                if(!ValidMunicipalPolygon(points,1024))return false;
+                if(!ValidMunicipalPolygon(points,1024,map.ExtentMetres))return false;
                 var part=new Paths64{Land.Path(points)};
                 // A neighbor may have grown while the request was deferred.
                 error="That land is already inside another municipality.";
@@ -203,7 +203,7 @@ namespace ProjectCounty.Foundation
             if(merged.Count!=1||merged[0].Count>4096||
                 Math.Abs(Clipper.Area(merged)-Clipper.Area(baseline)-Clipper.Area(selected))>Land.Units*Land.Units)return false;
             var ring=Land.Rings(merged)[0].points;
-            if(!ValidMunicipalPolygon(ring,4096)||!ContainsPrevious(town.Limits,ring))return false;
+            if(!ValidMunicipalPolygon(ring,4096,map.ExtentMetres)||!ContainsPrevious(town.Limits,ring))return false;
             outline=ring;
             error=null;
             return true;
@@ -235,10 +235,10 @@ namespace ProjectCounty.Foundation
 
         // Same validation for a proposal, an approved perimeter and a restored
         // save. Test in the exact fixed-point space used to merge the parcels.
-        internal static bool ValidMunicipalPolygon(FarmVertex[] points,int max)
+        internal static bool ValidMunicipalPolygon(FarmVertex[] points,int max,double extent=TerrainMap.Extent)
         {
             if(points==null||points.Length<3||points.Length>max)return false;
-            foreach(var p in points)if(!ValidPoint(p.Point))return false;
+            foreach(var p in points)if(!ValidPoint(p.Point,extent))return false;
             var path=Land.Path(points);
             if(Clipper.Area(path)<Land.Units*Land.Units||new HashSet<Point64>(path).Count!=path.Count)return false;
             var edges=new (long start,int edge)[path.Count];

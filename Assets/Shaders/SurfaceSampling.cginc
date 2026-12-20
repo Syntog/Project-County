@@ -1,6 +1,8 @@
 #ifndef COUNTY_SURFACE_SAMPLING
 #define COUNTY_SURFACE_SAMPLING
 
+float _MapExtent;
+
 // Project a pixel onto the horizontal material plane. Mesh slope and tile density
 // must not select different texture mips on either side of an LOD boundary.
 void CountySurfaceFootprint(float3 world, out float2 dx, out float2 dz)
@@ -34,7 +36,7 @@ float4 CountySurfaceTexture(sampler2D textureMap,float2 positionXZ,float2 dx,flo
 float CountyShore(sampler2D field,float2 positionXZ)
 {
     const float n=8192;
-    float2 pixel=positionXZ*(n/1609344.0)-.5;
+    float2 pixel=positionXZ*(n/_MapExtent)-.5;
     float2 t=frac(pixel),u=1-t;
     float2 a=u*u*u/6,d=t*t*t/6;
     float2 b=(4-6*t*t+3*t*t*t)/6;
@@ -56,7 +58,7 @@ float4 _CountyStreamLayout;
 float3 CountyStream(float2 positionXZ)
 {
     float n=_CountyStreamLayout.x;
-    float2 cell=clamp(floor(positionXZ*(n/1609344.0)),0,n-1);
+    float2 cell=clamp(floor(positionXZ*(n/_MapExtent)),0,n-1);
     float2 next=cell+float2(1,0);
     if(next.x>=n)next=float2(0,cell.y+1);
     float2 scale=1/float2(n,n+1);

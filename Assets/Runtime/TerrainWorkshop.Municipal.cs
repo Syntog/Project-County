@@ -123,7 +123,7 @@ namespace ProjectCounty.Foundation
             annexShapes=new BlockDisplay.Shape[parcels.Length];
             annexLabels=new MapPoint[parcels.Length];
             annexAcres=new double[parcels.Length];
-            double x0=TerrainMap.Extent,z0=x0,x1=0,z1=0;
+            double x0=map.ExtentMetres,z0=x0,x1=0,z1=0;
             for(int i=0;i<parcels.Length;i++)
             {
                 var shape=annexShapes[i]=new BlockDisplay.Shape(new(){FarmPlotGeometry.Path(parcels[i].points)});

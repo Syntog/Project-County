@@ -9,7 +9,7 @@ namespace ProjectCounty.Foundation
     internal sealed partial class RegionalRouting
     {
         const int N=WorldAtlas.Size;
-        const double Cell=GeneratedWorld.Cell;
+        readonly double Cell;
         readonly TerrainMap terrain;
         readonly GeneratedWorld world;
         readonly CancellationToken cancel;
@@ -21,6 +21,7 @@ namespace ProjectCounty.Foundation
         public RegionalRouting(TerrainMap draft,CancellationToken token)
         {
             terrain=draft;world=draft.World;cancel=token;
+            Cell=draft.ExtentMetres/N;
         }
 
         static double Distance(MapPoint a,MapPoint b)
@@ -29,10 +30,10 @@ namespace ProjectCounty.Foundation
             return Math.Sqrt(x*x+z*z);
         }
         static MapPoint Mix(MapPoint a,MapPoint b,double t)=>new(a.X+(b.X-a.X)*t,a.Z+(b.Z-a.Z)*t);
-        static MapPoint Center(int i)=>new((i%N+.5)*Cell,(i/N+.5)*Cell);
-        static int CellAt(MapPoint p)=>(int)(p.Z/Cell)*N+(int)(p.X/Cell);
-        static bool Inside(MapPoint p,double pad)=>p.X>=pad&&p.Z>=pad&&
-            p.X<=TerrainMap.Extent-pad&&p.Z<=TerrainMap.Extent-pad;
+        MapPoint Center(int i)=>new((i%N+.5)*Cell,(i/N+.5)*Cell);
+        int CellAt(MapPoint p)=>(int)(p.Z/Cell)*N+(int)(p.X/Cell);
+        bool Inside(MapPoint p,double pad)=>p.X>=pad&&p.Z>=pad&&
+            p.X<=terrain.ExtentMetres-pad&&p.Z<=terrain.ExtentMetres-pad;
 
         // Search the regional watershed first. Steep climbs, repeated changes
         // of direction and wide crossings compete with taking a longer pass.

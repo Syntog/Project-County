@@ -35,10 +35,9 @@ namespace ProjectCounty.Foundation
                 interfaceFont=Font.CreateDynamicFontFromOSFont("Bahnschrift",14);
         }
 
-        // World creation has a fixed-size map editor. The in-game HUD stays at native
-        // pixel density from a 720p laptop to a 1080p monitor and scales above that.
-        static float InterfaceScale()=>Mathf.Min(Screen.width/1430f,Screen.height/790f,
-            Mathf.Max(.86f,Mathf.Min(Screen.width/1660f,Screen.height/940f)));
+        // Reserve room for the two inspectors and a square preview, even on a small window.
+        static float InterfaceScale()=>Mathf.Min(Screen.width/1280f,Screen.height/750f,
+            Mathf.Max(1,Screen.height/960f));
 
         void Layout()
         {

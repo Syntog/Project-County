@@ -73,7 +73,7 @@ namespace ProjectCounty.Foundation
                 for(int side=-1;side<=1;side++)
                 {
                     var p=s.Offset(side*basePath.Profile.HalfWidth);
-                    if(!ValidPoint(p))return new Blueprint(basePath,"Keep the pavement inside the map.");
+                    if(!ValidPoint(p,ExtentMetres))return new Blueprint(basePath,"Keep the pavement inside the map.");
                     float ground=map.GroundHeight(p);
                     clearance=Math.Min(clearance,bridge?h-ground:ground-h);
                 }

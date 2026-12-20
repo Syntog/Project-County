@@ -84,7 +84,7 @@ namespace ProjectCounty.Foundation
         {
             var map=new TerrainMap(manualRoadsOnly:true);
             using var session=new TerrainSession(map);
-            double middle=TerrainMap.Extent*.5;
+            double middle=map.ExtentMetres*.5;
             var center=new MapPoint(TerrainMap.ShoreX(middle)+21500,middle+8000);
             MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
             Check(map.Jurisdictions.CityAt(center)==null,"Expected open countryside.");

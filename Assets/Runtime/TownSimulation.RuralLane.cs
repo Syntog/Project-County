@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
         // Keep the road crossing separate from the private part of the lane.
         // The latter must fit at its full width, even between sample points
         // on a curve or beside a narrow notch in the property.
-        internal static bool ContainsRuralLane(Paths64 shape,RuralLane lane)
+        internal static bool ContainsRuralLane(Paths64 shape,RuralLane lane,double extent=TerrainMap.Extent)
         {
             if(lane?.points==null||lane.points.Length is <4 or >192||!(lane.width>=3&&lane.width<=6))return false;
             var path=new Path64(lane.points.Length-1);
@@ -18,7 +18,7 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<lane.points.Length;i++)
             {
                 var point=lane.points[i].Point;
-                if(!ValidPoint(point))return false;
+                if(!ValidPoint(point,extent))return false;
                 if(i==0)continue;
                 if(DistanceSquared(point,lane.points[i-1].Point)<.01)return false;
                 path.Add(new Point64((long)Math.Round(point.X*units),(long)Math.Round(point.Z*units)));
@@ -85,7 +85,7 @@ namespace ProjectCounty.Foundation
                 points[at++]=new FarmVertex(approach);
                 points[at]=new FarmVertex(apron);
                 var candidate=new RuralLane{points=points,width=3.7f};
-                if(!ContainsRuralLane(shape,candidate)||!Passable(candidate))return false;
+                if(!ContainsRuralLane(shape,candidate,map.ExtentMetres)||!Passable(candidate))return false;
                 result=candidate;
                 return true;
             }

@@ -120,8 +120,9 @@ namespace ProjectCounty.Foundation
             }
             if(liveWater!=null)
             {
-                var start=WaterWorld.TileAt(bounds.Left,bounds.Bottom);
-                var end=WaterWorld.TileAt(bounds.Right,bounds.Top);
+                int count=map.SampleCount/WaterFlow.Side;
+                var start=WaterWorld.TileAt(bounds.Left,bounds.Bottom,count);
+                var end=WaterWorld.TileAt(bounds.Right,bounds.Top,count);
                 for(int z=start.Z;z<=end.Z;z++)
                 for(int x=start.X;x<=end.X;x++)
                 {

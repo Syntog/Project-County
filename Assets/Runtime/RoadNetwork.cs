@@ -263,6 +263,7 @@ namespace ProjectCounty.Foundation
         internal int NextId=>nextId;
         int networkRevision=-1;
         internal bool RegionalAccess {get;set;}
+        internal double ExtentMetres {get;set;}=TerrainMap.Extent;
         sealed class NetworkGroup
         {
             internal int Id,Count;
@@ -283,8 +284,8 @@ namespace ProjectCounty.Foundation
         static double Distance(MapPoint a,MapPoint b)=>Math.Sqrt(Squared(a,b));
         static double Squared(MapPoint a,MapPoint b)=>(a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z);
         static MapPoint Mix(MapPoint a,MapPoint b,double t)=>new(a.X+(b.X-a.X)*t,a.Z+(b.Z-a.Z)*t);
-        static bool ValidPoint(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
-            p.X>=0&&p.Z>=0&&p.X<=TerrainMap.Extent&&p.Z<=TerrainMap.Extent;
+        static bool ValidPoint(MapPoint p,double extent)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
+            p.X>=0&&p.Z>=0&&p.X<=extent&&p.Z<=extent;
         static int Bucket(double p)=>(int)Math.Floor(p/BucketSize);
         static long Key(int x,int z)=>((long)x<<32)|(uint)z;
 
@@ -340,10 +341,10 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        static bool ValidShape(RoadRecord road)
+        static bool ValidShape(RoadRecord road,double extent)
         {
-            if(!ValidStructure(road)||!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>TerrainMap.Extent||
-                !ValidPoint(road.BaseStart)||!ValidPoint(road.BaseEnd)||!ValidPoint(road.Start)||!ValidPoint(road.End)||
+            if(!ValidStructure(road)||!RoadProfile.Valid(road.type)||!float.IsFinite(road.lateralOffset)||Math.Abs(road.lateralOffset)>extent||
+                !ValidPoint(road.BaseStart,extent)||!ValidPoint(road.BaseEnd,extent)||!ValidPoint(road.Start,extent)||!ValidPoint(road.End,extent)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
                 Distance(road.Start,road.End)>(road.generated||road.farmConnector?14000:MaximumLength))return false;
             if(road.farmConnector&&(road.type!=RoadType.RuralGravel||road.lateralOffset!=0||
@@ -351,16 +352,16 @@ namespace ProjectCounty.Foundation
             if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector)||road.groundProfile.Length is <2 or >256||
                 Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
-                return road.curved&&ValidPoint(road.Bend)&&ValidPoint(road.Control)&&(!road.loop||ValidPoint(road.Via))&&
+                return road.curved&&ValidPoint(road.Bend,extent)&&ValidPoint(road.Control,extent)&&(!road.loop||ValidPoint(road.Via,extent))&&
                     Distance(road.BaseStart,road.Bend)>1&&Distance(road.BaseEnd,road.Control)>1&&
                     Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.Control)+Distance(road.Control,road.BaseEnd)
                         <MaximumLength*2.6;
-            return !road.curved||(ValidPoint(road.Bend)&&Distance(road.BaseStart,road.Bend)>6&&
+            return !road.curved||(ValidPoint(road.Bend,extent)&&Distance(road.BaseStart,road.Bend)>6&&
                 Distance(road.BaseEnd,road.Bend)>6&&
                 Distance(road.BaseStart,road.Bend)+Distance(road.Bend,road.BaseEnd)<MaximumLength*1.6);
         }
 
-        internal static bool ValidRecord(RoadRecord road)=>road.id>0&&road.id<int.MaxValue&&ValidShape(road)&&
+        internal static bool ValidRecord(RoadRecord road,double extent=TerrainMap.Extent)=>road.id>0&&road.id<int.MaxValue&&ValidShape(road,extent)&&
             float.IsFinite(road.y0)&&float.IsFinite(road.y1)&&road.y0>=TerrainMap.MinHeight&&road.y1>=TerrainMap.MinHeight&&
             road.y0<=TerrainMap.MaxHeight+1&&road.y1<=TerrainMap.MaxHeight+1;
 
@@ -423,14 +424,14 @@ namespace ProjectCounty.Foundation
                 parallel.startRoadId=parallel.endRoadId=0;
                 parallel.generated=false;parallel.farmConnector=false;parallel.groundProfile=null;
                 parallel.lateralOffset+=request.offset;
-                if(!ValidShape(parallel))return new Blueprint(null,"The offset road would extend outside the map.");
+                if(!ValidShape(parallel,ExtentMetres))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;
                 parallel.y1=map.GroundHeight(parallel.End)+.45f;
                 return Design(map,parallel,request,wet);
             }
             var start=new MapPoint(request.x0,request.z0);
             var end=new MapPoint(request.x1,request.z1);
-            if(!ValidPoint(start)||!ValidPoint(end))return new Blueprint(null,"Keep the road inside the map.");
+            if(!ValidPoint(start,ExtentMetres)||!ValidPoint(end,ExtentMetres))return new Blueprint(null,"Keep the road inside the map.");
             var aSnap=FindConnection(start);
             if(request.fromRoadEnd!=0&&roads.TryGetValue(request.fromRoadEnd,out var previous))
             {
@@ -443,7 +444,7 @@ namespace ProjectCounty.Foundation
             if(joinsStart)start=aSnap.Point;
             if(joinsEnd)end=bSnap.Point;
             var control=new MapPoint(request.bendX,request.bendZ);
-            if(request.curved&&ValidPoint(control))
+            if(request.curved&&ValidPoint(control,ExtentMetres))
             {
                 var join=joinsStart&&!joinsEnd?aSnap:joinsEnd&&!joinsStart?bSnap:default;
                 Vector2 handle=new((float)(control.X-join.Point.X),(float)(control.Z-join.Point.Z));
@@ -455,7 +456,7 @@ namespace ProjectCounty.Foundation
                 curved=request.curved,y0=joinsStart?aSnap.Height:map.GroundHeight(start)+.45f,
                 y1=joinsEnd?bSnap.Height:map.GroundHeight(end)+.45f};
             SmoothJoin(ref road,aSnap,bSnap,control);
-            if(!ValidShape(road))return new Blueprint(null,"Choose a longer segment or adjust its endpoints.");
+            if(!ValidShape(road,ExtentMetres))return new Blueprint(null,"Choose a longer segment or adjust its endpoints.");
             return Design(map,road,request,wet);
         }
 
@@ -485,7 +486,7 @@ namespace ProjectCounty.Foundation
                         warning="Tight curve for this road type.";
                 }
                 MapPoint left=station.Offset(-profile.HalfWidth),right=station.Offset(profile.HalfWidth);
-                if(!ValidPoint(left)||!ValidPoint(right))return new Blueprint(path,"Keep the pavement inside the map.");
+                if(!ValidPoint(left,ExtentMetres)||!ValidPoint(right,ExtentMetres))return new Blueprint(path,"Keep the pavement inside the map.");
                 if(CrossesWater(map,path,station,station.Point,wet)||CrossesWater(map,path,station,left,wet)||
                     CrossesWater(map,path,station,right,wet))
                     return new Blueprint(path,road.structure==RoadStructure.Bridge?
@@ -692,7 +693,7 @@ namespace ProjectCounty.Foundation
 
         internal bool Add(RoadRecord road,bool notify=true)
         {
-            if(!ValidRecord(road)||roads.ContainsKey(road.id))return false;
+            if(!ValidRecord(road,ExtentMetres)||roads.ContainsKey(road.id))return false;
             var path=new Path(road);
             return Register(path,notify);
         }
@@ -725,7 +726,7 @@ namespace ProjectCounty.Foundation
         // Test each surveyed segment against earlier alignments before indexing.
         internal bool AddSurveyRoad(RoadRecord road)
         {
-            if(!ValidRecord(road)||roads.ContainsKey(road.id))return false;
+            if(!ValidRecord(road,ExtentMetres)||roads.ContainsKey(road.id))return false;
             var path=new Path(road);
             var contacts=FindContacts(path);
             foreach(var station in path.Stations)
@@ -878,7 +879,7 @@ namespace ProjectCounty.Foundation
 
         internal bool AddGenerated(TerrainMap map,RoadRecord road,Func<MapPoint,bool> wet)
         {
-            if(!ValidRecord(road))return false;
+            if(!ValidRecord(road,ExtentMetres))return false;
             var path=new Path(road);
             return Check(map,path,wet).CanBuild&&!map.Towns.BlocksRoad(path)&&!map.Farms.BlocksRoad(path)&&
                 map.Farms.PlanCuts(path).Length==0&&Add(road,false);

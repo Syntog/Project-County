@@ -27,7 +27,8 @@ namespace ProjectCounty.Foundation
         {
             public readonly int X,Z;
             public TileKey(int x,int z) { X=x;Z=z; }
-            public bool Valid => X>=0&&Z>=0&&X<TileCount&&Z<TileCount;
+            public bool Valid=>InBounds(TileCount);
+            public bool InBounds(int count)=>X>=0&&Z>=0&&X<count&&Z<count;
             public bool Equals(TileKey other)=>X==other.X&&Z==other.Z;
             public override bool Equals(object obj)=>obj is TileKey key&&Equals(key);
             public override int GetHashCode()=>X*397^Z;
@@ -52,6 +53,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<(TileKey key,Tile tile,int index)> surge=new();
         readonly HashSet<TileKey> published=new();
         bool deepDrawdown;
+        internal int TilesPerSide {get;set;}=TileCount;
         public int ActiveCount=>Math.Max(awake.Count,surge.Count>0?1:0);
         public long Steps { get; private set; }
         public event Action<TileKey> TerrainNeeded;
@@ -71,7 +73,7 @@ namespace ProjectCounty.Foundation
         public void SetTerrain(TileKey key,float[] bed,byte[] source,float[] initial=null,float[] east=null,float[] north=null,
             bool originalWater=false,float[] naturalHead=null)
         {
-            if(!key.Valid||bed.Length!=Count||source.Length!=Count||naturalHead!=null&&naturalHead.Length!=Count)return;
+            if(!key.InBounds(TilesPerSide)||bed.Length!=Count||source.Length!=Count||naturalHead!=null&&naturalHead.Length!=Count)return;
             requested.Remove(key);
             bool newTile=!tiles.TryGetValue(key,out Tile tile);
             if(newTile)
@@ -306,7 +308,7 @@ namespace ProjectCounty.Foundation
         void Boundary(TileKey key,Tile tile,int dx,int dz)
         {
             var neighbor=new TileKey(key.X+dx,key.Z+dz);
-            if(!neighbor.Valid)return;
+            if(!neighbor.InBounds(TilesPerSide))return;
             bool found=tiles.TryGetValue(neighbor,out Tile next);
             if(found&&(dx<0||dz<0)&&scheduled.Contains(neighbor))return;
             for(int i=0;i<Side;i++)

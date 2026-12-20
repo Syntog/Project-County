@@ -199,7 +199,7 @@ namespace ProjectCounty.Foundation
                 TrySite(s,rank,false);
             }
 
-            static double Separation(Point a,Point b)=>Math.Sqrt(Square(a.X-b.X)+Square(a.Z-b.Z))*Cell/Mile;
+            double Separation(Point a,Point b)=>Math.Sqrt(Square(a.X-b.X)+Square(a.Z-b.Z))*Cell/Mile;
             bool TrySite(Site site,int rank,bool seat)
             {
                 Point p=site.Center;

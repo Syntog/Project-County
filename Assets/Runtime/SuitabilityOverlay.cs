@@ -42,7 +42,7 @@ namespace ProjectCounty.Foundation
         public int AreaScore(MapPoint point)
         {
             if(!Ready)return -1;
-            var t=atlas.GetPixelBilinear((float)(point.X/TerrainMap.Extent),(float)(point.Z/TerrainMap.Extent));
+            var t=atlas.GetPixelBilinear((float)(point.X/map.ExtentMetres),(float)(point.Z/map.ExtentMetres));
             float baseline=Mathf.Clamp01(t.r/Mathf.Max(.001f,t.g));
             return Mathf.RoundToInt(100*Mathf.Lerp(baseline,1,activity.At(point).y));
         }
@@ -245,7 +245,7 @@ namespace ProjectCounty.Foundation
                 int sx=work.X+(i%work.Width-work.Width/2)*work.Step;
                 int sz=work.Z+(i/work.Width-work.Width/2)*work.Step;
                 pixels[i]=default;
-                if((uint)sx<=TerrainMap.Samples*2&&(uint)sz<=TerrainMap.Samples*2)
+                if((uint)sx<=map.SampleCount*2&&(uint)sz<=map.SampleCount*2)
                 {
                     var key=(sx,sz);
                     if(refresh||!cache.TryGetValue(key,out var entry)||now-entry.time>4)
