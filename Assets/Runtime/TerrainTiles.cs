@@ -59,6 +59,7 @@ namespace ProjectCounty.Foundation
         readonly ForestRenderer forest;
         internal bool HideForest {get;set;}
         internal int ForestCount=>forest?.Count??0;
+        internal int CanopyCount=>forest?.CanopyCount??0;
         internal int ForestGroups=>forest?.Groups??0;
         internal int ForestTriangles=>forest?.Triangles??0;
         internal int ForestDraws=>forest?.Draws??0;
@@ -289,16 +290,16 @@ namespace ProjectCounty.Foundation
             }
             if(!HideForest&&camera&&distance<12000&&forest!=null)
             {
-                forest.Begin(camera,origin,distance,fine);
+                forest.Begin(camera,origin,focus,distance,fine);
                 foreach(var tile in displayed)
                 {
-                    if(tile.Step>4)continue;
+                    if(tile.Step>16)continue;
                     var surface=tiles[tile];
                     forest.Submit(tile.X,tile.Z,tile.Step,surface.Land.sharedMesh);
                 }
                 forest.Draw();
             }
-            else forest?.Reset();
+            else forest?.Pause();
             if(progressive&&camera&&distance<1600&&SystemInfo.supportsInstancing)
             {
                 scatter??=new GroundScatter(map);
@@ -486,7 +487,7 @@ namespace ProjectCounty.Foundation
                 visible.Add(new WorkshopRenderDiagnostics.LandTile {
                     sampleX=tile.X,sampleZ=tile.Z,level=tile.Level,step=tile.Step,
                     sizeMeters=tile.Size*TerrainMap.Spacing,pendingHeightRebuild=surface.Dirty,
-                    rebuiltThisFrame=surface.LastMeshBuildFrame==frame,pendingTreeRebuild=forest?.Pending==true,
+                    rebuiltThisFrame=surface.LastMeshBuildFrame==frame,pendingTreeRebuild=forest?.PendingPatches>0,
                     coast=surface.Coast,lake=surface.Lake,staticWaterVertices=waterMesh?waterMesh.vertexCount:0,
                     southStep=surface.Seams.south,eastStep=surface.Seams.east,
                     northStep=surface.Seams.north,westStep=surface.Seams.west
@@ -496,7 +497,10 @@ namespace ProjectCounty.Foundation
                 shader=ground.shader.name,staticWaterShader=water.shader.name,
                 sampleSpacingMeters=TerrainMap.Spacing,maximumLevel=TerrainMap.Depth,
                 activeTiles=displayed.Count,tilesInFrustum=visibleCount,meshesBuiltThisFrame=LastMeshBuildCount,
-                pendingTopologyMeshes=pending.Count,tiles=visible.ToArray()
+                pendingTopologyMeshes=pending.Count,tiles=visible.ToArray(),
+                cachedForestPatches=forest?.CachedPatches??0,pendingForestPatches=forest?.PendingPatches??0,
+                treeInstances=ForestCount,canopyCrowns=CanopyCount,
+                forestTriangles=ForestTriangles,forestDraws=ForestDraws
             };
         }
 
@@ -786,7 +790,6 @@ namespace ProjectCounty.Foundation
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
             var area=path.Area;
-            forest?.Invalidate(area);
             foreach(var (tile,surface) in tiles)
                 if(area.Overlaps(tile.X,tile.Z,tile.Size))surface.RoadCoverageDirty=true;
         }

@@ -57,7 +57,7 @@ namespace ProjectCounty.Foundation
             bool mountainRiver=Array.IndexOf(args,"-mountainRiverSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
             bool materials=Array.IndexOf(args,"-materialSmoke")>=0;
-            bool forests=Array.IndexOf(args,"-forestSmoke")>=0;
+            bool forests=Array.IndexOf(args,"-forestSmoke")>=0||Array.IndexOf(args,"-forestLoadSmoke")>=0;
             bool detail=riverFix||mountainRiver||valley||materials||forests||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
@@ -620,6 +620,94 @@ namespace ProjectCounty.Foundation
                     Shot((mountainRiver?"mountain-river-":"river-")+name,true);
                 }
             }
+            IEnumerator ForestLoading(GeneratedWorld world)
+            {
+                while(Read<object>("roadPlan")!=null)yield return null;
+                Check(Read<string>("roadPlanError")==null,"Road generation failed.");
+                while(Read<TerrainMap>("map")?.World!=world)yield return null;
+                var session=Read<TerrainSession>("session");
+                session.SetSimulationSpeed(0);
+                Call("SelectArea",(object)null);
+                Write("contours",true);
+                var tiles=Read<TerrainTiles>("tiles");
+                bool medium=Array.IndexOf(Environment.GetCommandLineArgs(),"-forestMedium")>=0;
+                int quality=Array.IndexOf(QualitySettings.names,medium?"Medium":"Ultra");
+                QualitySettings.SetQualityLevel(quality,true);
+                QualitySettings.vSyncCount=1;
+                Application.targetFrameRate=60;
+                var first=new MapPoint(388427.9979522079,488562.91115760803);
+                var second=new MapPoint(388374.529378742,488619.4199268818);
+                void Aim(MapPoint p,float heading,float pitch,float distance)
+                {
+                    Call("SetFocus",p.X,p.Z);
+                    Write("heading",heading);Write("pitch",pitch);Write("range",distance);
+                }
+                void First(float distance)=>Aim(first,1.2399918f,27.449995f,distance);
+                void Second()=>Aim(second,24.174997f,32.579983f,707.82886f);
+                int VisibleTrees()=>tiles.ForestCount+tiles.CanopyCount;
+
+                // Count submitted crowns, excluding padding in the last batch.
+                // Wait for a settled reference, then measure the last time the
+                // filling view was below 90% of that reference.
+                IEnumerator Measure(string name,Action move)
+                {
+                    move();
+                    var counts=new List<(double time,int count)>();
+                    var settle=SettleTerrain();
+                    double start=Time.realtimeSinceStartupAsDouble;
+                    while(settle.MoveNext())
+                    {
+                        yield return settle.Current;
+                        counts.Add((Time.realtimeSinceStartupAsDouble-start,VisibleTrees()));
+                    }
+                    int full=VisibleTrees();
+                    Check(full>500,"Missing forest in "+name);
+                    int at=counts.FindLastIndex(x=>x.count<full*.90)+1;
+                    int halfway=counts.FindLastIndex(x=>x.count<full*.50)+1;
+                    var frames=new double[60];
+                    double previous=Time.realtimeSinceStartupAsDouble;
+                    for(int i=0;i<frames.Length;i++)
+                    {
+                        yield return null;
+                        double now=Time.realtimeSinceStartupAsDouble;
+                        frames[i]=(now-previous)*1000;
+                        previous=now;
+                    }
+                    Array.Sort(frames);
+                    Debug.Log(FormattableString.Invariant(
+                        $"Forest loading {name} quality={quality} t50={counts[halfway].time:F3} t90={counts[at].time:F3} frames90={at+1} settled={counts[^1].time:F3} crowns={full} medianMs={frames[30]:F2} p95Ms={frames[56]:F2}"));
+                    Shot("forest-load-"+name,true);
+                }
+                Debug.Log($"Forest route {world.Recipe.Code} {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}");
+                First(12500);
+                var prep=SettleTerrain();
+                while(prep.MoveNext())yield return prep.Current;
+                var zoom=Measure("zoom",()=>First(1163.4271f));
+                while(zoom.MoveNext())yield return zoom.Current;
+                var pan=Measure("pan",Second);
+                while(pan.MoveNext())yield return pan.Current;
+
+                // A parcel notification alone must never erase a visible patch.
+                // Send it across several patch edges without changing the land.
+                int initial=VisibleTrees(),low=initial,high=initial;
+                var refresh=typeof(TerrainTiles).GetMethod("RefreshCityParcels",flags);
+                for(int i=0;i<90;i++)
+                {
+                    if(i%15==0)
+                    {
+                        double x=second.X-300+120*(i/15),z=second.Z+160;
+                        refresh.Invoke(tiles,new object[]{new FarmBounds(x-45,z-45,x+45,z+45)});
+                    }
+                    yield return null;
+                    low=Math.Min(low,VisibleTrees());high=Math.Max(high,VisibleTrees());
+                }
+                Debug.Log($"Forest refresh initial={initial} low={low} high={high}");
+                First(14500);
+                for(int i=0;i<35;i++)yield return null;
+                var back=Measure("return",Second);
+                while(back.MoveNext())yield return back.Current;
+                Check(initial==low&&initial==high,"Unchanged crowns flashed on parcel refresh.");
+            }
             IEnumerator ForestSweep(GeneratedWorld world)
             {
                 var terrain=Read<TerrainMap>("map");
@@ -746,11 +834,45 @@ namespace ProjectCounty.Foundation
                     yield return View("crown",site,115,35,22);
                     yield return View("trail",site,48,27,22);
                 }
+                int VisibleTrees()=>tiles.ForestCount+tiles.CanopyCount;
                 if(!profile)
+                {
                     foreach(var view in Views())
                         while(view.MoveNext())yield return view.Current;
+                    Aim(site,450,80,0);
+                    var before=SettleTerrain();
+                    while(before.MoveNext())yield return before.Current;
+                }
+                int uncut=VisibleTrees();
                 bool road=session.BuildRoad(RoadRequest.Between(At(-244,0),At(244,0),null,type:RoadType.PavedCounty));
                 Check(road,"Forest road failed.");
+                // Construction permanently removes trees inside its footprint.
+                // Detect even a single frame losing the surrounding cells.
+                IEnumerator CheckClearing(string name,int initial)
+                {
+                    int low=initial;
+                    var after=SettleTerrain();
+                    while(after.MoveNext())
+                    {
+                        yield return after.Current;
+                        low=Math.Min(low,VisibleTrees());
+                    }
+                    int cut=VisibleTrees();
+                    Debug.Log($"Forest {name} initial={initial} low={low} final={cut}");
+                    Check(cut>0&&cut<initial&&low==cut,"Forest cells flashed or "+name+" did not clear its footprint.");
+                }
+                if(!profile)
+                {
+                    var corridor=CheckClearing("road",uncut);
+                    while(corridor.MoveNext())yield return corridor.Current;
+                    int roadside=VisibleTrees();
+                    bool built=false;
+                    for(int dx=-144;dx<=144&&!built;dx+=48)
+                        built=session.PlaceIndustry(At(dx,-30),IndustryKind.Factory);
+                    Check(built,"No clear factory site beside the forest road.");
+                    var factory=CheckClearing("building",roadside);
+                    while(factory.MoveNext())yield return factory.Current;
+                }
                 var lot=At(-56,63);
                 terrain.BeginStroke();
                 terrain.Dab(lot,46,1,2,BrushMode.Flatten,terrain.Height(lot)-3);
@@ -1854,6 +1976,9 @@ namespace ProjectCounty.Foundation
                 bool riverFixSmoke=Array.IndexOf(smokeArgs,"-riverFixSmoke")>=0;
                 bool mountainRiverSmoke=Array.IndexOf(smokeArgs,"-mountainRiverSmoke")>=0;
                 bool riverReports=riverFixSmoke||mountainRiverSmoke;
+                bool forestLoad=Array.IndexOf(smokeArgs,"-forestLoadSmoke")>=0;
+                if(forestLoad)Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&
+                    smokeArgs[codeIndex+1]=="PCW18-MT-886430-50-50-50-50-R","Use the regional Mountains forest loading fixture.");
                 var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
                 if(riverFixSmoke)
                     Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&smokeArgs[codeIndex+1] is
@@ -1867,7 +1992,7 @@ namespace ProjectCounty.Foundation
                 if(codeIndex>=0)
                 {
                     Check(codeIndex+1<smokeArgs.Length&&WorldRecipe.TryParse(smokeArgs[codeIndex+1],out captureRecipe)&&
-                        captureRecipe.AutomaticSurvey&&captureRecipe.regionalRoads==riverReports,
+                        captureRecipe.AutomaticSurvey&&captureRecipe.regionalRoads==(riverReports||forestLoad),
                         "Use -worldSmoke -worldCode with a PCW11 or later code without regional roads.");
                     folder=Path.Combine(folder,captureRecipe.Code);
                     Directory.CreateDirectory(folder);
@@ -1875,6 +2000,13 @@ namespace ProjectCounty.Foundation
                 double forestStart=Time.realtimeSinceStartupAsDouble;
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
+                if(forestLoad)
+                {
+                    while(!Ready())yield return null;
+                    var sweep=ForestLoading(Accept());
+                    while(sweep.MoveNext())yield return sweep.Current;
+                    yield break;
+                }
                 if(riverReports)
                 {
                     while(!Ready())yield return null;

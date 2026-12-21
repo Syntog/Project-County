@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using static ProjectCounty.Foundation.FarmPlotGeometry;
 
@@ -30,12 +31,35 @@ namespace ProjectCounty.Foundation
         public int LastFrame;
         public Mesh Surface;
 
-        public ForestPatch(TerrainMap map,int sx,int sz,Vector3[] sizes)
+        // Keep exact positions out of the draw loop. Reconstructing them from
+        // float mesh coordinates can move a plant across a parcel or cut edge.
+        readonly List<(MapPoint Point,float Width)> sites=new();
+        float widest;
+        bool hasOrchard;
+        [Flags] enum Checks { None=0,Water=1,Roads=2,Homes=4,Yards=8,All=Water|Roads|Homes|Yards }
+
+        ForestPatch(int sx,int sz){X=sx;Z=sz;}
+        public ForestPatch(TerrainMap map,int sx,int sz,Vector3[] sizes):this(sx,sz)
         {
-            X=sx;Z=sz;
+            Populate(map,sizes,false);
+        }
+
+        // The caller supplies a private sample cache backed by the same
+        // immutable world. Scene resources and live land use stay on main.
+        public static ForestPatch Grow(TerrainMap emptyMap,int sx,int sz,Vector3[] sizes)
+        {
+            var patch=new ForestPatch(sx,sz);
+            patch.Populate(emptyMap,sizes,true);
+            return patch;
+        }
+
+        void Populate(TerrainMap map,Vector3[] sizes,bool naturalOnly)
+        {
+            int sx=X,sz=Z;
             uint key=map.Atlas?.DetailKey??0x817c9f5eu;
             bool islands=map.World?.Recipe.type=="AR";
-            bool fields=map.Farms.HasPlots;
+            bool fields=!naturalOnly&&map.Farms.HasPlots;
+            var checks=naturalOnly?Checks.Water:Checks.All;
             Func<int,int,float> sample=map.UneditedSample;
             // Survey shelter and soil at fixed 49 m intervals. Use the original
             // relief so a nearby cut cannot change the species of a survivor.
@@ -85,17 +109,15 @@ namespace ProjectCounty.Foundation
 
             void Add(MapPoint p,int model,uint seed,bool planted)
             {
-                if(!planted&&map.ForestCleared(p)||!Clear(map,p))return;
+                if((!naturalOnly&&!planted&&map.ForestCleared(p))||!Clear(map,p,checks))return;
                 var scale=ForestHabitat.Scale(model,seed);
                 var bounds=Vector3.Scale(scale,sizes[model]);
                 var turn=Quaternion.Euler(0,ForestHabitat.Yaw(model,seed),0);
                 float width=Math.Max(bounds.x,bounds.z);
-                if(width>3)
-                {
-                    double r=width*.36;
-                    if(!Clear(map,new MapPoint(p.X+r,p.Z))||!Clear(map,new MapPoint(p.X-r,p.Z))||
-                       !Clear(map,new MapPoint(p.X,p.Z+r))||!Clear(map,new MapPoint(p.X,p.Z-r)))return;
-                }
+                if(!SpreadClear(map,p,width,checks))return;
+                widest=Math.Max(widest,width);
+                if(model/4==7)hasOrchard=true;
+                sites.Add((p,width));
                 Plants.Add(new Plant{Model=model,Root=p.RelativeTo(new MapPoint(sx*Unit,sz*Unit)),
                     Scale=scale,Span=Math.Max(width,bounds.y),Turn=turn});
             }
@@ -103,11 +125,84 @@ namespace ProjectCounty.Foundation
 
         static uint Seed(int x,int z,uint key)=>unchecked((uint)x*0x9e3779b9u+(uint)z*0x85ebca6bu+key);
 
-        static bool Clear(TerrainMap map,MapPoint p)
+        static bool Clear(TerrainMap map,MapPoint p,Checks checks)
         {
-            if(map.World?.Shores!=null?map.World.Shores.Signed(p.X,p.Z)>=0:map.WaterKind(p.X,p.Z)!=0)return false;
-            return !map.Roads.ClearsTrees(p)&&!map.Towns.ClearsTrees(p)&&
-                !map.Towns.OnBuildingPad(p)&&!map.Farms.OnFarmPad(p);
+            if((checks&Checks.Water)!=0&&
+                (map.World?.Shores!=null?map.World.Shores.Signed(p.X,p.Z)>=0:map.WaterKind(p.X,p.Z)!=0))return false;
+            return ((checks&Checks.Roads)==0||!map.Roads.ClearsTrees(p))&&
+                ((checks&Checks.Homes)==0||!map.Towns.ClearsTrees(p)&&!map.Towns.OnBuildingPad(p))&&
+                ((checks&Checks.Yards)==0||!map.Farms.OnFarmPad(p));
+        }
+
+        static bool SpreadClear(TerrainMap map,MapPoint p,float width,Checks checks)
+        {
+            if(width<=3)return true;
+            double r=width*.36;
+            return Clear(map,new MapPoint(p.X+r,p.Z),checks)&&Clear(map,new MapPoint(p.X-r,p.Z),checks)&&
+                   Clear(map,new MapPoint(p.X,p.Z+r),checks)&&Clear(map,new MapPoint(p.X,p.Z-r),checks);
+        }
+
+        bool HasPlots(TerrainMap map)=>map.Farms.HasPlots&&
+            map.Farms.PlotsIn(X*Unit,Z*Unit,(X+Size)*Unit,(Z+Size)*Unit).Any();
+
+        public void ApplyLandUse(TerrainMap liveMap,Vector3[] sizes)
+        {
+            // Planted woods change the habitat rolls. Orchards can add trees
+            // even where the natural survey found no viable roots.
+            if(HasPlots(liveMap))
+            {
+                Plants.Clear();Stands.Clear();sites.Clear();
+                widest=0;hasOrchard=false;
+                Populate(liveMap,sizes,false);
+                return;
+            }
+            Filter(liveMap,false);
+        }
+
+        // Keep unaffected trees visible while a changed patch is regrown.
+        internal void CullOccupied(TerrainMap map)=>Filter(map,hasOrchard||HasPlots(map));
+
+        void Filter(TerrainMap map,bool fields)
+        {
+            if(Plants.Count==0)return;
+            // Include all four spread probes, even those in adjacent patches.
+            var bounds=new FarmBounds(X*Unit,Z*Unit,(X+Size)*Unit,(Z+Size)*Unit).Expanded(Math.Ceiling(widest*.36));
+            double reach=bounds.Width*.5;
+            var checks=Checks.None;
+            if(map.Roads.Roads.Count!=0&&map.Roads.PathsNear(bounds.Center,reach).Any())checks|=Checks.Roads;
+            if(map.Towns.ClaimsIn(bounds).Any())checks|=Checks.Homes;
+            // NearFarmhouse uses an open circle. Enclose the whole square yard.
+            if(map.Farms.NearFarmhouse(bounds.Center,(reach+FarmSimulation.YardHalf)*Math.Sqrt(2)+1))checks|=Checks.Yards;
+            bool edits=map.EditCount!=0;
+            if(checks==Checks.None&&!edits&&!fields)return;
+
+            int plants=0,stands=0;
+            for(int j=0;j<Stands.Count;j++)
+            {
+                var stand=Stands[j];
+                int start=plants;
+                for(int i=stand.Start;i<stand.End;i++)
+                {
+                    var (p,width)=sites[i];
+                    var plot=fields?map.Farms.PlotAt(p):null;
+                    if(fields)
+                    {
+                        bool orchard=Plants[i].Model/4==7;
+                        if(orchard!=(plot?.Record.land==FarmLand.Orchard))continue;
+                        if(plot!=null&&(!orchard&&!plot.Wooded||InLane(plot.Owner,p)))continue;
+                    }
+                    if(edits&&plot==null&&map.ForestCleared(p))continue;
+                    if(checks!=Checks.None&&(!Clear(map,p,checks)||!SpreadClear(map,p,width,checks)))continue;
+                    if(plants!=i){Plants[plants]=Plants[i];sites[plants]=sites[i];}
+                    plants++;
+                }
+                if(plants==start)continue;
+                stand.Start=start;stand.End=plants;
+                Stands[stands++]=stand;
+            }
+            Plants.RemoveRange(plants,Plants.Count-plants);
+            sites.RemoveRange(plants,sites.Count-plants);
+            Stands.RemoveRange(stands,Stands.Count-stands);
         }
 
         static bool InLane(FarmSimulation.Farm farm,MapPoint p)

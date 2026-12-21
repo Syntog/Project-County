@@ -26,6 +26,7 @@ namespace ProjectCounty.Foundation
             public string shader,staticWaterShader;
             public double sampleSpacingMeters;
             public int maximumLevel,activeTiles,tilesInFrustum,meshesBuiltThisFrame,pendingTopologyMeshes;
+            public int cachedForestPatches,pendingForestPatches,treeInstances,canopyCrowns,forestTriangles,forestDraws;
             public LandTile[] tiles;
         }
 

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Stopwatch=System.Diagnostics.Stopwatch;
@@ -71,18 +72,40 @@ namespace ProjectCounty.Foundation
             Require(original!=null,"no inland grove");
             double left=original.X*Unit,bottom=original.Z*Unit;
             MapPoint At(ForestPatch.Plant p)=>new(left+p.Root.x,bottom+p.Root.z);
+            var empty=new TerrainMap();
+            ForestPatch Grow(int x,int z)=>Task.Run(()=>ForestPatch.Grow(empty,x,z,sizes)).GetAwaiter().GetResult();
+            var cached=Grow(original.X,original.Z);
+            cached.ApplyLandUse(map,sizes);
+            SamePatch(original,cached,"natural grove");
+            // Complete the survey before the edit, then apply the current
+            // land use on arrival. A visible cached patch must match it too.
+            var pending=Grow(original.X,original.Z);
             var target=At(original.Plants.Find(p=>p.Model<64));
             map.BeginStroke();
             map.Dab(target,35,1,2,BrushMode.Flatten,map.Height(target)-4);
             map.EndStroke();
             var cut=original.Plants.FindAll(p=>!map.ForestCleared(At(p)));
             Require(map.ForestCleared(target)&&cut.Count>0&&cut.Count<original.Plants.Count,"invalid clearing");
-            Check(map,cut);
+            var graded=Check(map,cut);
+            pending.ApplyLandUse(map,sizes);
+            SamePatch(graded,pending,"brush during survey");
+            cached.CullOccupied(map);
+            SamePatch(graded,cached,"cached brush clearing");
             var reload=new TerrainMap();
             reload.LoadSave(TerrainMap.ParseSave(map.CreateSave(null)));
-            Check(reload,cut);
+            var restored=Check(reload,cut);
+            // Cross a known surviving root so the road must remove plants.
+            // Keep the grading in place to exercise a second compaction.
+            double lane=At(cut[cut.Count/2]).Z;
+            Require(reload.Roads.Add(new RoadRecord{id=1,type=RoadType.LocalStreet,
+                x0=left-50,x1=left+Size*Unit+50,z0=lane,z1=lane,y0=100,y1=100}),"invalid forest road");
+            var roadside=new ForestPatch(reload,original.X,original.Z,sizes);
+            Require(roadside.Plants.Count>0&&roadside.Plants.Count<restored.Plants.Count,"road missed the grove");
+            cached.CullOccupied(reload);
+            SamePatch(roadside,cached,"cached road clearing");
+            CheckSurvey(reload,roadside,"road after reload");
             Require(map.Undo(),"grade undo failed");
-            Check(map,original.Plants);
+            CheckSurvey(map,Check(map,original.Plants),"undo");
 
             // One orchard crosses a patch boundary. Both halves use the field's
             // absolute row coordinates and cannot duplicate an edge tree.
@@ -90,12 +113,17 @@ namespace ProjectCounty.Foundation
             var field=new FarmParcel{id=1,land=FarmLand.Orchard,rowAngle=.71f,
                 rings=FarmPlotGeometry.Rings(FarmPlotGeometry.Box(box))};
             map.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=left-50,z=bottom-50,parcels=new[]{field}});
+            pending.CullOccupied(map);
+            Require(pending.Plants.Count==0&&pending.Stands.Count==0,"wild plants survived orchard conversion");
             double a=FarmFieldMask.RowAngle(field)*(2*Math.PI/255)-Math.PI,u=Math.Cos(a),v=Math.Sin(a);
             var rows=new HashSet<(double,double)>();
             for(int i=0;i<2;i++)
             {
                 var orchard=new ForestPatch(map,original.X+i*Size,original.Z,sizes);
                 Require(orchard.Plants.Count>100,"empty orchard patch");
+                var planted=CheckSurvey(map,orchard,"orchard rows");
+                planted.CullOccupied(map);
+                SamePatch(orchard,planted,"unchanged orchard");
                 foreach(var plant in orchard.Plants)
                 {
                     double x=orchard.X*Unit+plant.Root.x,z=orchard.Z*Unit+plant.Root.z;
@@ -108,9 +136,18 @@ namespace ProjectCounty.Foundation
             Debug.Log($"Forest patch passed. {original.Plants.Count} plants, {cut.Count} after grading and reload, "+
                 $"{rows.Count} orchard trees across two patches.");
 
-            void Check(TerrainMap m,List<ForestPatch.Plant> expected)
+            ForestPatch CheckSurvey(TerrainMap m,ForestPatch expected,string reason)
             {
-                var actual=new ForestPatch(m,original.X,original.Z,sizes).Plants;
+                var patch=Grow(expected.X,expected.Z);
+                patch.ApplyLandUse(m,sizes);
+                SamePatch(expected,patch,reason);
+                return patch;
+            }
+
+            ForestPatch Check(TerrainMap m,List<ForestPatch.Plant> expected)
+            {
+                var patch=new ForestPatch(m,original.X,original.Z,sizes);
+                var actual=patch.Plants;
                 Require(actual.Count==expected.Count,"clearing changed size");
                 for(int i=0;i<actual.Count;i++)
                 {
@@ -118,6 +155,24 @@ namespace ProjectCounty.Foundation
                     Require(p.Model==q.Model&&p.Root.Equals(q.Root)&&p.Scale.Equals(q.Scale)&&p.Turn.Equals(q.Turn),
                         "surviving plant changed identity");
                 }
+                return patch;
+            }
+        }
+
+        static void SamePatch(ForestPatch expected,ForestPatch actual,string reason)
+        {
+            Require(expected.X==actual.X&&expected.Z==actual.Z&&expected.Plants.Count==actual.Plants.Count&&
+                expected.Stands.Count==actual.Stands.Count,reason+" changed patch or counts");
+            for(int i=0;i<expected.Plants.Count;i++)
+            {
+                var a=expected.Plants[i];var b=actual.Plants[i];
+                Require(a.Model==b.Model&&a.Root.Equals(b.Root)&&a.Scale.Equals(b.Scale)&&
+                    a.Turn.Equals(b.Turn)&&a.Span==b.Span,reason+" changed plant "+i);
+            }
+            for(int i=0;i<expected.Stands.Count;i++)
+            {
+                var a=expected.Stands[i];var b=actual.Stands[i];
+                Require(a.Start==b.Start&&a.End==b.End&&a.Switch==b.Switch,reason+" changed stand "+i);
             }
         }
 

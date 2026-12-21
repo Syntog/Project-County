@@ -57,7 +57,13 @@ namespace ProjectCounty.Foundation
         readonly GraphicsBuffer buffer;
         readonly Dictionary<(int,int),ForestPatch> patches=new();
         readonly List<(int,int)> stale=new();
-        readonly List<Request> queue=new();
+        readonly List<Request> queue=new(),drawn=new();
+        readonly List<(int x,int z)> waiting=new();
+        readonly HashSet<(int,int)> dirty=new(),recut=new(),wanted=new();
+        ForestStream stream;
+        Vector3 focus;
+        Matrix4x4 cameraMatrix;
+        bool reusable;
         readonly List<Vector3> vertices=new();
         readonly List<Vector2> blend=new();
         readonly Plane[] planes=new Plane[6];
@@ -72,12 +78,15 @@ namespace ProjectCounty.Foundation
         public int Triangles {get;private set;}
         public int Draws {get;private set;}
         public int Shadows {get;private set;}
-        public bool Pending {get;private set;}
+        public int PendingPatches {get;private set;}
+        public int CachedPatches=>patches.Count;
+        public int CanopyCount=>crownCount;
 
         public ForestRenderer(TerrainMap map,WaterWorld water)
         {
             this.map=map;
             this.water=water;
+            if(water!=null){water.Changed+=WaterChanged;water.Reset+=ClearDraws;}
             var leaves=Resources.Load<Material>("CountyForest/Canopy");
             var palm=Resources.Load<Material>("CountyForest/Palm");
             var bark=Resources.Load<Material>("CountyForest/Timber");
@@ -102,37 +111,58 @@ namespace ProjectCounty.Foundation
             canopy.SetBuffer("_Crowns",buffer);
         }
 
+        void ClearDraws()=>reusable=false;
+        void WaterChanged(WaterFlow.TileKey key)=>ClearDraws();
+
         public void Invalidate(TerrainMap.SampleArea area)
         {
-            stale.Clear();
+            // Keep each patch drawable until its replacement is complete.
+            // Multiple notifications for the same road coalesce in recut.
             foreach(var id in patches.Keys)
-                if(area.Overlaps(id.Item1-2,id.Item2-2,N+4))stale.Add(id);
-            foreach(var id in stale)patches.Remove(id);
+                if(area.Overlaps(id.Item1-2,id.Item2-2,N+4))
+                {
+                    dirty.Add(id);recut.Add(id);
+                    reusable=false;
+                }
+        }
+
+        public void Pause()
+        {
+            Count=Groups=Triangles=Draws=Shadows=crownCount=PendingPatches=0;
+            reusable=false;
         }
 
         public void Reset()
         {
-            patches.Clear();
-            Count=Groups=Triangles=Draws=Shadows=0;
-            Pending=false;
+            // Any unfinished jobs own only their original world's immutable
+            // inputs. Discard the queue so they cannot publish after a load.
+            stream=null;
+            dirty.Clear();recut.Clear();patches.Clear();drawn.Clear();
+            Pause();
         }
 
-        public void Begin(Camera view,MapPoint renderOrigin,float distance,bool high)
+        public void Begin(Camera view,MapPoint renderOrigin,MapPoint target,float distance,bool high)
         {
+            var matrix=view.projectionMatrix*view.worldToCameraMatrix;
+            float pixels=.5f*view.pixelHeight/Mathf.Tan(.5f*view.fieldOfView*Mathf.Deg2Rad);
+            reusable&=origin.X==renderOrigin.X&&origin.Z==renderOrigin.Z&&fine==high&&range==distance&&
+                projection==pixels&&cameraMatrix.Equals(matrix);
+            cameraMatrix=matrix;
+            focus=target.RelativeTo(renderOrigin);
             frame++;
             fine=high;
             origin=renderOrigin;
             eye=view.transform.position;
             GeometryUtility.CalculateFrustumPlanes(view,planes);
-            projection=.5f*view.pixelHeight/Mathf.Tan(.5f*view.fieldOfView*Mathf.Deg2Rad);
+            projection=pixels;
             float screen=Mathf.Clamp(projection/1180,.65f,1.1f);
             horizon=(fine?3930:2950)*screen;
             threshold=(fine?1510:1040)*screen;
             range=distance;
             parameters=new RenderParams(shadow.Material){camera=view,shadowCastingMode=ShadowCastingMode.Off,
                 receiveShadows=false,lightProbeUsage=LightProbeUsage.Off};
-            Count=Groups=Triangles=Draws=Shadows=crownCount=0;
-            Pending=false;
+            Draws=0;
+            PendingPatches=0;
             budget=fine?1750000:820000;
             groupLimit=fine?CrownCapacity:40960;
             queue.Clear();
@@ -148,8 +178,12 @@ namespace ProjectCounty.Foundation
             float w=Unit*N;
             var extent=new Vector3(w+45,bounds.size.y,w+45);
             int end=step*TerrainMap.TileResolution;
-            for(int z=0;z<end;z+=N)
-            for(int x=0;x<end;x+=N)
+            int Start(float offset)=>Math.Max(0,(int)((offset-horizon-32)/w)*N);
+            int End(float offset)=>Math.Min(end,((int)((offset+horizon+32)/w)+1)*N);
+            var delta=eye-anchor;
+            int x0=Start(delta.x),x1=End(delta.x),z1=End(delta.z);
+            for(int z=Start(delta.z);z<z1;z+=N)
+            for(int x=x0;x<x1;x+=N)
             {
                 var corner=anchor+new Vector3(x*Unit,0,z*Unit);
                 var center=corner+new Vector3(w*.5f,bounds.center.y,w*.5f);
@@ -160,25 +194,90 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        public void Draw()
+        // Prioritize the place the user is looking at when populating the
+        // cache. Keep the original nearest-first order for spending triangles.
+        float Priority((int x,int z) key)
         {
-            queue.Sort();
-            Mesh last=null;
-            int added=0;
-            long end=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/750;
+            float dx=(float)((key.x+N/2)*TerrainMap.Spacing-origin.X);
+            float dz=(float)((key.z+N/2)*TerrainMap.Spacing-origin.Z);
+            float x=dx-focus.x,z=dz-focus.z;
+            dx-=eye.x;dz-=eye.z;
+            return x*x+z*z+.22f*(dx*dx+dz*dz);
+        }
+
+        void Populate()
+        {
+            waiting.Clear();wanted.Clear();
             foreach(var request in queue)
             {
                 var id=(request.X,request.Z);
-                if(!patches.TryGetValue(id,out var patch))
+                if(patches.TryGetValue(id,out var patch))
                 {
-                    // Bound planting work per frame, even after a teleport.
-                    if(added>=8||added>=1&&System.Diagnostics.Stopwatch.GetTimestamp()>end)
-                    {Pending=true;continue;}
-                    patch=new ForestPatch(map,request.X,request.Z,sizes);
-                    patches.Add(id,patch);added++;
+                    patch.LastFrame=frame;
+                    if(!dirty.Contains(id))continue;
+                    // Hide only newly blocked roots right away, before even
+                    // one frame can draw them through a road or a building.
+                    if(recut.Remove(id))patch.CullOccupied(map);
                 }
+                waiting.Add(id);wanted.Add(id);
+            }
+            stream?.Collect();
+            if(waiting.Count==0)
+            {
+                stream?.Dispatch(waiting,wanted);
+                return;
+            }
+            stream??=new ForestStream(map.World,sizes);
+            waiting.Sort((a,b)=>Priority(a).CompareTo(Priority(b)));
+            stream.Dispatch(waiting,wanted);
+            // Filtering and projecting are independent of the time already
+            // spent emitting visible geometry. Never wait for a worker here.
+            long end=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/600;
+            int added=0;
+            foreach(var id in waiting)
+            {
+                if(!stream.Take(id,out var patch))continue;
+                patch.ApplyLandUse(map,sizes);
                 patch.LastFrame=frame;
-                if(patch.Plants.Count==0)continue;
+                patches[id]=patch;dirty.Remove(id);
+                added++;
+                if(added>=32||System.Diagnostics.Stopwatch.GetTimestamp()>end)break;
+            }
+            PendingPatches=waiting.Count-added;
+        }
+
+        bool SameSurface()
+        {
+            if(!reusable||queue.Count!=drawn.Count)return false;
+            for(int i=0;i<queue.Count;i++)
+            {
+                var a=queue[i];var b=drawn[i];
+                if(a.X!=b.X||a.Z!=b.Z||a.Land!=b.Land)return false;
+            }
+            return true;
+        }
+
+        public void Draw()
+        {
+            queue.Sort();
+            if(SameSurface())
+            {
+                // Re-submit the same GPU batches when only the simulation or
+                // UI changed. This avoids revisiting every tree while at rest.
+                foreach(var r in queue)patches[(r.X,r.Z)].LastFrame=frame;
+                SubmitBatches(false);
+                Trim();
+                return;
+            }
+            Populate();
+            Count=Groups=Triangles=Shadows=crownCount=0;
+            foreach(var levels in models)
+                foreach(var batch in levels)batch.Matrices.Clear();
+            shadow.Matrices.Clear();
+            Mesh last=null;
+            foreach(var request in queue)
+            {
+                if(!patches.TryGetValue((request.X,request.Z),out var patch)||patch.Plants.Count==0)continue;
                 if(patch.Surface!=request.Land)
                 {
                     if(last!=request.Land)
@@ -194,25 +293,42 @@ namespace ProjectCounty.Foundation
                 float morph=Mathf.SmoothStep(0,1,(range/(8*TerrainMap.TileResolution*request.Step*Unit)-.78f)/.22f);
                 Emit(patch,request.Corner,morph);
             }
+            reusable=PendingPatches==0;
+            drawn.Clear();
+            if(reusable)drawn.AddRange(queue);
+            SubmitBatches(true);
+            Trim();
+        }
+
+        void SubmitBatches(bool upload)
+        {
             foreach(var levels in models)
                 foreach(var batch in levels)Flush(batch);
             Flush(shadow);
-            if(crownCount>0)
+            if(crownCount==0)return;
+            Groups=(crownCount+GroupSize-1)/GroupSize;
+            if(upload)
             {
-                Groups=(crownCount+GroupSize-1)/GroupSize;
                 int used=Groups*GroupSize;
                 Array.Clear(crowns,crownCount,used-crownCount);
                 buffer.SetData(crowns,0,0,used);
-                parameters.material=canopy;
-                parameters.worldBounds=new Bounds(eye,Vector3.one*(2*horizon+128));
-                Graphics.RenderMeshPrimitives(parameters,group,0,Groups);
-                Draws++;
             }
+            parameters.material=canopy;
+            parameters.worldBounds=new Bounds(eye,Vector3.one*(2*horizon+128));
+            Graphics.RenderMeshPrimitives(parameters,group,0,Groups);
+            Draws++;
+        }
+
+        void Trim()
+        {
             if(frame%24!=0)return;
             stale.Clear();
             foreach(var pair in patches)
-                if(frame-pair.Value.LastFrame>120)stale.Add(pair.Key);
-            foreach(var id in stale)patches.Remove(id);
+                if(frame-pair.Value.LastFrame>240||patches.Count>900&&pair.Value.LastFrame<frame-24)stale.Add(pair.Key);
+            foreach(var id in stale)
+            {
+                patches.Remove(id);dirty.Remove(id);recut.Remove(id);
+            }
         }
 
         void Emit(ForestPatch patch,Vector3 corner,float morph)
@@ -302,15 +418,17 @@ namespace ProjectCounty.Foundation
         {
             batch.Matrices.Add(transform);
             Triangles+=batch.Cost;
-            if(batch.Matrices.Count==BatchSize)Flush(batch);
         }
         void Flush(Batch batch)
         {
             if(batch.Matrices.Count==0)return;
             parameters.material=batch.Material;
-            Graphics.RenderMeshInstanced(parameters,batch.Mesh,0,batch.Matrices);
-            batch.Matrices.Clear();
-            Draws++;
+            for(int start=0;start<batch.Matrices.Count;start+=BatchSize)
+            {
+                int count=Math.Min(BatchSize,batch.Matrices.Count-start);
+                Graphics.RenderMeshInstanced(parameters,batch.Mesh,0,batch.Matrices,count,start);
+                Draws++;
+            }
         }
 
         // Six vertices per crown. The per-frame buffer supplies actual stem
@@ -342,6 +460,8 @@ namespace ProjectCounty.Foundation
         }
         public void Dispose()
         {
+            if(water!=null){water.Changed-=WaterChanged;water.Reset-=ClearDraws;}
+            Reset();
             buffer?.Dispose();
             Destroy(canopy);Destroy(group);Destroy(shadow.Mesh);
             static void Destroy(UnityEngine.Object obj)

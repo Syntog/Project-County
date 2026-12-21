@@ -184,6 +184,12 @@ reaches 35 cm. Undo restores the original plants. Roads, water, building
 pads, farm lanes and planted parcels use their own footprints. Existing
 saves already store these edits and require no migration.
 
+The game prepares nearby trees in the background, starting near the
+camera's focus. Zooming out keeps recent patches available for the
+return trip. During construction, the game clears trees from the new
+footprint immediately and keeps the surrounding trees visible while it
+updates the patch.
+
 The regional view uses canopy color on the land surface. Closer views
 group up to 16 crowns per instance and draw individual trees by projected
 size. The forest renderer limits trees, understory, deadwood and contact
@@ -741,13 +747,25 @@ nearby instance and triangle counts for each view.
 For forests, run the test player with
 `-forestSmoke -worldCode PCW18-RH-360183-50-50-50-50` at 1920 by 1080.
 This captures eleven views including a forest road, grading before and
-after reload, and a planted orchard. Add `-forestMedium` for Medium or
+after reload, and a planted orchard. It checks each frame during road
+and factory construction for temporary loss of nearby trees.
+Add `-forestMedium` for Medium or
 `-forestCensus` to independently count a million tree placements inside
 the overhead view. For timing, use `-forestProfile` in a separate run.
 It repeats a 480-frame descent, turn and return three times with frame
 limiting disabled, logging the 95th percentile and worst frame times.
 Counts cover submitted forest geometry. The profiler reports the peak
 of each counter independently. It excludes property and ground batches.
+
+To measure tree loading, run the test player at 2560 by 1385 with
+`-forestLoadSmoke -worldCode PCW18-MT-886430-50-50-50-50-R`.
+The test records how long the forest takes to reach 50% and 90% of the
+settled tree count during a zoom, a pan and a return to a recent view.
+It also checks for missing trees during repeated parcel updates with
+the camera still. Terrain diagnostics include the number of cached and
+pending forest patches, individual trees, grouped crowns, triangles
+and draw calls.
+
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.
