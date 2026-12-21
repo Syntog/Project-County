@@ -779,8 +779,8 @@ namespace ProjectCounty.Foundation
             y+=13+gap;
             SetupSection(x,y,width,"WORLD SETTINGS");
             y+=29;
-            Text(new Rect(x,y,width,28),draft.AutomaticSurvey?
-                "Dry land sets state and county counts.":$"PCW{draft.version} keeps its original counts.",14,Muted);
+            Text(new Rect(x,y,width,28),draft.version<WorldRecipe.CurrentVersion?
+                $"PCW{WorldRecipe.CurrentVersion} reshapes this landscape.":"Dry land sets state and county counts.",14,Muted);
             y+=39;
             if(draft.version<6)
             {
@@ -1440,8 +1440,10 @@ namespace ProjectCounty.Foundation
                 {
                     Rect titleBar=new(bounds.x+12,bounds.y+12,201,34);
                     Fill(titleBar,Surface,2);
-                    string scaleLabel=reference!=null&&reference.World.ExtentMetres!=preview.World.ExtentMetres?$" · {r.ExtentMiles} mi":"";
-                    Text(titleBar,$"{r.TypeName} · {r.seed:D6}{scaleLabel}",scaleLabel.Length==0?15:13,
+                    string comparison=reference==null?"":
+                        reference.World.ExtentMetres!=preview.World.ExtentMetres?$" · {r.ExtentMiles} mi":
+                        reference.World.Recipe.version!=preview.World.Recipe.version?$" · PCW{r.version}":"";
+                    Text(titleBar,$"{r.TypeName} · {r.seed:D6}{comparison}",comparison.Length==0?15:13,
                         right<1?Warm:Paper,TextAnchor.MiddleCenter,true);
                 }
             }

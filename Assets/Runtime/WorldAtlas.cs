@@ -8,7 +8,7 @@ namespace ProjectCounty.Foundation
 {
     // A row runs west to east. Row 0 is the south edge. The overview and all
     // streamed tiles read these same samples at the centres of the 2048² cells.
-    public sealed class WorldAtlas
+    public sealed partial class WorldAtlas
     {
         public const int Size=2048;
         public const float PeakLimit=36000;
@@ -126,8 +126,9 @@ namespace ProjectCounty.Foundation
             lock(gate)
             {
                 token.ThrowIfCancellationRequested();
-                if(cached==null||cached.Shape!=shape||cached.Key!=key)
-                    cached=new Watershed(shape,key,token);
+                bool regional=r.version>=14;
+                if(cached==null||cached.Shape!=shape||cached.Key!=key||cached.Regional!=regional)
+                    cached=new Watershed(shape,key,regional,token);
                 token.ThrowIfCancellationRequested();
                 return new WorldAtlas(cached,rivers,lakes,hills,ocean,r,token);
             }
@@ -196,7 +197,7 @@ namespace ProjectCounty.Foundation
 
         // All heights in the drainage pass are unsigned sixteenths of a
         // metre above Datum. Zero is reserved for an undiscovered cell.
-        sealed class Watershed
+        sealed partial class Watershed
         {
             public readonly uint Key;
             public readonly Landform Shape;
@@ -207,21 +208,24 @@ namespace ProjectCounty.Foundation
             public readonly int[] Sea=new int[101], LakeDepth=new int[101];
             public readonly bool Tidal;
             const double Span=1280, Step=Span/Size;
-            readonly double[] centre, radius;
+            readonly double[] centre, radius, axis;
             readonly bool vertical;
 
-            public Watershed(Landform shape,uint key,CancellationToken token)
+            public bool Regional=>layout!=null;
+            public Watershed(Landform shape,uint key,bool regional,CancellationToken token)
             {
                 Key=key;Shape=shape;
                 Tidal=shape==Landform.Coastal||shape==Landform.Mixed||shape==Landform.Islands;
                 var noise=new Noise(key);
                 var soil=new Noise(Mix(key^0x534f494c));
-                var basins=Basins();
+                if(regional)layout=new RegionalLayout(this);
+                var basins=regional?null:Basins();
                 if(shape==Landform.Valley)
                 {
                     ValleyTrunk=new bool[Count];
                     vertical=(key&1)==0;
                     centre=new double[Size];
+                    if(regional)axis=new double[Size];
                     radius=new double[Size];
                     double drift=Random(66)-.5;
                     for(int i=0;i<Size;i++)
@@ -229,6 +233,11 @@ namespace ProjectCounty.Foundation
                         double t=(i+.5)*Step;
                         double bend=Span*(.5+drift*(t/Span-.5)*.75)+117*noise.At(t/301,0,50)
                             +43*noise.At(t/101,0,51)+14*noise.At(t/37,0,52)+3*noise.At(t/11,0,53);
+                        if(regional)
+                        {
+                            axis[i]=Span*(.5+drift*(t/Span-.5)*.75)+117*noise.At(t/301,0,50)+47*noise.At(t/182,0,55);
+                            bend+=56*noise.At(t/182,0,55)+16*noise.At(t/67,0,56);
+                        }
                         // A continuous valley trunk enters from outside the world.
                         centre[i]=i==0?bend:Math.Max(centre[i-1]-Step,Math.Min(centre[i-1]+Step,bend));
                         radius[i]=Step*(1.55+.48*noise.At(t/50,0,54));
@@ -321,12 +330,18 @@ namespace ProjectCounty.Foundation
                     double p=.6*u+.8*v,q=.8*u-.6*v;
                     double fine=n.At(p/29,q/29,14)+.52*n.At(u/13,v/13,15)
                         +.25*n.At(a/6,b/6,16)+.12*n.At(x/2.9,z/2.9,17);
-                    double shelf=dx*(x/Span-.5)+dz*(z/Span-.5)+.5*n.At(p/495,q/495,7)
-                        +.26*n.At(u/226,v/226,8)+.135*n.At(p/98,q/98,9)+.065*fine;
-                    double range=Smooth(.22+.78*shelf+.61*n.At(p/260,q/260,10)+.21*n.At(u/102,v/102,11));
+                    double shelf=0,range=0;
+                    if(!Regional)
+                    {
+                        shelf=dx*(x/Span-.5)+dz*(z/Span-.5)+.5*n.At(p/495,q/495,7)
+                            +.26*n.At(u/226,v/226,8)+.135*n.At(p/98,q/98,9)+.065*fine;
+                        range=Smooth(.22+.78*shelf+.61*n.At(p/260,q/260,10)+.21*n.At(u/102,v/102,11));
+                    }
                     double ridge=Shape==Landform.Plains?0:Ridge(n,u,v);
                     double h;
-                    switch(Shape)
+                    if(Regional)
+                        h=RegionalHeight(n,x,z,u,v,fine,ridge,vertical?row:col);
+                    else switch(Shape)
                     {
                         case Landform.Plains:
                             double bench=Smooth(.46+.95*n.At(p/220,q/220,40));
@@ -499,8 +514,8 @@ namespace ProjectCounty.Foundation
 
         WorldAtlas(Watershed baseMap,int rivers,int lakes,int hills,int ocean,WorldRecipe recipe,CancellationToken token)
         {
-            // The cached watershed has no physical scale. Previews of old and
-            // new codes can share it while using independent survey distances.
+            // Each atlas fixes the chosen water levels and the regional layout.
+            // The next preview may replace the cache without affecting this one.
             ExtentMetres=recipe.ExtentMetres;
             CellSize=ExtentMetres/Size;
             DetailScale=TerrainMap.Extent/ExtentMetres;
@@ -552,6 +567,7 @@ namespace ProjectCounty.Foundation
             });
             token.ThrowIfCancellationRequested();
             if(Alpine)ShapeFoothills();
+            if(baseMap.Regional)landmarks=TraceLandmarks(baseMap,threshold);
             var fresh=Distances(false);
             var salt=baseMap.Tidal?Distances(true):null;
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));

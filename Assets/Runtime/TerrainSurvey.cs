@@ -116,6 +116,33 @@ namespace ProjectCounty.Foundation
             }
         }
 
+        // A river segment can run exactly through a cell centre. Rows uses
+        // half-open spans, whereas picking a shared edge in play returns the
+        // first surveyed area. Resolve these ties only on the final raster.
+        void ResolveEdges(IReadOnlyList<Ring> rings,ushort[] owners)
+        {
+            for(int id=0;id<rings.Count;id++)
+            {
+                var ring=rings[id];
+                var a=ring[^1];
+                foreach(var b in ring)
+                {
+                    int x0=(int)Math.Ceiling(Math.Min(a.X,b.X)-.5);
+                    int z0=(int)Math.Ceiling(Math.Min(a.Z,b.Z)-.5);
+                    int x1=(int)Math.Floor(Math.Max(a.X,b.X)-.5);
+                    int z1=(int)Math.Floor(Math.Max(a.Z,b.Z)-.5);
+                    for(int z=z0;z<=z1;z++)
+                    for(int x=x0;x<=x1;x++)
+                    {
+                        int i=z*N+x;
+                        if(id<owners[i]&&JurisdictionMap.OnEdge(Metres(a).Point,Metres(b).Point,
+                            new Point((x+.5)*Cell,(z+.5)*Cell)))owners[i]=(ushort)id;
+                    }
+                    a=b;
+                }
+            }
+        }
+
         List<int> Land(Ring ring)
         {
             var land=new List<int>();
@@ -136,6 +163,12 @@ namespace ProjectCounty.Foundation
             var water=new long[roots.Length];
             var outlines=new Point[roots.Length][];
             var labels=new Point[roots.Length];
+            void Tally(int id,int cell)
+            {
+                int wet=atlas.Shores.Coverage(cell);
+                land[id]+=255-wet;
+                water[id]+=wet;
+            }
             for(int i=0;i<roots.Length;i++)
             {
                 var ring=roots[i];
@@ -146,13 +179,14 @@ namespace ProjectCounty.Foundation
                 for(int k=0;k<ring.Count;k++)points[k]=Metres(ring[k]).Point;
                 points[^1]=points[0];
                 Rows(ring,1,(z,x,end)=>{
-                    for(int cell=z*N+x;cell<z*N+end;cell++)
-                    {
-                        int wet=atlas.Shores.Coverage(cell);
-                        land[i]+=255-wet;
-                        water[i]+=wet;
-                    }
+                    if(recipe.version>=14)Array.Fill(region,(ushort)i,z*N+x,end-x);
+                    else for(int cell=z*N+x;cell<z*N+end;cell++)Tally(i,cell);
                 });
+            }
+            if(recipe.version>=14)
+            {
+                ResolveEdges(roots,region);
+                for(int cell=0;cell<region.Length;cell++)Tally(region[cell],cell);
             }
 
             // Reserve a county for every state. Distribute the rest by dry
@@ -491,6 +525,7 @@ namespace ProjectCounty.Foundation
                     label=Metres(label),ring=ring.ToArray()});
                 if(city!=null)areas.Add(city);
             }
+            if(recipe.version>=14)ResolveEdges(polygons,pixels);
             world.MeasureCounties(pixels,token);
             if(recipe.version>=6)Distribute(world,pixels);
             return Catalog();

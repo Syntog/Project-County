@@ -48,7 +48,15 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW13** worlds calculate state and county counts from dry land.
+New **PCW14** worlds shape regional landforms before surveying settlements.
+Try **Plains** for wide farming districts with shallow valleys, **Rolling Hills**
+for branching ridges, or **Mountains** for long ranges and low passes.
+**River Valley** follows a main river across a broad floodplain.
+**Great Lakes** groups inland basins around a large lake. **Coastal** has
+headlands and sheltered bays. **Archipelago** spreads islands along submerged
+ridges. **Mixed** transitions between several landscapes.
+
+The survey calculates state and county counts from dry land.
 **World overview** shows both totals after the survey finishes. The counts
 are read-only. Oceans, lakes and rivers are excluded, and cells along a
 shore count only their fraction of land.
@@ -110,9 +118,8 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW13-CO-731946-50-50-50-50-R` is a Coastal map with regional
-roads. Its 153,811 square miles of land yield three states and 162 counties.
-PCW11 through PCW13 codes contain the landscape, seed, four terrain settings and any
+For example, `PCW14-CO-731946-50-50-50-50-R` is a Coastal map with regional
+roads. PCW11 through PCW14 codes contain the landscape, seed, four terrain settings and any
 farmland or road options. Both counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
 
@@ -124,15 +131,14 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW12 saves and full codes keep their original surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–12 remain 500 miles across. To try
-the new survey, paste an old code into **New world**, choose **Apply**, then
-choose **Use PCW13**. The new preview has its own code. Upgrading a PCW12
-landscape keeps the terrain, states, counties, seats and other settlement
-locations. Starting city limits and the fields around them can change.
-Upgrading PCW11 also preserves states, counties and seats. Other sites and
-roads can change. Earlier codes may also change county assignments.
-Buildings and edits stay in the original save.
+**PCW1 through PCW13 saves and full codes keep their original terrain and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–13 remain 500 miles across.
+Entering just six digits uses PCW14 with the selected landscape and default
+terrain settings. To compare versions, paste an old full code into **New world**,
+choose **Apply**, then **Pin map** and **Use PCW14**. The new preview keeps
+the seed and terrain settings but generates fresh terrain and a new survey.
+Coastlines, rivers, state and county counts, settlements and roads can all
+change. The original save keeps its buildings and edits.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -208,7 +214,7 @@ adjacent lots. Since PCW12 the survey also tests an approach beyond the starter
 street before accepting another settlement. These checks run even with
 **No roads**, so the same terrain gives the same sites in both modes.
 
-Starting limits follow usable ground along the approach. PCW13 weighs
+Starting limits follow usable ground along the approach. Since PCW13 the survey weighs
 drainage, fertility and slope across the surrounding land. This keeps
 isolated patches of soil from carving notches into a town. Limits pull
 back at steep slopes and follow nearby riverbanks. Where a small creek
@@ -345,7 +351,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW13 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW14 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -643,6 +649,11 @@ map coverage, consistent terrain in different traversal orders, saved edits,
 and joining a seeded host. The Windows build runs this check automatically.
 The `-worldSmoke` option in the screenshot test player exercises the preview,
 regional detail, overlay controls, streamed tiles and switching maps.
+Its fixed camera comparisons use the original PCW13 landscapes. To inspect
+one specific landscape, run `-worldSmoke -worldCode PCW14-PL-360183-50-50-50-50`.
+Use a PCW11 or later code without `-R`. The player writes the terrain,
+survey and opening views to a folder named for the code under `Build`.
+Use `-setupSmoke` to check new world defaults and upgrading a legacy preview.
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.

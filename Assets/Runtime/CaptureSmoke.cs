@@ -1009,7 +1009,8 @@ namespace ProjectCounty.Foundation
                         "Opening New world repeated the starting seed.");
                     Debug.Log($"Fresh opening seeds {initialSeed:D6}, {original.seed:D6}");
                     while(!Ready())yield return null;
-                    Check(original.version==13&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    Check(original.version==WorldRecipe.CurrentVersion&&original.ExtentMiles==500&&original.regionalRoads,
+                        "Unexpected new world defaults.");
                     var opening=PreviewWorld();
                     CheckAutomaticSurvey(opening);
                     string suffix=Screen.width+"x"+Screen.height;
@@ -1069,13 +1070,14 @@ namespace ProjectCounty.Foundation
                     CheckReadOnly(prior);
                     Shot("legacy-survey-"+suffix);
                     Click(chart.x*.5f+controls*.5f-46,49);
-                    Check(Read<WorldRecipe>("draft").Code=="PCW13-CO-731946-50-50-50-50-R",
+                    Check(Read<WorldRecipe>("draft").Code=="PCW14-CO-731946-50-50-50-50-R",
                         "Upgrading changed terrain settings or retained manual counts.");
                     while(!Ready())yield return null;
                     var upgraded=PreviewWorld();
                     CheckAutomaticSurvey(upgraded);
-                    Check(Math.Abs(prior.States.LandSquareMiles-upgraded.States.LandSquareMiles)<.001,
-                        "The revised survey changed land coverage.");
+                    Check(prior.Recipe.Code==legacy&&prior.Recipe.counties==300&&
+                        upgraded.Recipe.ExtentMetres==prior.Recipe.ExtentMetres&&upgraded.Atlas!=prior.Atlas,
+                        "The terrain upgrade altered the old map, reused its atlas or changed the 500-mile extent.");
                     Shot("automatic-survey-"+suffix);
                     Click(chart.x*.5f-controls*.5f+44,h-40);
                     Check(Read<object>("draft")==null,"Cancel failed.");
@@ -1392,8 +1394,20 @@ namespace ProjectCounty.Foundation
                         "The previous world's roads leaked into the manual map.");
                     yield break;
                 }
-                // The legacy settlement directory and municipal growth fixtures use the original eight-county survey.
-                Write("draft",settlements||municipal?new WorldRecipe{version=10}:new WorldRecipe());
+                // The settlement directory and growth fixtures use the old eight-county survey.
+                // Keep fixed camera locations on the landscape used to choose them.
+                var smokeArgs=Environment.GetCommandLineArgs();
+                int codeIndex=Array.IndexOf(smokeArgs,"-worldCode");
+                var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
+                if(codeIndex>=0)
+                {
+                    Check(codeIndex+1<smokeArgs.Length&&WorldRecipe.TryParse(smokeArgs[codeIndex+1],out captureRecipe)&&
+                        captureRecipe.AutomaticSurvey&&!captureRecipe.regionalRoads,
+                        "Use -worldSmoke -worldCode with a PCW11 or later code without regional roads.");
+                    folder=Path.Combine(folder,captureRecipe.Code);
+                    Directory.CreateDirectory(folder);
+                }
+                Write("draft",captureRecipe);
                 Call("RequestPreview",true);
                 if(municipal)
                 {
@@ -1654,6 +1668,13 @@ namespace ProjectCounty.Foundation
                     yield break;
                 }
                 while(!Ready())yield return null;
+                if(codeIndex>=0)
+                {
+                    CheckAutomaticSurvey(PreviewWorld());
+                    Write("showStates",false);Write("showBorders",false);Write("showCities",false);
+                    Shot("terrain");
+                    Write("showStates",true);Write("showBorders",true);Write("showCities",true);
+                }
                 Shot("preview");
                 Write("showSoil",true);
                 Shot("soil");
@@ -1697,6 +1718,7 @@ namespace ProjectCounty.Foundation
                     map.Jurisdictions.CountyAt(first.Start)!=null,"The accepted world or its start is invalid.");
                 for(int i=0;i<16;i++)yield return null;
                 Shot("local");
+                if(codeIndex>=0)yield break;
                 if(settlements)
                 {
                     Check(Read<MapPoint>("focus").Equals(city.Label),"The chosen seat was not the opening view.");
@@ -1858,7 +1880,7 @@ namespace ProjectCounty.Foundation
                     Shot(view.name,true);
                 }
                 Call("OpenWorldSetup");
-                Write("draft",new WorldRecipe{type="MT",seed=360183,hills=100});
+                Write("draft",new WorldRecipe{version=13,type="MT",seed=360183,hills=100});
                 Call("RequestPreview",true);
                 while(!Ready())yield return null;
                 Shot("mountains");

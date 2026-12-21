@@ -108,9 +108,7 @@ namespace ProjectCounty.Foundation
                 for(int i=1;i<perimeter.Count;i++)
                 {
                     var a=perimeter[i-1];var b=perimeter[i];
-                    if(Math.Abs(Cross(a,b,point))<.00001&&
-                        point.X>=Math.Min(a.X,b.X)&&point.X<=Math.Max(a.X,b.X)&&
-                        point.Z>=Math.Min(a.Z,b.Z)&&point.Z<=Math.Max(a.Z,b.Z))return includeEdge;
+                    if(OnEdge(a,b,point))return includeEdge;
                     if((a.Z>point.Z)!=(b.Z>point.Z)&&point.X<(b.X-a.X)*(point.Z-a.Z)/(b.Z-a.Z)+a.X)
                         inside=!inside;
                 }
@@ -333,6 +331,11 @@ namespace ProjectCounty.Foundation
         static bool Same(MapPoint a,MapPoint b)=>a.X==b.X&&a.Z==b.Z;
         bool InMap(MapPoint p)=>double.IsFinite(p.X)&&double.IsFinite(p.Z)&&
             p.X>=0&&p.Z>=0&&p.X<=extent&&p.Z<=extent;
+        internal static bool OnEdge(MapPoint a,MapPoint b,MapPoint point)=>
+            Math.Abs(Cross(a,b,point))<.00001&&
+            point.X>=Math.Min(a.X,b.X)&&point.X<=Math.Max(a.X,b.X)&&
+            point.Z>=Math.Min(a.Z,b.Z)&&point.Z<=Math.Max(a.Z,b.Z);
+
         static double Cross(MapPoint a,MapPoint b,MapPoint c)=>(b.X-a.X)*(c.Z-a.Z)-(b.Z-a.Z)*(c.X-a.X);
     }
 }

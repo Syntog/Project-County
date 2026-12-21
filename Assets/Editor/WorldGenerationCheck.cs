@@ -16,7 +16,7 @@ public static class WorldGenerationCheck
 
     // Changing this fixture changes the meaning of a shared seed. Add a new
     // version and keep the old generator for existing saves instead.
-    static uint Fingerprint(WorldAtlas atlas)
+    internal static uint Fingerprint(WorldAtlas atlas)
     {
         uint h=2166136261u;
         unchecked
@@ -70,6 +70,7 @@ public static class WorldGenerationCheck
     [MenuItem("Project County/Verify Generated Worlds")]
     public static void Verify()
     {
+        RegionalLandformCheck.Verify();
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
         Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&
