@@ -53,8 +53,9 @@ namespace ProjectCounty.Foundation
             bool automatic=seatSmoke||Array.IndexOf(args,"-automaticSmoke")>=0;
             bool cityBoundary=Array.IndexOf(args,"-cityBoundarySmoke")>=0;
             bool boundary=cityBoundary||Array.IndexOf(args,"-boundarySmoke")>=0;
+            bool riverFix=Array.IndexOf(args,"-riverFixSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
-            bool detail=valley||Array.IndexOf(args,"-detailSmoke")>=0;
+            bool detail=riverFix||valley||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -106,6 +107,7 @@ namespace ProjectCounty.Foundation
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(cityBoundary)Debug.Log("City boundary smoke passed. Captured all eight original settlement sites.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
+                else if(riverFix)Debug.Log("World smoke passed. Replayed all five Coastal river reports with contours and regional roads.");
                 else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -554,6 +556,53 @@ namespace ProjectCounty.Foundation
                 var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(Read<Camera>("cameraView")));
                 return Array.Exists(audit.tiles,tile=>tile.level>=level&&!tile.pendingHeightRebuild);
             }
+            // Wait for the player to publish the topology and populate the
+            // visible groves before capturing terrain, even on a slow GPU.
+            IEnumerator SettleTerrain()
+            {
+                var tiles=Read<TerrainTiles>("tiles");
+                var camera=Read<Camera>("cameraView");
+                for(int quiet=0;quiet<2;)
+                {
+                    yield return null;
+                    if(tiles.LastMeshBuildCount!=0){quiet=0;continue;}
+                    var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(camera));
+                    if(audit.pendingTopologyMeshes==0&&audit.tiles.Length>0&&
+                        !Array.Exists(audit.tiles,t=>t.pendingHeightRebuild||t.pendingTreeRebuild))quiet++;
+                    else quiet=0;
+                }
+            }
+            IEnumerator RiverReports(GeneratedWorld world)
+            {
+                while(Read<object>("roadPlan")!=null)yield return null;
+                Check(Read<string>("roadPlanError")==null,"Road generation failed for "+world.Recipe.Code);
+                while(Read<TerrainMap>("map")?.World!=world)yield return null;
+                var terrain=Read<TerrainMap>("map");
+                Check(terrain.StarterRoadsInitialized&&terrain.Roads.Roads.Count>0,"Missing regional roads.");
+                Read<TerrainSession>("session").SetSimulationSpeed(0);
+                Write("contours",true);
+                Call("SelectArea",(object)null);
+                // The original 2560 x 1385 reports in capture order. Preserve
+                // the focus and sightline while allowing the ground to change.
+                foreach(var (name,x,z,heading,pitch,range) in new[]{
+                    ("01-curve",451566.3434326276,418606.3360700086,-167.55481f,22.455008f,450.13144f),
+                    ("02-cliff",451145.3003368444,419255.3092629015,-105.51474f,20.430004f,273.85995f),
+                    ("03-bank",450446.8303622372,418576.9085407555,-137.52481f,20.835005f,577.0916f),
+                    ("04-stream",446536.19805250235,416604.4336306751,-130.42982f,18f,577.0916f),
+                    ("05-crossing",413882.76697533124,393891.29436300695,-257.6446f,41.624973f,1559.0729f)})
+                {
+                    Call("SetFocus",x,z);
+                    Write("heading",heading);Write("pitch",pitch);Write("range",range);
+                    var settle=SettleTerrain();
+                    while(settle.MoveNext())yield return settle.Current;
+                    var point=new MapPoint(x,z);
+                    Check(Visible(10)&&Read<MapPoint>("focus").Equals(point)&&Read<float>("range")==range&&
+                        Read<bool>("contours"),"River camera did not settle at "+name);
+                    Debug.Log(FormattableString.Invariant(
+                        $"River report {name} {world.Recipe.Code} X={x:F4} Z={z:F4} range={range} grade={terrain.Suitability.At(x,z).Grade:F3} height={terrain.Height(point):F3}"));
+                    Shot("river-"+name,true);
+                }
+            }
             IEnumerator DetailSweep(GeneratedWorld world,bool valley)
             {
                 Read<TerrainSession>("session").SetSimulationSpeed(0);
@@ -604,18 +653,9 @@ namespace ProjectCounty.Foundation
                     var point=name=="away"?new MapPoint(site.X-50000,site.Z-50000):site;
                     Call("SetFocus",point.X,point.Z);
                     Write("range",range);Write("pitch",pitch);
-                    // Wait for the actual player to publish the topology and
-                    // populate the visible groves, even on a slow GPU.
-                    WorkshopRenderDiagnostics.TerrainState audit=null;
-                    for(int quiet=0;quiet<2;)
-                    {
-                        yield return null;
-                        if(tiles.LastMeshBuildCount!=0){quiet=0;continue;}
-                        audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(camera));
-                        if(audit.pendingTopologyMeshes==0&&audit.tiles.Length>0&&
-                            !Array.Exists(audit.tiles,t=>t.pendingHeightRebuild||t.pendingTreeRebuild))quiet++;
-                        else quiet=0;
-                    }
+                    var settle=SettleTerrain();
+                    while(settle.MoveNext())yield return settle.Current;
+                    var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(camera));
                     Check(terrain.Height(site)==height&&terrain.Suitability.At(site.X,site.Z).Equals(surveyAtSite),
                         "Changing the camera changed the ground or site survey at "+name);
                     if(valley)
@@ -1505,17 +1545,29 @@ namespace ProjectCounty.Foundation
                 // Keep fixed camera locations on the landscape used to choose them.
                 var smokeArgs=Environment.GetCommandLineArgs();
                 int codeIndex=Array.IndexOf(smokeArgs,"-worldCode");
+                bool riverFixSmoke=Array.IndexOf(smokeArgs,"-riverFixSmoke")>=0;
                 var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
+                if(riverFixSmoke)
+                    Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&smokeArgs[codeIndex+1] is
+                        "PCW16-CO-147850-50-50-50-50-R" or "PCW17-CO-147850-50-50-50-50-R",
+                        "Use -riverFixSmoke -worldCode PCW17-CO-147850-50-50-50-50-R or the matching PCW16 code.");
                 if(codeIndex>=0)
                 {
                     Check(codeIndex+1<smokeArgs.Length&&WorldRecipe.TryParse(smokeArgs[codeIndex+1],out captureRecipe)&&
-                        captureRecipe.AutomaticSurvey&&!captureRecipe.regionalRoads,
+                        captureRecipe.AutomaticSurvey&&captureRecipe.regionalRoads==riverFixSmoke,
                         "Use -worldSmoke -worldCode with a PCW11 or later code without regional roads.");
                     folder=Path.Combine(folder,captureRecipe.Code);
                     Directory.CreateDirectory(folder);
                 }
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
+                if(riverFixSmoke)
+                {
+                    while(!Ready())yield return null;
+                    var reports=RiverReports(Accept());
+                    while(reports.MoveNext())yield return reports.Current;
+                    yield break;
+                }
                 bool valleySmoke=Array.IndexOf(smokeArgs,"-valleySmoke")>=0;
                 if(valleySmoke||Array.IndexOf(smokeArgs,"-detailSmoke")>=0)
                 {

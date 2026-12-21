@@ -8,13 +8,15 @@ namespace ProjectCounty.Foundation
     public sealed class HeadwaterNetwork
     {
         const int N=WorldAtlas.Size;
+        internal const int BendSteps=6;
         public readonly float CellSize;
         internal readonly int[] Offsets=new int[N*N+1],Indices;
         internal readonly Segment[] Segments;
         public readonly int[] Sources;
         public readonly int Forks,Springs;
         readonly bool valleys;
-        internal readonly int MainSegments;
+        public readonly int MainSegments;
+        internal readonly RiverTerrain Terrain;
         public int Count=>Segments.Length;
         public int ReferenceCount=>Indices.Length;
         public Segment this[int index]=>Segments[index];
@@ -45,12 +47,14 @@ namespace ProjectCounty.Foundation
 
         int Bin(float v)=>Math.Clamp((int)(v/CellSize),0,N-1);
 
-        internal bool Sample(double x,double z,out Hit result)
+        internal bool Sample(double x,double z,out Hit result)=>Sample(x,z,out result,out _);
+        internal bool Sample(double x,double z,out Hit result,out float mainMargin)
         {
             float px=(float)x,pz=(float)z;
             int cell=Bin(px)+N*Bin(pz);
             result=default;
             float best=-170;
+            mainMargin=-170;
             for(int k=Offsets[cell];k<Offsets[cell+1];k++)
             {
                 ref readonly Segment s=ref Segments[Indices[k]];
@@ -59,6 +63,7 @@ namespace ProjectCounty.Foundation
                 ax-=dx*t;az-=dz*t;
                 float r=s.R0+(s.R1-s.R0)*t;
                 float axis=MathF.Sqrt(ax*ax+az*az),margin=r-axis;
+                if(Indices[k]<MainSegments)mainMargin=Math.Max(mainMargin,margin);
                 // The union owns the wet mask. At a fork interpolate the
                 // head on the nearest wet branch, even if it is narrower.
                 if(valleys&&best>=0&&margin>=0)
@@ -184,12 +189,17 @@ namespace ProjectCounty.Foundation
                     {
                         int j=feeders[n],up=Incoming(j,minimum);
                         Point source=Knot(j,up);
+                        if(atlas.CorrectedRivers&&up<0&&source.X==here.X&&source.Z==here.Z)continue;
                         Point ahead=up<0?source:Knot(up,Incoming(up,minimum));
                         // Guarantee a single shared, non-rising level through
                         // every confluence, even on a filled depression.
-                        float head=Math.Max(here.H,GeneratedWorld.StreamGrade(atlas,source.X,source.Z));
+                        // PCW17 solves the complete network after laying out
+                        // its curves. Keep only its fixed receiving level here.
+                        float head=atlas.CorrectedRivers?here.H:Math.Max(here.H,GeneratedWorld.StreamGrade(atlas,source.X,source.Z));
                         source=new Point(source.X,source.Z,Math.Min(here.R,source.R),head);
-                        Bend(source,here,ahead,down,segments,atlas);
+                        // At forks a long downstream tangent can pull a short
+                        // spring through another arm before their shared end.
+                        Bend(source,here,ahead,atlas.CorrectedRivers&&count>1?here:down,segments,atlas.CorrectedRivers?null:atlas);
                         if(up<0)Springs++;
                         else pending.Push((j,source,here));
                     }
@@ -230,6 +240,7 @@ namespace ProjectCounty.Foundation
             }
 
             Segments=segments.ToArray();
+            if(atlas.CorrectedRivers)Terrain=new RiverTerrain(atlas,this);
             // Prefix sum builds compact per-cell lists. Include a halo for
             // both the sloping banks and the shader's pixel footprint.
             Index(false);
@@ -260,17 +271,17 @@ namespace ProjectCounty.Foundation
             // Centreline tangents follow the primary inflow. Interpolate
             // head and width monotonically even on a tight switchback.
             Point previous=a;
-            for(int n=1;n<=6;n++)
+            for(int n=1;n<=BendSteps;n++)
             {
-                float t=n/6f,u=1-t,h=.5f*t*u,v=t*t*(3-2*t);
-                Point p=n==6?b:new Point(
+                float t=n/(float)BendSteps,u=1-t,h=.5f*t*u,v=t*t*(3-2*t);
+                Point p=n==BendSteps?b:new Point(
                     a.X+(b.X-a.X)*v+h*(u*(b.X-before.X)-t*(after.X-a.X)),
                     a.Z+(b.Z-a.Z)*v+h*(u*(b.Z-before.Z)-t*(after.Z-a.Z)),
                     a.R+(b.R-a.R)*t,a.H+(b.H-a.H)*t);
                 // On steep terrain the displaced centre can be hundreds of
                 // metres above or below the original drainage cell. Follow
                 // the actual slope between the two fixed junction levels.
-                if(n<6&&terrain!=null&&a.H>320)
+                if(n<BendSteps&&terrain!=null&&a.H>320)
                 {
                     float grade=GeneratedWorld.StreamGrade(terrain,p.X,p.Z);
                     p=new Point(p.X,p.Z,p.R,Math.Clamp(grade,b.H,previous.H));

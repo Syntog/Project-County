@@ -14,7 +14,9 @@ namespace ProjectCounty.Foundation
         public const float PeakLimit=36000;
         public readonly double ExtentMetres,CellSize;
         public readonly bool HighPeaks,Alpine;
+        public readonly bool CorrectedRivers;
         internal readonly uint DetailKey;
+        internal readonly float DetailAmplitude;
         internal readonly double DetailScale;
         public readonly WorldShorelines Shores;
         internal readonly bool[] ValleyTrunk;
@@ -126,9 +128,9 @@ namespace ProjectCounty.Foundation
             lock(gate)
             {
                 token.ThrowIfCancellationRequested();
-                bool regional=r.version>=14;
-                if(cached==null||cached.Shape!=shape||cached.Key!=key||cached.Regional!=regional)
-                    cached=new Watershed(shape,key,regional,token);
+                bool regional=r.version>=14,planar=r.version>=17;
+                if(cached==null||cached.Shape!=shape||cached.Key!=key||cached.Regional!=regional||cached.Planar!=planar)
+                    cached=new Watershed(shape,key,regional,planar,token);
                 token.ThrowIfCancellationRequested();
                 return new WorldAtlas(cached,rivers,lakes,hills,ocean,r,token);
             }
@@ -206,15 +208,15 @@ namespace ProjectCounty.Foundation
             public readonly bool[] ValleyTrunk;
             public readonly byte[] Soil=new byte[Count], Woodland=new byte[Count];
             public readonly int[] Sea=new int[101], LakeDepth=new int[101];
-            public readonly bool Tidal;
+            public readonly bool Tidal,Planar;
             const double Span=1280, Step=Span/Size;
             readonly double[] centre, radius, axis;
             readonly bool vertical;
 
             public bool Regional=>layout!=null;
-            public Watershed(Landform shape,uint key,bool regional,CancellationToken token)
+            public Watershed(Landform shape,uint key,bool regional,bool planar,CancellationToken token)
             {
-                Key=key;Shape=shape;
+                Key=key;Shape=shape;Planar=planar;
                 Tidal=shape==Landform.Coastal||shape==Landform.Mixed||shape==Landform.Islands;
                 var noise=new Noise(key);
                 var soil=new Noise(Mix(key^0x534f494c));
@@ -440,6 +442,14 @@ namespace ProjectCounty.Foundation
                             {
                                 int drop=(h-level)*(k<4?1000:707);
                                 if(drop<bestDrop)continue;
+                                // At most one diagonal can carry flow through a square.
+                                // Both ends of an existing crossing link are already
+                                // downhill candidates along the sides of this cell.
+                                if(Planar&&k>=4)
+                                {
+                                    int a=(i&~Mask)|(j&Mask),b=(j&~Mask)|x;
+                                    if(links[a]==-b-2||links[b]==-a-2)continue;
+                                }
                                 // A repeatable tie break breaks up straight lines across flats.
                                 uint rank=Mix((uint)(i*8+k)^Key);
                                 if(drop==bestDrop&&rank<=tie)continue;
@@ -520,9 +530,11 @@ namespace ProjectCounty.Foundation
             CellSize=ExtentMetres/Size;
             DetailScale=TerrainMap.Extent/ExtentMetres;
             DetailKey=GeneratedWorld.DetailSeed(recipe.seed);
+            DetailAmplitude=.8f+hills*.004f;
             int version=recipe.version;
             HighPeaks=version>=2;
             Alpine=version>=4;
+            CorrectedRivers=version>=17;
             ValleyTrunk=baseMap.ValleyTrunk;
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
             int threshold=1150+(100-rivers)*(100-rivers);

@@ -241,7 +241,7 @@ namespace ProjectCounty.Foundation
         // Main rivers use the atlas. For a narrow creek, shape the bank and
         // bed to its local width, and use the head interpolated along its path.
         byte Hydrology(double x,double z,int i,float u,float v,out float level,out float depth,out float cover,
-            out float margin,out RiverValleys.Section section)
+            out float margin,out RiverValleys.Section section,bool ground=false)
         {
             section=default;
             if(Shores==null)
@@ -252,8 +252,17 @@ namespace ProjectCounty.Foundation
             }
             margin=Shores.MainBank(x,z);
             HeadwaterNetwork.Hit creek=default;
-            bool fine=Shores.Streams!=null&&Shores.Streams.Sample(x,z,out creek);
+            float mainMargin=-170;
+            bool fine=Shores.Streams!=null&&Shores.Streams.Sample(x,z,out creek,out mainMargin);
             bool useCreek=fine&&creek.Margin>margin*CellSize;
+            if(ground&&Atlas.CorrectedRivers&&fine&&creek.Margin<0&&margin<0)
+            {
+                // Shape a single parent valley under all tributaries. The
+                // fine mask ends at 170 m, so fade its dry extension first.
+                float narrow=mainMargin/(float)CellSize;
+                margin=Lerp(margin,Math.Max(margin,narrow),Smooth(Clamp((170+mainMargin)/95)));
+                useCreek=false;
+            }
             if(Shores.Valleys!=null)
             {
                 if(useCreek)margin=creek.Margin/(float)CellSize;
@@ -275,7 +284,16 @@ namespace ProjectCounty.Foundation
                     var s=Shores.Streams[creek.Index];
                     float dx=s.X1-s.X0,dz=s.Z1-s.Z0;
                     float slope=(s.H0-s.H1)/Math.Max(1,MathF.Sqrt(dx*dx+dz*dz));
-                    section=RiverValleys.Section.Creek(level,creek.Radius,creek.Margin,slope);
+                    float radius=creek.Radius;
+                    if(Atlas.CorrectedRivers&&section.Width>0)
+                    {
+                        // At the join the bed must have the receiving
+                        // channel's full depth on both sides of its axis.
+                        float join=Smooth(Clamp(1-(section.Axis-creek.Axis)/Math.Max(1,section.Radius)));
+                        depth=Lerp(depth,section.Depth,join);
+                        radius=Lerp(radius,section.Radius,join);
+                    }
+                    section=RiverValleys.Section.Creek(level,radius,creek.Margin,slope);
                 }
                 return margin>=0?(byte)3:(byte)0;
             }
@@ -316,6 +334,21 @@ namespace ProjectCounty.Foundation
             var g=atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
             return Math.Clamp(Foothill(g,i,u,v,h)-2,.3f,WorldAtlas.PeakLimit-1);
+        }
+
+        static float Detail(WorldAtlas atlas,double x,double z,float h)
+        {
+            float scale=atlas.DetailAmplitude*(1+Clamp((h-80)/1050)*4.2f);
+            uint key=atlas.DetailKey;
+            return scale*(6*Noise(key,x,z,1140,831)+2.8f*Noise(key,x,z,462,119)+
+                1.05f*Noise(key,x,z,187,654)+.34f*Noise(key,x,z,68,845)+.09f*Noise(key,x,z,29,932));
+        }
+
+        internal static float ChannelGrade(WorldAtlas atlas,float x,float z,float radius)
+        {
+            float h=StreamGrade(atlas,x,z)+2;
+            float cut=1.8f+Math.Min(4,radius*.11f);
+            return Math.Max(WaterFlow.SeaLevel,h+Math.Min(0,Detail(atlas,x,z,h))*Clamp(h/10)-cut);
         }
 
         static float Foothill(float[] g,int i,float u,float v,float linear)
@@ -392,7 +425,7 @@ namespace ProjectCounty.Foundation
             var g=Shores==null?Atlas.Ground:Atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
             if(Atlas.Alpine)h=Foothill(g,i,u,v,h);
-            byte kind=Hydrology(x,z,i,u,v,out float level,out float depth,out float cover,out _,out var section);
+            byte kind=Hydrology(x,z,i,u,v,out float level,out float depth,out float cover,out float margin,out var section,true);
             if(kind!=0)
             {
                 float taper=Clamp((cover-.5f)*(kind==3?7:3.1f));
@@ -405,10 +438,8 @@ namespace ProjectCounty.Foundation
             }
             // Octaves around 98 m and 12 m sample spacing. Detail tapers to
             // zero toward water and low plains, increasing on steeper uplands.
-            float rough=Clamp((h-80)/1050);
-            float scale=(.8f+Recipe.hills*.004f)*(1+rough*4.2f);
-            float detail=scale*(6*Noise(x,z,1140,831)+2.8f*Noise(x,z,462,119)+
-                1.05f*Noise(x,z,187,654)+.34f*Noise(x,z,68,845)+.09f*Noise(x,z,29,932));
+            float detail=Detail(Atlas,x,z,h);
+            if(Atlas.CorrectedRivers)detail=Shores.Streams.Terrain.SupportedDetail(i,u,v,detail);
             if(Recipe.version>=15)detail+=LocalRelief(x,z,i,u,v,cover);
             float land=Math.Max(.55f,h+detail*Clamp(h/10));
             // Blend the ravine into the bank that surrounds it. Switching
@@ -421,6 +452,7 @@ namespace ProjectCounty.Foundation
                 else land=Math.Max(toe,Lerp(land,toe,bank));
             }
             if(section.Width>0)land=section.Bank(land);
+            if(Atlas.CorrectedRivers)land=Shores.Streams.Terrain.Bank(x,z,-margin*(float)CellSize,land);
             return Math.Min(Atlas.HighPeaks?WorldAtlas.PeakLimit:3800f,land);
         }
 

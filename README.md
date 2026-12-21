@@ -48,9 +48,10 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW16** worlds shape river valleys around the land draining into each
-channel. Follow a tributary out of a steep ravine into a wider valley. At a
-bend in **River Valley**, look for a steep outer bank and a shallow inner bar.
+New **PCW17** worlds fit streams into the surrounding slopes and blend the
+banks where tributaries join. Follow a stream out of a steep ravine into a
+wider valley. At a bend in **River Valley**, look for a steep outer bank and
+a shallow inner bar.
 
 Try **Plains** for wide farming districts with shallow valleys, **Rolling Hills**
 for branching ridges, or **Mountains** for long ranges and low passes.
@@ -132,8 +133,8 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW16-CO-731946-50-50-50-50-R` is a Coastal map with regional
-roads. PCW11 through PCW16 codes contain the landscape, seed, four terrain settings and any
+For example, `PCW17-CO-147850-50-50-50-50-R` is a Coastal map with regional
+roads. PCW11 through PCW17 codes contain the landscape, seed, four terrain settings and any
 farmland or road options. Both counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
 
@@ -145,11 +146,11 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW15 saves and full codes keep their original terrain and surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–15 remain 500 miles across.
-Entering just six digits uses PCW16 with the selected landscape and default
+**PCW1 through PCW16 saves and full codes keep their original terrain and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–17 are 500 miles across.
+Entering just six digits uses PCW17 with the selected landscape and default
 terrain settings. To compare versions, paste an old full code into **New world**,
-choose **Apply**, then **Pin map** and **Use PCW16**. The new preview uses
+choose **Apply**, then **Pin map** and **Use PCW17**. The new preview uses
 the same seed and terrain settings. Changes to riverbeds, water levels and
 valley slopes can affect settlement sites and roads. Comparing a PCW13 or
 earlier code can also change the regional layout, state count and county
@@ -366,7 +367,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW16 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW17 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -665,19 +666,22 @@ and joining a seeded host. The Windows build runs this check automatically.
 The `-worldSmoke` option in the screenshot test player exercises the preview,
 regional detail, overlay controls, streamed tiles and switching maps.
 Its fixed camera comparisons use the original PCW13 landscapes. To inspect
-one specific landscape, run `-worldSmoke -worldCode PCW16-RV-360183-50-50-50-50`.
+one specific landscape, run `-worldSmoke -worldCode PCW17-RV-360183-50-50-50-50`.
 Use a PCW11 or later code without `-R`. The player writes the terrain,
 survey and opening views to a folder named for the code under `Build`.
 Use `-setupSmoke` to check new world defaults and upgrading a legacy preview.
 For matched zoom views, run the screenshot player with
-`-detailSmoke -worldCode PCW16-PL-360183-50-50-50-50`. Replace `PL` with
-`MT` for the mountain site or `PCW16` with `PCW15` or `PCW14` for older terrain.
+`-detailSmoke -worldCode PCW17-PL-360183-50-50-50-50`. Replace `PL` with
+`MT` for the mountain site or `PCW17` with `PCW16`, `PCW15` or `PCW14` for older terrain.
 The test checks the visible mesh against the site elevation at each zoom,
 leaves the area, then returns to the same camera position.
 For riverbanks and submerged beds, use `-valleySmoke -worldCode PCW16-RV-004812-84-36-67-50`.
 Use `PCW16-MT-360183-50-50-50-50` for a mountain gorge or
 `PCW16-GL-742196-80-100-50-50` for a lake outlet. Replace `PCW16` with
 `PCW15` to capture the same locations before the valley pass.
+Use `-riverFixSmoke -worldCode PCW17-CO-147850-50-50-50-50-R` to inspect
+five Coastal river views with contours. Replace `PCW17` with `PCW16` to
+compare the same locations in the previous generation.
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.
