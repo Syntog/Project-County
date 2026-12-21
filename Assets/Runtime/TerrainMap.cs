@@ -287,6 +287,26 @@ namespace ProjectCounty.Foundation
 
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
 
+        // The same four survey samples follow a wild tree through every tile
+        // level, save and guest replay. A cut beside a fill must not cancel it.
+        // Roads, buildings and planted fields have their own saved footprints.
+        internal bool ForestCleared(MapPoint point)
+        {
+            if(edits.Count==0)return false;
+            double sx=point.X/Spacing,sz=point.Z/Spacing;
+            int x=(int)sx,z=(int)sz;
+            float tx=(float)(sx-x),tz=(float)(sz-z);
+            const float disturbedDepth=.35f;
+            return Mathf.Lerp(Mathf.Lerp(Change(x,z),Change(x+1,z),tx),
+                Mathf.Lerp(Change(x,z+1),Change(x+1,z+1),tx),tz)>=disturbedDepth;
+
+            float Change(int i,int j)
+            {
+                long key=Key(i,j);
+                return edits.TryGetValue(key,out float height)?Math.Abs(height-BaseSample(key,i,j)):0;
+            }
+        }
+
         public float Height(MapPoint point)=>Height(point,true);
         internal float Height(MapPoint point,Dictionary<long,float> samples)=>Height(point,true,samples);
         internal float GroundHeight(MapPoint point)=>Height(point,false);

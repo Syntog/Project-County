@@ -4,7 +4,6 @@ Shader "County/Land"
     {
         _Contours("Contours", Float) = 0
         _Detail("Surface detail", 2D) = "gray" {}
-        _Woodland("Woodland mesh", Float) = 0
         _SeaLevel("Sea level", Float) = 0
         _Procedural("Generated world", Float) = 0
         [HideInInspector] _MapExtent("Map width (metres)", Float) = 804672
@@ -53,7 +52,7 @@ Shader "County/Land"
             #include "../Shaders/SurfaceSampling.cginc"
             #include "../Shaders/GroundCover.cginc"
             #include "../Shaders/SurveyActivity.cginc"
-            float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
+            float _Contours, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
             float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine, _Progressive, _Valleys;
             float4 _ReliefOffset;
             float _TerrainRange, _FineSurface;
@@ -190,7 +189,7 @@ Shader "County/Land"
                 if(_CountyDiagnosticMode>.5)
                 {
                     float light=.42+.34*saturate(dot(normalize(input.normal),normalize(float3(-.55,.79,.32))));
-                    if(_CountyDiagnosticMode<1.5&&_CountyDiagnosticTile.x>0&&_Woodland<.5)
+                    if(_CountyDiagnosticMode<1.5&&_CountyDiagnosticTile.x>0)
                     {
                         float2 local=mul(unity_WorldToObject,float4(input.world,1)).xz;
                         float2 edge=min(local,_CountyDiagnosticTile.x-local);
@@ -201,15 +200,10 @@ Shader "County/Land"
                             _CountyDiagnosticTile.w>.5?float3(1,.79,.27):float3(.86,.96,.98);
                         return float4(lerp(detail*light,borderColor,max(border.x,border.y)),1);
                     }
-                    return float4(float3(.30,.34,.38)*light*(_Woodland>.5?.64:1),1);
+                    return float4(float3(.30,.34,.38)*light,1);
                 }
                 float distanceToView=length(_WorldSpaceCameraPos-input.world);
                 float3 sun=normalize(float3(-.55,.79,.32));
-                if(_Woodland>.5)
-                {
-                    float treeLight=.70+.31*saturate(dot(normalize(input.normal),sun));
-                    return float4(input.color.rgb*treeLight,1);
-                }
 
                 float2 p=input.world.xz+_CountyLandOrigin.xy;
                 float2 local=input.world.xz+_CountyLandOrigin.zw+_ReliefOffset.xy;
@@ -421,8 +415,11 @@ Shader "County/Land"
                     float3 relief=upland*(.69+.62*cover.a);
                     // The ground camera sees the same material all the way to
                     // the horizon. Coarse tiles still need water and survey data.
-                    rgb*=lerp(float3(1,1,1),float3(.54,.79,.57),
-                        input.color.g*meadow*(1-saturate(worked+occupied+input.cover.w)));
+                    float woods=input.color.g*meadow*(1-saturate(worked+occupied+input.cover.w));
+                    float heightVariation=saturate(.48+(landscape.g-.5)*1.45+(broad.r-.5)*.62);
+                    float3 crowns=lerp(float3(.14,.25,.145),float3(.29,.40,.19),heightVariation);
+                    float canopy=smoothstep(850,3400,distanceToView)*_Progressive;
+                    rgb=lerp(rgb,lerp(rgb*float3(.54,.79,.57),crowns*light,canopy*.88),woods);
                     rgb=lerp(rgb,relief,_MapView*.78);
                     #if defined(COUNTY_CITY_PHASES)
                     rgb=CityPhaseTint(rgb,p,footprint);

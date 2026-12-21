@@ -76,6 +76,8 @@ public static class WorldGenerationCheck
         RiverProfileCheck.Verify();
         MountainRiverCheck.Verify();
         GroundCoverCheck.Verify();
+        ForestEditCheck.Verify();
+        ForestCheck.Verify();
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
         Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&

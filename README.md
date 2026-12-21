@@ -166,6 +166,31 @@ the ground material remains visible at a distance. The triangle limit for
 this layer, including contact shading, is 42,000 at Medium and below and
 95,000 at higher quality levels.
 
+### Forests and wilderness
+
+Natural woods draw on local moisture, exposure, slope and elevation.
+Look for gaps along dry ridges, hardwoods in sheltered draws, coastal
+pines and tropical island groves. Orchards keep their 12 m rows. The
+**Terrain Models** library supplies 64 tree forms with four distance meshes
+each, plus 64 forms of understory and deadwood. The largest tree has 1,998
+triangles. Yard trees and individual foundation shrubs use the opaque
+library meshes within the existing property batches.
+
+Each 16 by 16 survey patch gets the same plants at every visit. Their
+positions and species come from the original terrain and seed. Roots
+follow the current terrain triangles during refinement. Grading clears
+wild growth where the weighted change in surrounding ground heights
+reaches 35 cm. Undo restores the original plants. Roads, water, building
+pads, farm lanes and planted parcels use their own footprints. Existing
+saves already store these edits and require no migration.
+
+The regional view uses canopy color on the land surface. Closer views
+group up to 16 crowns per instance and draw individual trees by projected
+size. The forest renderer limits trees, understory, deadwood and contact
+shading together to 820,000 triangles on Medium and below, or 1,750,000
+on higher settings. It caps nearby contact shadows at 220 or 480. The
+ground-cover layer and property meshes have separate budgets.
+
 **PCW1 through PCW17 saves and full codes keep their original terrain and surveys.**
 PCW1–6 remain 1,000 miles across. PCW7–18 are 500 miles across.
 Entering just six digits uses PCW18 with the selected landscape and default
@@ -713,6 +738,16 @@ a lot, builds a street and verifies the saved result at Ultra and Medium.
 Use `PCW18-MT-360183-50-50-50-50` for cliff and talus views and
 `PCW18-RV-004812-84-36-67-50` for the bank and terrace. The log reports
 nearby instance and triangle counts for each view.
+For forests, run the test player with
+`-forestSmoke -worldCode PCW18-RH-360183-50-50-50-50` at 1920 by 1080.
+This captures eleven views including a forest road, grading before and
+after reload, and a planted orchard. Add `-forestMedium` for Medium or
+`-forestCensus` to independently count a million tree placements inside
+the overhead view. For timing, use `-forestProfile` in a separate run.
+It repeats a 480-frame descent, turn and return three times with frame
+limiting disabled, logging the 95th percentile and worst frame times.
+Counts cover submitted forest geometry. The profiler reports the peak
+of each counter independently. It excludes property and ground batches.
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.

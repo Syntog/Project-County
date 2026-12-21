@@ -22,13 +22,11 @@ namespace ProjectCounty.Foundation
         sealed class Surface
         {
             public GameObject Root;
-            public MeshFilter Land, Water, Grove;
+            public MeshFilter Land, Water;
             public bool Coast, Ocean, Lake;
             public (int south,int east,int north,int west) Seams;
             public (float sw,float se,float nw,float ne,(int,int,int,int) strides) Corners;
             public bool Dirty;
-            public bool TreesDirty;
-            public float RefreshTreesAt;
             public int LastUsed;
             public int LastMeshBuildFrame;
             public bool CropsDirty=true;
@@ -53,11 +51,18 @@ namespace ProjectCounty.Foundation
 
         readonly Transform root;
         readonly TerrainMap map;
-        readonly Material ground, woodland, water;
+        readonly Material ground, water;
         readonly Texture2D surfaceDetail;
         Texture2D worldCover,shoreDistance,waterCoverage;
         StreamTextures streamTextures;
         GroundScatter scatter;
+        readonly ForestRenderer forest;
+        internal bool HideForest {get;set;}
+        internal int ForestCount=>forest?.Count??0;
+        internal int ForestGroups=>forest?.Groups??0;
+        internal int ForestTriangles=>forest?.Triangles??0;
+        internal int ForestDraws=>forest?.Draws??0;
+        internal int ForestShadows=>forest?.Shadows??0;
         int AtlasStride=>map.SampleCount/WorldAtlas.Size;
         const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
@@ -109,17 +114,16 @@ namespace ProjectCounty.Foundation
         internal int GroundInstances=>scatter?.Count??0;
         internal int GroundTriangles=>scatter?.Triangles??0;
 
-        public TerrainTiles(Transform root,TerrainMap map)
+        public TerrainTiles(Transform root,TerrainMap map,WaterWorld liveWater=null)
         {
             this.root=root;this.map=map;
+            if(Application.isPlaying&&SystemInfo.supportsInstancing)forest=new ForestRenderer(map,liveWater);
             readCover=MeshSample;
             ground=new Material(Resources.Load<Shader>("CountyLand"));
             SurveyOverlay=new SuitabilityOverlay(map,ground);
             surfaceDetail=MakeSurfaceDetail();
             ground.SetTexture("_Detail",surfaceDetail);
             ground.SetFloat("_SeaLevel",WaterFlow.SeaLevel);
-            woodland=new Material(ground);
-            woodland.SetFloat("_Woodland",1);
             water=new Material(Resources.Load<Shader>("CountyWater"));
             map.WorldChanged+=ResetWorld;
             ResetWorld();
@@ -151,13 +155,12 @@ namespace ProjectCounty.Foundation
             DestroyGeometry(waterCoverage);
             worldCover=map.IsProcedural?MakeWorldCover(map.Atlas):null;
             ground.SetFloat("_MapExtent",(float)map.ExtentMetres);
-            woodland.SetFloat("_MapExtent",(float)map.ExtentMetres);
+            forest?.Reset();
             water.SetFloat("_MapExtent",(float)map.ExtentMetres);
             var shores=map.World?.Shores;
             streamTextures?.Dispose();
             streamTextures=StreamTextures.Bind(shores?.Streams,ground,water);
             ground.SetFloat("_Alpine",map.Atlas?.Alpine==true?1:0);
-            woodland.SetFloat("_Alpine",map.Atlas?.Alpine==true?1:0);
             shoreDistance=shores!=null?MakeShoreDistance(shores):null;
             waterCoverage=shores!=null?MakeWaterCoverage(shores):null;
             ground.SetTexture("_ShoreDistance",shoreDistance);
@@ -283,14 +286,19 @@ namespace ProjectCounty.Foundation
                     updatedCityParcels=UpdateCityParcels(tile,surface);
                     if(updatedCityParcels){remaining--;continue;}
                 }
-                if(surface.TreesDirty&&Time.unscaledTime>=surface.RefreshTreesAt)
-                {
-                    DestroyGeometry(surface.Grove.sharedMesh);
-                    surface.Grove.sharedMesh=Trees(tile);
-                    surface.TreesDirty=false;
-                    remaining--;
-                }
             }
+            if(!HideForest&&camera&&distance<12000&&forest!=null)
+            {
+                forest.Begin(camera,origin,distance,fine);
+                foreach(var tile in displayed)
+                {
+                    if(tile.Step>4)continue;
+                    var surface=tiles[tile];
+                    forest.Submit(tile.X,tile.Z,tile.Step,surface.Land.sharedMesh);
+                }
+                forest.Draw();
+            }
+            else forest?.Reset();
             if(progressive&&camera&&distance<1600&&SystemInfo.supportsInstancing)
             {
                 scatter??=new GroundScatter(map);
@@ -478,7 +486,7 @@ namespace ProjectCounty.Foundation
                 visible.Add(new WorkshopRenderDiagnostics.LandTile {
                     sampleX=tile.X,sampleZ=tile.Z,level=tile.Level,step=tile.Step,
                     sizeMeters=tile.Size*TerrainMap.Spacing,pendingHeightRebuild=surface.Dirty,
-                    rebuiltThisFrame=surface.LastMeshBuildFrame==frame,pendingTreeRebuild=surface.TreesDirty,
+                    rebuiltThisFrame=surface.LastMeshBuildFrame==frame,pendingTreeRebuild=forest?.Pending==true,
                     coast=surface.Coast,lake=surface.Lake,staticWaterVertices=waterMesh?waterMesh.vertexCount:0,
                     southStep=surface.Seams.south,eastStep=surface.Seams.east,
                     northStep=surface.Seams.north,westStep=surface.Seams.west
@@ -583,11 +591,9 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        void RefreshCover(Surface surface)
+        void RefreshCover(Tile tile,Surface surface)
         {
-            if(!surface.Grove)return;
-            surface.TreesDirty=true;
-            if(!progressive)return;
+            if(!progressive||tile.Step>4)return;
             surface.Dirty=true;
             surface.Details=null;
             surface.Revision++;
@@ -595,41 +601,45 @@ namespace ProjectCounty.Foundation
 
         void RefreshCityParcels(FarmBounds bounds)
         {
+            forest?.Invalidate(bounds.Expanded(10).Samples);
             foreach(var (tile,surface) in tiles)
             {
                 if(tile.Level<9)continue;
                 var area=bounds.Expanded(Math.Max(8,tile.Step*TerrainMap.Spacing*.6)).Samples;
                 if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
                 surface.CityParcelsDirty=true;
-                RefreshCover(surface);
+                RefreshCover(tile,surface);
             }
         }
 
         void ResetCityParcels()
         {
-            foreach(var surface in tiles.Values)
+            forest?.Reset();
+            foreach(var (tile,surface) in tiles)
             {
                 surface.CityParcelsDirty=true;
-                RefreshCover(surface);
+                RefreshCover(tile,surface);
             }
         }
 
         void RefreshFarm(TerrainMap.SampleArea area)
         {
+            forest?.Invalidate(area);
             foreach(var (tile,surface) in tiles)
             {
                 if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
                 surface.CropsDirty=true;
-                RefreshCover(surface);
+                RefreshCover(tile,surface);
             }
         }
 
         void ResetFarms()
         {
-            foreach(var surface in tiles.Values)
+            forest?.Reset();
+            foreach(var (tile,surface) in tiles)
             {
                 surface.CropsDirty=true;
-                RefreshCover(surface);
+                RefreshCover(tile,surface);
             }
         }
 
@@ -714,11 +724,6 @@ namespace ProjectCounty.Foundation
             int waterStep=shoreDistance?LastShoreStep:AtlasStride-1;
             if(surface.Ocean||surface.Lake||map.IsProcedural&&tile.Step<=waterStep&&NearWater(tile))
                 surface.Water=AddMesh(node,null,water,"Water");
-            if(tile.Level>=TerrainMap.Depth-2)
-            {
-                surface.Grove=AddMesh(node,null,woodland,"Woodland");
-                surface.TreesDirty=true;
-            }
         }
 
         bool NearWater(Tile tile)
@@ -766,6 +771,7 @@ namespace ProjectCounty.Foundation
 
         void Invalidate(TerrainMap.SampleArea area)
         {
+            forest?.Invalidate(area);
             foreach(var (tile,surface) in tiles)
             {
                 var seams=surface.Seams;
@@ -774,23 +780,20 @@ namespace ProjectCounty.Foundation
                 if(!area.Overlaps(tile.X-border,tile.Z-border,tile.Size+2*border))continue;
                 surface.Dirty=true;
                 surface.Revision++;
-                if(surface.Grove)
-                {
-                    surface.TreesDirty=true;
-                    surface.RefreshTreesAt=Time.unscaledTime+.22f;
-                }
             }
         }
 
         void RoadChanged(RoadNetwork.Path path,bool added)
         {
             var area=path.Area;
+            forest?.Invalidate(area);
             foreach(var (tile,surface) in tiles)
                 if(area.Overlaps(tile.X,tile.Z,tile.Size))surface.RoadCoverageDirty=true;
         }
 
         void RoadsReset()
         {
+            forest?.Reset();
             foreach(var surface in tiles.Values)surface.RoadCoverageDirty=true;
         }
 
@@ -865,8 +868,15 @@ namespace ProjectCounty.Foundation
                     {
                         double px=sx*TerrainMap.Spacing,pz=sz*TerrainMap.Spacing;
                         float score=map.Fertility(new MapPoint(px,pz));
+                        float woods=progressive?map.World.ForestCover(px,pz):map.Woodland(px,pz);
+                        if(progressive)
+                        {
+                            float outline=ForestHabitat.Coverage(map.Atlas.DetailKey,px,pz,woods);
+                            woods=Mathf.Lerp(outline,woods,Math.Clamp((step-4)/12f,0,1));
+                            if(step<=8&&map.ForestCleared(new MapPoint(px,pz)))woods=0;
+                        }
                         cover[index]=new Color32((byte)(Mathf.Clamp(score,0,100)*2.55f+.5f),
-                            (byte)(Mathf.Clamp01(map.Woodland(px,pz))*255),(byte)(step*255/AtlasStride),
+                            (byte)(Mathf.Clamp01(woods)*255),(byte)(step*255/AtlasStride),
                             score<0?(byte)0:(byte)255);
                         if(masks!=null)
                         {
@@ -1239,123 +1249,6 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        Mesh Trees(Tile tile)
-        {
-            var v=new List<Vector3>();var triangles=new List<int>();var colors=new List<Color>();
-            int stride=2*tile.Step;
-            double unit=TerrainMap.Spacing*stride;
-            for(int j=0;j<TerrainMap.TileResolution/2;j++)
-            for(int i=0;i<TerrainMap.TileResolution/2;i++)
-            {
-                int sx=tile.X/stride+i,sz=tile.Z/stride+j;
-                float roll=Roll(sx,sz);
-                double x=(sx+.12+.76*roll)*unit,z=(sz+.12+.76*Roll(sz,sx+83))*unit;
-                var address=new MapPoint(x,z);
-                var field=map.Farms.PlotAt(address);
-                bool plantedForest=field!=null&&field.Wooded;
-                if(plantedForest?roll>.86f:roll<.30f||roll>map.Woodland(x,z)*.86f)continue;
-                if(map.IsProcedural?map.WaterKind(x,z)!=0:x<TerrainMap.ShoreX(z)+85||TerrainMap.LakeDistance(x,z)<1.15)continue;
-                double tx=x-tile.X*TerrainMap.Spacing,tz=z-tile.Z*TerrainMap.Spacing;
-                float h=map.Height(address);
-                if(h<4||map.Roads.ClearsTrees(address)||map.Towns.ClearsTrees(address)||
-                    (plantedForest&&InFarmLane(field.Owner,address))||
-                    (!plantedForest&&(field!=null||map.Farms.At(address)!=null))||
-                    map.Gradient(address).magnitude>.78f)continue;
-                Vector3 point=new Vector3((float)tx,h,(float)tz);
-                float size=(6+7*roll)*Mathf.Sqrt(tile.Step), radius=(2+2.5f*roll)*tile.Step;
-                var tone=Color.Lerp(new Color(.12f,.25f,.14f),new Color(.31f,.43f,.23f),Roll(sx+49,sz));
-                TreeCone(v,triangles,colors,point+Vector3.up*size*.24f,radius,size*.73f,tone);
-                TreeCone(v,triangles,colors,point+Vector3.up*size*.49f,radius*.74f,size*.65f,tone*1.10f);
-            }
-            if(tile.Step==1&&map.Farms.HasPlots)Orchards(tile,v,triangles,colors);
-            if(v.Count==0)return null;
-            var mesh=new Mesh {name="Woodland canopy"};
-            mesh.SetVertices(v);mesh.SetTriangles(triangles,0);mesh.SetColors(colors);mesh.RecalculateNormals();
-            return mesh;
-        }
-
-        // A divided orchard can extend between the new yard and the road.
-        // Leave enough room here for a tree crown on both sides of the lane.
-        static bool InFarmLane(FarmSimulation.Farm farm,MapPoint point)
-        {
-            double x=point.X-farm.Home.X,z=point.Z-farm.Home.Z;
-            var axis=farm.FieldAxis;
-            double along=z*axis.x-x*axis.y;
-            return along>=0&&along<=43&&Math.Abs(x*axis.x+z*axis.y)<4.5;
-        }
-
-        // Add the trees to the existing close-up tile mesh. Every tree is
-        // addressed by its world row and column, never by parcel or tile ID.
-        // Cutting a field or changing owner therefore leaves the rest in place.
-        void Orchards(Tile tile,List<Vector3> vertices,List<int> faces,List<Color> colors)
-        {
-            const double spacing=12;
-            double left=tile.X*TerrainMap.Spacing,bottom=tile.Z*TerrainMap.Spacing,span=tile.Size*TerrainMap.Spacing;
-            var origin=new MapPoint(left,bottom);
-            Dictionary<long,float> samples=null;
-            foreach(var plot in map.Farms.PlotsIn(left,bottom,left+span,bottom+span))
-            {
-                if(plot.Record.land!=FarmLand.Orchard)continue;
-                var interior=Clipper2Lib.Clipper.InflatePaths(plot.Paths,-3*FarmPlotGeometry.Units,
-                    Clipper2Lib.JoinType.Miter,Clipper2Lib.EndType.Polygon);
-                if(interior.Count==0)continue;
-                var bounds=new FarmBounds(Math.Max(plot.Bounds.Left,left),Math.Max(plot.Bounds.Bottom,bottom),
-                    Math.Min(plot.Bounds.Right,left+span),Math.Min(plot.Bounds.Top,bottom+span));
-                double a=FarmFieldMask.RowAngle(plot.Record)*(2*Math.PI/255)-Math.PI;
-                double u=Math.Cos(a),v=Math.Sin(a);
-                var middle=bounds.Center;
-                double col=(middle.X*u+middle.Z*v)/spacing,row=(middle.Z*u-middle.X*v)/spacing;
-                double dx=(bounds.Width*Math.Abs(u)+bounds.Height*Math.Abs(v))/(2*spacing);
-                double dz=(bounds.Height*Math.Abs(u)+bounds.Width*Math.Abs(v))/(2*spacing);
-                for(int j=(int)Math.Ceiling(row-dz);j<=row+dz;j++)
-                for(int i=(int)Math.Ceiling(col-dx);i<=col+dx;i++)
-                {
-                    var p=new MapPoint((i*u-j*v)*spacing,(j*u+i*v)*spacing);
-                    if(!bounds.Contains(p)||p.X>=left+span||p.Z>=bottom+span||
-                        !FarmPlotGeometry.Contains(interior,p)||InFarmLane(plot.Owner,p)||map.Roads.ClearsTrees(p))continue;
-                    samples??=new Dictionary<long,float>();
-                    var foot=p.RelativeTo(origin,map.Height(p,samples));
-                    float seed=Roll(i,j);
-                    var leaf=Color.Lerp(new Color(.16f,.34f,.12f),new Color(.39f,.53f,.15f),Roll(j,i+9));
-                    TreeCone(vertices,faces,colors,foot-Vector3.up*.7f,.33f,3.8f,new Color(.36f,.24f,.16f));
-                    // Two rings and a rounded crown read differently from the
-                    // pointed evergreens used on a wooded parcel.
-                    const int sides=5;
-                    float width=2.1f+.55f*seed;
-                    int start=vertices.Count;
-                    vertices.Add(foot+Vector3.up*(4.4f+seed));colors.Add(leaf*1.16f);
-                    vertices.Add(foot+Vector3.up*1.23f);colors.Add(leaf*.54f);
-                    for(int k=0;k<sides;k++)
-                    {
-                        float angle=k*(Mathf.PI*2/sides)+seed;
-                        Vector3 offset=new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))*width;
-                        vertices.Add(foot+offset*.78f+Vector3.up*(3.7f+seed*.65f));colors.Add(leaf);
-                        vertices.Add(foot+offset+Vector3.up*(1.9f+seed*.4f));colors.Add(leaf*.76f);
-                        int m=start+2+k*2,n=start+2+((k+1)%sides)*2;
-                        faces.Add(start);faces.Add(n);faces.Add(m);
-                        faces.Add(m);faces.Add(n);faces.Add(m+1);
-                        faces.Add(m+1);faces.Add(n);faces.Add(n+1);
-                        faces.Add(start+1);faces.Add(m+1);faces.Add(n+1);
-                    }
-                }
-            }
-        }
-
-        static void TreeCone(List<Vector3> vertices,List<int> triangles,List<Color> colors,Vector3 point,float width,float height,Color tone)
-        {
-            const int sides=5;
-            int start=vertices.Count;
-            vertices.Add(point+Vector3.up*height);
-            colors.Add(tone);
-            for(int i=0;i<sides;i++)
-            {
-                float angle=i*2*Mathf.PI/sides;
-                vertices.Add(point+new Vector3(Mathf.Cos(angle)*width,0,Mathf.Sin(angle)*width));
-                colors.Add(tone);
-                triangles.Add(start);triangles.Add(start+1+(i+1)%sides);triangles.Add(start+1+i);
-            }
-        }
-
         public void Dispose()
         {
             SurveyOverlay.Dispose();
@@ -1369,7 +1262,8 @@ namespace ProjectCounty.Foundation
             map.Farms.Reset-=ResetFarms;
             foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
-            DestroyGeometry(ground);DestroyGeometry(woodland);DestroyGeometry(water);
+            forest?.Dispose();
+            DestroyGeometry(ground);DestroyGeometry(water);
             DestroyGeometry(surfaceDetail);
             if(scatter!=null)DestroyGeometry(scatter.Footprint);
             streamTextures?.Dispose();

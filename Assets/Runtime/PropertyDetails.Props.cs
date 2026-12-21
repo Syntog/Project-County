@@ -237,31 +237,60 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void Tree(float x,float y,float z,float radius,int key)
+        // Opaque A07 and C06 share the existing property mesh. Copy the eight
+        // source buffers once, including their linear vertex colors. The yard
+        // shader is unlit, so bake a little crown relief into these colors.
+        sealed class YardPlant
         {
-            bool pine=Roll(140+key)<.33f;
-            Color green=Foliage[Pick(155+key,4)];
-            Box(x,y-.32f,z,.36f,radius*1.48f+.32f,.36f,Timber);
-            Crown(x,y+radius*.79f,z,radius,radius*(pine?2.45f:1.82f),green,pine);
-            if(pine)Crown(x,y+radius*1.81f,z,radius*.77f,radius*2.14f,green*1.13f,true);
-        }
+            public readonly Vector3[] Points;
+            public readonly Color[] Colors;
+            public readonly int[] Indices;
+            public readonly float Radius;
 
-        void Crown(float x,float y,float z,float radius,float height,Color color,bool pine)
-        {
-            Vector3 Ring(int i,float r,float h)=>at(x+r*radius*Mathf.Cos(i*Mathf.PI/3),y+h*height,z+r*radius*Mathf.Sin(i*Mathf.PI/3));
-            for(int i=0;i<6;i++)
+            public YardPlant(string family,int form)
             {
-                var a=Ring(i,1,pine?.09f:.41f);var b=Ring(i+1,1,pine?.09f:.41f);
-                triangle(at(x,y,z),a,b,color*.69f);
-                Color shade=color*(.84f+.055f*i);
-                if(pine)triangle(a,b,at(x,y+height,z),shade);
-                else
+                var mesh=Resources.Load<Mesh>($"CountyForest/MC_{family}_{form+1:D2}_LOD2");
+                Points=mesh.vertices;
+                Colors=mesh.colors;
+                Indices=mesh.triangles;
+                var normals=mesh.normals;
+                bool gamma=QualitySettings.activeColorSpace==ColorSpace.Gamma;
+                for(int i=0;i<Points.Length;i++)
                 {
-                    var c=Ring(i+1,.59f,.87f);var d=Ring(i,.59f,.87f);
-                    quad(a,b,c,d,shade);
-                    triangle(c,d,at(x,y+height,z),color*1.16f);
+                    var p=Points[i];
+                    Radius=Mathf.Max(Radius,Mathf.Sqrt(p.x*p.x+p.z*p.z));
+                    Color c=Colors[i]*(.84f+.28f*normals[i].y);
+                    Colors[i]=gamma?c.gamma:c;
                 }
             }
+        }
+        static readonly YardPlant[] yardPlants=new YardPlant[8];
+
+        void Plant(float x,float y,float z,float radius,int key,bool tree)
+        {
+            int form=ForestHabitat.Form(seed,key,tree?0:1);
+            int model=(tree?24:84)+form;
+            var plant=yardPlants[(tree?0:4)+form]??=new YardPlant(tree?"A07":"C06",form);
+            uint id=unchecked(seed+(uint)(key+(tree?140:80))*0x9e3779b9u);
+            var turn=Quaternion.Euler(0,ForestHabitat.Yaw(model,id),0);
+            var scale=ForestHabitat.Scale(model,id);
+            // Fit the actual crown about its root, including asymmetric limbs.
+            // The radius bound holds at every turn inside the original reserve.
+            scale.x=scale.z=Mathf.Min(scale.x,radius/plant.Radius);
+            scale.y=Mathf.Min(scale.y,scale.x*1.22f);
+            float tone=Roll((tree?155:110)+key);
+            Color tint=new(.87f+.22f*tone,.94f+.10f*tone,1.05f-.23f*tone);
+            int first=plantingBatch.vertices.Count;
+            y-=tree?.09f:.045f;
+            for(int i=0;i<plant.Points.Length;i++)
+            {
+                var p=turn*Vector3.Scale(plant.Points[i],scale);
+                plantingBatch.vertices.Add(at(x+p.x,y+p.y,z+p.z));
+                Color color=plant.Colors[i]*tint;
+                color.a=1;
+                plantingBatch.colors.Add(color);
+            }
+            foreach(int index in plant.Indices)plantingBatch.indices.Add(first+index);
         }
     }
 }

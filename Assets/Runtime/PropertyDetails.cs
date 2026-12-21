@@ -22,6 +22,7 @@ namespace ProjectCounty.Foundation
         readonly Func<float,float,float,Vector3> at;
         readonly Action<Vector3,Vector3,Vector3,Color> triangle;
         readonly Action<Vector3,Vector3,Vector3,Vector3,Color> quad;
+        (List<Vector3> vertices,List<Color> colors,List<int> indices) plantingBatch;
         readonly List<Rect> occupied=new(20);
         readonly List<Vector2[]> rings=new();
         // Each yard samples the same terrain grid repeatedly. The cache lives for one mesh build.
@@ -123,6 +124,7 @@ namespace ProjectCounty.Foundation
         internal void Draw(float peak,bool duplex,bool flatRoof,List<Vector3> vertices,List<Color> colors,List<int> indices,
             RanchSpec ranch=null,RuralLane lane=null)
         {
+            plantingBatch=(vertices,colors,indices);
             if(lane!=null){RuralYard(ranch,lane);return;}
             if(ranch!=null){RanchYard(ranch);return;}
             occupied.Add(Area(0,0,width*2+.52f,depth*2+.52f));
@@ -498,7 +500,7 @@ namespace ProjectCounty.Foundation
                 float z=i<7?-depth-3-Roll(40+i)*14:depth-2-Roll(40+i)*depth;
                 float radius=1.25f+Roll(60+i)*1.53f;
                 if(!Reserve(x,z,radius*2+.3f,radius*2+.3f,1.8f,out _))continue;
-                Tree(x,Ground(x,z),z,radius,i);
+                Plant(x,Ground(x,z),z,radius,i,true);
                 trees--;
             }
             int shrubs=sparse?2:2+Pick(18,6);
@@ -513,7 +515,7 @@ namespace ProjectCounty.Foundation
                     Box(x,y+.29f,z,.98f,.26f,.76f,leaves);
                     for(int j=-1;j<=1;j++)Box(x+j*.3f,y+.55f,z+j*.13f,.22f,.15f,.24f,j==0?Trim:accent);
                 }
-                else Crown(x,y-.09f,z,.55f,.67f+Roll(80+i)*.56f,Foliage[Pick(110+i,4)],false);
+                else Plant(x,y,z,.55f,i,false);
             }
         }
 

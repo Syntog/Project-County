@@ -486,5 +486,32 @@ namespace ProjectCounty.Foundation
             Grid(x,z,out int i,out float u,out float v);
             return Clamp(.01f*Field(Atlas.Forest,i,u,v)+.24f*Noise(x,z,465,776)+.12f*Noise(x,z,139,774));
         }
+
+        // The refined river can expose a bank inside four wet atlas cells.
+        // Extend the surrounding woodland across that gap for drawing only.
+        // The survey and farm simulation keep their original Woodland values.
+        internal float ForestCover(double x,double z)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            var water=Atlas.Water;
+            var trees=Atlas.Forest;
+            float woods=Lerp(Lerp(Bank(i),Bank(i+1),u),Lerp(Bank(i+N),Bank(i+N+1),u),v);
+            return Clamp(.01f*woods+.24f*Noise(x,z,465,776)+.12f*Noise(x,z,139,774));
+
+            float Bank(int cell)
+            {
+                if(water[cell]==0)return trees[cell];
+                int cx=cell%N,cz=cell/N;
+                int sum=0,count=0;
+                for(int j=Math.Max(0,cz-1);j<=Math.Min(N-1,cz+1);j++)
+                for(int k=Math.Max(0,cx-1);k<=Math.Min(N-1,cx+1);k++)
+                {
+                    int q=j*N+k;
+                    if(water[q]!=0)continue;
+                    sum+=trees[q];count++;
+                }
+                return count>0?sum/(float)count:0;
+            }
+        }
     }
 }

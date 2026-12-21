@@ -146,7 +146,7 @@ namespace ProjectCounty.Foundation
             cameraView.backgroundColor=new Color(.53f,.68f,.72f);
             var scenery=new GameObject("Streamed terrain tiles");
             scenery.transform.SetParent(transform,false);
-            tiles=new TerrainTiles(scenery.transform,map);
+            tiles=new TerrainTiles(scenery.transform,map,water);
             cityPhases.Initialize(map,tiles.Ground);
             var indicator=new GameObject("Sculpting footprint",typeof(LineRenderer));
             indicator.layer=WorkshopCapture.OverlayLayer;

@@ -57,7 +57,8 @@ namespace ProjectCounty.Foundation
             bool mountainRiver=Array.IndexOf(args,"-mountainRiverSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
             bool materials=Array.IndexOf(args,"-materialSmoke")>=0;
-            bool detail=riverFix||mountainRiver||valley||materials||Array.IndexOf(args,"-detailSmoke")>=0;
+            bool forests=Array.IndexOf(args,"-forestSmoke")>=0;
+            bool detail=riverFix||mountainRiver||valley||materials||forests||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -112,6 +113,7 @@ namespace ProjectCounty.Foundation
                 else if(riverFix)Debug.Log("World smoke passed. Replayed all five Coastal river reports with contours and regional roads.");
                 else if(mountainRiver)Debug.Log("World smoke passed. Replayed the selected river reports with contours and regional roads.");
                 else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
+                else if(forests)Debug.Log("World smoke passed. Forest camera route completed.");
                 else if(materials)Debug.Log("World smoke passed. Verified ground and survey at both quality levels with trees hidden.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -143,7 +145,7 @@ namespace ProjectCounty.Foundation
                 yield return null;
             }
             if(session.GeneratingRoads||!map.StarterRoadsInitialized||!AllCitiesConnected(map)||map.Farms.Farms.Count!=0)
-            {Fail("Starter roads failed at 10×: "+session.GeneratedRoadStatus);yield break;}
+            {Fail("Starter roads failed at 10Ã—: "+session.GeneratedRoadStatus);yield break;}
             session.SetAutomaticFarms(false);
             var city=map.Jurisdictions.Find("kingsford");
             var originalFocus=workshopType.GetField("focus",privateInstance).GetValue(workshop);
@@ -171,7 +173,7 @@ namespace ProjectCounty.Foundation
                 restored.Roads.Roads.Count!=map.Roads.Roads.Count||!AllCitiesConnected(restored))
             {Fail("Saving the generated map lost roads, city connections or the farm toggle.");yield break;}
             Debug.Log("Starter roads passed: all "+CountCities(map)+" cities in one junction grid, "+generationFrames+
-                " interactive generation frames at 10×, and saved roads and farm setting.");
+                " interactive generation frames at 10Ã—, and saved roads and farm setting.");
 
             var mirror=new TerrainMap();
             using var guest=new TerrainSession(mirror);
@@ -618,11 +620,196 @@ namespace ProjectCounty.Foundation
                     Shot((mountainRiver?"mountain-river-":"river-")+name,true);
                 }
             }
+            IEnumerator ForestSweep(GeneratedWorld world)
+            {
+                var terrain=Read<TerrainMap>("map");
+                var session=Read<TerrainSession>("session");
+                var tiles=Read<TerrainTiles>("tiles");
+                session.SetSimulationSpeed(0);
+                Write("contours",false);
+                Call("SelectArea",(object)null);
+                var args=Environment.GetCommandLineArgs();
+                bool profile=Array.IndexOf(args,"-forestProfile")>=0;
+                bool medium=Array.IndexOf(args,"-forestMedium")>=0;
+                QualitySettings.SetQualityLevel(Array.IndexOf(QualitySettings.names,medium?"Medium":"Ultra"),true);
+                QualitySettings.vSyncCount=0;
+                Application.targetFrameRate=-1;
+                // A level stretch inside dense woodland, independent of the current
+                // renderer. Use the same site for the uncut, edited and reloaded views.
+                MapPoint site=default;
+                double best=-1;
+                for(int j=96;j<WorldAtlas.Size-96;j+=9)
+                for(int i=96;i<WorldAtlas.Size-96;i+=9)
+                {
+                    int cell=j*WorldAtlas.Size+i;
+                    if(terrain.Atlas.Forest[cell]<93)continue;
+                    double x=(i+.5)*world.CellSize,z=(j+.5)*world.CellSize;
+                    var p=new MapPoint(x,z);
+                    if(terrain.Woodland(x,z)<.9f||terrain.Height(p)<15)continue;
+                    float total=0;
+                    for(int n=-2;n<=2;n++)
+                    for(int m=-2;m<=2;m++)
+                        total+=terrain.Woodland(x+110*m,z+110*n);
+                    if(total<22)continue;
+                    double grade=0;
+                    for(int s=-3;s<=3;s++)
+                        grade=Math.Max(grade,terrain.Gradient(new MapPoint(x+76*s,z)).magnitude);
+                    if(total-50*grade<=best||grade>.11)continue;
+                    best=total-50*grade;
+                    site=p;
+                }
+                Check(best>0,"No forest test site.");
+                MapPoint At(double dx,double dz)=>new(site.X+dx,site.Z+dz);
+                void Aim(MapPoint point,float range,float pitch,float heading)
+                {
+                    Call("SetFocus",point.X,point.Z);
+                    Write("heading",heading);Write("pitch",pitch);Write("range",range);
+                }
+                IEnumerator View(string name,MapPoint point,float range,float pitch,float heading)
+                {
+                    Aim(point,range,pitch,heading);
+                    var settle=SettleTerrain();
+                    while(settle.MoveNext())yield return settle.Current;
+                    if(name is "orchard" or "apple")
+                    {
+                        // Parcel textures have a separate frame budget. Make
+                        // sure the visible row material has caught up too.
+                        var scenery=workshop.transform.Find("Streamed terrain tiles");
+                        var props=new MaterialPropertyBlock();
+                        var p=point.RelativeTo(Read<MapPoint>("origin"));
+                        bool ready=false;
+                        for(int attempt=0;attempt<600&&!ready;attempt++)
+                        {
+                            foreach(Transform tile in scenery)
+                            {
+                                if(!tile.gameObject.activeInHierarchy)continue;
+                                var land=tile.Find("Land").GetComponent<MeshRenderer>();
+                                var bounds=land.bounds;
+                                if(!bounds.Contains(new Vector3(p.x,bounds.center.y,p.z)))continue;
+                                land.GetPropertyBlock(props);
+                                if(props.GetTexture("_CountyFarmMask")){ready=true;break;}
+                            }
+                            if(!ready)yield return null;
+                        }
+                        Check(ready,"Orchard rows never reached the ground renderer.");
+                    }
+                    yield return null;
+                    Check(terrain.World==world&&Read<MapPoint>("focus").Equals(point),"Forest camera drift.");
+                    Debug.Log(FormattableString.Invariant(
+                        $"Forest view {name} x={point.X:F2} z={point.Z:F2} range={range} trees={tiles.ForestCount} groups={tiles.ForestGroups} tris={tiles.ForestTriangles} draws={tiles.ForestDraws} shadows={tiles.ForestShadows}"));
+                    Check(tiles.ForestTriangles<=(medium?820000:1750000),"Forest exceeded triangle budget.");
+                    if(name=="region")
+                    {
+                        Check(tiles.ForestCount==0&&tiles.ForestGroups==0,"Trees still drawn at regional height.");
+                        if(Array.IndexOf(args,"-forestCensus")>=0)
+                        {
+                            // Independent, untimed count inside the camera footprint.
+                            // This pass never submits the counted trees to the GPU.
+                            var bounds=new Vector3[128];
+                            for(int i=0;i<bounds.Length;i++)
+                            {
+                                string id=$"MC_{(char)('A'+i/32)}{i/4%8+1:D2}_{i%4+1:D2}_LOD0";
+                                bounds[i]=Resources.Load<Mesh>("CountyForest/"+id).bounds.size;
+                            }
+                            const int n=ForestPatch.Size;
+                            var cam=Read<Camera>("cameraView");
+                            int cx=(int)(site.X/TerrainMap.Spacing)/n,cz=(int)(site.Z/TerrainMap.Spacing)/n;
+                            int count=0,total=0;
+                            for(int j=-73;j<73&&count<1000000;j++)
+                            for(int i=-73;i<73&&count<1000000;i++)
+                            {
+                                var patch=new ForestPatch(terrain,(cx+i)*n,(cz+j)*n,bounds);
+                                var corner=new MapPoint(patch.X*TerrainMap.Spacing,patch.Z*TerrainMap.Spacing)
+                                    .RelativeTo(Read<MapPoint>("origin"));
+                                foreach(var item in patch.Plants)
+                                {
+                                    if(item.Model>=64)continue;
+                                    var pos=corner+item.Root;
+                                    var uv=cam.WorldToViewportPoint(pos);
+                                    if(uv.z>0&&uv.x>0&&uv.x<1&&uv.y>0&&uv.y<1)count++;
+                                }
+                                if(++total%120==0)yield return null;
+                            }
+                            Check(count>=1000000&&tiles.ForestTriangles==0,"Regional forest stress check failed.");
+                            Debug.Log($"Forest census reached {count} tree positions across {total} patches with zero tree geometry.");
+                        }
+                    }
+                    if(name=="grove")Check(tiles.ForestCount>8,"Empty grove.");
+                    Shot("forest-"+name+(medium?"-medium":"-ultra"),true);
+                }
+                IEnumerable<IEnumerator> Views()
+                {
+                    yield return View("region",site,45000,90,0);
+                    yield return View("ridges",site,5400,54,22);
+                    yield return View("stands",site,1930,52,22);
+                    yield return View("grove",site,515,43,22);
+                    yield return View("crown",site,115,35,22);
+                    yield return View("trail",site,48,27,22);
+                }
+                if(!profile)
+                    foreach(var view in Views())
+                        while(view.MoveNext())yield return view.Current;
+                bool road=session.BuildRoad(RoadRequest.Between(At(-244,0),At(244,0),null,type:RoadType.PavedCounty));
+                Check(road,"Forest road failed.");
+                var lot=At(-56,63);
+                terrain.BeginStroke();
+                terrain.Dab(lot,46,1,2,BrushMode.Flatten,terrain.Height(lot)-3);
+                terrain.EndStroke();
+                if(profile)
+                {
+                    Aim(site,45000,90,0);
+                    var prime=SettleTerrain();
+                    while(prime.MoveNext())yield return prime.Current;
+                    Debug.Log($"Forest hardware {SystemInfo.processorType} / {SystemInfo.graphicsDeviceName} / {Screen.width}x{Screen.height} / {QualitySettings.names[QualitySettings.GetQualityLevel()]}");
+                    for(int run=0;run<3;run++)
+                    {
+                        const int steps=480;
+                        var ms=new double[steps];
+                        int trees=0,groups=0,shadows=0,triangles=0,draws=0;
+                        double previous=Time.realtimeSinceStartupAsDouble;
+                        for(int frameIndex=0;frameIndex<steps;frameIndex++)
+                        {
+                            float s=frameIndex/(steps-1f);
+                            float zoom=Mathf.SmoothStep(0,1,Mathf.Min(s,1-s)*2.75f);
+                            Aim(site,45000*Mathf.Pow(58f/45000,zoom),90-66*zoom,90+158*Mathf.SmoothStep(0,1,(s-.38f)*4));
+                            yield return null;
+                            double now=Time.realtimeSinceStartupAsDouble;
+                            ms[frameIndex]=(now-previous)*1000;previous=now;
+                            trees=Math.Max(trees,tiles.ForestCount);
+                            groups=Math.Max(groups,tiles.ForestGroups);
+                            shadows=Math.Max(shadows,tiles.ForestShadows);
+                            triangles=Math.Max(triangles,tiles.ForestTriangles);
+                            draws=Math.Max(draws,tiles.ForestDraws);
+                        }
+                        Array.Sort(ms);
+                        Debug.Log(FormattableString.Invariant(
+                            $"Forest run {run+1} p95={ms[(steps*95/100)-1]:F2} worst={ms[steps-1]:F2} trees={trees} groups={groups} tris={triangles} draws={draws} shadows={shadows}"));
+                    }
+                    yield break;
+                }
+                var clearing=View("clearing",lot,211,62,15);
+                while(clearing.MoveNext())yield return clearing.Current;
+                var street=View("road",site,74,23,90);
+                while(street.MoveNext())yield return street.Current;
+                var saved=terrain.CreateSave(null);
+                session.LoadSave(TerrainMap.ParseSave(saved,terrain));
+                session.SetSimulationSpeed(0);
+                var restored=View("restored",lot,211,62,15);
+                while(restored.MoveNext())yield return restored.Current;
+                terrain.Farms.Receive(new FarmRecord{id=1,accessRoad=1,x=site.X+60,z=site.Z+35,
+                    parcels=new[]{new FarmParcel{id=1,land=FarmLand.Orchard,
+                        rings=FarmPlotGeometry.Rings(FarmPlotGeometry.Box(new FarmBounds(
+                            site.X+6,site.Z+57,site.X+165,site.Z+197)))}}});
+                var rows=View("orchard",At(85,122),188,51,22);
+                while(rows.MoveNext())yield return rows.Current;
+                var apple=View("apple",At(85,122),57,27,15);
+                while(apple.MoveNext())yield return apple.Current;
+            }
             IEnumerator MaterialSweep(GeneratedWorld world)
             {
                 var session=Read<TerrainSession>("session");
                 var terrain=Read<TerrainMap>("map");
-                var scenery=workshop.transform.Find("Streamed terrain tiles");
+                Read<TerrainTiles>("tiles").HideForest=true;
                 session.SetSimulationSpeed(0);
                 Write("contours",false);
                 Call("SelectArea",(object)null);
@@ -648,9 +835,6 @@ namespace ProjectCounty.Foundation
                             "Material camera did not settle at "+name);
                         Check(terrain.Height(p)==elevation&&terrain.Fertility(p)==soil&&
                             terrain.Suitability.At(p.X,p.Z).Equals(survey),"Graphics changed ground or survey at "+name);
-                        foreach(Transform tile in scenery)
-                            if(tile.gameObject.activeInHierarchy&&tile.Find("Woodland") is Transform trees)
-                                trees.GetComponent<MeshRenderer>().forceRenderingOff=true;
                         var rendered=Read<TerrainTiles>("tiles");
                         Check(rendered.GroundTriangles<=(setting==high?95000:42000),"Ground detail exceeded its triangle limit.");
                         if(name is "patch" or "stone" or "sediment")
@@ -723,7 +907,7 @@ namespace ProjectCounty.Foundation
                     foreach(var view in Views())
                         while(view.MoveNext())yield return view.Current;
                 }
-                finally {QualitySettings.SetQualityLevel(quality,true);}
+                finally {Read<TerrainTiles>("tiles").HideForest=false;QualitySettings.SetQualityLevel(quality,true);}
             }
             IEnumerator DetailSweep(GeneratedWorld world,bool valley)
             {
@@ -1688,6 +1872,7 @@ namespace ProjectCounty.Foundation
                     folder=Path.Combine(folder,captureRecipe.Code);
                     Directory.CreateDirectory(folder);
                 }
+                double forestStart=Time.realtimeSinceStartupAsDouble;
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
                 if(riverReports)
@@ -1695,6 +1880,16 @@ namespace ProjectCounty.Foundation
                     while(!Ready())yield return null;
                     var reports=RiverReports(Accept(),mountainRiverSmoke);
                     while(reports.MoveNext())yield return reports.Current;
+                    yield break;
+                }
+                if(Array.IndexOf(smokeArgs,"-forestSmoke")>=0)
+                {
+                    while(!Ready())yield return null;
+                    var accepted=Accept();
+                    yield return null;
+                    Debug.Log($"Forest generation {accepted.Recipe.Code} elapsed={Time.realtimeSinceStartupAsDouble-forestStart:F2}s");
+                    var sweep=ForestSweep(accepted);
+                    while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }
                 if(Array.IndexOf(smokeArgs,"-materialSmoke")>=0)
