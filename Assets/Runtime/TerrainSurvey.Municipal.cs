@@ -96,7 +96,9 @@ namespace ProjectCounty.Foundation
             // Each ray stays inside the disc already checked against county
             // edges and all previous settlements by TrySite.
             if(seat)reserve.Field=OpenField(world,site,radius);
-            limits=TownOutline(world,center,radius*Cell,Math.Max(0,axis),seat);
+            limits=recipe.version>=13
+                ? TerrainLimits(world,center,radius*Cell,Math.Max(0,axis),site.Index)
+                : TownOutline(world,center,radius*Cell,Math.Max(0,axis),seat);
             // Charge the enclosing disc, a conservative bound on polygon area.
             reserve.Remaining=Math.Max(0,reserve.Remaining-Math.PI*Square(radius));
             return true;

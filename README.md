@@ -48,7 +48,7 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW12** worlds calculate state and county counts from dry land.
+New **PCW13** worlds calculate state and county counts from dry land.
 **World overview** shows both totals after the survey finishes. The counts
 are read-only. Oceans, lakes and rivers are excluded, and cells along a
 shore count only their fraction of land.
@@ -110,9 +110,9 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW12-CO-731946-50-50-50-50-R` is a Coastal map with regional
+For example, `PCW13-CO-731946-50-50-50-50-R` is a Coastal map with regional
 roads. Its 153,811 square miles of land yield three states and 162 counties.
-PCW11 and PCW12 codes contain the landscape, seed, four terrain settings and any
+PCW11 through PCW13 codes contain the landscape, seed, four terrain settings and any
 farmland or road options. Both counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
 
@@ -124,13 +124,15 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW11 saves and full codes keep their original surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–11 remain 500 miles across. To try
+**PCW1 through PCW12 saves and full codes keep their original surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–12 remain 500 miles across. To try
 the new survey, paste an old code into **New world**, choose **Apply**, then
-choose **Use PCW12**. The new preview has its own code. Upgrading a PCW11
-landscape preserves its states, counties and permanent seats. Other sites,
-municipal limits and roads can change. Upgrading an earlier code can also
-change county assignments. Buildings and edits stay in the original save.
+choose **Use PCW13**. The new preview has its own code. Upgrading a PCW12
+landscape keeps the terrain, states, counties, seats and other settlement
+locations. Starting city limits and the fields around them can change.
+Upgrading PCW11 also preserves states, counties and seats. Other sites and
+roads can change. Earlier codes may also change county assignments.
+Buildings and edits stay in the original save.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -202,12 +204,16 @@ a town, or let industrial demand start one. Farms cannot start towns.
 
 The survey favors river crossings, sheltered harbors, fertile districts,
 timber and low passes. Every site needs usable ground for a street and
-adjacent lots. In PCW12 the survey also tests an approach beyond the starter
+adjacent lots. Since PCW12 the survey also tests an approach beyond the starter
 street before accepting another settlement. These checks run even with
 **No roads**, so the same terrain gives the same sites in both modes.
 
-Starting limits follow usable ground along the approach. They pull back
-from steep slopes, poor drainage and riverbanks. The survey leaves at least
+Starting limits follow usable ground along the approach. PCW13 weighs
+drainage, fertility and slope across the surrounding land. This keeps
+isolated patches of soil from carving notches into a town. Limits pull
+back at steep slopes and follow nearby riverbanks. Where a small creek
+runs beside the starter street, a settlement can include both banks so
+there is space for the first homes. The survey leaves at least
 90% of each county's dry land outside these limits and keeps space for a
 field where suitable land is available. This applies only at creation.
 Cities can still annex land during play.
@@ -215,12 +221,15 @@ Cities can still annex land during play.
 Press **L** to inspect dry land. **Unincorporated** means the location is
 outside municipal boundaries. **Surveyed site** marks an undeveloped site.
 **Within city limits** means a town has been founded there. Try
-`PCW12-RV-004812-84-36-67-50-R` and search for **Potsdam** in County finder
+`PCW13-RV-004812-84-36-67-50-R` and search for **Potsdam** in County finder
 to start at a seat between two streams.
 
 In Unity, run **Project County → Verify County Seats and Rural Land** for
 growth and save replay, or **Verify Settlement Approaches and Farms** for
-valley, island and mountain tests. The screenshot test player accepts
+valley, island and mountain tests. **Verify City Boundary Shapes** compares
+eight settlements on mountain seed 522876 between PCW12 and PCW13. Run
+the screenshot test player with `-cityBoundarySmoke` to see the same views.
+The screenshot test player also accepts
 `-seatSmoke` with optional `-withRoads` to check the directory, found a
 seat and inspect nearby unincorporated land.
 
@@ -304,7 +313,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW12 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW13 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.

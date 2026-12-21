@@ -13,7 +13,7 @@ public static class SettlementSurveyCheck
     [MenuItem("Project County/Verify County Seats and Rural Land")]
     public static void Verify()
     {
-        var world=GeneratedWorld.Generate(new WorldRecipe{version=12,type="PL",seed=360183});
+        var world=GeneratedWorld.Generate(new WorldRecipe{version=13,type="PL",seed=360183});
         var map=new TerrainMap(world:world,manualRoadsOnly:true);
         SettlementAccessCheck.VerifyLimits(world);
         SurveyCheck.Verify(world,map);
@@ -55,9 +55,9 @@ public static class SettlementSurveyCheck
     public static void VerifyLandscapes()
     {
         foreach(var recipe in new[]{
-            new WorldRecipe{version=12,type="RV",seed=4812,rivers=84,lakes=36,hills=67,regionalRoads=true},
-            new WorldRecipe{version=12,type="AR",seed=360183,regionalRoads=true},
-            new WorldRecipe{version=12,type="MT",seed=360183,hills=100,regionalRoads=true}})
+            new WorldRecipe{version=13,type="RV",seed=4812,rivers=84,lakes=36,hills=67,regionalRoads=true},
+            new WorldRecipe{version=13,type="AR",seed=360183,regionalRoads=true},
+            new WorldRecipe{version=13,type="MT",seed=360183,hills=100,regionalRoads=true}})
         {
             var world=GeneratedWorld.Generate(recipe);
             SurveyCheck.Verify(world);

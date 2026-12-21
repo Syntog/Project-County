@@ -79,6 +79,7 @@ public static class WorldGenerationCheck
         VerifyLargeSurvey();
         AutomaticSurveyCheck.Verify();
         SettlementSurveyCheck.Verify();
+        CityBoundaryCheck.Verify();
         BoundaryGeometryCheck.Verify();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
