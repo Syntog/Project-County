@@ -448,11 +448,25 @@ Shader "County/Land"
                         rgb=lerp(rgb,water,distant*smoothstep(.12,.74,cover.r));
                     }
                 }
-                float interval=distanceToView>23000?200:distanceToView>5000?50:10;
-                float steps=input.world.y/interval;
-                float lineDistance=min(frac(steps),1-frac(steps));
-                float contour=1-smoothstep(0,clamp(fwidth(steps)*1.10,.009,.35),lineDistance);
-                rgb=lerp(rgb,rgb*.52,contour*_Contours);
+                if(_Contours>.5)
+                {
+                    // Use the mesh normal to make gentle grades readable alongside the lines.
+                    // Steep terrain already has visible relief from its normal lighting.
+                    float2 grade=normalize(input.normal).xz;
+                    float relief=clamp(dot(grade,normalize(sun.xz))*5.5,-.14,.14);
+                    float gentle=1-smoothstep(.04,.24,length(grade));
+                    rgb*=1+relief*gentle*smoothstep(_SeaLevel+.25,_SeaLevel+2,input.world.y);
+
+                    float interval=distanceToView>23000?200:distanceToView>5000?50:10;
+                    float steps=input.world.y/interval;
+                    float lineDistance=min(frac(steps),1-frac(steps));
+                    // Size lines in screen pixels. A height-space minimum can tint
+                    // whole flats, and subpixel contour intervals need to fade out.
+                    float pixel=fwidth(input.world.y)/interval;
+                    float contour=1-smoothstep(pixel*.25,max(pixel*1.25,1e-7),lineDistance);
+                    contour*=step(1e-8,pixel)*(1-smoothstep(.16,.40,pixel));
+                    rgb=lerp(rgb,rgb*.52,contour);
+                }
                 return float4(rgb,1);
             }
             ENDCG
