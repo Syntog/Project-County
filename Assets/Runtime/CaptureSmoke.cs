@@ -48,8 +48,9 @@ namespace ProjectCounty.Foundation
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
             bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
             bool dense=Array.IndexOf(args,"-denseSmoke")>=0;
+            bool automatic=Array.IndexOf(args,"-automaticSmoke")>=0;
             bool boundary=Array.IndexOf(args,"-boundarySmoke")>=0;
-            bool world=boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool world=automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -62,7 +63,7 @@ namespace ProjectCounty.Foundation
                         problem??=message+"\n"+trace;
                 }
                 Application.logMessageReceived+=Log;
-                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional||boundary?360:180);
+                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional||boundary||automatic?360:180);
                 var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry,farmPace):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
@@ -94,6 +95,7 @@ namespace ProjectCounty.Foundation
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(setup)Debug.Log("World setup smoke passed.");
+                else if(automatic)Debug.Log("Automatic survey smoke passed. Verified dry land, preview, county seats and founding.");
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -511,11 +513,27 @@ namespace ProjectCounty.Foundation
                 Check(Read<string>("previewError")==null,"Preview generation failed.");
                 return (bool)type.GetProperty("PreviewCurrent",flags).GetValue(workshop);
             }
-            GeneratedWorld Accept()
+            GeneratedWorld PreviewWorld()
             {
                 var preview=Read<object>("preview");
                 var world=(GeneratedWorld)preview.GetType().GetField("World").GetValue(preview);
                 Check(world.Recipe.Code==Read<WorldRecipe>("draft").Code,"Preview is stale.");
+                return world;
+            }
+            static void CheckAutomaticSurvey(GeneratedWorld world)
+            {
+                double land=world.States.LandSquareMiles;
+                var (states,counties)=WorldRecipe.CountsForLand(land);
+                Check(world.Recipe.version==11&&world.Recipe.states==states&&world.States.Areas.Count==states&&
+                    world.Recipe.counties==counties,"Survey counts disagree with dry land coverage.");
+                int assigned=0;
+                foreach(var state in world.States.Areas)assigned+=state.CountyCount;
+                Check(assigned==counties,"State totals disagree with the national county count.");
+                Debug.Log($"{world.Recipe.Code} surveyed {land:N1} sq mi of land, {states} states, {counties} counties.");
+            }
+            GeneratedWorld Accept()
+            {
+                var world=PreviewWorld();
                 Call("AcceptWorldPreview");
                 return world;
             }
@@ -707,20 +725,68 @@ namespace ProjectCounty.Foundation
                     }
                     yield break;
                 }
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-automaticSmoke")>=0)
+                {
+                    bool roads=Array.IndexOf(Environment.GetCommandLineArgs(),"-withRoads")>=0;
+                    string code="PCW11-CO-731946-50-50-50-50"+(roads?"-R":"");
+                    string suffix=roads?"regional":"manual";
+                    Write("seedEntry",code);
+                    Call("LoadSeedEntry");
+                    while(!Ready())yield return null;
+                    var nation=PreviewWorld();
+                    Check(nation.Recipe.Code==code,"The original code did not reach the preview.");
+                    CheckAutomaticSurvey(nation);
+                    Shot("automatic-overview-"+suffix);
+                    var district=nation.Counties.Find("county-0");
+                    var seat=nation.Counties.SeatOf(district);
+                    Call("FilterPreview",district.Id);
+                    float scale=Read<float>("uiScale"),w=Screen.width/scale,h=Screen.height/scale;
+                    Rect chart=TerrainWorkshop.PreviewChart(w,h);
+                    PaintHud(workshop,target,new Vector2((chart.xMax+w)*.5f,529+(h-750)*.75f)*scale);
+                    Check(seat!=null&&Read<JurisdictionMap.Area>("previewStart")==seat,"Could not choose the surveyed seat.");
+                    Check(Accept()==nation,"Creation replaced the selected survey.");
+                    while(Read<object>("roadPlan")!=null)yield return null;
+                    Check(Read<string>("roadPlanError")==null,"Regional generation failed for "+code);
+                    while(Read<TerrainMap>("map")==null)yield return null;
+                    var built=Read<TerrainMap>("map");
+                    var live=Read<TerrainSession>("session");
+                    live.SetSimulationSpeed(0);
+                    Check(built.World==nation&&built.StarterRoadsInitialized==roads&&(built.Roads.Roads.Count>0)==roads&&
+                        Read<MapPoint>("focus").Equals(seat.Label),"World settings or starting point changed during creation.");
+                    int seats=0;
+                    foreach(var seatArea in built.Jurisdictions.Areas)
+                    {
+                        if(!seatArea.IsCountySeat)continue;
+                        seats++;
+                        Check(built.Jurisdictions.CountyAt(seatArea.Label)?.Id==seatArea.CountyId&&
+                            nation.States.StateAt(seatArea.Label)==nation.States.StateFor(seatArea),"Wrong seat owner for "+seatArea.Name);
+                    }
+                    Check(seats==nation.Recipe.counties,"The playable map lost county seats.");
+                    Check(live.PlaceTown(seat.Label),"Could not found "+seat.Name);
+                    var town=built.Towns.InArea(seat.Id);
+                    Check(town!=null&&town.Residents>0&&town.ResidentsByCounty.TryGetValue(district.Id,out int residents)&&
+                        town.Residents==residents,"The new town's residents belong to the wrong county.");
+                    while(!Visible(TerrainMap.Depth-2))yield return null;
+                    Shot("automatic-seat-"+suffix);
+                    Call("FitWorld");
+                    for(int i=0;i<36;i++)yield return null;
+                    Shot("automatic-nation-"+suffix);
+                    yield break;
+                }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-denseSmoke")>=0)
                 {
-                    Write("draft",new WorldRecipe{type="PL",seed=360183,counties=299});
-                    Call("RequestPreview",true);
+                    Write("seedEntry","PCW10-PL-360183-50-50-50-50-299-04");
+                    Call("LoadSeedEntry");
                     Call("UpdatePreview");
                     var obsolete=Read<System.Threading.Tasks.Task>("previewTask");
                     var token=Read<System.Threading.CancellationTokenSource>("previewCancel").Token;
                     while(!obsolete.IsCompleted&&obsolete.Status!=System.Threading.Tasks.TaskStatus.Running)yield return null;
                     Check(!obsolete.IsCompleted,"Expected the 299-county worker to be running.");
-                    Call("SetCountyCount",300);
-                    Check(token.IsCancellationRequested,"Changing the county count left the previous survey running.");
+                    Write("seedEntry","PCW10-PL-360183-50-50-50-50-300-04");
+                    Call("LoadSeedEntry");
+                    Check(token.IsCancellationRequested,"Loading a new code left the previous survey running.");
                     while(!Ready())yield return null;
-                    var densePreview=Read<object>("preview");
-                    var nation=(GeneratedWorld)densePreview.GetType().GetField("World").GetValue(densePreview);
+                    var nation=PreviewWorld();
                     Check(obsolete.IsCompleted&&nation.Recipe.counties==300&&!nation.Recipe.regionalRoads,"Stale survey shown.");
                     string size=Screen.width+"x"+Screen.height;
                     Shot("dense-"+size);
@@ -791,7 +857,9 @@ namespace ProjectCounty.Foundation
                         "Opening New world repeated the starting seed.");
                     Debug.Log($"Fresh opening seeds {initialSeed:D6}, {original.seed:D6}");
                     while(!Ready())yield return null;
-                    Check(original.version==10&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    Check(original.version==11&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    var opening=PreviewWorld();
+                    CheckAutomaticSurvey(opening);
                     string suffix=Screen.width+"x"+Screen.height;
                     Shot("setup-"+suffix);
                     float scale=Read<float>("uiScale"),w=Screen.width/scale,h=Screen.height/scale;
@@ -799,10 +867,12 @@ namespace ProjectCounty.Foundation
                     Check(chart.width==chart.height&&chart.x>=310&&w-chart.xMax>=269&&chart.y>=0,
                         "World setup inspectors or preview cropped.");
                     float right=(chart.xMax+w)*.5f;
+                    float summary=Mathf.Min(340,w-chart.xMax-(w-chart.xMax<281?30:40));
+                    float controls=Mathf.Min(398,chart.x-(chart.x<323?30:40));
                     void Click(float x,float y)=>PaintHud(workshop,target,new Vector2(x,y)*scale);
                     float layer=281+(h-750)*.5f+13.5f;
                     void Toggle(int i)=>Click(right,layer+i*27);
-                    Check(original.states==4&&Read<bool>("showStates"),"New maps must show states.");
+                    Check(Read<bool>("showStates"),"New maps must show states.");
                     Toggle(1);
                     Check(!Read<bool>("showStates")&&Read<bool>("showCities")&&Read<bool>("showBorders"),
                         "State lines changed the other layers.");
@@ -814,7 +884,7 @@ namespace ProjectCounty.Foundation
                     Check(Read<bool>("showSoil")&&Read<bool>("showStates"),"Fertility control missed.");
                     Shot("soil-"+suffix);
                     Toggle(0);
-                    Click(right,445+(h-750)*.75f+46);
+                    Click(right+summary*.5f-28,445+(h-750)*.75f+12);
                     Check(Read<object>("reference")!=null,"Comparison control missed.");
                     Write("seedEntry","PCW6-PL-123456-50-50-50-50-08-R");
                     Call("LoadSeedEntry");
@@ -825,22 +895,37 @@ namespace ProjectCounty.Foundation
                     Check(Ready()&&Read<WorldRecipe>("draft").Code==original.Code,"Restore lost the original map.");
                     Click(right+65,445+(h-750)*.75f+46);
                     Check(Read<object>("reference")==null,"Unpin failed.");
-                    int seed=original.seed;
-                    Click(chart.x*.5f-70,536+(h-750)*.8f);
-                    var changed=Read<WorldRecipe>("draft");
-                    Check(changed.states==3&&changed.counties==8&&changed.seed==seed,"State count changed the seed or county count.");
-                    while(!Ready())yield return null;
-                    Shot("three-states-"+suffix);
+                    // Former count controls must be inert, including on legacy surveys.
+                    void CheckReadOnly(GeneratedWorld expected)
+                    {
+                        float row=536+(h-750)*.8f;
+                        Click(chart.x*.5f-76,row);
+                        Click(chart.x*.5f+controls*.5f-11,row);
+                        Check(Ready()&&PreviewWorld()==expected,"Clicking the survey note changed the world.");
+                    }
+                    CheckReadOnly(opening);
                     Click(right,h-40);
                     Check(Read<float>("previewZoom")==8,"Locate start control missed.");
-                    const string legacy="PCW9-CO-731946-50-50-50-50-300-04-R";
+                    Click(right+summary*.5f-46,h-147);
+                    Check(Read<float>("previewZoom")==1,"Fit map control missed.");
+                    const string legacy="PCW10-CO-731946-50-50-50-50-300-04-R";
                     Write("seedEntry",legacy);
                     Call("LoadSeedEntry");
-                    Check(Read<WorldRecipe>("draft").Code==legacy,"A PCW9 code was upgraded without consent.");
-                    Click(chart.x*.5f+Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f-46,49);
-                    Check(Read<WorldRecipe>("draft").Code=="PCW10-CO-731946-50-50-50-50-300-04-R",
-                        "Refine borders did not preserve the original world settings.");
-                    Click(chart.x*.5f-Mathf.Min(398,chart.x-(chart.x<323?30:40))*.5f+44,h-40);
+                    while(!Ready())yield return null;
+                    var prior=PreviewWorld();
+                    Check(prior.Recipe.Code==legacy&&prior.Recipe.counties==300,"A PCW10 code lost its original survey.");
+                    CheckReadOnly(prior);
+                    Shot("legacy-survey-"+suffix);
+                    Click(chart.x*.5f+controls*.5f-46,49);
+                    Check(Read<WorldRecipe>("draft").Code=="PCW11-CO-731946-50-50-50-50-R",
+                        "Upgrading changed terrain settings or retained manual counts.");
+                    while(!Ready())yield return null;
+                    var upgraded=PreviewWorld();
+                    CheckAutomaticSurvey(upgraded);
+                    Check(Math.Abs(prior.States.LandSquareMiles-upgraded.States.LandSquareMiles)<.001,
+                        "The revised survey changed land coverage.");
+                    Shot("automatic-survey-"+suffix);
+                    Click(chart.x*.5f-controls*.5f+44,h-40);
                     Check(Read<object>("draft")==null,"Cancel failed.");
                     yield break;
                 }
@@ -1155,8 +1240,8 @@ namespace ProjectCounty.Foundation
                         "The previous world's roads leaked into the manual map.");
                     yield break;
                 }
-                // These regression fixtures exercise their original road-free layouts.
-                Write("draft",new WorldRecipe());
+                // The legacy settlement directory and municipal growth fixtures use the original eight-county survey.
+                Write("draft",settlements||municipal?new WorldRecipe{version=10}:new WorldRecipe());
                 Call("RequestPreview",true);
                 if(municipal)
                 {
@@ -1592,6 +1677,7 @@ namespace ProjectCounty.Foundation
                         Call("OpenWorldSetup");
                         var old=first.Recipe.Copy();
                         old.version=view.name=="headwaters-old"?3:2;
+                        old.counties=8;
                         Write("draft",old);
                         Call("RequestPreview",true);
                         while(!Ready())yield return null;
@@ -1620,7 +1706,7 @@ namespace ProjectCounty.Foundation
                     Shot(view.name,true);
                 }
                 Call("OpenWorldSetup");
-                Write("draft",new WorldRecipe{type="MT",seed=360183,counties=11,hills=100});
+                Write("draft",new WorldRecipe{type="MT",seed=360183,hills=100});
                 Call("RequestPreview",true);
                 while(!Ready())yield return null;
                 Shot("mountains");
@@ -1652,6 +1738,7 @@ namespace ProjectCounty.Foundation
                 Call("OpenWorldSetup");
                 var previousMountain=next.Recipe.Copy();
                 previousMountain.version=3;
+                previousMountain.counties=11;
                 Write("draft",previousMountain);
                 Call("RequestPreview",true);
                 while(!Ready())yield return null;
@@ -1666,7 +1753,7 @@ namespace ProjectCounty.Foundation
                 Shot("peaks-old",true);
 
                 Call("OpenWorldSetup");
-                Write("draft",new WorldRecipe{type="RV",seed=4812,counties=11,rivers=84,lakes=36,hills=67});
+                Write("draft",new WorldRecipe{type="RV",seed=4812,rivers=84,lakes=36,hills=67});
                 Call("RequestPreview",true);
                 while(!Ready())yield return null;
                 Shot("valley");

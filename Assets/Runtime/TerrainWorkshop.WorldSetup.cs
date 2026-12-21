@@ -403,6 +403,8 @@ namespace ProjectCounty.Foundation
         string SeedDigits=>draft.seed.ToString("D6",CultureInfo.InvariantCulture);
         bool SeedPending=>seedEntry!=SeedDigits;
         bool PreviewCurrent=>preview!=null&&preview.Code==draft.Code;
+        bool CanFindCounty=>reference==null&&PreviewCurrent&&
+            (preview.World.Recipe.AutomaticSurvey||preview.World.Recipe.counties>16);
 
         // Randomness belongs to the editor only. Once chosen, all generation
         // (including slider changes and the accepted world) uses the recipe.
@@ -463,9 +465,8 @@ namespace ProjectCounty.Foundation
         void RequestPreview(bool immediate=false)
         {
             // Wait for the previous worker to wind down in UpdatePreview before
-            // starting another large survey. Fast typing cannot queue up worlds.
+            // starting another large survey. Fast changes cannot queue up worlds.
             if(previewTask!=null&&buildCode!=draft.Code)previewCancel.Cancel();
-            countyEntry=draft.counties.ToString(CultureInfo.InvariantCulture);
             previewQuery="";
             previewMatches.Clear();
             retainedStartId=null;
@@ -574,7 +575,7 @@ namespace ProjectCounty.Foundation
         {
             string text=seedEntry.Trim();
             if(text.Length==6&&int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out int number))
-                draft=new WorldRecipe{seed=number,type=draft.type,states=draft.states,counties=draft.counties,conversion=draft.conversion,
+                draft=new WorldRecipe{seed=number,type=draft.type,conversion=draft.conversion,
                     regionalRoads=draft.version<6||draft.regionalRoads};
             else if(WorldRecipe.TryParse(text,out var full))draft=full;
             else {seedError=$"Enter six digits or a PCW1–PCW{WorldRecipe.CurrentVersion} code.";return;}
@@ -694,53 +695,7 @@ namespace ProjectCounty.Foundation
             return click;
         }
 
-        string countyEntry;
-        GUIStyle seedField,countyField;
-
-        void SetCountyCount(int count)
-        {
-            int limit=draft.version>=9?WorldRecipe.MaxCounties:16;
-            count=Math.Clamp(count,4,limit);
-            if(count==draft.counties)return;
-            draft.counties=count;
-            showBorders=true;
-            RequestPreview();
-        }
-
-        void DrawCountyCount(float x,float y,float end)
-        {
-            Text(new Rect(x,y,end-x-88,28),"Counties",14,Paper);
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled&&!SeedPending;
-            bool less=SetupButton(new Rect(end-88,y,22,28),"−",false,draft.counties>4);
-            bool more=SetupButton(new Rect(end-22,y,22,28),"+",false,draft.counties<WorldRecipe.MaxCounties);
-            var box=new Rect(end-64,y,40,28);
-            var e=Event.current;
-            bool focused=GUI.GetNameOfFocusedControl()=="world-counties";
-            bool enter=focused&&e.type==EventType.KeyDown&&e.keyCode is KeyCode.Return or KeyCode.KeypadEnter;
-            bool leave=e.type==EventType.MouseDown&&!box.Contains(e.mousePosition);
-            if(enter)e.Use();
-            countyField??=new GUIStyle(seedField){alignment=TextAnchor.MiddleCenter,padding=new RectOffset()};
-            GUI.SetNextControlName("world-counties");
-            string value=GUI.TextField(box,countyEntry,3,countyField);
-            if(value!=countyEntry)
-            {
-                if(value.Length==0)countyEntry="";
-                else if(int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int n))
-                {
-                    countyEntry=value;
-                    // Let the player type the leading 1, 2 or 3 of a three-digit total.
-                    if(n>=4)SetCountyCount(n);
-                }
-            }
-            if(less||more||enter||leave)
-            {
-                if(less||more)SetCountyCount(draft.counties+(less?-1:1)*(e.shift?10:1));
-                if(focused)GUI.FocusControl(null);
-                countyEntry=draft.counties.ToString(CultureInfo.InvariantCulture);
-            }
-            GUI.enabled=enabled;
-        }
+        GUIStyle seedField;
 
         void DrawWorldControls(float x,float width,float height)
         {
@@ -749,10 +704,7 @@ namespace ProjectCounty.Foundation
             Text(new Rect(x+50,14,width-50,30),"New world",24,Paper,bold:true);
             Text(new Rect(x+50,41,width-50,21),$"{draft.ExtentMiles:N0} × {draft.ExtentMiles:N0} miles",15,Muted);
             if(draft.version>=6&&draft.version<WorldRecipe.CurrentVersion&&!SeedPending&&
-                SetupLink(new Rect(x+width-104,36,104,26),draft.version switch
-                {
-                    6=>"500 mi + states",7=>"Add states",8=>"More counties",_=>"Refine borders"
-                }))
+                SetupLink(new Rect(x+width-104,36,104,26),$"Use PCW{WorldRecipe.CurrentVersion}"))
                 Upgrade();
 
             float y=77+gap;
@@ -825,27 +777,14 @@ namespace ProjectCounty.Foundation
             Tune("Ocean",ref draft.ocean,draft.HasOcean);
 
             y+=13+gap;
-            bool largeSurveys=draft.version>=9;
-            SetupSection(x,y,width-(largeSurveys?101:0),"WORLD SETTINGS");
-            if(largeSurveys)Text(new Rect(x+width-100,y,100,24),$"4–{WorldRecipe.MaxCounties} counties",13,Muted,TextAnchor.MiddleRight);
+            SetupSection(x,y,width,"WORLD SETTINGS");
             y+=29;
-            float middle=x+width*.5f;
-            bool hasStates=draft.version>=8;
-            if(hasStates&&Stepper("States",x,middle-14,ref draft.states,WorldRecipe.MinStates,WorldRecipe.MaxStates))
-            {
-                showStates=true;
-                RequestPreview();
-            }
-            if(largeSurveys)DrawCountyCount(middle-4,y,x+width);
-            else if(Stepper("Counties",hasStates?middle+8:x,x+width,ref draft.counties,4,16))
-            {
-                showBorders=true;
-                RequestPreview();
-            }
+            Text(new Rect(x,y,width,28),draft.AutomaticSurvey?
+                "Dry land sets state and county counts.":$"PCW{draft.version} keeps its original counts.",14,Muted);
             y+=39;
             if(draft.version<6)
             {
-                if(SetupButton(new Rect(x,y,width,30),"500 miles, states and surveyed sites",false,!SeedPending))
+                if(SetupButton(new Rect(x,y,width,30),$"Use PCW{WorldRecipe.CurrentVersion} · 500 miles and states",false,!SeedPending))
                     Upgrade();
             }
             else if(Option("Roads","Regional","No roads",draft.regionalRoads))
@@ -872,17 +811,6 @@ namespace ProjectCounty.Foundation
                 showStates=true;
                 draft.version=WorldRecipe.CurrentVersion;
                 RequestPreview(true);
-            }
-
-            bool Stepper(string name,float start,float end,ref int count,int min,int max)
-            {
-                Text(new Rect(start,y,end-start-74,28),name,14,Paper);
-                bool less=SetupButton(new Rect(end-74,y,24,28),"−",false,!SeedPending&&count>min);
-                Text(new Rect(end-50,y,26,28),count.ToString(),16,Paper,TextAnchor.MiddleCenter,true);
-                bool more=SetupButton(new Rect(end-24,y,24,28),"+",false,!SeedPending&&count<max);
-                if(less)count--;
-                if(more)count++;
-                return less||more;
             }
 
             bool Option(string title,string first,string second,bool useFirst)
@@ -931,29 +859,31 @@ namespace ProjectCounty.Foundation
         void DrawWorldSummary(float x,float width,float height)
         {
             float gap=(height-750)/4;
-            Text(new Rect(x,14,width,30),"Map overview",22,Paper,bold:true);
-            int miles=preview?.World.Recipe.ExtentMiles??draft.ExtentMiles;
+            Text(new Rect(x,14,width,30),"World overview",22,Paper,bold:true);
+            int miles=draft.ExtentMiles;
             Text(new Rect(x,41,width,21),$"{miles*miles:N0} sq mi total",15,Muted);
             Glyph(new Rect(x+width-34,23,30,30),"map",Accent);
             float y=77+gap;
-            if(preview!=null)
+            float factHeight=Mathf.Min(23,21+gap/5);
+            // The draft has no survey yet. Never show counts from the previous
+            // seed while the worker is calculating the new land area.
+            var current=PreviewCurrent?preview:null;
+            if(current!=null)
             {
                 const float total=WorldAtlas.Size*WorldAtlas.Size;
                 float end=0;
                 Color land=new Color32(150,191,113,255),ocean=new Color32(68,134,184,255),fresh=new Color32(112,203,227,255);
-                Bar(preview.Land,land);
-                Bar(preview.Ocean,ocean);
-                Bar(preview.Lakes+preview.Rivers,fresh);
+                Bar(current.Land,land);
+                Bar(current.Ocean,ocean);
+                Bar(current.Lakes+current.Rivers,fresh);
                 y+=16;
-                double area=preview.World.States?.LandSquareMiles??miles*miles*(double)preview.Land/total;
-                Fact("Land",$"{area:N0} sq mi  ·  "+Percent(preview.Land),land);
-                Fact("Ocean",Percent(preview.Ocean),ocean);
-                Fact("Lakes and rivers",Percent(preview.Lakes+preview.Rivers),fresh);
-                y+=6;
-                Fact("Highest peak",preview.Peak.ToString("N0")+" m");
-                Fact("Mean fertility",preview.MeanSoil+" / 100");
-                if(preview.World.Recipe.version>=6)
-                    Fact("County seats / sites",$"{preview.World.Recipe.counties} / {preview.Cities.Count}");
+                double area=current.World.States?.LandSquareMiles??miles*miles*(double)current.Land/total;
+                Fact("Land",$"{area:N0} sq mi  ·  "+Percent(current.Land),land);
+                Fact("Ocean",Percent(current.Ocean),ocean);
+                Fact("Lakes and rivers",Percent(current.Lakes+current.Rivers),fresh);
+                y+=5;
+                Fact("Highest peak",current.Peak.ToString("N0")+" m");
+                Fact("Mean fertility",current.MeanSoil+" / 100");
                 string Percent(int count)=>(100*count/total).ToString("0.0")+"%";
                 void Bar(int count,Color color)
                 {
@@ -962,6 +892,18 @@ namespace ProjectCounty.Foundation
                     end+=length;
                 }
             }
+            else
+            {
+                Fill(new Rect(x,y,width,7),Well);
+                Text(new Rect(x,y+16,width,24),previewError==null?"Surveying land and water…":"Survey unavailable",15,Muted);
+                y+=21+5*factHeight;
+            }
+            y+=5;
+            var survey=current?.World.Recipe;
+            SurveyTotal(0,"States",current?.World.States==null?null:survey.states,StateLine);
+            SurveyTotal(1,"Counties",survey?.counties,Warm);
+            SurveyTotal(2,"Sites",survey?.version>=5?current.Cities.Count:null,Mint);
+
             y=253+gap*2;
             SetupSection(x,y,width,"MAP LAYERS");
             y+=28;
@@ -996,7 +938,7 @@ namespace ProjectCounty.Foundation
                 Text(new Rect(x,y,width,32),"Hover for state land and water totals.",14,Muted);
 
             y=445+gap*3;
-            bool searchable=reference==null&&PreviewCurrent&&draft.counties>16;
+            bool searchable=CanFindCounty;
             if(searchable)
             {
                 SetupSection(x,y,width-70,"COUNTY FINDER");
@@ -1065,17 +1007,24 @@ namespace ProjectCounty.Foundation
                 else Outline(box,Border);
                 y+=rowHeight;
             }
+            void SurveyTotal(int column,string name,int? count,Color color)
+            {
+                float span=width/3,start=x+column*span;
+                if(column>0)Fill(new Rect(start,y+5,1,30),Line);
+                Text(new Rect(start,y,span,22),count?.ToString("N0")??"—",18,color,TextAnchor.MiddleCenter,true);
+                Text(new Rect(start,y+21,span,18),name,14,Muted,TextAnchor.MiddleCenter);
+            }
             void Fact(string key,string value,Color? swatch=null)
             {
                 float start=x;
                 if(swatch.HasValue)
                 {
-                    Fill(new Rect(x,y+8,7,7),swatch.Value);
+                    Fill(new Rect(x,y+(factHeight-7)*.5f,7,7),swatch.Value);
                     start+=16;
                 }
-                Text(new Rect(start,y,136,23),key,15,Muted);
-                Text(new Rect(x,y,width,23),value,15,Paper,TextAnchor.MiddleRight,true);
-                y+=23;
+                Text(new Rect(start,y,136,factHeight),key,15,Muted);
+                Text(new Rect(x,y,width,factHeight),value,15,Paper,TextAnchor.MiddleRight,true);
+                y+=factHeight;
             }
         }
 
@@ -1208,8 +1157,7 @@ namespace ProjectCounty.Foundation
                         if(reference!=null)previewSplit=uv.x<split?.85f:.15f;
                         ClampPreview();
                     }
-                    else if(!dragDivider&&inside&&reference==null&&showBorders&&PreviewCurrent&&
-                        draft.counties>16&&(previewPress-cursor).sqrMagnitude<16)
+                    else if(!dragDivider&&inside&&showBorders&&CanFindCounty&&(previewPress-cursor).sqrMagnitude<16)
                     {
                         var p=previewCenter+(uv-new Vector2(.5f,.5f))/previewZoom;
                         double x=p.x*preview.World.ExtentMetres,z=p.y*preview.World.ExtentMetres;

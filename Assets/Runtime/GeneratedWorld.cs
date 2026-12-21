@@ -35,12 +35,29 @@ namespace ProjectCounty.Foundation
         GeneratedWorld(WorldRecipe r,CancellationToken token)
         {
             Recipe=r;
-            // Anchor the survey to the unamplified watershed so small changes
-            // to terrain settings do not reshuffle entire counties.
-            var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=Math.Min(r.counties,16),conversion=r.conversion};
-            var reference=WorldAtlas.Generate(original,token);
-            token.ThrowIfCancellationRequested();
-            Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r,token);
+            WorldAtlas reference;
+            if(r.AutomaticSurvey)
+            {
+                // Survey the selected landscape itself. Ignore any counts left
+                // on a draft copied from an older world or a previous preview.
+                reference=Atlas=WorldAtlas.Generate(r,token);
+                long dry=0;
+                for(int z=0,i=0;z<N;z++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    for(int x=0;x<N;x++,i++)dry+=255-Atlas.Shores.Coverage(i);
+                }
+                double milesPerCell=(double)r.ExtentMiles/N;
+                (r.states,r.counties)=WorldRecipe.CountsForLand(dry*milesPerCell*milesPerCell/255);
+            }
+            else
+            {
+                // Earlier surveys used the unamplified watershed as their reference.
+                var original=new WorldRecipe {version=1,type=r.type,seed=r.seed,counties=Math.Min(r.counties,16),conversion=r.conversion};
+                reference=WorldAtlas.Generate(original,token);
+                token.ThrowIfCancellationRequested();
+                Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r,token);
+            }
             token.ThrowIfCancellationRequested();
             Survey=new RegionalSurvey(Atlas,token);
             Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States,token):

@@ -46,7 +46,7 @@ namespace ProjectCounty.Foundation
             pixels=survey.region;
             Array.Clear(pixels,0,pixels.Length);
             var counties=survey.Publish(pixels,world);
-            states=regions==null?null:new StateSurvey(regions,counties,world.Recipe.counties);
+            states=regions==null?null:new StateSurvey(regions,counties,world.Recipe.counties,survey.adjustedSplits);
             return counties;
         }
 
@@ -167,7 +167,15 @@ namespace ProjectCounty.Foundation
                 counts[next]++;
             }
 
-            if(recipe.counties>16)
+            if(recipe.AutomaticSurvey)
+            {
+                // Site tests need the actual terrain and street grades, even
+                // when roads are disabled. No county boundaries exist yet.
+                if(!recipe.HasOcean)accessible=InlandAccess();
+                seatTerrain=new TerrainMap(Catalog(),world:world);
+                seatStreets=new RegionalRouting(seatTerrain,token);
+            }
+            if(recipe.counties>16||recipe.AutomaticSurvey)
             {
                 seatLand=new bool[(N/8)*(N/8)];
                 for(int z=8;z<N-8;z+=8)
@@ -186,7 +194,7 @@ namespace ProjectCounty.Foundation
             {
                 states[i]=new StateSurvey.State(recipe.seed,stateNames?[i],i,counts[i],labels[i],outlines[i],
                     land[i]*unit,water[i]*unit);
-                Divide(roots[i],counts[i],counties);
+                Divide(roots[i],counts[i],counties,recipe.AutomaticSurvey?CountyWeights(i,counts[i]):null);
             }
             // Use the same order for county IDs, atlas ownership and edge picks.
             polygons.Clear();
@@ -194,7 +202,7 @@ namespace ProjectCounty.Foundation
             return states;
         }
 
-        void Divide(Ring ring,int count,List<Ring> leaves=null)
+        void Divide(Ring ring,int count,List<Ring> leaves=null,double[] weights=null,int offset=0)
         {
             token.ThrowIfCancellationRequested();
             if(count==1){leaves?.Add(ring);return;}
@@ -205,6 +213,8 @@ namespace ProjectCounty.Foundation
             ushort tag=(ushort)polygons.Count;
             Rows(ring,1,(z,x,end)=>Array.Fill(region,tag,z*N+x,end-x));
             int first=count/2;
+            double fraction=(double)first/count;
+            if(weights!=null)(first,fraction)=SplitTarget(weights,offset,count);
             var xs=new int[N];var zs=new int[N];
             foreach(int i in land){xs[i%N]++;zs[i/N]++;}
             int Quantile(int[] bins,double fraction)
@@ -227,14 +237,20 @@ namespace ProjectCounty.Foundation
             for(int attempt=0;attempt<4;attempt++,vertical=!vertical)
             {
                 var bins=vertical?xs:zs;
-                int center=Quantile(bins,(double)first/count);
+                if(weights!=null&&attempt==2)
+                {
+                    first=count/2;
+                    fraction=(double)first/count;
+                }
+                int center=Quantile(bins,fraction);
                 int half=Math.Clamp((Quantile(bins,.94)-Quantile(bins,.06))/5,16,232);
                 var course=Route(ring,vertical,center,attempt<2?half:0,trunk&&attempt==0);
-                if(!Cut(ring,course,vertical,land.Count,first,count,out var left,out var right))continue;
+                if(!Cut(ring,course,vertical,land.Count,first,count,fraction,attempt<2,out var left,out var right))continue;
+                if(attempt>0)adjustedSplits++;
                 polygons.Remove(ring);
                 polygons.Add(left);polygons.Add(right);
-                Divide(left,first,leaves);
-                Divide(right,count-first,leaves);
+                Divide(left,first,leaves,weights,offset);
+                Divide(right,count-first,leaves,weights,offset+first);
                 return;
             }
             throw new InvalidOperationException("No continuous land division for "+recipe.Code);
@@ -342,7 +358,7 @@ namespace ProjectCounty.Foundation
         }
 
         bool Cut(Ring ring,double[] course,bool vertical,int landCount,int first,int count,
-            out Ring left,out Ring right)
+            double fraction,bool strict,out Ring left,out Ring right)
         {
             var hits=new List<Crossing>();
             double Value(double t)
@@ -395,7 +411,7 @@ namespace ProjectCounty.Foundation
                 int n=Land(lower).Count;
                 int minimum=seatLand==null?32:4;
                 if(n<minimum*first||landCount-n<minimum*(count-first))continue;
-                double imbalance=Math.Abs((double)n/landCount-(double)first/count);
+                double imbalance=Math.Abs((double)n/landCount-fraction);
                 if(imbalance>=best)continue;
                 best=imbalance;
                 left=lower;
@@ -404,6 +420,12 @@ namespace ProjectCounty.Foundation
             }
             if(left==null)return false;
             if(recipe.version>=10)RefineCut(ring,course,vertical,first,count,ref from,ref to,ref left,ref right);
+
+            if(seatTerrain!=null)
+            {
+                if(strict&&Math.Abs((double)Land(left).Count/landCount-fraction)>.16)return false;
+                if(first==1&&!ViableCounty(left,strict)||count-first==1&&!ViableCounty(right,strict))return false;
+            }
 
             // Insert each new T-junction into the neighbour on the other side
             // of the old edge. Both owners will reference one signed polyline.
@@ -427,6 +449,9 @@ namespace ProjectCounty.Foundation
             }
             return true;
         }
+
+        JurisdictionMap Catalog()=>new(new JurisdictionMap.Definition{mapId=recipe.Code,zoomScale=1,
+            borders=borders.ToArray(),areas=areas.ToArray()},derived:true);
 
         JurisdictionMap Publish(ushort[] pixels,GeneratedWorld world)
         {
@@ -466,9 +491,7 @@ namespace ProjectCounty.Foundation
                     label=Metres(label),ring=ring.ToArray()});
                 if(city!=null)areas.Add(city);
             }
-            JurisdictionMap Catalog()=>new(new JurisdictionMap.Definition{mapId=recipe.Code,zoomScale=1,
-                borders=borders.ToArray(),areas=areas.ToArray()},derived:true);
-            if(recipe.version>=6)Distribute(world,Catalog(),pixels);
+            if(recipe.version>=6)Distribute(world,pixels);
             return Catalog();
         }
     }

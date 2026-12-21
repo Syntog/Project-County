@@ -54,8 +54,12 @@ namespace ProjectCounty.Foundation
         readonly State[] byCountyIndex;
         readonly Dictionary<string,State> byCountyId=new(StringComparer.Ordinal);
 
-        internal StateSurvey(State[] states,JurisdictionMap catalog,int counties)
+        // Count divisions that needed a second route before both sides were viable.
+        public readonly int AdjustedSplits;
+
+        internal StateSurvey(State[] states,JurisdictionMap catalog,int counties,int adjustedSplits)
         {
+            AdjustedSplits=adjustedSplits;
             Areas=Array.AsReadOnly(states);
             byCountyIndex=new State[counties];
             int index=0;

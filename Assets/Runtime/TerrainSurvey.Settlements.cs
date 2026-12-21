@@ -77,6 +77,7 @@ namespace ProjectCounty.Foundation
 
         Site Evaluate(GeneratedWorld world,int i,int county)
         {
+            if(accessible!=null&&!accessible[i])return default;
             var survey=world.Survey;
             var land=survey.CellAt(i%N,i/N);
             if(!land.Buildable||land.Grade>11||survey.Room(i)<.32f||land.Drainage<.4f)return default;
@@ -125,13 +126,13 @@ namespace ProjectCounty.Foundation
 
         // A stratified survey keeps both distant islands and the interior in
         // contention. Select a local opportunity before comparing trade areas.
-        void Distribute(GeneratedWorld world,JurisdictionMap counties,ushort[] ownership)
+        void Distribute(GeneratedWorld world,ushort[] ownership)
         {
-            var terrain=new TerrainMap(counties,world:world);
+            var terrain=seatTerrain??new TerrainMap(Catalog(),world:world);
             // Test the whole street width, including narrow channels between the
             // frontage samples. Check this even with roads off so toggling them
             // cannot rename, move or invalidate a settlement.
-            var streets=recipe.version>=9?new RegionalRouting(terrain,token):null;
+            var streets=seatStreets??(recipe.version>=9?new RegionalRouting(terrain,token):null);
             var candidates=new List<Site>();
             var local=new List<Site>[polygons.Count];
             for(int n=0;n<local.Length;n++)local[n]=new List<Site>();

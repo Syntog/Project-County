@@ -35,6 +35,19 @@ namespace ProjectCounty.Foundation
         bool Inside(MapPoint p,double pad)=>p.X>=pad&&p.Z>=pad&&
             p.X<=terrain.ExtentMetres-pad&&p.Z<=terrain.ExtentMetres-pad;
 
+        // The extra directions step two cells along one axis and one along
+        // the other. Check both sides of the midpoint to avoid jumping a
+        // headland, and reserve room for the road's cut or fill.
+        internal static bool PassableDiagonal(WorldAtlas atlas,int i,int j,int dx,int dz,double rise)
+        {
+            int offset=Math.Abs(dx)==2?dx/2:dz/2*N;
+            if(atlas.Water[i+offset]==1||atlas.Water[j-offset]==1)return false;
+            var level=atlas.Surface;
+            double mid=(level[i+offset]+level[j-offset])*.5;
+            double limit=2.2360679775*.5*rise+23;
+            return Math.Abs(level[i]-mid)<=limit&&Math.Abs(level[j]-mid)<=limit;
+        }
+
         // Search the regional watershed first. Steep climbs, repeated changes
         // of direction and wide crossings compete with taking a longer pass.
         // A blocked island should only consume a bounded amount of search.
@@ -51,6 +64,10 @@ namespace ProjectCounty.Foundation
             costs.Clear();previous.Clear();closed.Clear();open.Clear();
             int limit=gravel?115000:Math.Clamp((int)(Length(start,end)*135),1800,24000);
             double slopeLimit=!gravel?.145:saddle?.24:.18;
+            // On steep ground a pass can run between the eight compass bearings.
+            // Try longer diagonals on the gravel survey, then fit each leg to
+            // the same detailed road and bridge rules as the shorter steps.
+            int reach=gravel&&world.Recipe.AutomaticSurvey&&!world.Recipe.HasOcean&&retry>=2?2:1;
             costs[start]=0;
             open.Add((0,start));
             while(open.Count>0&&closed.Count<limit)
@@ -77,16 +94,23 @@ namespace ProjectCounty.Foundation
                     return path;
                 }
                 int ix=i%N,iz=i/N;
-                for(int dz=-1;dz<=1;dz++)
-                for(int dx=-1;dx<=1;dx++)
+                for(int dz=-reach;dz<=reach;dz++)
+                for(int dx=-reach;dx<=reach;dx++)
                 {
                     if(dx==0&&dz==0||ix+dx<1||ix+dx>=N-1||iz+dz<1||iz+dz>=N-1)continue;
                     int j=i+dx+dz*N;
                     if(closed.Contains(j)||water[j]==1)continue;
                     double step=dx==0||dz==0?1:1.41421356237;
+                    if(Math.Abs(dx)==2||Math.Abs(dz)==2)
+                    {
+                        if(Math.Abs(dx)+Math.Abs(dz)!=3)continue;
+                        step=2.2360679775;
+                        if(!PassableDiagonal(world.Atlas,i,j,dx,dz,slopeLimit*Cell))continue;
+                    }
                     double climb=Math.Abs(level[j]-level[i])/(Cell*step);
                     if(climb>slopeLimit)continue;
                     double cost=costs[i]+step*(1+(gravel?105:210)*climb*climb);
+                    if(reach>1&&climb>.10)cost+=step*1000*(climb-.10)*(climb-.10);
                     if(water[j]!=0)cost+=step*(water[j]==3?2.2:gravel?16:5.5);
                     if(previous.TryGetValue(i,out int parent)&&i-parent!=j-i)cost+=.16;
                     if(avoid.HasValue&&Distance(Center(j),avoid.Value)<Cell*2)cost+=12;

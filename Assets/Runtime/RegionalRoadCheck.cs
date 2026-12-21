@@ -109,9 +109,9 @@ namespace ProjectCounty.Foundation
                 "the regional recipe did not round trip");
             var world=GeneratedWorld.Generate(parsed);
             var map=new TerrainMap(world:world,manualRoadsOnly:true);
-            if(recipe.counties>16)
+            if(world.Recipe.counties>16)
             {
-                Require(world.Counties.Areas.Where(a=>a.IsCountySeat).Select(a=>a.CountyId).Distinct().Count()==recipe.counties,
+                Require(world.Counties.Areas.Where(a=>a.IsCountySeat).Select(a=>a.CountyId).Distinct().Count()==world.Recipe.counties,
                     "the road survey is missing seats");
                 // Cancel after constructing the town streets. A retry must
                 // start clean, without installing any partial network.

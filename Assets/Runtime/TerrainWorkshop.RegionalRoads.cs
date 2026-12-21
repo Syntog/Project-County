@@ -100,7 +100,7 @@ namespace ProjectCounty.Foundation
             {
                 if(!marker.Area.IsCountySeat||preview.World.States!=null&&!showCities)continue;
                 var at=new Vector2(chart.x+marker.Center.x*size,chart.yMax-marker.Center.y*size);
-                SiteSymbol(at,draft.counties>48?3:6,true);
+                SiteSymbol(at,preview.World.Recipe.counties>48?3:6,true);
             }
             float pulse=12+Mathf.PingPong(Time.unscaledTime*8,6);
             Fill(new Rect(chosen.x-pulse,chosen.y-pulse,2*pulse,2*pulse),new Color(1,.78f,.24f,.38f),pulse);
@@ -123,7 +123,7 @@ namespace ProjectCounty.Foundation
                 Text(new Rect(x+width-54,y+186,54,35),$"{Mathf.FloorToInt(fraction*100)}%",18,Accent,TextAnchor.MiddleRight,true);
                 Fill(new Rect(x,y+229,width,7),Well,3);
                 Fill(new Rect(x,y+229,width*fraction,7),Accent,3);
-                Text(new Rect(x,y+251,width,28),$"{preview.Cities.Count} settlement sites   ·   {draft.counties} county seats",16,Muted);
+                Text(new Rect(x,y+251,width,28),$"{preview.Cities.Count} settlement sites   ·   {preview.World.Recipe.counties} county seats",16,Muted);
                 Text(new Rect(x,y+317,width,26),"Gravel lanes link outlying farms to public roads.",16,Paper);
                 Text(new Rect(x,y+343,width,26),"Open Farms to visit a holding and inspect its fields.",15,Muted);
             }

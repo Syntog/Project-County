@@ -77,6 +77,7 @@ public static class WorldGenerationCheck
             !WorldRecipe.TryParse("PCW1-CO-000000-50-50-50-50-17",out _),"invalid code accepted");
         VerifyStates();
         VerifyLargeSurvey();
+        AutomaticSurveyCheck.Verify();
         BoundaryGeometryCheck.Verify();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
@@ -217,15 +218,15 @@ public static class WorldGenerationCheck
         var alternate=GeneratedWorld.Generate(pair);
         Check(alternate);
         CompareTerrain(map,new TerrainMap(world:alternate,manualRoadsOnly:true));
-        Check(GeneratedWorld.Generate(new WorldRecipe{type="MT",hills=100,counties=4}));
-        Check(GeneratedWorld.Generate(new WorldRecipe{type="AR",counties=16}));
+        Check(GeneratedWorld.Generate(new WorldRecipe{version=10,type="MT",hills=100,counties=4}));
+        Check(GeneratedWorld.Generate(new WorldRecipe{version=10,type="AR",counties=16}));
         Debug.Log("State surveys passed for river valleys, mountains and islands, including county changes and save replay.");
     }
 
     [MenuItem("Project County/Verify 300 Counties")]
     public static void VerifyLargeSurvey()
     {
-        Require(new WorldRecipe().Code=="PCW10-CO-360183-50-50-50-50-08-04","new world default changed");
+        Require(new WorldRecipe{version=10}.Code=="PCW10-CO-360183-50-50-50-50-08-04","PCW10 default changed");
         for(int v=1;v<=8;v++)
         {
             string prefix=$"PCW{v}-PL-360183-50-50-50-50-",suffix=v==8?"-04":"";
@@ -325,9 +326,7 @@ public static class WorldGenerationCheck
 
         void VerifyReplay(TerrainMap copy)
         {
-            Compare(map,copy);
-            CompareStates(preview,copy.World);
-            VerifyCountyPicks(copy);
+            VerifySurveyReplay(map,copy);
             for(int i=255;i<=256;i++)
             {
                 var town=copy.Towns.InArea("city-"+i);
@@ -338,10 +337,17 @@ public static class WorldGenerationCheck
         }
     }
 
+    internal static void VerifySurveyReplay(TerrainMap map,TerrainMap copy)
+    {
+        Compare(map,copy);
+        CompareStates(map.World,copy.World);
+        VerifyCountyPicks(copy);
+    }
+
     static void VerifyCountyPicks(TerrainMap map)
     {
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for(int i=0;i<300;i++)
+        for(int i=0;i<map.World.Recipe.counties;i++)
         {
             var county=map.Jurisdictions.Find("county-"+i);
             var seat=map.Jurisdictions.SeatOf(county);
@@ -413,15 +419,18 @@ public static class WorldGenerationCheck
         const int n=WorldAtlas.Size;
         var land=new long[count];
         var water=new long[count];
+        var countyLand=new long[owner.Length];
         for(int z=0;z<n;z++)
         for(int x=0;x<n;x++)
         {
             int id=world.StateAt(x,z);
-            if(id<0||id>=count||id!=owner[world.CountyAt(x,z)])
+            int county=world.CountyAt(x,z);
+            if(id<0||id>=count||id!=owner[county])
                 throw new InvalidOperationException($"State and county diverge at {x}, {z} in {world.Recipe.Code}.");
             int wet=world.Shores.Coverage(z*n+x);
             water[id]+=wet;
             land[id]+=255-wet;
+            countyLand[county]+=255-wet;
         }
         double unitArea=Math.Pow(world.Recipe.ExtentMiles/(double)n,2)/255;
         foreach(var state in survey.Areas)
@@ -441,6 +450,7 @@ public static class WorldGenerationCheck
             Require(Math.Abs(Math.Abs(twiceArea)*.5/(1609.344*1609.344)-area[i])<.001,
                 "county geometry does not fill "+state.Name);
         }
+        if(world.Recipe.AutomaticSurvey)AutomaticSurveyCheck.CheckAreas(world,countyLand,unitArea);
     }
 
     static void VerifyPreviousSurvey(GeneratedWorld current)
@@ -599,7 +609,7 @@ public static class WorldGenerationCheck
         }
     }
 
-    static void Check(GeneratedWorld world)
+    internal static void Check(GeneratedWorld world)
     {
         var map=new TerrainMap(world:world);
         var a=world.Atlas;
