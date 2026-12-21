@@ -102,7 +102,8 @@ public static class ProgressiveTileCheck
     static int CheckEdges(GameObject root,int expected,int samples)
     {
         // Read active top surfaces only. The skirt must not conceal a gap in the shared border.
-        var edges=new List<(int line,int start,int span,int first,int stride,Vector3[] grid,Vector3[] normals)>();
+        var edges=new List<(int line,int start,int span,int first,int stride,Vector3[] grid,Vector3[] normals,
+            List<Vector4> cover,List<Vector3> work)>();
         long area=0;
         int blending=0;
         int Sample(float metres)=>(int)Math.Round(metres/TerrainMap.Spacing);
@@ -125,15 +126,21 @@ public static class ProgressiveTileCheck
             }
             var p=filter.transform.position;
             int x=Sample(p.x),z=Sample(p.z),span=Sample(v[N].x);
+            var cover=new List<Vector4>();
+            var work=new List<Vector3>();
+            filter.sharedMesh.GetUVs(2,cover);
+            filter.sharedMesh.GetUVs(3,work);
+            Require(cover.Count==(span<=N*8?v.Length:0)&&work.Count==(span<=N*4?v.Length:0),
+                "missing ground cover or grading masks at the expected detail level");
             area+=(long)span*span;
-            edges.Add((z,x,span,0,1,v,normals));
-            edges.Add((z+span,x,span,N*Pitch,1,v,normals));
-            edges.Add((x,z,span,0,Pitch,v,normals));
-            edges.Add((x+span,z,span,N,Pitch,v,normals));
+            edges.Add((z,x,span,0,1,v,normals,cover,work));
+            edges.Add((z+span,x,span,N*Pitch,1,v,normals,cover,work));
+            edges.Add((x,z,span,0,Pitch,v,normals,cover,work));
+            edges.Add((x+span,z,span,N,Pitch,v,normals,cover,work));
         }
         Require(blending>0,"missing interior zoom transitions");
         Require(edges.Count==4*expected&&area==(long)samples*samples,"incomplete displayed terrain");
-        int horizontal=0,vertical=0;
+        int horizontal=0,vertical=0,materials=0;
         foreach(var a in edges)
         foreach(var b in edges)
         {
@@ -152,9 +159,20 @@ public static class ProgressiveTileCheck
                 var measured=a.normals[a.first+i*a.stride];
                 if(!((measured-normal).sqrMagnitude<1e-8f))
                     throw new InvalidOperationException($"Shading at {a.line}, start {a.start}, vertex {i}, strides {a.span}/{b.span}, t={t}: {measured:F5} vs {normal:F5}");
+                // At the outer detail limit the coarser tile carries no
+                // mask. The fine edge must taper to zero there as well.
+                if(a.cover.Count==0)continue;
+                int fine=a.first+i*a.stride;
+                var cover=b.cover.Count==0?Vector4.zero:Vector4.Lerp(b.cover[index],b.cover[index+b.stride],t-j);
+                Require((a.cover[fine]-cover).sqrMagnitude<1e-8f,"discontinuous ground cover across tile levels");
+                if(cover.sqrMagnitude>0&&t>j&&t<j+1)materials++;
+                if(a.work.Count==0)continue;
+                var work=b.work.Count==0?Vector3.zero:Vector3.Lerp(b.work[index],b.work[index+b.stride],t-j);
+                Require((a.work[fine]-work).sqrMagnitude<1e-8f,"discontinuous graded surface across tile levels");
             }
         }
         Require(horizontal>0&&vertical>0,"missing mixed-detail edges in one or both directions");
+        Require(materials>0,"no interpolated ground cover along mixed-detail edges");
         return horizontal+vertical;
     }
 }

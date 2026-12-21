@@ -435,7 +435,7 @@ namespace ProjectCounty.Foundation
             tiles.Contours=!labOpen&&contours;
             tiles.Fertility=!labOpen&&SoilVisible;
             tiles.SurveyOverlay.Update(surveyOpen&&surveyTint,surveyUse,focus,range,surveyMode);
-            tiles.Update(focus,origin,range,pitch);
+            tiles.Update(focus,origin,range,pitch,cameraView);
             long terrainEnd=System.Diagnostics.Stopwatch.GetTimestamp();
             water.Update(savePreparationSpeed.HasValue);
             UpdateSave();

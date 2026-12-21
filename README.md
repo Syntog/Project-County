@@ -148,6 +148,24 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
+### Ground cover and materials
+
+In PCW15 and newer worlds, zoom into a shallow field to see darker grass
+in hollows and tawny patches on exposed shoulders. Look for fragments below
+rock faces and a narrow strip of wet sediment between a river and its bar.
+Road edges, excavations, farm boundaries and building pads interrupt the
+natural cover. These changes apply to existing saves. They leave the survey,
+terrain elevations, water levels and construction rules unchanged.
+
+The **Terrain Models** library supplies the E01–E08 stone and F01–F08
+ground-cover families. Each has four shapes at authored metre scale with
+individual variation. The player shares 168 meshes and one texture atlas.
+Placement uses the seed, the terrain grid and current land use. Only nearby
+patches use instanced geometry. Small details fade with projected size and
+the ground material remains visible at a distance. The triangle limit for
+this layer, including contact shading, is 42,000 at Medium and below and
+95,000 at higher quality levels.
+
 **PCW1 through PCW17 saves and full codes keep their original terrain and surveys.**
 PCW1–6 remain 1,000 miles across. PCW7–18 are 500 miles across.
 Entering just six digits uses PCW18 with the selected landscape and default
@@ -689,6 +707,12 @@ six mountain river views. Replace `PCW18` with `PCW17` to compare stream
 grades and the locations of headwaters from the same camera positions.
 Use the same option with `PCW18-AR-440809-50-50-50-50-R` to see the two
 Archipelago lakes and their outlets.
+For ground cover, use `-materialSmoke -worldCode PCW18-PL-360183-50-50-50-50`.
+The test hides the tree meshes, checks a field and tile boundary, grades
+a lot, builds a street and verifies the saved result at Ultra and Medium.
+Use `PCW18-MT-360183-50-50-50-50` for cliff and talus views and
+`PCW18-RV-004812-84-36-67-50` for the bank and terrace. The log reports
+nearby instance and triangle counts for each view.
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.

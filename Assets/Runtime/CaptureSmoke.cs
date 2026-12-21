@@ -56,7 +56,8 @@ namespace ProjectCounty.Foundation
             bool riverFix=Array.IndexOf(args,"-riverFixSmoke")>=0;
             bool mountainRiver=Array.IndexOf(args,"-mountainRiverSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
-            bool detail=riverFix||mountainRiver||valley||Array.IndexOf(args,"-detailSmoke")>=0;
+            bool materials=Array.IndexOf(args,"-materialSmoke")>=0;
+            bool detail=riverFix||mountainRiver||valley||materials||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -111,6 +112,7 @@ namespace ProjectCounty.Foundation
                 else if(riverFix)Debug.Log("World smoke passed. Replayed all five Coastal river reports with contours and regional roads.");
                 else if(mountainRiver)Debug.Log("World smoke passed. Replayed the selected river reports with contours and regional roads.");
                 else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
+                else if(materials)Debug.Log("World smoke passed. Verified ground and survey at both quality levels with trees hidden.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
@@ -615,6 +617,113 @@ namespace ProjectCounty.Foundation
                         $"River report {name} {world.Recipe.Code} X={x:F4} Z={z:F4} range={range} grade={terrain.Suitability.At(x,z).Grade:F3} height={terrain.Height(point):F3}"));
                     Shot((mountainRiver?"mountain-river-":"river-")+name,true);
                 }
+            }
+            IEnumerator MaterialSweep(GeneratedWorld world)
+            {
+                var session=Read<TerrainSession>("session");
+                var terrain=Read<TerrainMap>("map");
+                var scenery=workshop.transform.Find("Streamed terrain tiles");
+                session.SetSimulationSpeed(0);
+                Write("contours",false);
+                Call("SelectArea",(object)null);
+                int quality=QualitySettings.GetQualityLevel();
+                int high=Array.IndexOf(QualitySettings.names,"Ultra");
+                int medium=Array.IndexOf(QualitySettings.names,"Medium");
+                Check(medium>=0&&high>=0,"Missing graphics quality settings.");
+
+                // Shoot the same physical site at both quality levels. Suppress
+                // just the tree mesh, leaving stone and other ground details.
+                IEnumerator View(string name,MapPoint p,float heading,float pitch,float range)
+                {
+                    Call("SetFocus",p.X,p.Z);
+                    Write("heading",heading);Write("pitch",pitch);Write("range",range);
+                    float elevation=terrain.Height(p),soil=terrain.Fertility(p);
+                    var survey=terrain.Suitability.At(p.X,p.Z);
+                    foreach(int setting in new[]{high,medium})
+                    {
+                        QualitySettings.SetQualityLevel(setting,true);
+                        var settle=SettleTerrain();
+                        while(settle.MoveNext())yield return settle.Current;
+                        Check(Visible(11)&&Read<MapPoint>("focus").Equals(p)&&Read<float>("range")==range,
+                            "Material camera did not settle at "+name);
+                        Check(terrain.Height(p)==elevation&&terrain.Fertility(p)==soil&&
+                            terrain.Suitability.At(p.X,p.Z).Equals(survey),"Graphics changed ground or survey at "+name);
+                        foreach(Transform tile in scenery)
+                            if(tile.gameObject.activeInHierarchy&&tile.Find("Woodland") is Transform trees)
+                                trees.GetComponent<MeshRenderer>().forceRenderingOff=true;
+                        var rendered=Read<TerrainTiles>("tiles");
+                        Check(rendered.GroundTriangles<=(setting==high?95000:42000),"Ground detail exceeded its triangle limit.");
+                        if(name is "patch" or "stone" or "sediment")
+                            Check(rendered.GroundInstances>0,"No nearby ground objects at "+name);
+                        Debug.Log(FormattableString.Invariant(
+                            $"Material {name} {world.Recipe.Code} X={p.X:F3} Z={p.Z:F3} height={elevation:F3} grade={survey.Grade:F2} soil={soil:F2} quality={setting} instances={rendered.GroundInstances} triangles={rendered.GroundTriangles}"));
+                        Shot("material-"+name+(setting==high?"-ultra":"-medium"),true);
+                    }
+                }
+
+                IEnumerable<IEnumerator> Views()
+                {
+                    if(world.Recipe.type=="MT")
+                    {
+                        var face=new MapPoint(142437.81,229127.96);
+                        Check(terrain.Suitability.At(face.X,face.Z).Grade>45,"Missing steep rock face.");
+                        yield return View("cliff",face,-61,31,610);
+                        yield return View("talus",new MapPoint(face.X+69,face.Z-15),-57,26,162);
+                        yield return View("stone",new MapPoint(face.X+69,face.Z-15),-57,26,55);
+                        yield break;
+                    }
+                    if(world.Recipe.type=="RV")
+                    {
+                        var bar=new MapPoint(446744.99,725292.24);
+                        Check(terrain.WaterKind(bar.X,bar.Z)==0&&terrain.WaterKind(bar.X-20,bar.Z+28)==3,
+                            "Missing inside bank or waterline.");
+                        yield return View("terrace",bar,51,42,565);
+                        yield return View("bar",bar,51,29,150);
+                        yield return View("sediment",bar,51,29,44);
+                        yield break;
+                    }
+
+                    var field=new MapPoint(1758.5*world.CellSize,1833.5*world.CellSize);
+                    Check(terrain.Height(field)<terrain.Height(new MapPoint(field.X,field.Z+300))&&
+                        terrain.Height(field)<terrain.Height(new MapPoint(field.X,field.Z-300)),"Missing swale.");
+                    yield return View("swale",field,68,31,630);
+                    yield return View("grass",field,68,31,145);
+                    yield return View("patch",field,68,31,43);
+                    // Pan through the boundary of two fully refined tiles.
+                    var seam=new MapPoint(1759*world.CellSize,field.Z);
+                    yield return View("seam-west",new MapPoint(seam.X-19,seam.Z),0,62,134);
+                    yield return View("seam-east",new MapPoint(seam.X+19,seam.Z),0,62,134);
+
+                    // Grade a building site in the first surveyed city, lay a
+                    // paved street and let the normal founding rules place homes.
+                    var site=terrain.Jurisdictions.Find("city-0").Label;
+                    float natural=terrain.Height(site);
+                    terrain.BeginStroke();
+                    terrain.Dab(site,173,1,1.5f,BrushMode.Flatten,natural-2.6f);
+                    terrain.EndStroke();
+                    var street=RoadRequest.Between(new MapPoint(site.X-220,site.Z),
+                        new MapPoint(site.X+220,site.Z),null,type:RoadType.LocalStreet);
+                    Check(session.BuildRoad(street)&&session.PlaceTown(site),"Failed to build the graded lot.");
+                    var home=terrain.Towns.Towns[1].Homes[0].Point;
+                    var pad=new MapPoint(home.X,(home.Z+site.Z)*.5);
+                    float lot=terrain.Height(home),cut=terrain.GroundHeight(site);
+                    Check(cut<natural-2&&terrain.Roads.Roads.Count==1,"Missing graded street.");
+                    float heading=home.Z>site.Z?35:215;
+                    yield return View("verge",new MapPoint(site.X+147,site.Z),-61,25,63);
+                    yield return View("lot",pad,heading,38,114);
+                    var saved=terrain.CreateSave(null);
+                    session.LoadSave(TerrainMap.ParseSave(saved,terrain));
+                    session.SetSimulationSpeed(0);
+                    Check(terrain.GroundHeight(site)==cut&&terrain.Height(home)==lot&&terrain.Roads.Roads.Count==1&&
+                        terrain.Towns.Towns[1].Homes[0].Point.Equals(home),"Reload changed the graded lot.");
+                    yield return View("reloaded",pad,heading,38,114);
+                }
+                try
+                {
+                    foreach(var view in Views())
+                        while(view.MoveNext())yield return view.Current;
+                }
+                finally {QualitySettings.SetQualityLevel(quality,true);}
             }
             IEnumerator DetailSweep(GeneratedWorld world,bool valley)
             {
@@ -1586,6 +1695,18 @@ namespace ProjectCounty.Foundation
                     while(!Ready())yield return null;
                     var reports=RiverReports(Accept(),mountainRiverSmoke);
                     while(reports.MoveNext())yield return reports.Current;
+                    yield break;
+                }
+                if(Array.IndexOf(smokeArgs,"-materialSmoke")>=0)
+                {
+                    Check(codeIndex>=0&&captureRecipe.Code is "PCW18-PL-360183-50-50-50-50" or
+                        "PCW18-MT-360183-50-50-50-50" or "PCW18-RV-004812-84-36-67-50",
+                        "Use -materialSmoke -worldCode with the stock PCW18 Plains, Mountains or River Valley material site.");
+                    while(!Ready())yield return null;
+                    var accepted=Accept();
+                    yield return null;
+                    var sweep=MaterialSweep(accepted);
+                    while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }
                 bool valleySmoke=Array.IndexOf(smokeArgs,"-valleySmoke")>=0;

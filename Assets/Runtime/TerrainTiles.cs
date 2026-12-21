@@ -39,6 +39,7 @@ namespace ProjectCounty.Foundation
             public float CropSegmentRange;
             public int Revision;
             public bool RoadCoverageDirty=true,HasRoad;
+            public GroundScatter.Patch Details;
         }
 
         sealed class TileBuild
@@ -56,6 +57,7 @@ namespace ProjectCounty.Foundation
         readonly Texture2D surfaceDetail;
         Texture2D worldCover,shoreDistance,waterCoverage;
         StreamTextures streamTextures;
+        GroundScatter scatter;
         int AtlasStride=>map.SampleCount/WorldAtlas.Size;
         const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
@@ -69,6 +71,7 @@ namespace ProjectCounty.Foundation
         readonly List<TileBuild> prepared=new();
         readonly Dictionary<long,int> joinSteps=new();
         readonly Dictionary<long,float> heightStencil=new();
+        readonly Func<int,int,float> readCover;
         const int SheetPitch=TerrainMap.TileResolution+3;
         readonly Vector2[] sheetLevels=new Vector2[SheetPitch*SheetPitch];
         MapPoint origin;
@@ -103,10 +106,13 @@ namespace ProjectCounty.Foundation
         public bool Fertility { set => ground.SetFloat("_Fertility",value?1:0); }
         internal readonly SuitabilityOverlay SurveyOverlay;
         internal Material Ground=>ground;
+        internal int GroundInstances=>scatter?.Count??0;
+        internal int GroundTriangles=>scatter?.Triangles??0;
 
         public TerrainTiles(Transform root,TerrainMap map)
         {
             this.root=root;this.map=map;
+            readCover=MeshSample;
             ground=new Material(Resources.Load<Shader>("CountyLand"));
             SurveyOverlay=new SuitabilityOverlay(map,ground);
             surfaceDetail=MakeSurfaceDetail();
@@ -223,11 +229,13 @@ namespace ProjectCounty.Foundation
             Mathf.SmoothStep(0,1,Mathf.InverseLerp(65000,180000,range))*
             Mathf.SmoothStep(0,1,Mathf.InverseLerp(38,72,pitch));
 
-        public void Update(MapPoint focus,MapPoint renderOrigin,float distance,float pitch=90)
+        public void Update(MapPoint focus,MapPoint renderOrigin,float distance,float pitch=90,Camera camera=null)
         {
             frame++;
             if(map.IsProcedural)ground.SetFloat("_MapView",MapViewBlend(distance,pitch));
             if(progressive)ground.SetFloat("_TerrainRange",distance);
+            bool fine=QualitySettings.GetQualityLevel()>=3;
+            if(progressive)ground.SetFloat("_FineSurface",fine?1:0);
             LastMeshBuildCount=0;
             long deadline=Stopwatch.GetTimestamp()+Stopwatch.Frequency/240;
             bool moved=origin.X!=renderOrigin.X||origin.Z!=renderOrigin.Z;
@@ -282,6 +290,18 @@ namespace ProjectCounty.Foundation
                     surface.TreesDirty=false;
                     remaining--;
                 }
+            }
+            if(progressive&&camera&&distance<1600&&SystemInfo.supportsInstancing)
+            {
+                scatter??=new GroundScatter(map);
+                scatter.Begin(camera,origin,fine);
+                foreach(var tile in displayed)
+                {
+                    if(tile.Step!=1)continue;
+                    var surface=tiles[tile];
+                    if(!surface.Dirty)scatter.Submit(tile.X,tile.Z,surface.Land.sharedMesh,ref surface.Details);
+                }
+                scatter.Draw();
             }
             if(staging||frame%15!=0)return;
             stale.Clear();
@@ -348,6 +368,7 @@ namespace ProjectCounty.Foundation
             var surface=tiles[build.Tile];
             DestroyGeometry(surface.Land.sharedMesh);
             surface.Land.sharedMesh=build.Land;
+            surface.Details=null;
             if(surface.Water)
             {
                 DestroyGeometry(surface.Water.sharedMesh);
@@ -562,6 +583,16 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
+        void RefreshCover(Surface surface)
+        {
+            if(!surface.Grove)return;
+            surface.TreesDirty=true;
+            if(!progressive)return;
+            surface.Dirty=true;
+            surface.Details=null;
+            surface.Revision++;
+        }
+
         void RefreshCityParcels(FarmBounds bounds)
         {
             foreach(var (tile,surface) in tiles)
@@ -570,7 +601,7 @@ namespace ProjectCounty.Foundation
                 var area=bounds.Expanded(Math.Max(8,tile.Step*TerrainMap.Spacing*.6)).Samples;
                 if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
                 surface.CityParcelsDirty=true;
-                if(surface.Grove)surface.TreesDirty=true;
+                RefreshCover(surface);
             }
         }
 
@@ -579,7 +610,7 @@ namespace ProjectCounty.Foundation
             foreach(var surface in tiles.Values)
             {
                 surface.CityParcelsDirty=true;
-                if(surface.Grove)surface.TreesDirty=true;
+                RefreshCover(surface);
             }
         }
 
@@ -589,7 +620,7 @@ namespace ProjectCounty.Foundation
             {
                 if(!area.Overlaps(tile.X,tile.Z,tile.Size))continue;
                 surface.CropsDirty=true;
-                if(surface.Grove)surface.TreesDirty=true;
+                RefreshCover(surface);
             }
         }
 
@@ -598,7 +629,7 @@ namespace ProjectCounty.Foundation
             foreach(var surface in tiles.Values)
             {
                 surface.CropsDirty=true;
-                if(surface.Grove)surface.TreesDirty=true;
+                RefreshCover(surface);
             }
         }
 
@@ -739,6 +770,7 @@ namespace ProjectCounty.Foundation
             {
                 var seams=surface.Seams;
                 int border=Math.Max(tile.Step,Math.Max(Math.Max(seams.south,seams.north),Math.Max(seams.east,seams.west)));
+                if(progressive)border=Math.Max(4,border);
                 if(!area.Overlaps(tile.X-border,tile.Z-border,tile.Size+2*border))continue;
                 surface.Dirty=true;
                 surface.Revision++;
@@ -772,6 +804,9 @@ namespace ProjectCounty.Foundation
             vertices=new Vector3[topCount+rimCount+(centres?n*n:0)];
             var normals=new Vector3[vertices.Length];
             var cover=map.IsProcedural?new Color32[vertices.Length]:null;
+            var masks=progressive&&step<=8?new Vector4[vertices.Length]:null;
+            var works=progressive&&step<=4?new Vector3[vertices.Length]:null;
+            var grading=new GroundWork(map,step);
             var triangles=new int[((centres?2:1)*n*n+rimCount)*6];
             int at=0;
             for(int z=0;z<k;z++)
@@ -833,6 +868,19 @@ namespace ProjectCounty.Foundation
                         cover[index]=new Color32((byte)(Mathf.Clamp(score,0,100)*2.55f+.5f),
                             (byte)(Mathf.Clamp01(map.Woodland(px,pz))*255),(byte)(step*255/AtlasStride),
                             score<0?(byte)0:(byte)255);
+                        if(masks!=null)
+                        {
+                            if(horizontal!=0||vertical!=0)
+                            {
+                                CoverEdge(sx,sz,step,out masks[index],out var work);
+                                if(works!=null)works[index]=work;
+                            }
+                            else
+                            {
+                                masks[index]=GroundCover.Sample(map,sx,sz,height,normals[index],score,readCover);
+                                if(works!=null)works[index]=grading.Sample(sx,sz,height);
+                            }
+                        }
                     }
                 }
                 if(x<n&&z<n&&!centres)Quad(triangles,ref at,index,index+k,index+1,index+k+1);
@@ -848,6 +896,8 @@ namespace ProjectCounty.Foundation
                 vertices[m]=(vertices[a]+vertices[b]+vertices[c]+vertices[d])*.25f;
                 normals[m]=(normals[a]+normals[b]+normals[c]+normals[d]).normalized;
                 cover[m]=((Color)cover[a]+cover[b]+cover[c]+cover[d])*.25f;
+                masks[m]=(masks[a]+masks[b]+masks[c]+masks[d])*.25f;
+                works[m]=(works[a]+works[b]+works[c]+works[d])*.25f;
                 triangles[at++]=a;triangles[at++]=b;triangles[at++]=m;
                 triangles[at++]=b;triangles[at++]=d;triangles[at++]=m;
                 triangles[at++]=d;triangles[at++]=c;triangles[at++]=m;
@@ -864,11 +914,15 @@ namespace ProjectCounty.Foundation
                 vertices[outer]=vertices[inner]+new Vector3(x==0?-overlap:x==n?overlap:0,-drop,z==0?-overlap:z==n?overlap:0);
                 normals[outer]=normals[inner];
                 if(cover!=null)cover[outer]=cover[inner];
+                if(masks!=null)masks[outer]=masks[inner];
+                if(works!=null)works[outer]=works[inner];
                 int nextIndex=(i+1)%rimCount;
                 Quad(triangles,ref at,inner,PerimeterVertex(nextIndex),outer,topCount+nextIndex);
             }
             var mesh=new Mesh {name="Elevation tile",vertices=vertices,normals=normals,triangles=triangles};
             if(cover!=null)mesh.colors32=cover;
+            if(masks!=null)mesh.SetUVs(2,masks);
+            if(works!=null)mesh.SetUVs(3,works);
             if(progressive&&step<=16&&!tiles[tile].Water&&!HasRoad(tile,tiles[tile]))
                 BlendInterior(mesh,vertices,tile,meters);
             return mesh;
@@ -929,6 +983,28 @@ namespace ProjectCounty.Foundation
             float t=(dx+dz)/(float)stride;
             height=Mathf.Lerp(a,b,t);
             normal=Vector3.Lerp(an,bn,t);
+        }
+
+        // Interpolate the same two survey samples as EdgeSample. At an LOD
+        // change the fine tile must inherit its coarse neighbour's masks.
+        void CoverEdge(int x,int z,int step,out Vector4 natural,out Vector3 work)
+        {
+            int stride=Math.Max(step,EdgeStride(x,z));
+            if(stride>8){natural=default;work=default;return;}
+            int dx=x%stride,dz=z%stride;
+            if(dx==0&&dz==0)
+            {
+                SampleLand(x,z,stride,out var h,out var n);
+                natural=GroundCover.Sample(map,x,z,h,n,map.Fertility(new MapPoint(x*TerrainMap.Spacing,z*TerrainMap.Spacing)),readCover);
+                work=new GroundWork(map,stride).Sample(x,z,h);
+                return;
+            }
+            int ax=x-dx,az=z-dz;
+            CoverEdge(ax,az,stride,out var a,out var wa);
+            CoverEdge(dx==0?ax:ax+stride,dz==0?az:az+stride,stride,out var b,out var wb);
+            float t=(dx+dz)/(float)stride;
+            natural=Vector4.Lerp(a,b,t);
+            work=Vector3.Lerp(wa,wb,t);
         }
 
         void SampleLand(int x,int z,int stride,out float height,out Vector3 normal)
@@ -1129,11 +1205,38 @@ namespace ProjectCounty.Foundation
                 float grass=.47f*SurfaceNoise(u,v,13,4)+.36f*SurfaceNoise(u,v,41,21)+.17f*Roll(x,z);
                 float rock=.62f*SurfaceNoise(u,v,23,58)+.25f*SurfaceNoise(u,v,67,19)+.13f*Roll(z,x+99);
                 float grit=.65f*SurfaceNoise(u,v,100,43)+.35f*Roll(x+240,z);
-                pixels[z*size+x]=new Color32((byte)(255*grass),(byte)(255*rock),(byte)(255*grit),255);
+                pixels[z*size+x]=new Color32((byte)(255*grass),(byte)(255*rock),(byte)(255*grit),128);
             }
+            GroundGrain(pixels,size);
             detail.SetPixels32(pixels);
             detail.Apply(true,true);
             return detail;
+        }
+
+        // A seamless relief stamp in the unused alpha channel. Skewed chips
+        // and tapered strokes pick up light on one edge and shade the other.
+        // Wrapping at the texel edge keeps all the filtered mips continuous.
+        static void GroundGrain(Color32[] pixels,int size)
+        {
+            for(int i=0;i<16000;i++)
+            {
+                int x=(int)(Roll(i,27)*size),z=(int)(Roll(i,77)*size);
+                float angle=Roll(i,701)*Mathf.PI;
+                float u=Mathf.Cos(angle),v=Mathf.Sin(angle);
+                float radius=1.8f+6.7f*Roll(i,82);
+                float width=radius*(.25f+.61f*Roll(i,249));
+                float shade=Roll(i,281)*68-34;
+                int range=(int)radius+1;
+                for(int j=-range;j<=range;j++)
+                for(int k=-range;k<=range;k++)
+                {
+                    float a=(k*u+j*v)/radius,b=(j*u-k*v)/width;
+                    float d=a*a+b*b;
+                    if(d>1)continue;
+                    float value=147+shade+(j-k)*57/radius-73*d*d;
+                    pixels[((z+j)&(size-1))*size+((x+k)&(size-1))].a=(byte)Math.Clamp(value,0,255);
+                }
+            }
         }
 
         Mesh Trees(Tile tile)
@@ -1268,6 +1371,7 @@ namespace ProjectCounty.Foundation
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
             DestroyGeometry(ground);DestroyGeometry(woodland);DestroyGeometry(water);
             DestroyGeometry(surfaceDetail);
+            if(scatter!=null)DestroyGeometry(scatter.Footprint);
             streamTextures?.Dispose();
             DestroyGeometry(worldCover);
             DestroyGeometry(shoreDistance);

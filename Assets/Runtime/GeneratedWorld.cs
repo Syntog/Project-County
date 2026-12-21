@@ -308,6 +308,14 @@ namespace ProjectCounty.Foundation
             return kind;
         }
 
+        // A read-only view of the same local head and bend used by the bed.
+        internal RiverValleys.Section BankAt(double x,double z,out float level)
+        {
+            Grid(x,z,out int i,out float u,out float v);
+            Hydrology(x,z,i,u,v,out level,out _,out _,out _,out var section);
+            return section;
+        }
+
         internal byte WaterAt(double x,double z,out float level)
         {
             Grid(x,z,out int i,out float u,out float v);
