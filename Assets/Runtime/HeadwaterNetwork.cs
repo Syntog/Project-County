@@ -13,6 +13,8 @@ namespace ProjectCounty.Foundation
         internal readonly Segment[] Segments;
         public readonly int[] Sources;
         public readonly int Forks,Springs;
+        readonly bool valleys;
+        internal readonly int MainSegments;
         public int Count=>Segments.Length;
         public int ReferenceCount=>Indices.Length;
         public Segment this[int index]=>Segments[index];
@@ -35,8 +37,10 @@ namespace ProjectCounty.Foundation
 
         internal readonly struct Hit
         {
-            public readonly float Margin,Radius,Head;
-            public Hit(float margin,float radius,float head){Margin=margin;Radius=radius;Head=head;}
+            public readonly float Margin,Radius,Head,Axis;
+            public readonly int Index;
+            public Hit(float margin,float radius,float head,float axis,int index)
+            {Margin=margin;Radius=radius;Head=head;Axis=axis;Index=index;}
         }
 
         int Bin(float v)=>Math.Clamp((int)(v/CellSize),0,N-1);
@@ -54,20 +58,46 @@ namespace ProjectCounty.Foundation
                 float t=Math.Clamp((dx*ax+dz*az)/Math.Max(.0001f,dx*dx+dz*dz),0,1);
                 ax-=dx*t;az-=dz*t;
                 float r=s.R0+(s.R1-s.R0)*t;
-                float margin=r-MathF.Sqrt(ax*ax+az*az);
-                if(margin<=best)continue;
-                best=margin;
-                result=new Hit(margin,r,s.H0+(s.H1-s.H0)*t);
+                float axis=MathF.Sqrt(ax*ax+az*az),margin=r-axis;
+                // The union owns the wet mask. At a fork interpolate the
+                // head on the nearest wet branch, even if it is narrower.
+                if(valleys&&best>=0&&margin>=0)
+                {
+                    if(axis>=result.Axis)
+                    {
+                        if(margin>best)
+                            result=new Hit(best=margin,result.Radius,result.Head,result.Axis,result.Index);
+                        continue;
+                    }
+                }
+                else if(margin<=best)continue;
+                best=Math.Max(best,margin);
+                result=new Hit(best,r,valleys&&t==1?s.H1:s.H0+(s.H1-s.H0)*t,axis,Indices[k]);
             }
             return best>-170;
         }
 
         internal HeadwaterNetwork(WorldAtlas atlas,int[] links,int[] flow,WorldAtlas.Noise noise,
-            List<int> sources,Func<int,RiverCurves.Knot> mainKnot,Func<int,int> previous)
+            List<int> sources,Func<int,RiverCurves.Knot> mainKnot,Func<int,int> previous,RiverValleys rivers,byte[] shore)
         {
             CellSize=(float)atlas.CellSize;
+            valleys=rivers!=null;
             Sources=sources.ToArray();
             var segments=new List<Segment>();
+            if(valleys)
+            {
+                // A thin main channel can disappear during shoreline
+                // filtering. Trace its exact physical bends into the same
+                // fine mask as the creeks, with no second spline at joins.
+                Point Fine(RiverValleys.Station p)=>new(p.X,p.Z,p.Radius*.88f,p.Level);
+                for(int i=0;i<rivers.Count;i++)
+                {
+                    var r=rivers[i];
+                    if(Math.Min(r.A.Radius,r.B.Radius)<CellSize*.32f)
+                        segments.Add(new Segment(Fine(r.A),Fine(r.B)));
+                }
+                MainSegments=segments.Count;
+            }
             var pending=new Stack<(int cell,Point here,Point below)>();
             var feeders=new int[8];
             int[] offsets={-N,1,N,-1,1-N,N+1,N-1,-N-1};
@@ -93,13 +123,8 @@ namespace ProjectCounty.Foundation
             // in texel-centred space here, exactly as in WorldShorelines.
             Point Anchor(float x,float z,float radius,float head)
             {
-                double a=x*4-.5,b=z*4-.5,u=a,v=b;
-                for(int k=0;k<5;k++)
-                {
-                    WorldShorelines.Displacement(noise,u,v,out double dx,out double dz);
-                    u=a-dx;v=b-dz;
-                }
-                return new Point((float)((u+.5)*CellSize/4),(float)((v+.5)*CellSize/4),radius,head);
+                var anchor=WorldShorelines.Anchor(noise,CellSize,x,z);
+                return new Point(anchor.x,anchor.z,radius,head);
             }
             Point Main(int i)
             {
@@ -116,7 +141,8 @@ namespace ProjectCounty.Foundation
                 int cursor=root;
                 int primary=Incoming(root,minimum);
                 Point last=primary<0?start:Knot(primary,Incoming(primary,minimum)),join=start;
-                for(int k=0;k<6;k++)
+                if(valleys&&Next(root)>=0&&atlas.Water[Next(root)]==3)below=Main(Next(root));
+                for(int k=0;!valleys&&k<6;k++)
                 {
                     int j=Next(cursor);
                     if(j<0)
@@ -132,7 +158,8 @@ namespace ProjectCounty.Foundation
                         // Short headwaters may flow directly into a lake or
                         // an established channel before the raster gets wide.
                         Point target=atlas.Water[j]==3&&atlas.ValleyTrunk?[j]!=true?
-                            Main(j):Anchor(j%N+.5f,j/N+.5f,join.R,atlas.Surface[j]);
+                            Main(j):Anchor(j%N+.5f,j/N+.5f,join.R,
+                                atlas.Drainage!=null&&atlas.Water[j]==1?WaterFlow.SeaLevel:atlas.Surface[j]);
                         var mouth=new Point(target.X,target.Z,join.R,Math.Min(join.H,target.H));
                         if(k==0)below=mouth;
                         Bend(join,mouth,last,mouth,segments,null);
@@ -176,6 +203,26 @@ namespace ProjectCounty.Foundation
                     if(q<0)q=p;
                     float x=(6*(i%N)+4*(j%N+p%N)+k%N+q%N)/16f+.5f;
                     float z=(6*(i/N)+4*(j/N+p/N)+k/N+q/N)/16f+.5f;
+                    // Smoothing a tight corner can move a spring across a
+                    // divide into a lower lake. Follow the bank gradient to
+                    // leave room for the creek before displacing both shores.
+                    if(valleys)
+                    {
+                        foreach(int delta in offsets)
+                        {
+                            int adjacent=i+delta;
+                            if((uint)adjacent>=N*N||Math.Abs(adjacent%N-i%N)>1||
+                                atlas.Water[adjacent] is not (1 or 2))continue;
+                            float Bank(float u,float v)=>WorldShorelines.Sample(shore,u*4-.5,v*4-.5);
+                            for(int n=0;n<4&&Bank(x,z)>107;n++)
+                            {
+                                float dx=Bank(x-.2f,z)-Bank(x+.2f,z),dz=Bank(x,z-.2f)-Bank(x,z+.2f);
+                                float step=.18f/Math.Max(1,MathF.Sqrt(dx*dx+dz*dz));
+                                x+=dx*step;z+=dz*step;
+                            }
+                            break;
+                        }
+                    }
                     float share=(float)flow[i]/flow[root];
                     float r=up<0?0:start.R*(.74f*MathF.Sqrt(share)+.26f*share);
                     return Anchor(x,z,r,0);

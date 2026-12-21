@@ -16,8 +16,10 @@ namespace ProjectCounty.Foundation
             public Knot(float x,float z,float r) { X=x; Z=z; R=r; }
         }
 
-        internal static HeadwaterNetwork Draw(WorldAtlas atlas,int[] links,int[] flow,byte[] distance,WorldAtlas.Noise noise)
+        internal static HeadwaterNetwork Draw(WorldAtlas atlas,int[] links,int[] flow,byte[] distance,WorldAtlas.Noise noise,
+            out RiverValleys valleys)
         {
+            valleys=null;
             var water=atlas.Water;
             var trunk=atlas.ValleyTrunk;
             var primary=new byte[water.Length];
@@ -109,9 +111,10 @@ namespace ProjectCounty.Foundation
                 Curve(distance,a,b,c,d);
             }
             if(!atlas.Alpine)return null;
+            if(atlas.Drainage!=null)valleys=new RiverValleys(atlas,streams,Smooth,Prev,noise);
             var sources=new List<int>();
             foreach(int i in streams)if(Prev(i)<0)sources.Add(i);
-            return new HeadwaterNetwork(atlas,links,flow,noise,sources,Smooth,Prev);
+            return new HeadwaterNetwork(atlas,links,flow,noise,sources,Smooth,Prev,valleys,distance);
         }
 
         static Knot Reflect(Knot a,Knot b)=>new Knot(2*a.X-b.X,2*a.Z-b.Z,a.R);
@@ -123,15 +126,20 @@ namespace ProjectCounty.Foundation
             Knot prev=b;
             for(int k=1;k<3;k++)
             {
-                float t=k/3f,u=1-t,s=t*t*(3-2*t),h=.5f*t*u;
-                var point=new Knot(
-                    b.X+(c.X-b.X)*s+h*(u*(c.X-a.X)-t*(d.X-b.X)),
-                    b.Z+(c.Z-b.Z)*s+h*(u*(c.Z-a.Z)-t*(d.Z-b.Z)),
-                    b.R+(c.R-b.R)*t);
+                var point=Interpolate(a,b,c,d,k/3f);
                 Stroke(field,prev,point);
                 prev=point;
             }
             Stroke(field,prev,c);
+        }
+
+        internal static Knot Interpolate(Knot a,Knot b,Knot c,Knot d,float t)
+        {
+            float u=1-t,s=t*t*(3-2*t),h=.5f*t*u;
+            return new Knot(
+                b.X+(c.X-b.X)*s+h*(u*(c.X-a.X)-t*(d.X-b.X)),
+                b.Z+(c.Z-b.Z)*s+h*(u*(c.Z-a.Z)-t*(d.Z-b.Z)),
+                b.R+(c.R-b.R)*t);
         }
 
         // Rasterize a tapered capsule at texel centres. Union by maximum

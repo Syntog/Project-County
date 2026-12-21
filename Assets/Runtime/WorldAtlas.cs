@@ -469,7 +469,7 @@ namespace ProjectCounty.Foundation
                             if(Math.Abs((t+.5)*Step-centre[j])<=radius[j])
                             {
                                 int i=vertical?j*Size+t:t*Size+j;
-                                Flow[i]+=65000;
+                                Flow[i]+=ValleyFlowBonus;
                                 ValleyTrunk[i]=true;
                             }
                     }
@@ -548,6 +548,7 @@ namespace ProjectCounty.Foundation
                     float original=(float)Math.Min(summit,(spill-sea)*relief);
                     float level=Alpine?AlpineHeight(original,summit):
                         HighPeaks?Math.Min(PeakLimit-3,RaiseHighlands(original)):original;
+                    if(version>=16)level=Math.Max(WaterFlow.SeaLevel,level);
                     int depth=spill-bed;
                     if(depth>=lakeDepth)
                     {
@@ -567,6 +568,7 @@ namespace ProjectCounty.Foundation
             });
             token.ThrowIfCancellationRequested();
             if(Alpine)ShapeFoothills();
+            if(version>=16)Drainage=new DrainageMap(this,baseMap.Links,baseMap.Flow,token);
             if(baseMap.Regional)landmarks=TraceLandmarks(baseMap,threshold);
             var fresh=Distances(false);
             var salt=baseMap.Tidal?Distances(true):null;

@@ -780,7 +780,7 @@ namespace ProjectCounty.Foundation
             SetupSection(x,y,width,"WORLD SETTINGS");
             y+=29;
             string surveyNote=draft.version==WorldRecipe.CurrentVersion?"Dry land sets state and county counts.":
-                draft.version==14?$"PCW{WorldRecipe.CurrentVersion} can change slopes and sites.":
+                draft.version>=14?$"PCW{WorldRecipe.CurrentVersion} can alter rivers, valleys and sites.":
                 $"PCW{WorldRecipe.CurrentVersion} reshapes this landscape.";
             Text(new Rect(x,y,width,28),surveyNote,14,Muted);
             y+=39;

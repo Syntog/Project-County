@@ -12,6 +12,7 @@ namespace ProjectCounty.Foundation
         public const int Resolution=N*4;
         public readonly byte[] Distance=new byte[Resolution*Resolution];
         public readonly HeadwaterNetwork Streams;
+        public readonly RiverValleys Valleys;
         public readonly double CellSize;
         readonly double extent,texelsPerMetre;
 
@@ -23,7 +24,7 @@ namespace ProjectCounty.Foundation
             var field=new byte[Distance.Length];
             Basins(atlas,field,workers);
             var noise=new WorldAtlas.Noise(key^0x735f97u);
-            Streams=RiverCurves.Draw(atlas,links,flow,field,noise);
+            Streams=RiverCurves.Draw(atlas,links,flow,field,noise,out Valleys);
 
             // Displace the union once in world space. Both sides of each
             // river and all tributaries move together, even at tile seams.
@@ -45,6 +46,19 @@ namespace ProjectCounty.Foundation
             double a=x*.8+z*.6,b=z*.8-x*.6;
             dx=1.29*noise.At(a/21,b/21,1)+.32*noise.At(x/7.1,z/7.1,2)+.055*noise.At(a/3,b/3,3);
             dz=1.29*noise.At(a/21,b/21,4)+.32*noise.At(x/7.1,z/7.1,5)+.055*noise.At(a/3,b/3,6);
+        }
+
+        // Convert a river knot back from the displaced shoreline texture to
+        // metres. Creeks and their receiving valleys must share this transform.
+        internal static (float x,float z) Anchor(WorldAtlas.Noise noise,float cellSize,float x,float z)
+        {
+            double a=x*4-.5,b=z*4-.5,u=a,v=b;
+            for(int k=0;k<5;k++)
+            {
+                Displacement(noise,u,v,out double dx,out double dz);
+                u=a-dx;v=b-dz;
+            }
+            return ((float)((u+.5)*cellSize/4),(float)((v+.5)*cellSize/4));
         }
 
         // Interpolate broad water bodies with a separable cubic kernel.
@@ -119,7 +133,7 @@ namespace ProjectCounty.Foundation
             });
         }
 
-        static float Sample(byte[] field,double x,double z)
+        internal static float Sample(byte[] field,double x,double z)
         {
             x=Math.Clamp(x,0,Resolution-1);z=Math.Clamp(z,0,Resolution-1);
             int col=Math.Min((int)x,Resolution-2),row=Math.Min((int)z,Resolution-2);

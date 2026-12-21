@@ -136,6 +136,7 @@ namespace ProjectCounty.Foundation
             refined.Clear();refining.Clear();
             progressive=map.World?.Recipe.version>=15;
             ground.SetFloat("_Progressive",progressive?1:0);
+            ground.SetFloat("_Valleys",map.World?.Shores?.Valleys!=null?1:0);
             int seed=progressive?map.World.Recipe.seed:0;
             ground.SetVector("_ReliefOffset",new Vector4(seed%251,seed/251%251,0,0));
             staging=false;

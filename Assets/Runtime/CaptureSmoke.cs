@@ -53,7 +53,8 @@ namespace ProjectCounty.Foundation
             bool automatic=seatSmoke||Array.IndexOf(args,"-automaticSmoke")>=0;
             bool cityBoundary=Array.IndexOf(args,"-cityBoundarySmoke")>=0;
             bool boundary=cityBoundary||Array.IndexOf(args,"-boundarySmoke")>=0;
-            bool detail=Array.IndexOf(args,"-detailSmoke")>=0;
+            bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
+            bool detail=valley||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -105,6 +106,7 @@ namespace ProjectCounty.Foundation
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(cityBoundary)Debug.Log("City boundary smoke passed. Captured all eight original settlement sites.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
+                else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
@@ -552,30 +554,52 @@ namespace ProjectCounty.Foundation
                 var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(Read<Camera>("cameraView")));
                 return Array.Exists(audit.tiles,tile=>tile.level>=level&&!tile.pendingHeightRebuild);
             }
-            IEnumerator DetailSweep(GeneratedWorld world)
+            IEnumerator DetailSweep(GeneratedWorld world,bool valley)
             {
                 Read<TerrainSession>("session").SetSimulationSpeed(0);
                 var terrain=Read<TerrainMap>("map");
                 var tiles=Read<TerrainTiles>("tiles");
                 var camera=Read<Camera>("cameraView");
                 var scenery=workshop.transform.Find("Streamed terrain tiles");
-                // Surveyed dry swale and mountain saddle. Both atlas cell centres
-                // are shared vertices at every tested resolution, including PCW14.
-                var (x,z)=world.Recipe.type=="PL"?(1758,1833):(1390,734);
-                var site=new MapPoint((x+.5)*world.CellSize,(z+.5)*world.CellSize);
-                int sx=(int)(site.X/TerrainMap.Spacing),sz=(int)(site.Z/TerrainMap.Spacing);
+                // Keep the same sightline in both versions. Quarter-cell
+                // coordinates are vertices of every grid in this sweep.
+                MapPoint At(double x,double z)=>new(x*world.CellSize,z*world.CellSize);
+                var site=world.Recipe.type=="PL"?At(1758.5,1833.5):At(1390.5,734.5);
+                MapPoint channel=default;
+                float heading=45,level=0,bed=0;
+                if(valley)
+                {
+                    (site,channel,heading)=world.Recipe.type switch
+                    {
+                        // Tributary mouth, mountain gorge and lake outflow.
+                        "RV"=>(At(979.25,923),At(979.5,923),12f),
+                        "MT"=>(At(1326.25,1190),At(1326.75,1190.25),337f),
+                        "GL"=>(At(1771,279.25),At(1770.75,279.75),40f),
+                        _=>throw new InvalidOperationException("No valley capture for this preset.")
+                    };
+                    bed=terrain.Height(channel);
+                    Check(terrain.WaterAt(channel.X,channel.Z,out level)==3&&bed<level,"Expected a submerged river bed.");
+                    Debug.Log(FormattableString.Invariant(
+                        $"Valley probe X={channel.X:F6} Z={channel.Z:F6} bed={bed:F4} water={level:F4}"));
+                }
                 float height=terrain.Height(site);
                 var surveyAtSite=terrain.Suitability.At(site.X,site.Z);
                 Check(terrain.World==world&&terrain.WaterKind(site.X,site.Z)==0&&!surveyAtSite.Wet&&
                     terrain.Roads.Roads.Count==0,"Terrain comparison needs a dry, ungraded site.");
+                string label=valley?"Valley":"Detail";
                 Debug.Log(FormattableString.Invariant(
-                    $"Detail sweep {world.Recipe.Code} X={site.X:F6} Z={site.Z:F6} heading=45 height={height:F4} grade={surveyAtSite.Grade:F3}"));
-                Write("heading",45f);
+                    $"{label} sweep {world.Recipe.Code} X={site.X:F6} Z={site.Z:F6} heading={heading} height={height:F4} grade={surveyAtSite.Grade:F3}"));
+                Write("heading",heading);
                 Transform propertyTile=null;
-                foreach(var (name,range,pitch,step) in new[]{
+                var views=valley?new[]{
+                    ("basin",16800f,56f,8),("bend",6900f,40f,4),
+                    ("reach",3900f,34f,2),("bank",1100f,26f,1),("shore",500f,22f,1),
+                    ("away",16800f,56f,8),("return",500f,22f,1)
+                }:new[]{
                     ("county",16500f,55f,8),("district",6600f,36f,4),
                     ("hillside",3200f,27f,2),("field",500f,21f,1),("property",110f,18f,1),
-                    ("away",16500f,55f,8),("return",110f,18f,1)})
+                    ("away",16500f,55f,8),("return",110f,18f,1)};
+                foreach(var (name,range,pitch,step) in views)
                 {
                     var point=name=="away"?new MapPoint(site.X-50000,site.Z-50000):site;
                     Call("SetFocus",point.X,point.Z);
@@ -594,28 +618,43 @@ namespace ProjectCounty.Foundation
                     }
                     Check(terrain.Height(site)==height&&terrain.Suitability.At(site.X,site.Z).Equals(surveyAtSite),
                         "Changing the camera changed the ground or site survey at "+name);
+                    if(valley)
+                        Check(terrain.WaterAt(channel.X,channel.Z,out var water)==3&&water==level&&terrain.Height(channel)==bed,
+                            "Changing the camera moved the river at "+name);
                     if(name=="away")
                     {
                         Check(!propertyTile||!propertyTile.gameObject.activeInHierarchy,"Property tile stayed active after leaving.");
                         continue;
                     }
-                    var tile=Array.Find(audit.tiles,t=>sx>=t.sampleX&&sz>=t.sampleZ&&
-                        sx<t.sampleX+TerrainMap.TileResolution*t.step&&sz<t.sampleZ+TerrainMap.TileResolution*t.step);
-                    Check(tile.step==step,$"{name} focus expected step {step}, got {tile.step}.");
-                    // Read the active mesh itself, independently of the map query.
-                    string key=$"Terrain {tile.level} / {tile.sampleX} / {tile.sampleZ}";
-                    Transform active=null;
-                    foreach(Transform node in scenery)
-                        if(node.gameObject.activeInHierarchy&&node.name==key){active=node;break;}
-                    Check(active,"Missing active "+key);
-                    if(name=="property")propertyTile=active;
-                    var mesh=active.Find("Land").GetComponent<MeshFilter>().sharedMesh;
-                    int index=(sz-tile.sampleZ)/step*(TerrainMap.TileResolution+1)+(sx-tile.sampleX)/step;
-                    var vertex=active.TransformPoint(mesh.vertices[index]);
-                    var expected=site.RelativeTo(Read<MapPoint>("origin"),height);
-                    Check((vertex-expected).sqrMagnitude<.0001f,$"{name} rendered {vertex}, expected {expected}.");
-                    Debug.Log($"Detail {name} range={range} pitch={pitch} level={tile.level} step={step} meshHeight={vertex.y:F4}");
-                    Shot("detail-"+name,true);
+                    // Check vertices on the visible meshes independently of the map query.
+                    void CheckMesh(MapPoint pointToTest,float elevation,string layer)
+                    {
+                        int sx=(int)(pointToTest.X/TerrainMap.Spacing),sz=(int)(pointToTest.Z/TerrainMap.Spacing);
+                        var tile=Array.Find(audit.tiles,t=>sx>=t.sampleX&&sz>=t.sampleZ&&
+                            sx<t.sampleX+TerrainMap.TileResolution*t.step&&sz<t.sampleZ+TerrainMap.TileResolution*t.step);
+                        Check(tile.step==step,$"{name} {layer} expected step {step}, got {tile.step}.");
+                        string key=$"Terrain {tile.level} / {tile.sampleX} / {tile.sampleZ}";
+                        Transform active=null;
+                        foreach(Transform node in scenery)
+                            if(node.gameObject.activeInHierarchy&&node.name==key){active=node;break;}
+                        Check(active,"Missing active "+key);
+                        var mesh=active.Find(layer)?.GetComponent<MeshFilter>().sharedMesh;
+                        Check(mesh,"Missing "+layer+" on "+key);
+                        int index=(sz-tile.sampleZ)/step*(TerrainMap.TileResolution+1)+(sx-tile.sampleX)/step;
+                        var vertex=active.TransformPoint(mesh.vertices[index]);
+                        var expected=pointToTest.RelativeTo(Read<MapPoint>("origin"),elevation);
+                        Check((vertex-expected).sqrMagnitude<.0001f,$"{name} {layer} rendered {vertex}, expected {expected}.");
+                        if(pointToTest.X!=site.X||pointToTest.Z!=site.Z)return;
+                        if(name is "property" or "shore")propertyTile=active;
+                        Debug.Log($"{label} {name} range={range} pitch={pitch} level={tile.level} step={step} meshHeight={vertex.y:F4}");
+                    }
+                    CheckMesh(site,height,"Land");
+                    if(valley)
+                    {
+                        CheckMesh(channel,bed,"Land");
+                        CheckMesh(channel,level,"Water");
+                    }
+                    Shot((valley?"valley-":"detail-")+name,true);
                 }
             }
             try
@@ -1477,16 +1516,21 @@ namespace ProjectCounty.Foundation
                 }
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
-                if(Array.IndexOf(smokeArgs,"-detailSmoke")>=0)
+                bool valleySmoke=Array.IndexOf(smokeArgs,"-valleySmoke")>=0;
+                if(valleySmoke||Array.IndexOf(smokeArgs,"-detailSmoke")>=0)
                 {
-                    Check(codeIndex>=0&&captureRecipe.version>=14&&captureRecipe.type is "PL" or "MT"&&
+                    if(valleySmoke)
+                        Check(codeIndex>=0&&captureRecipe.version is 15 or 16&&captureRecipe.Code.Substring(6) is
+                            "RV-004812-84-36-67-50" or "MT-360183-50-50-50-50" or "GL-742196-80-100-50-50",
+                            "Use -valleySmoke -worldCode PCW16-RV-004812-84-36-67-50, PCW16-MT-360183-50-50-50-50 or PCW16-GL-742196-80-100-50-50, or the matching PCW15 code.");
+                    else Check(codeIndex>=0&&captureRecipe.version>=14&&captureRecipe.type is "PL" or "MT"&&
                         captureRecipe.seed==360183&&captureRecipe.hills==50&&captureRecipe.lakes==50&&captureRecipe.rivers==50,
                         "Use -detailSmoke -worldCode PCW15-PL-360183-50-50-50-50, or the matching MT or PCW14 code.");
                     while(!Ready())yield return null;
                     CheckAutomaticSurvey(PreviewWorld());
                     var accepted=Accept();
                     yield return null;
-                    var sweep=DetailSweep(accepted);
+                    var sweep=DetailSweep(accepted,valleySmoke);
                     while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }

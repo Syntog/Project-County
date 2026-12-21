@@ -501,6 +501,51 @@ namespace ProjectCounty.Foundation
             return hash;
         }
 
+        // Exercise the actual river crossing and save slot already used by
+        // the regional road test. Keep the brush off the deck and channel.
+        static Action EditRiverBank(TerrainMap map)
+        {
+            var shore=map.World.Shores;
+            foreach(var bridge in map.Roads.Roads.Values)
+            {
+                if(bridge.Road.structure!=RoadStructure.Bridge)continue;
+                foreach(var station in bridge.Stations)
+                {
+                    var p=station.Point;
+                    if(!bridge.OnSpan(station.Distance)||station.Distance<75||
+                        shore.MainBank(p.X,p.Z)*map.World.CellSize<2*TerrainMap.Spacing||
+                        map.WaterAt(p.X,p.Z,out float level)!=3)continue;
+                    var bank=bridge.At(station.Distance-75).Offset(65);
+                    float margin=shore.Signed(bank.X,bank.Z);
+                    if(margin*map.World.CellSize>=-35||shore.Valleys.Sample(bank.X,bank.Z,margin).Width<=0||
+                        map.Height(bank)!=map.GroundHeight(bank))continue;
+
+                    float before=map.Height(bank),bed=map.Height(p),grade=bridge.GradePercent;
+                    int id=bridge.Road.id;
+                    map.BeginStroke();
+                    map.Dab(bank,32,.5f,.05f,BrushMode.Raise,0);
+                    map.EndStroke();
+                    float raised=map.Height(bank);
+                    Require(raised>before&&bed<level,"riverbank brush or submerged bed missing");
+                    Verify();
+                    return Verify;
+
+                    void Verify()
+                    {
+                        var road=map.Roads.Roads[id];
+                        var deck=road.At(station.Distance);
+                        Require(road.Road.structure==RoadStructure.Bridge&&road.OnSpan(station.Distance)&&
+                            Math.Abs(road.GradePercent-grade)<.001f&&Math.Abs(deck.Height-station.Height)<.001f&&
+                            deck.Height>=level+2.49f,"riverbank edit changed bridge grade or clearance");
+                        Require(map.WaterAt(p.X,p.Z,out float head)==3&&head==level&&map.Height(p)==bed&&
+                            map.WaterKind(bank.X,bank.Z)==0&&map.Height(bank)==raised,
+                            "riverbank edit, riverbed or original water level changed");
+                    }
+                }
+            }
+            throw new InvalidOperationException("No PCW16 river bridge with an editable bank on "+map.World.Recipe.Code);
+        }
+
         static void RoundTrip(TerrainMap map,RoadNetwork.Path focus,Dictionary<int,int> components)
         {
             var middle=focus.At(focus.Length*.5f).Point;
@@ -527,9 +572,16 @@ namespace ProjectCounty.Foundation
             ulong expected=Signature(map.Roads);
             try
             {
+                var verifyBank=map.World.Recipe.version>=16?EditRiverBank(map):null;
                 slots.Write(map,null,game,"Regional routes");
+                if(verifyBank!=null)Require(map.Undo(),"could not undo the saved bank edit before loading");
                 var saved=slots.Read(slots.List().Single(),map);
                 map.LoadSave(saved);
+                if(verifyBank!=null)
+                {
+                    verifyBank();
+                    Debug.Log($"System 04 {map.World.Recipe.Code} restored the edited riverbank, riverbed, water level and bridge clearance.");
+                }
                 CheckedLanes(map.Roads);
                 Require(saved.game.focusX==middle.X&&saved.game.focusZ==middle.Z&&map.StarterRoadsInitialized&&
                     !map.Roads.Roads.ContainsKey(removed)&&!map.Roads.Roads[added].Road.generated&&

@@ -72,6 +72,7 @@ public static class WorldGenerationCheck
     {
         RegionalLandformCheck.Verify();
         ProgressiveTileCheck.Verify();
+        ValleyCheck.Verify();
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
         Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&
@@ -659,6 +660,7 @@ public static class WorldGenerationCheck
     {
         var map=new TerrainMap(world:world);
         var a=world.Atlas;
+        if(a.Drainage!=null)DrainageCheck.Verify(a);
         var origin=world.Start;
         Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
         if(world.Recipe.version>=5)

@@ -18,31 +18,12 @@ namespace ProjectCounty.Foundation
         Landmark[] TraceLandmarks(Watershed basin,int threshold)
         {
             var marks=new Landmark[Count];
-            // Links form an acyclic forest. Path compression visits each link
-            // at most twice. A mouth is the last cell before a lake, sea or
-            // map edge. Omit minor runnels when identifying regional divides.
-            var outlet=new int[Count];
-            Array.Fill(outlet,-1);
-            int Down(int i)=>-basin.Links[i]-2;
+            // PCW16 keeps the mouth table for the valley and river passes.
+            var outlet=Drainage?.Outlets??TraceOutlets(basin.Links,default);
             for(int i=0;i<Count;i++)
             {
-                if(Water[i]==Ocean||Water[i]==Lake||outlet[i]>=0)continue;
-                int k=i;
-                while(outlet[k]<0)
-                {
-                    int next=Down(k);
-                    if(next<0||Water[next]==Ocean||Water[next]==Lake)
-                    {
-                        outlet[k]=k;
-                        if(basin.Flow[k]>=threshold)marks[k]=Landmark.Outlet;
-                        break;
-                    }
-                    k=next;
-                }
-                for(int j=i;outlet[j]<0;j=Down(j))outlet[j]=outlet[k];
-            }
-            for(int i=0;i<Count;i++)
-            {
+                if(Water[i]==Ocean||Water[i]==Lake)continue;
+                if(outlet[i]==i&&basin.Flow[i]>=threshold)marks[i]=Landmark.Outlet;
                 if(Water[i]!=0)continue;
                 int x=i&Mask;
                 if(x>0)Check(i-1);

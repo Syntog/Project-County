@@ -12,6 +12,7 @@ Shader "County/Land"
         _HighPeaks("Extended mountain relief", Float) = 0
         _Alpine("Slope-based mountain materials", Float) = 0
         [HideInInspector] _Progressive("Progressive terrain", Float) = 0
+        [HideInInspector] _Valleys("Eroded banks", Float) = 0
         [HideInInspector] _TerrainRange("Terrain range", Float) = 0
         [HideInInspector] _ReliefOffset("Surface coordinates", Vector) = (0,0,0,0)
         _Fertility("Soil fertility", Float) = 0
@@ -51,7 +52,7 @@ Shader "County/Land"
             #include "../Shaders/SurfaceSampling.cginc"
             #include "../Shaders/SurveyActivity.cginc"
             float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
-            float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine, _Progressive;
+            float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine, _Progressive, _Valleys;
             float4 _ReliefOffset;
             float _TerrainRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
@@ -463,6 +464,22 @@ Shader "County/Land"
                             coverage=max(coverage,mask*weight);
                             shore=max(shore,creek.x/_CountyStreamLayout.w);
                         }
+                        #if !defined(COUNTY_CITY_PHASES)
+                        // A flat point bar exposes a broad fan of alluvium.
+                        // Steeper faces show a thinner edge of darker earth.
+                        if(_Valleys>.5&&!simulated&&_Survey<.5&&_Fertility<.5&&_CountyWaterOverlay.y<.5)
+                        {
+                            float metres=max(0,-shore)*_CountyStreamLayout.w;
+                            float cut=smoothstep(.035,.20,length(normal.xz));
+                            float bar=saturate(.50+(broad.g-.5)*1.6+(landscape.g-.5)*1.1+grain);
+                            float strip=lerp(7+29*bar,5+9*bar,cut);
+                            float exposed=(1-smoothstep(strip*.24,strip,metres))*geometry;
+                            exposed*=smoothstep(1,6,input.world.y-_SeaLevel);
+                            float3 sediment=lerp(float3(.72,.64,.47),float3(.43,.34,.25),cut);
+                            sediment*=light*(1+grain+(broad.b-.5)*.21)*lerp(.68,1,smoothstep(0,5,metres));
+                            rgb=lerp(rgb,sediment,exposed*.86);
+                        }
+                        #endif
                         float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),max(remote,smoothstep(0,8,shore)));
                         // Regional tiles have no local water mesh. Carry the shoreline onto the atlas.
                         if(_CountyWaterOverlay.y>.5)
