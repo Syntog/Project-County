@@ -27,7 +27,10 @@ namespace ProjectCounty.Foundation
             {
                 var material=Resources.Load<Material>(folder+"/"+name);
                 Require(material&&material.enableInstancing&&material.mainTexture,"missing instanced material "+name);
+                Require(material.FindPass("CrownDepth")==1,"missing canopy depth pass on "+name);
             }
+            var bark=Resources.Load<Texture2D>(folder+"/BarkNormal");
+            Require(bark&&bark.mipmapCount>1&&bark.wrapMode==TextureWrapMode.Repeat,"missing tiled bark normal map");
             var sizes=new Vector3[128];
             int count=0,maximum=0;
             for(int model=0;model<sizes.Length;model++)

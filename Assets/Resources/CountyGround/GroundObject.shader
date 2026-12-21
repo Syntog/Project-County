@@ -13,6 +13,7 @@ Shader "Mil Caminos/Terrain library"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
+            #include "../../Shaders/ForestShadow.cginc"
             sampler2D _MainTex;
             half _Cutoff;
             struct Vertex {
@@ -27,12 +28,14 @@ Shader "Mil Caminos/Terrain library"
                 float3 normal:TEXCOORD1;
                 float3 color:COLOR;
                 float2 uv:TEXCOORD0;
+                float3 world:TEXCOORD2;
             };
             Varyings vert(Vertex v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 Varyings o;
                 o.position = UnityObjectToClipPos(v.position);
+                o.world=mul(unity_ObjectToWorld,v.position).xyz;
                 o.normal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color.rgb;
                 o.uv = v.uv;
@@ -54,7 +57,7 @@ Shader "Mil Caminos/Terrain library"
                 #ifdef UNITY_COLORSPACE_GAMMA
                     color = LinearToGammaSpace(color);
                 #endif
-                return half4(color,1);
+                return half4(color*ForestGroundLight(i.world),1);
             }
             ENDCG
         }

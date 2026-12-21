@@ -8,9 +8,12 @@ Shader "County/Road"
             Cull Off
             Offset -1, -1
             CGPROGRAM
+            #pragma target 3.0
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "../Shaders/ForestShadow.cginc"
+            float _CountyDiagnosticMode;
             float4 _CountyLandOrigin;
             struct Input { float4 vertex:POSITION; fixed4 color:COLOR; };
             struct Output { float4 position:SV_POSITION; fixed4 color:COLOR; float3 world:TEXCOORD0; };
@@ -38,6 +41,7 @@ Shader "County/Road"
                 float pebbles=Gravel(floor(p*16))*(1-smoothstep(.02,.10,footprint));
                 float fines=Gravel(floor(p*64))*(1-smoothstep(.005,.025,footprint));
                 float3 surface=input.color.rgb*(1+(pebbles*.43+fines*.24)*(1-input.color.a));
+                if(_CountyDiagnosticMode<.5)surface*=ForestGroundLight(input.world);
                 return fixed4(surface,1);
             }
             ENDCG

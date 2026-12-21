@@ -31,8 +31,11 @@ Shader "County/Canopy"
                 p.xz=mul(float2x2(c,s,-s,c),p.xz);
                 Output o;
                 o.position=mul(UNITY_MATRIX_VP,float4(crown.center.xyz+p,1));
-                float shade=.70+.35*saturate(dot(normal,float3(-.55,.79,.32)))+.085*turn;
-                o.color=lerp(float3(.27,.386,.178),float3(.201,.326,.208),needle)*shade;
+                normal.xz=mul(float2x2(c,s,-s,c),normal.xz);
+                float light=saturate(.31+.69*dot(normal,normalize(float3(-.55,.79,.32))));
+                float shade=.72+.37*light+.046*s;
+                float3 tint=lerp(float3(.91,.96,1.06),float3(1.08,1,.91),light);
+                o.color=lerp(float3(.27,.386,.178),float3(.201,.326,.208),needle)*shade*tint;
                 if(_CountyDiagnosticMode>.5)o.color=.36*float3(.30,.34,.38)*shade;
                 return o;
             }

@@ -192,10 +192,25 @@ updates the patch.
 
 The regional view uses canopy color on the land surface. Closer views
 group up to 16 crowns per instance and draw individual trees by projected
-size. The forest renderer limits trees, understory, deadwood and contact
-shading together to 820,000 triangles on Medium and below, or 1,750,000
-on higher settings. It caps nearby contact shadows at 220 or 480. The
-ground-cover layer and property meshes have separate budgets.
+size. Nearby trees have sunlit outer leaves, shaded interiors, light
+passing through backlit leaves and a tiled bark normal map. Wind moves
+branches and leaf tips on the GPU, with the same motion applied when
+casting shadows. Bark relief fades by 100 m and motion by 360 m. The
+breeze continues when the simulation is paused.
+
+One local shadow map follows the camera focus. The game reuses the draw
+commands when the view is still. Detailed shadows fade out between 215
+and 390 m of camera range. Terrain, ground objects, roads and other trees
+receive the shadows. More distant views rely on canopy shading, with no
+extra shadow pass. The forest budget covers trees, understory, deadwood,
+ground contact and shadow geometry together.
+
+| Quality | Forest triangle limit | Shadow triangles within limit | Shadow map | Contact shadows |
+| --- | ---: | ---: | ---: | ---: |
+| Medium and below | 820,000 | 90,000 | 1024 × 1024 | 220 |
+| High and above | 1,750,000 | 210,000 | 2048 × 2048 | 480 |
+
+Ground cover and property meshes have separate budgets.
 
 **PCW1 through PCW17 saves and full codes keep their original terrain and surveys.**
 PCW1–6 remain 1,000 miles across. PCW7–18 are 500 miles across.
@@ -757,14 +772,21 @@ limiting disabled, logging the 95th percentile and worst frame times.
 Counts cover submitted forest geometry. The profiler reports the peak
 of each counter independently. It excludes property and ground batches.
 
+Add `-forestLightProfile` to the normal forest test for 120 uncapped
+frames at each of five fixed views. The log includes frame times, shadow
+triangle counts and the number of casters. The trail test compares
+rendered pixels over time and with shadows disabled for a single capture.
+It checks that nearby wind and shadows render, and that distant views
+submit no detailed tree shadows.
+
 To measure tree loading, run the test player at 2560 by 1385 with
 `-forestLoadSmoke -worldCode PCW18-MT-886430-50-50-50-50-R`.
 The test records how long the forest takes to reach 50% and 90% of the
 settled tree count during a zoom, a pan and a return to a recent view.
 It also checks for missing trees during repeated parcel updates with
 the camera still. Terrain diagnostics include the number of cached and
-pending forest patches, individual trees, grouped crowns, triangles
-and draw calls.
+pending forest patches, individual trees, grouped crowns, triangles,
+draw calls, shadow casters and shadow triangles.
 
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.

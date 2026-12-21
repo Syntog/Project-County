@@ -49,6 +49,7 @@ Shader "County/Land"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "../Shaders/ForestShadow.cginc"
             #include "../Shaders/SurfaceSampling.cginc"
             #include "../Shaders/GroundCover.cginc"
             #include "../Shaders/SurveyActivity.cginc"
@@ -519,6 +520,8 @@ Shader "County/Land"
                         rgb=lerp(rgb,water,distant*smoothstep(.12,.74,cover.r));
                     }
                 }
+                if(_Survey<.5&&_Fertility<.5&&_CountyWaterOverlay.y<.5)
+                    rgb*=ForestGroundLight(input.world);
                 if(_Contours>.5)
                 {
                     // Use the mesh normal to make gentle grades readable alongside the lines.

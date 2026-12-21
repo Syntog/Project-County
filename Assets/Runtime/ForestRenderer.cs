@@ -19,6 +19,8 @@ namespace ProjectCounty.Foundation
             public readonly Material Material;
             public readonly int Cost;
             public readonly List<Matrix4x4> Matrices=new();
+            public List<Matrix4x4> Casters;
+            public MaterialPropertyBlock Properties;
             public Batch(Mesh mesh,Material material)
             {
                 Mesh=mesh;Material=material;
@@ -32,8 +34,9 @@ namespace ProjectCounty.Foundation
             public readonly Vector3 Corner;
             public readonly int X,Z,Step;
             public readonly float Distance;
-            public Request(Mesh land,Vector3 corner,int x,int z,int step,float distance)
-            {Land=land;Corner=corner;X=x;Z=z;Step=step;Distance=distance;}
+            public readonly int ClipPlanes;
+            public Request(Mesh land,Vector3 corner,int x,int z,int step,float distance,int clipPlanes)
+            {ClipPlanes=clipPlanes;Land=land;Corner=corner;X=x;Z=z;Step=step;Distance=distance;}
             public int CompareTo(Request other)
             {
                 int d=Distance.CompareTo(other.Distance);
@@ -51,6 +54,11 @@ namespace ProjectCounty.Foundation
         readonly Batch[][] models=new Batch[128][];
         readonly Vector3[] sizes=new Vector3[128];
         readonly Batch shadow;
+        readonly ForestSun sun=new();
+        readonly List<Batch> casting=new();
+        int sunDraws;
+        public int SunTriangles {get;private set;}
+        public int Casters {get;private set;}
         readonly Mesh group;
         readonly Material canopy;
         readonly Crown[] crowns=new Crown[CrownCapacity];
@@ -87,6 +95,7 @@ namespace ProjectCounty.Foundation
             this.map=map;
             this.water=water;
             if(water!=null){water.Changed+=WaterChanged;water.Reset+=ClearDraws;}
+            Shader.SetGlobalTexture("_ForestBarkNormal",Resources.Load<Texture2D>("CountyForest/BarkNormal"));
             var leaves=Resources.Load<Material>("CountyForest/Canopy");
             var palm=Resources.Load<Material>("CountyForest/Palm");
             var bark=Resources.Load<Material>("CountyForest/Timber");
@@ -99,7 +108,12 @@ namespace ProjectCounty.Foundation
                     var material=lod>=2||model>=72?bark:model/4==13?palm:leaves;
                     levels[lod]=new Batch(Resources.Load<Mesh>(id+"_LOD"+lod),material);
                 }
-                sizes[model]=levels[0].Mesh.bounds.size;
+                var size=sizes[model]=levels[0].Mesh.bounds.size;
+                // All detail levels of a model share one crown envelope.
+                var props=new MaterialPropertyBlock();
+                float middle=model/4==13?.86f:model>=32&&model<52?.56f:.67f;
+                props.SetVector("_ForestShape",new Vector4(2/size.x,1/size.y,2/size.z,middle));
+                foreach(var level in levels)level.Properties=props;
             }
             shadow=new Batch(new Mesh{name="Tree contact",vertices=new[]{
                 new Vector3(-.5f,0,-.5f),new Vector3(-.5f,0,.5f),new Vector3(.5f,0,.5f),new Vector3(.5f,0,-.5f)},
@@ -128,7 +142,8 @@ namespace ProjectCounty.Foundation
 
         public void Pause()
         {
-            Count=Groups=Triangles=Draws=Shadows=crownCount=PendingPatches=0;
+            sun.Disable();
+            SunTriangles=Casters=Count=Groups=Triangles=Draws=Shadows=crownCount=PendingPatches=0;
             reusable=false;
         }
 
@@ -153,6 +168,7 @@ namespace ProjectCounty.Foundation
             fine=high;
             origin=renderOrigin;
             eye=view.transform.position;
+            sun.Begin(eye,view.transform.forward,origin,distance,high);
             GeometryUtility.CalculateFrustumPlanes(view,planes);
             projection=pixels;
             float screen=Mathf.Clamp(projection/1180,.65f,1.1f);
@@ -173,7 +189,8 @@ namespace ProjectCounty.Foundation
             Vector3 anchor=new MapPoint(sx*TerrainMap.Spacing,sz*TerrainMap.Spacing).RelativeTo(origin);
             var bounds=land.bounds;
             bounds.center+=anchor;
-            bounds.Expand(72);
+            // A tree outside the camera can still cast into the near view.
+            bounds.Expand(sun.Active?136:72);
             if(bounds.SqrDistance(eye)>horizon*horizon||!GeometryUtility.TestPlanesAABB(planes,bounds))return;
             float w=Unit*N;
             var extent=new Vector3(w+45,bounds.size.y,w+45);
@@ -189,8 +206,9 @@ namespace ProjectCounty.Foundation
                 var center=corner+new Vector3(w*.5f,bounds.center.y,w*.5f);
                 var box=new Bounds(center,extent);
                 float d=box.SqrDistance(eye);
-                if(d<horizon*horizon&&GeometryUtility.TestPlanesAABB(planes,box))
-                    queue.Add(new Request(land,corner,sx+x,sz+z,step,d));
+                if(d>=horizon*horizon)continue;
+                int mask=ClipPlanes(center,box.extents);
+                if(mask>=0)queue.Add(new Request(land,corner,sx+x,sz+z,step,d,mask));
             }
         }
 
@@ -270,7 +288,9 @@ namespace ProjectCounty.Foundation
                 return;
             }
             Populate();
-            Count=Groups=Triangles=Shadows=crownCount=0;
+            SunTriangles=Casters=sunDraws=Count=Groups=Triangles=Shadows=crownCount=0;
+            foreach(var batch in casting)batch.Casters.Clear();
+            casting.Clear();
             foreach(var levels in models)
                 foreach(var batch in levels)batch.Matrices.Clear();
             shadow.Matrices.Clear();
@@ -291,7 +311,7 @@ namespace ProjectCounty.Foundation
                     patch.Surface=request.Land;
                 }
                 float morph=Mathf.SmoothStep(0,1,(range/(8*TerrainMap.TileResolution*request.Step*Unit)-.78f)/.22f);
-                Emit(patch,request.Corner,morph);
+                Emit(patch,request.Corner,morph,request.ClipPlanes);
             }
             reusable=PendingPatches==0;
             drawn.Clear();
@@ -302,6 +322,17 @@ namespace ProjectCounty.Foundation
 
         void SubmitBatches(bool upload)
         {
+            if(sun.Active&&Casters>0)
+            {
+                if(upload)
+                {
+                    sun.Record();
+                    foreach(var b in casting)sunDraws+=sun.Cast(b.Mesh,b.Material,b.Casters);
+                }
+                sun.Draw();
+                Draws+=sunDraws;
+            }
+            else sun.Disable();
             foreach(var levels in models)
                 foreach(var batch in levels)Flush(batch);
             Flush(shadow);
@@ -313,6 +344,7 @@ namespace ProjectCounty.Foundation
                 Array.Clear(crowns,crownCount,used-crownCount);
                 buffer.SetData(crowns,0,0,used);
             }
+            parameters.matProps=null;
             parameters.material=canopy;
             parameters.worldBounds=new Bounds(eye,Vector3.one*(2*horizon+128));
             Graphics.RenderMeshPrimitives(parameters,group,0,Groups);
@@ -331,7 +363,7 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void Emit(ForestPatch patch,Vector3 corner,float morph)
+        void Emit(ForestPatch patch,Vector3 corner,float morph,int clipPlanes)
         {
             const int side=WaterFlow.Side;
             // A forest patch fits in exactly one simulation page. Only visit
@@ -340,6 +372,7 @@ namespace ProjectCounty.Foundation
             foreach(var stand in patch.Stands)
             {
                 float limit=threshold*stand.Switch;
+                float outer=horizon*(.5f+.43f*stand.Switch);
                 for(int i=stand.Start;i<stand.End;i++)
                 {
                     var tree=patch.Plants[i];
@@ -349,19 +382,22 @@ namespace ProjectCounty.Foundation
                     float d2=(root-eye).sqrMagnitude;
                     bool small=model>=64;
                     if(d2>=horizon*horizon||small&&d2>340*340||root.y<.35f||tree.Normal.y<.78f)continue;
+                    bool grouped=!small&&buffer!=null&&d2>limit*limit&&model/4!=7;
+                    if(grouped&&(crownCount>=groupLimit||d2>=outer*outer))continue;
                     Vector3 size=Vector3.Scale(sizes[model],tree.Scale);
                     float projected=tree.Span*projection;
                     if(projected*projected<d2*(small?36:1))continue;
                     Vector3 center=root;center.y+=size.y*.5f;
-                    if(!Visible(center,tree.Span))continue;
+                    bool cast=sun.Active&&model<72&&d2<550*550&&sun.Contains(center,tree.Span);
+                    bool visible=clipPlanes==0||Visible(center,tree.Span,clipPlanes);
+                    if(!visible&&!cast)continue;
                     if(active&&float.IsFinite(TerrainSession.SurfaceAt(map,water.Surfaces,
                         new MapPoint(patch.X*TerrainMap.Spacing+tree.Root.x,patch.Z*TerrainMap.Spacing+tree.Root.z),false)))continue;
                     float distance=Mathf.Sqrt(d2);
                     float pixels=projected/Math.Max(1,distance);
-                    if(!small&&buffer!=null&&distance>limit&&model/4!=7)
+                    if(grouped)
                     {
-                        if(crownCount>=groupLimit)continue;
-                        float edge=Mathf.SmoothStep(0,1,(horizon*(.5f+.43f*stand.Switch)-distance)/(.26f*horizon));
+                        float edge=Mathf.SmoothStep(0,1,(outer-distance)/(.26f*horizon));
                         if(edge<=0)continue;
                         // Pack only surviving crowns. No group can fill a gap
                         // left by a river, divided field, road or brush edit.
@@ -372,7 +408,7 @@ namespace ProjectCounty.Foundation
                         }
                         crowns[crownCount++]=new Crown{
                             Center=new Vector4(root.x,root.y,root.z,size.y*edge),
-                            Shape=new Vector4(size.x*edge,size.z*edge,model>=32&&model<52?1:0,tree.Turn.y)};
+                            Shape=new Vector4(size.x*edge,size.z*edge,model>=32&&model<52?1:0,tree.Turn.w<0?-tree.Turn.y:tree.Turn.y)};
                         continue;
                     }
                     float detail=pixels*(fine?1:.63f);
@@ -391,26 +427,63 @@ namespace ProjectCounty.Foundation
                         var up=log?tree.Normal:Vector3.Lerp(Vector3.up,tree.Normal,.38f).normalized;
                         rotation=Quaternion.FromToRotation(Vector3.up,up)*rotation;
                     }
+                    float sink=small?.028f:.14f;
+                    var matrix=Matrix4x4.TRS(root-Vector3.up*sink,rotation,tree.Scale*fade);
+                    if(cast)
+                    {
+                        // Close leaves self-shadow with their actual cutouts.
+                        // For smaller trees use the lighter cutout mesh, never
+                        // render a solid silhouette across the holes in a crown.
+                        var caster=levels[lod==0&&distance<(fine?54:34)?0:1];
+                        if(SunTriangles+caster.Cost<=sun.CostLimit&&Triangles+batch.Cost+caster.Cost<=budget)
+                        {
+                            caster.Casters??=new List<Matrix4x4>();
+                            if(caster.Casters.Count==0)casting.Add(caster);
+                            caster.Casters.Add(matrix);
+                            SunTriangles+=caster.Cost;Triangles+=caster.Cost;Casters++;
+                        }
+                    }
+                    if(!visible)continue;
                     if(!small&&pixels>23&&distance<390&&Shadows<(fine?480:220)&&Triangles+batch.Cost+2<=budget)
                     {
                         float width=Math.Max(size.x,size.z);
                         float shade=Mathf.SmoothStep(0,1,(390-distance)/120);
+                        // Keep a small contact patch at the root. Distant
+                        // crowns retain the cheaper broad ground shade.
+                        float footprint=Mathf.SmoothStep(.32f,1,(distance-48)/145);
+                        width*=footprint;
                         var tangent=Quaternion.FromToRotation(Vector3.up,tree.Normal);
                         var foot=root+tree.Normal*.035f+tangent*new Vector3(width*.19f,0,-width*.1f);
                         Add(shadow,Matrix4x4.TRS(foot,tangent*Quaternion.Euler(0,29,0),
                             new Vector3(width*2.12f*shade,1,width*1.68f*shade)));
                         Shadows++;
                     }
-                    float sink=small?.028f:.14f;
-                    Add(batch,Matrix4x4.TRS(root-Vector3.up*sink,rotation,tree.Scale*fade));
+                    Add(batch,matrix);
                     if(!small)Count++;
                 }
             }
         }
 
-        bool Visible(Vector3 center,float radius)
+        // Use the expanded patch bounds once. Only test individual crowns
+        // against planes that actually intersect their patch.
+        int ClipPlanes(Vector3 center,Vector3 half)
         {
-            foreach(var plane in planes)if(plane.GetDistanceToPoint(center)<-radius)return false;
+            int mask=0;
+            for(int i=0;i<planes.Length;i++)
+            {
+                var plane=planes[i];var n=plane.normal;
+                float span=Mathf.Abs(n.x)*half.x+Mathf.Abs(n.y)*half.y+Mathf.Abs(n.z)*half.z;
+                float d=plane.GetDistanceToPoint(center);
+                if(d<-span&&(!sun.Active||d<-span-32))return -1;
+                if(d<span)mask|=1<<i;
+            }
+            return mask;
+        }
+
+        bool Visible(Vector3 center,float radius,int mask)
+        {
+            for(int i=0;i<planes.Length;i++)
+                if((mask&(1<<i))!=0&&planes[i].GetDistanceToPoint(center)<-radius)return false;
             return true;
         }
 
@@ -423,6 +496,7 @@ namespace ProjectCounty.Foundation
         {
             if(batch.Matrices.Count==0)return;
             parameters.material=batch.Material;
+            parameters.matProps=batch.Properties;
             for(int start=0;start<batch.Matrices.Count;start+=BatchSize)
             {
                 int count=Math.Min(BatchSize,batch.Matrices.Count-start);
@@ -462,7 +536,7 @@ namespace ProjectCounty.Foundation
         {
             if(water!=null){water.Changed-=WaterChanged;water.Reset-=ClearDraws;}
             Reset();
-            buffer?.Dispose();
+            sun.Dispose();buffer?.Dispose();
             Destroy(canopy);Destroy(group);Destroy(shadow.Mesh);
             static void Destroy(UnityEngine.Object obj)
             {

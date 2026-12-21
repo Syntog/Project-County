@@ -27,6 +27,7 @@ namespace ProjectCounty.Foundation
             public double sampleSpacingMeters;
             public int maximumLevel,activeTiles,tilesInFrustum,meshesBuiltThisFrame,pendingTopologyMeshes;
             public int cachedForestPatches,pendingForestPatches,treeInstances,canopyCrowns,forestTriangles,forestDraws;
+            public int forestShadowCasters,forestShadowTriangles;
             public LandTile[] tiles;
         }
 

@@ -64,6 +64,8 @@ namespace ProjectCounty.Foundation
         internal int ForestTriangles=>forest?.Triangles??0;
         internal int ForestDraws=>forest?.Draws??0;
         internal int ForestShadows=>forest?.Shadows??0;
+        internal int ForestCasters=>forest?.Casters??0;
+        internal int ForestShadowTriangles=>forest?.SunTriangles??0;
         int AtlasStride=>map.SampleCount/WorldAtlas.Size;
         const int LastShoreStep=8;
         readonly MaterialPropertyBlock tileProperties=new();
@@ -500,6 +502,7 @@ namespace ProjectCounty.Foundation
                 pendingTopologyMeshes=pending.Count,tiles=visible.ToArray(),
                 cachedForestPatches=forest?.CachedPatches??0,pendingForestPatches=forest?.PendingPatches??0,
                 treeInstances=ForestCount,canopyCrowns=CanopyCount,
+                forestShadowCasters=ForestCasters,forestShadowTriangles=ForestShadowTriangles,
                 forestTriangles=ForestTriangles,forestDraws=ForestDraws
             };
         }

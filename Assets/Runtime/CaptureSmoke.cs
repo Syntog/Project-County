@@ -718,6 +718,7 @@ namespace ProjectCounty.Foundation
                 Call("SelectArea",(object)null);
                 var args=Environment.GetCommandLineArgs();
                 bool profile=Array.IndexOf(args,"-forestProfile")>=0;
+                bool lighting=Array.IndexOf(args,"-forestLightProfile")>=0;
                 bool medium=Array.IndexOf(args,"-forestMedium")>=0;
                 QualitySettings.SetQualityLevel(Array.IndexOf(QualitySettings.names,medium?"Medium":"Ultra"),true);
                 QualitySettings.vSyncCount=0;
@@ -786,6 +787,11 @@ namespace ProjectCounty.Foundation
                     Debug.Log(FormattableString.Invariant(
                         $"Forest view {name} x={point.X:F2} z={point.Z:F2} range={range} trees={tiles.ForestCount} groups={tiles.ForestGroups} tris={tiles.ForestTriangles} draws={tiles.ForestDraws} shadows={tiles.ForestShadows}"));
                     Check(tiles.ForestTriangles<=(medium?820000:1750000),"Forest exceeded triangle budget.");
+                    if(lighting)Debug.Log($"Forest shade {name} casters={tiles.ForestCasters} shadowTris={tiles.ForestShadowTriangles}");
+                    Check(tiles.ForestShadowTriangles<=(medium?90000:210000),"Tree shadow budget exceeded.");
+                    if(range>=390)Check(tiles.ForestCasters==0,"Distant trees still casting detailed shadows.");
+                    if(name=="trail"&&SystemInfo.graphicsShaderLevel>=40&&SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.Shadowmap))
+                        Check(tiles.ForestCasters>0,"No nearby shadow casters.");
                     if(name=="region")
                     {
                         Check(tiles.ForestCount==0&&tiles.ForestGroups==0,"Trees still drawn at regional height.");
@@ -823,7 +829,48 @@ namespace ProjectCounty.Foundation
                         }
                     }
                     if(name=="grove")Check(tiles.ForestCount>8,"Empty grove.");
+                    Color32[] still=null;
+                    if(lighting&&name is "stands" or "grove" or "crown" or "trail" or "road")
+                    {
+                        // A fixed uncapped view isolates tree shading from terrain streaming.
+                        for(int i=0;i<10;i++)yield return null;
+                        if(name=="trail")
+                        {
+                            Shot("forest-still"+(medium?"-medium":"-ultra"),true);
+                            still=frame.GetPixels32();
+                        }
+                        yield return null;
+                        var times=new double[120];
+                        double last=Time.realtimeSinceStartupAsDouble;
+                        for(int i=0;i<times.Length;i++)
+                        {
+                            yield return null;
+                            double now=Time.realtimeSinceStartupAsDouble;
+                            times[i]=(now-last)*1000;last=now;
+                        }
+                        Array.Sort(times);
+                        Debug.Log(FormattableString.Invariant($"Forest lighting {name} medianMs={times[60]:F2} p95Ms={times[113]:F2}"));
+                    }
                     Shot("forest-"+name+(medium?"-medium":"-ultra"),true);
+                    if(still!=null&&tiles.ForestCasters>0)
+                    {
+                        // Check rendered pixels too. Counts cannot detect a stripped
+                        // depth pass, a frozen wind clock or a missing sampler.
+                        var current=frame.GetPixels32();
+                        var filter=Shader.GetGlobalVector("_ForestFilter");
+                        Shader.SetGlobalVector("_ForestFilter",Vector4.zero);
+                        try {Shot("forest-unshadowed"+(medium?"-medium":"-ultra"),true);}
+                        finally {Shader.SetGlobalVector("_ForestFilter",filter);}
+                        var lit=frame.GetPixels32();
+                        int moving=0,shaded=0;
+                        for(int i=0;i<current.Length;i++)
+                        {
+                            if(Math.Abs(current[i].g-still[i].g)>6)moving++;
+                            if(lit[i].g-current[i].g>6)shaded++;
+                        }
+                        Debug.Log($"Forest lighting pixels moving={moving} shaded={shaded} total={current.Length}");
+                        Check(moving>current.Length/1000&&shaded>current.Length/100,"Missing wind or shade in trail view.");
+                    }
                 }
                 IEnumerable<IEnumerator> Views()
                 {
@@ -851,12 +898,16 @@ namespace ProjectCounty.Foundation
                 IEnumerator CheckClearing(string name,int initial)
                 {
                     int low=initial;
+                    double start=Time.realtimeSinceStartupAsDouble;
+                    int frames=0;
                     var after=SettleTerrain();
                     while(after.MoveNext())
                     {
                         yield return after.Current;
+                        frames++;
                         low=Math.Min(low,VisibleTrees());
                     }
+                    if(lighting)Debug.Log($"Forest build timing {name} frames={frames} settledMs={(Time.realtimeSinceStartupAsDouble-start)*1000:F2}");
                     int cut=VisibleTrees();
                     Debug.Log($"Forest {name} initial={initial} low={low} final={cut}");
                     Check(cut>0&&cut<initial&&low==cut,"Forest cells flashed or "+name+" did not clear its footprint.");
