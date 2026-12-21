@@ -299,6 +299,64 @@ namespace ProjectCounty.Foundation
             return Lerp(linear,h,.92f*Smooth(Clamp((linear-320)/640)));
         }
 
+        // A meandering low line between two broader shoulders. On a hillside
+        // filter along the fall line so short tributary hollows run downhill.
+        // Interpolate the parent gradient before normalizing it. Rotating the
+        // entire world position by a changing gradient would tear the field.
+        float LocalRelief(double x,double z,int i,float u,float v,float cover)
+        {
+            if(cover>=.45f)return 0;
+            // Skip the full region and nation meshes, which use only
+            // existing regional anchors.
+            double ax=x/CellSize,az=z/CellSize;
+            double fx=ax-Math.Round(ax),fz=az-Math.Round(az);
+            if(fx==0&&fz==0)return 0;
+            var g=Atlas.Surface;
+            int left=i%N==0?0:-1,right=i%N==N-2?1:2;
+            int down=i<N?0:-N,up=i>=N*(N-2)?N:2*N;
+            float Across(int j)=>Lerp(g[j+1]-g[j+left],g[j+right]-g[j],u);
+            float Along(int j)=>Lerp(g[j+N]-g[j+down],g[j+up]-g[j],v);
+            float dx=Lerp(Across(i),Across(i+N),v);
+            float dz=Lerp(Along(i),Along(i+1),u);
+            float rise=MathF.Sqrt(dx*dx+dz*dz);
+            float slope=rise/(float)(2*CellSize);
+            float inverse=1/Math.Max(12,rise);
+            // A fixed rotation breaks up the survey axes. Positive offsets
+            // keep the noise lattice in its original positive quadrant.
+            double a=ExtentMetres+.8*x+.6*z,b=ExtentMetres+.8*z-.6*x;
+            double east=(.8*dx+.6*dz)*inverse,north=(.8*dz-.6*dx)*inverse;
+            double p=a+65*Noise(a,b,345,323)+10*Noise(a,b,97,324);
+            double q=b+59*Noise(a,b,318,325)+9*Noise(a,b,89,326);
+            float Fold(double width,uint salt)
+            {
+                double ex=east*width*.88,ez=north*width*.88;
+                float value=.46f*Noise(p,q,width,salt)+.27f*(Noise(p+ex,q+ez,width,salt)+Noise(p-ex,q-ez,width,salt));
+                float hollow=1-Smooth(Clamp(Math.Abs(value)*2.6f));
+                return .38f+.55f*value-hollow;
+            }
+            // Flat island benches and valley floors have little room for a
+            // street. Keep them gentler than the surrounding foothills.
+            float rolling=Recipe.type switch
+            {
+                "PL"=>.44f,"RV"=>.32f,"GL"=>.38f,"RH"=>.54f,"MT"=>.18f,"AR"=>.16f,_=>.36f
+            };
+            float side=Smooth(Clamp((slope-.045f)*5));
+            float strength=(.8f+Recipe.hills*.004f)*(rolling+side*Math.Min(10,13*slope));
+            float relief=3.4f*Fold(191,327)+1.28f*Fold(81,328)+
+                .42f*Noise(p,q,41,329)+.17f*Noise(a,b,22,330);
+
+            // Keep the regional mesh samples and marked survey centres fixed.
+            // The bank blend below still owns the final approach to the water.
+            int cx=Math.Clamp((int)ax,0,N-1),cz=Math.Clamp((int)az,0,N-1);
+            float weight=Smooth(Clamp((float)((fx*fx+fz*fz)*42)));
+            if(Atlas.LandmarkAt(cx,cz)!=WorldAtlas.Landmark.None)
+            {
+                double mx=ax-cx-.5,mz=az-cz-.5;
+                weight*=Smooth(Clamp((float)((mx*mx+mz*mz)*6)));
+            }
+            return relief*strength*weight*Smooth(Clamp((.45f-cover)*3));
+        }
+
         public float Height(double x,double z)
         {
             Grid(x,z,out int i,out float u,out float v);
@@ -319,6 +377,7 @@ namespace ProjectCounty.Foundation
             float scale=(.8f+Recipe.hills*.004f)*(1+rough*4.2f);
             float detail=scale*(6*Noise(x,z,1140,831)+2.8f*Noise(x,z,462,119)+
                 1.05f*Noise(x,z,187,654)+.34f*Noise(x,z,68,845)+.09f*Noise(x,z,29,932));
+            if(Recipe.version>=15)detail+=LocalRelief(x,z,i,u,v,cover);
             float land=Math.Max(.55f,h+detail*Clamp(h/10));
             if(cover>0)
             {

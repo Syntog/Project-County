@@ -11,6 +11,9 @@ Shader "County/Land"
         _MapView("Overhead map tint", Float) = 0
         _HighPeaks("Extended mountain relief", Float) = 0
         _Alpine("Slope-based mountain materials", Float) = 0
+        [HideInInspector] _Progressive("Progressive terrain", Float) = 0
+        [HideInInspector] _TerrainRange("Terrain range", Float) = 0
+        [HideInInspector] _ReliefOffset("Surface coordinates", Vector) = (0,0,0,0)
         _Fertility("Soil fertility", Float) = 0
         [HideInInspector] _Survey("Land suitability", Float) = 0
         [HideInInspector] _SurveyAtlas("Regional suitability", 2D) = "black" {}
@@ -48,7 +51,9 @@ Shader "County/Land"
             #include "../Shaders/SurfaceSampling.cginc"
             #include "../Shaders/SurveyActivity.cginc"
             float _Contours, _Woodland, _SeaLevel, _Procedural, _Fertility, _MapView, _HighPeaks;
-            float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine;
+            float _CountyDiagnosticMode, _CountyFarmSegmentRange, _Alpine, _Progressive;
+            float4 _ReliefOffset;
+            float _TerrainRange;
             float4 _CountyLandOrigin, _CountyDiagnosticTile, _CountyFarmGrid, _CountyCityGrid;
             sampler2D _Detail, _CountyFarmMask, _CountyFarmEdges, _CountyCityMask, _WorldCover;
             float _SmoothShores, _CountyWaterMaskEnabled;
@@ -77,14 +82,17 @@ Shader "County/Land"
             #if defined(COUNTY_CITY_PHASES)
             #include "../Shaders/CityPhases.cginc"
             #endif
-            struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; };
+            struct App { float4 vertex:POSITION; float3 normal:NORMAL; fixed4 color:COLOR; float2 blend:TEXCOORD1; };
             struct Varying { float4 position:SV_POSITION; float3 world:TEXCOORD0; half3 normal:TEXCOORD1; fixed4 color:COLOR; };
             Varying vert(App input)
             {
                 Varying output;
+                input.vertex.y+=input.blend.x*smoothstep(.78,1,_TerrainRange*input.blend.y);
                 output.position=UnityObjectToClipPos(input.vertex);
                 output.world=mul(unity_ObjectToWorld,input.vertex).xyz;
-                output.normal=UnityObjectToWorldNormal(input.normal);
+                // Terrain tiles only translate. Preserve interpolated edge
+                // normals until the fragment stage on a mixed-resolution seam.
+                output.normal=_Progressive>.5?input.normal:UnityObjectToWorldNormal(input.normal);
                 output.color=input.color;
                 return output;
             }
@@ -192,7 +200,7 @@ Shader "County/Land"
                 }
 
                 float2 p=input.world.xz+_CountyLandOrigin.xy;
-                float2 local=input.world.xz+_CountyLandOrigin.zw;
+                float2 local=input.world.xz+_CountyLandOrigin.zw+_ReliefOffset.xy;
                 float2 dx,dz;
                 CountySurfaceFootprint(input.world,dx,dz);
                 float footprint=max(length(dx),length(dz));
@@ -238,6 +246,25 @@ Shader "County/Land"
                     float snow=mountain*smoothstep(8300,20700,input.world.y+strata*4900)
                         *smoothstep(.43,.91,normal.y+strata*.35+(broad.r-.5)*.15);
                     highland=lerp(highland,float3(.85,.90,.94)*(1+.35*grain+strata*.32),snow);
+                }
+                if(_Progressive>.5)
+                {
+                    // Draw out small grades on farmland without exaggerating
+                    // the geometry underneath vehicles, buildings or water.
+                    float3 n=normalize(input.normal);
+                    float gentle=1-smoothstep(.065,.40,length(n.xz));
+                    float roll=dot(n.xz,sun.xz);
+                    float field=(1-smoothstep(2000,12500,distanceToView))*(1-smoothstep(5,21,footprint));
+                    light*=1+clamp(roll*4.6,-.19,.19)*gentle*field;
+
+                    // Use the same filtered surface in every tile. The world
+                    // origin wraps at 256 m, a multiple of all three periods.
+                    // Sub-grid roughness affects lighting only.
+                    float ground=1-smoothstep(.34,2.8,footprint);
+                    float closeUp=1-smoothstep(.034,.32,footprint);
+                    float2 relief=(broad.rg-.5)*.42*field+(near.gr-.5)*.54*ground+(fine.rg-.5)*.63*closeUp;
+                    float3 micro=normalize(n+float3(relief.x,0,relief.y));
+                    light+=.75*(saturate(dot(micro,sun))-saturate(dot(n,sun)));
                 }
                 float3 rgb=lerp(highland,sand,wetSand)*light;
                 if(_CountyFarmGrid.z>0)

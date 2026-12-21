@@ -19,9 +19,9 @@ public static class AutomaticSurveyCheck
             Require(WorldRecipe.CountsForLand(land)==(states,counties),"incorrect counts for "+land+" sq mi");
 
         const string code="PCW11-CO-731946-50-50-50-50";
-        Require(new WorldRecipe().Code=="PCW14-CO-360183-50-50-50-50","unexpected new world code");
+        Require(new WorldRecipe().Code=="PCW15-CO-360183-50-50-50-50","unexpected new world code");
         foreach(string preset in new[]{code,"PCW12-CO-731946-50-50-50-50","PCW13-CO-731946-50-50-50-50",
-            "PCW14-CO-731946-50-50-50-50"})
+            "PCW14-CO-731946-50-50-50-50","PCW15-CO-731946-50-50-50-50"})
         {
             foreach(string suffix in new[]{"","-U","-R","-U-R"})
                 Require(WorldRecipe.TryParse(preset+suffix,out var parsed)&&parsed.Code==preset+suffix&&

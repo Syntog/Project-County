@@ -48,7 +48,7 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW14** worlds shape regional landforms before surveying settlements.
+New **PCW15** worlds keep the regional landforms introduced in PCW14.
 Try **Plains** for wide farming districts with shallow valleys, **Rolling Hills**
 for branching ridges, or **Mountains** for long ranges and low passes.
 **River Valley** follows a main river across a broad floodplain.
@@ -109,17 +109,28 @@ At 16× the preview samples the terrain at about 49 m intervals on 500-mile maps
 national totals. Select a state row to center the camera on that state.
 Areas use the original survey, including partial water coverage along shores.
 
-The game
-loads finer terrain as you explore, down to about 12.3 m between elevation
-samples. Choose **Regional** to start with roads or **No roads** to lay out
+Zoom in on a **Plains** field to follow a shallow swale between two gentle
+shoulders. On **Mountains**, look for short spurs and hollows branching off
+a ridge. Along a stream, follow the bank through a bend. The world code
+and location fix these shapes. Changing the zoom leaves surveyed elevation,
+road grades and building suitability unchanged.
+The finest elevation grid keeps its 12.3 m spacing. At that level the
+renderer also samples the center of each cell so a slope follows the same
+surface as the placement tool. Finer surface texture affects lighting only.
+Inland settlement surveys look for a possible approach at the recommended
+8% county road grade. This leaves room for local changes in elevation when
+the game checks the final road profile. It can change which sites the game
+selects for a new PCW15 world, even with the same seed as a PCW14 world.
+
+Choose **Regional** to start with roads or **No roads** to lay out
 the whole network yourself. Higher fertility gives
 established farms a better chance to expand where the ground is suitable.
 To see the soil score at the pointer, open **Overlays → Terrain → Fertility**.
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW14-CO-731946-50-50-50-50-R` is a Coastal map with regional
-roads. PCW11 through PCW14 codes contain the landscape, seed, four terrain settings and any
+For example, `PCW15-CO-731946-50-50-50-50-R` is a Coastal map with regional
+roads. PCW11 through PCW15 codes contain the landscape, seed, four terrain settings and any
 farmland or road options. Both counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
 
@@ -131,14 +142,16 @@ Mountain ranges rise through rolling foothills. Grass gives way to exposed
 rock on steep slopes, while snow settles on high shelves and summits.
 The highest peaks can still reach 36,000 m.
 
-**PCW1 through PCW13 saves and full codes keep their original terrain and surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–13 remain 500 miles across.
-Entering just six digits uses PCW14 with the selected landscape and default
+**PCW1 through PCW14 saves and full codes keep their original terrain and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–14 remain 500 miles across.
+Entering just six digits uses PCW15 with the selected landscape and default
 terrain settings. To compare versions, paste an old full code into **New world**,
-choose **Apply**, then **Pin map** and **Use PCW14**. The new preview keeps
-the seed and terrain settings but generates fresh terrain and a new survey.
-Coastlines, rivers, state and county counts, settlements and roads can all
-change. The original save keeps its buildings and edits.
+choose **Apply**, then **Pin map** and **Use PCW15**. The new preview uses
+the same seed and terrain settings. A PCW14 comparison keeps the regional
+layout, including the main ridges, rivers and coastlines. Finer local grades
+can change which sites pass the survey and where roads go. Comparing a PCW13
+or earlier code can also change the regional layout, state count and county
+count. The original save keeps its buildings and edits.
 Multiplayer hosts and guests need the same update. The standalone lab uses
 a different scale and seed format.
 
@@ -351,7 +364,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW14 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW15 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -650,10 +663,15 @@ and joining a seeded host. The Windows build runs this check automatically.
 The `-worldSmoke` option in the screenshot test player exercises the preview,
 regional detail, overlay controls, streamed tiles and switching maps.
 Its fixed camera comparisons use the original PCW13 landscapes. To inspect
-one specific landscape, run `-worldSmoke -worldCode PCW14-PL-360183-50-50-50-50`.
+one specific landscape, run `-worldSmoke -worldCode PCW15-PL-360183-50-50-50-50`.
 Use a PCW11 or later code without `-R`. The player writes the terrain,
 survey and opening views to a folder named for the code under `Build`.
 Use `-setupSmoke` to check new world defaults and upgrading a legacy preview.
+For matched zoom views, run the screenshot player with
+`-detailSmoke -worldCode PCW15-PL-360183-50-50-50-50`. Replace `PL` with
+`MT` for the mountain site or `PCW15` with `PCW14` for the previous terrain.
+The test checks the visible mesh against the site elevation at each zoom,
+leaves the area, then returns to the same camera position.
 Run the test player with `-signalSmoke` to exercise all six tabs, seven road
 types, formation and structure controls, overlays, speed, minimap and menus.
 It writes screenshots to `SignalShots` next to the test player.

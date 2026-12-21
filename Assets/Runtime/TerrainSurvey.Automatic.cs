@@ -31,7 +31,11 @@ namespace ProjectCounty.Foundation
             var result=new bool[N*N];
             var queue=new List<int>();
             int largest=0;
-            double rise=Cell*.119;
+            // A nearly maximum grade on the regional grid leaves no room
+            // for a local spur or a hollow. For PCW15, look for a way in at
+            // the recommended paved county road grade. The detailed survey
+            // still checks every actual road, including steeper gravel legs.
+            double rise=Cell*(recipe.version>=15?.08:.119);
             for(int z=1;z<N-1;z++)
             for(int x=1;x<N-1;x++)
             {

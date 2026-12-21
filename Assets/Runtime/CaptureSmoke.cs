@@ -53,7 +53,8 @@ namespace ProjectCounty.Foundation
             bool automatic=seatSmoke||Array.IndexOf(args,"-automaticSmoke")>=0;
             bool cityBoundary=Array.IndexOf(args,"-cityBoundarySmoke")>=0;
             bool boundary=cityBoundary||Array.IndexOf(args,"-boundarySmoke")>=0;
-            bool world=automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool detail=Array.IndexOf(args,"-detailSmoke")>=0;
+            bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -66,7 +67,7 @@ namespace ProjectCounty.Foundation
                         problem??=message+"\n"+trace;
                 }
                 Application.logMessageReceived+=Log;
-                float deadline=Time.realtimeSinceStartup+(farmPace?600:regional||boundary||automatic?360:180);
+                float deadline=Time.realtimeSinceStartup+(farmPace?600:detail||regional||boundary||automatic?360:180);
                 var run=world?WorldSmoke(workshop,survey,settlements,municipal,regional,mountain,switchback,entry,farmPace):HudSmoke(workshop,signal);
                 while(problem==null)
                 {
@@ -104,6 +105,7 @@ namespace ProjectCounty.Foundation
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(cityBoundary)Debug.Log("City boundary smoke passed. Captured all eight original settlement sites.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
+                else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
                 Application.Quit(problem==null?0:1);
                 yield break;
@@ -549,6 +551,72 @@ namespace ProjectCounty.Foundation
                 if(tiles==null||tiles.VisibleCount==0)return false;
                 var audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(Read<Camera>("cameraView")));
                 return Array.Exists(audit.tiles,tile=>tile.level>=level&&!tile.pendingHeightRebuild);
+            }
+            IEnumerator DetailSweep(GeneratedWorld world)
+            {
+                Read<TerrainSession>("session").SetSimulationSpeed(0);
+                var terrain=Read<TerrainMap>("map");
+                var tiles=Read<TerrainTiles>("tiles");
+                var camera=Read<Camera>("cameraView");
+                var scenery=workshop.transform.Find("Streamed terrain tiles");
+                // Surveyed dry swale and mountain saddle. Both atlas cell centres
+                // are shared vertices at every tested resolution, including PCW14.
+                var (x,z)=world.Recipe.type=="PL"?(1758,1833):(1390,734);
+                var site=new MapPoint((x+.5)*world.CellSize,(z+.5)*world.CellSize);
+                int sx=(int)(site.X/TerrainMap.Spacing),sz=(int)(site.Z/TerrainMap.Spacing);
+                float height=terrain.Height(site);
+                var surveyAtSite=terrain.Suitability.At(site.X,site.Z);
+                Check(terrain.World==world&&terrain.WaterKind(site.X,site.Z)==0&&!surveyAtSite.Wet&&
+                    terrain.Roads.Roads.Count==0,"Terrain comparison needs a dry, ungraded site.");
+                Debug.Log(FormattableString.Invariant(
+                    $"Detail sweep {world.Recipe.Code} X={site.X:F6} Z={site.Z:F6} heading=45 height={height:F4} grade={surveyAtSite.Grade:F3}"));
+                Write("heading",45f);
+                Transform propertyTile=null;
+                foreach(var (name,range,pitch,step) in new[]{
+                    ("county",16500f,55f,8),("district",6600f,36f,4),
+                    ("hillside",3200f,27f,2),("field",500f,21f,1),("property",110f,18f,1),
+                    ("away",16500f,55f,8),("return",110f,18f,1)})
+                {
+                    var point=name=="away"?new MapPoint(site.X-50000,site.Z-50000):site;
+                    Call("SetFocus",point.X,point.Z);
+                    Write("range",range);Write("pitch",pitch);
+                    // Wait for the actual player to publish the topology and
+                    // populate the visible groves, even on a slow GPU.
+                    WorkshopRenderDiagnostics.TerrainState audit=null;
+                    for(int quiet=0;quiet<2;)
+                    {
+                        yield return null;
+                        if(tiles.LastMeshBuildCount!=0){quiet=0;continue;}
+                        audit=tiles.DiagnosticState(GeometryUtility.CalculateFrustumPlanes(camera));
+                        if(audit.pendingTopologyMeshes==0&&audit.tiles.Length>0&&
+                            !Array.Exists(audit.tiles,t=>t.pendingHeightRebuild||t.pendingTreeRebuild))quiet++;
+                        else quiet=0;
+                    }
+                    Check(terrain.Height(site)==height&&terrain.Suitability.At(site.X,site.Z).Equals(surveyAtSite),
+                        "Changing the camera changed the ground or site survey at "+name);
+                    if(name=="away")
+                    {
+                        Check(!propertyTile||!propertyTile.gameObject.activeInHierarchy,"Property tile stayed active after leaving.");
+                        continue;
+                    }
+                    var tile=Array.Find(audit.tiles,t=>sx>=t.sampleX&&sz>=t.sampleZ&&
+                        sx<t.sampleX+TerrainMap.TileResolution*t.step&&sz<t.sampleZ+TerrainMap.TileResolution*t.step);
+                    Check(tile.step==step,$"{name} focus expected step {step}, got {tile.step}.");
+                    // Read the active mesh itself, independently of the map query.
+                    string key=$"Terrain {tile.level} / {tile.sampleX} / {tile.sampleZ}";
+                    Transform active=null;
+                    foreach(Transform node in scenery)
+                        if(node.gameObject.activeInHierarchy&&node.name==key){active=node;break;}
+                    Check(active,"Missing active "+key);
+                    if(name=="property")propertyTile=active;
+                    var mesh=active.Find("Land").GetComponent<MeshFilter>().sharedMesh;
+                    int index=(sz-tile.sampleZ)/step*(TerrainMap.TileResolution+1)+(sx-tile.sampleX)/step;
+                    var vertex=active.TransformPoint(mesh.vertices[index]);
+                    var expected=site.RelativeTo(Read<MapPoint>("origin"),height);
+                    Check((vertex-expected).sqrMagnitude<.0001f,$"{name} rendered {vertex}, expected {expected}.");
+                    Debug.Log($"Detail {name} range={range} pitch={pitch} level={tile.level} step={step} meshHeight={vertex.y:F4}");
+                    Shot("detail-"+name,true);
+                }
             }
             try
             {
@@ -1070,7 +1138,7 @@ namespace ProjectCounty.Foundation
                     CheckReadOnly(prior);
                     Shot("legacy-survey-"+suffix);
                     Click(chart.x*.5f+controls*.5f-46,49);
-                    Check(Read<WorldRecipe>("draft").Code=="PCW14-CO-731946-50-50-50-50-R",
+                    Check(Read<WorldRecipe>("draft").Code==$"PCW{WorldRecipe.CurrentVersion}-CO-731946-50-50-50-50-R",
                         "Upgrading changed terrain settings or retained manual counts.");
                     while(!Ready())yield return null;
                     var upgraded=PreviewWorld();
@@ -1409,6 +1477,19 @@ namespace ProjectCounty.Foundation
                 }
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
+                if(Array.IndexOf(smokeArgs,"-detailSmoke")>=0)
+                {
+                    Check(codeIndex>=0&&captureRecipe.version>=14&&captureRecipe.type is "PL" or "MT"&&
+                        captureRecipe.seed==360183&&captureRecipe.hills==50&&captureRecipe.lakes==50&&captureRecipe.rivers==50,
+                        "Use -detailSmoke -worldCode PCW15-PL-360183-50-50-50-50, or the matching MT or PCW14 code.");
+                    while(!Ready())yield return null;
+                    CheckAutomaticSurvey(PreviewWorld());
+                    var accepted=Accept();
+                    yield return null;
+                    var sweep=DetailSweep(accepted);
+                    while(sweep.MoveNext())yield return sweep.Current;
+                    yield break;
+                }
                 if(municipal)
                 {
                     while(!Ready())yield return null;

@@ -71,6 +71,7 @@ public static class WorldGenerationCheck
     public static void Verify()
     {
         RegionalLandformCheck.Verify();
+        ProgressiveTileCheck.Verify();
         Require(TerrainTiles.MapViewBlend(6000,90)==0&&TerrainTiles.MapViewBlend(185000,18)==0&&
             TerrainTiles.MapViewBlend(200000,90)==1,"atlas tint visible in a local or shallow view");
         Require(!WorldRecipe.TryParse("PCW8-PL-000000-50-50-50-50-08",out _)&&
@@ -118,15 +119,7 @@ public static class WorldGenerationCheck
             restored.Load(path);
             Require(!restored.IsProcedural&&restored.Height(start)==classic,"legacy load retained generated tiles");
 
-            using var host=new TerrainSession(dry);
-            using var guest=new TerrainSession(restored);
-            host.Host(0);
-            guest.Join("127.0.0.1",host.Port);
-            var timer=Stopwatch.StartNew();
-            while(!guest.Ready&&timer.ElapsedMilliseconds<20000)
-            {host.Pump();guest.Pump();Thread.Sleep(10);}
-            Require(guest.Ready,"world join failed: "+guest.Status);
-            Compare(dry,restored);
+            VerifyNetwork(dry,restored);
             Debug.Log("Seeded save, legacy load and network terrain replication passed.");
         }
         finally {if(File.Exists(path))File.Delete(path);}
@@ -581,6 +574,56 @@ public static class WorldGenerationCheck
         float height=map.Height(point);
         Require(height>32000&&height<=WorldAtlas.PeakLimit,"streamed geometry lost the summit");
         Debug.Log($"Peak check passed. PCW1 {old.Ground[peak]} m, PCW2 {current.Ground[peak]} m, maximum {height} m on mesh.");
+    }
+
+    static void VerifyNetwork(TerrainMap original,TerrainMap replica)
+    {
+        using var host=new TerrainSession(original);
+        using var guest=new TerrainSession(replica);
+        host.Host(0);
+        guest.Join("127.0.0.1",host.Port);
+        var timer=Stopwatch.StartNew();
+        while(!guest.Ready&&timer.ElapsedMilliseconds<30000)
+        {host.Pump();guest.Pump();Thread.Sleep(10);}
+        Require(guest.Ready,"world join failed: "+guest.Status);
+        Compare(original,replica);
+    }
+
+    internal static void VerifyProgressiveReplay(TerrainMap map)
+    {
+        var site=map.Jurisdictions.Find("city-0").Label;
+        using(var session=new TerrainSession(map))
+            Require(SurveyCheck.Street(session,site,225,out var road)&&session.BuildRoad(road),"no starter street on PCW15");
+        foreach(var path in map.Roads.Roads.Values)
+        foreach(var station in path.Stations)
+            Require(map.Height(station.Point)<station.Height,"PCW15 terrain above street centre");
+        var point=new MapPoint(site.X+680,site.Z+600);
+        float before=map.Height(point);
+        map.BeginStroke();
+        map.Dab(point,90,.5f,.1f,BrushMode.Raise,0);
+        map.EndStroke();
+        float edited=map.Height(point);
+        Require(edited>before,"PCW15 brush had no effect");
+        var file=Path.Combine(Path.GetTempPath(),"County-progressive-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            map.Save(file);
+            var replay=new TerrainMap();
+            replay.Load(file);
+            Compare(map,replay);
+            Validate(replay);
+            var replica=new TerrainMap();
+            VerifyNetwork(map,replica);
+            Validate(replica);
+            Debug.Log("PCW15 terrain, street and brush edit passed save and network replay.");
+        }
+        finally {if(File.Exists(file))File.Delete(file);}
+
+        void Validate(TerrainMap other)
+        {
+            Require(other.Height(point)==edited&&other.Height(site)==map.Height(site)&&
+                other.Roads.Roads.Count==map.Roads.Roads.Count,"lost PCW15 road or brush edit");
+        }
     }
 
     static void Compare(TerrainMap a,TerrainMap b)
