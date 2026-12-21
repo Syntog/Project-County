@@ -14,7 +14,8 @@ namespace ProjectCounty.Foundation
         public const float PeakLimit=36000;
         public readonly double ExtentMetres,CellSize;
         public readonly bool HighPeaks,Alpine;
-        public readonly bool CorrectedRivers;
+        public readonly bool CorrectedRivers,GradedRivers;
+        internal readonly int RiverThreshold;
         internal readonly uint DetailKey;
         internal readonly float DetailAmplitude;
         internal readonly double DetailScale;
@@ -39,6 +40,32 @@ namespace ProjectCounty.Foundation
             if(h<=520)return h;
             float t=(h-520)/(summit-520);
             return Math.Min(PeakLimit,h+(PeakLimit-summit)*t*t*(1.25f+.25f*t-.5f*t*t));
+        }
+
+        // Grade the valley shoulders before sculpting local relief. A steep
+        // channel gets space for a wider transition out to the original slope.
+        // Competing banks take the lower envelope, without touching wet cells.
+        internal void ShapeRiverBanks(List<int> channels)
+        {
+            foreach(int i in channels)
+            {
+                int x=i%Size,z=i/Size;
+                float head=Surface[i];
+                for(int b=Math.Max(0,z-4);b<=Math.Min(Size-1,z+4);b++)
+                for(int a=Math.Max(0,x-4);a<=Math.Min(Size-1,x+4);a++)
+                {
+                    int j=b*Size+a;
+                    if(Water[j]!=0||Surface[j]<head+42)continue;
+                    int d=(x-a)*(x-a)+(z-b)*(z-b);
+                    if(d>=25)continue;
+                    float distance=MathF.Sqrt(d);
+                    float limit=head+26*distance+16*d;
+                    if(Surface[j]<=limit)continue;
+                    float fade=(float)Smooth((distance-1.5)/3.5);
+                    Ground[j]=Math.Min(Ground[j],limit+(Surface[j]-limit)*fade);
+                }
+            }
+            for(int i=0;i<Count;i++)if(Water[i]==0)Surface[i]=Ground[i];
         }
 
         // Blend several scales of the same uplift into the foothills. A
@@ -535,9 +562,10 @@ namespace ProjectCounty.Foundation
             HighPeaks=version>=2;
             Alpine=version>=4;
             CorrectedRivers=version>=17;
+            GradedRivers=version>=18;
             ValleyTrunk=baseMap.ValleyTrunk;
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
-            int threshold=1150+(100-rivers)*(100-rivers);
+            int threshold=RiverThreshold=1150+(100-rivers)*(100-rivers);
             double relief=(1+(hills-50)*.0045)/16.0;
             float summit=3600;
             if(Alpine)
@@ -579,6 +607,8 @@ namespace ProjectCounty.Foundation
                 }
             });
             token.ThrowIfCancellationRequested();
+            if(GradedRivers)ConnectLakes(baseMap,sea,relief,summit);
+            var curves=version>=3?new RiverCurves(this,baseMap.Links,baseMap.Flow,baseMap.Key):null;
             if(Alpine)ShapeFoothills();
             if(version>=16)Drainage=new DrainageMap(this,baseMap.Links,baseMap.Flow,token);
             if(baseMap.Regional)landmarks=TraceLandmarks(baseMap,threshold);
@@ -586,7 +616,7 @@ namespace ProjectCounty.Foundation
             var salt=baseMap.Tidal?Distances(true):null;
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));
             token.ThrowIfCancellationRequested();
-            if(version>=3)Shores=new WorldShorelines(this,baseMap.Links,baseMap.Flow,baseMap.Key,workers);
+            if(curves!=null)Shores=new WorldShorelines(this,curves,workers);
         }
 
         // Two-pass chamfer distance, in thirds of a cell. A padded border

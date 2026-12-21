@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class WorldRecipe
     {
-        public const int CurrentVersion=17;
+        public const int CurrentVersion=18;
         public const int MaxCounties=300;
         public const int MinStates=2,MaxStates=4;
         // Keep the native terrain grid pitch. PCW7 starts one level deeper in the quadtree.
@@ -64,7 +64,7 @@ namespace ProjectCounty.Foundation
                 "PCW1"=>1,"PCW2"=>2,"PCW3"=>3,"PCW4"=>4,"PCW5"=>5,
                 "PCW6"=>6,"PCW7"=>7,"PCW8"=>8,"PCW9"=>9,"PCW10"=>10,
                 "PCW11"=>11,"PCW12"=>12,"PCW13"=>13,"PCW14"=>14,"PCW15"=>15,
-                "PCW16"=>16,"PCW17"=>17,_=>0
+                "PCW16"=>16,"PCW17"=>17,"PCW18"=>18,_=>0
             };
             int fields=generation>=11?7:generation>=8?9:8;
             bool unrestricted=parts.Length==fields+1&&parts[fields]=="U";

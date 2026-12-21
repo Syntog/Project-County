@@ -54,8 +54,9 @@ namespace ProjectCounty.Foundation
             bool cityBoundary=Array.IndexOf(args,"-cityBoundarySmoke")>=0;
             bool boundary=cityBoundary||Array.IndexOf(args,"-boundarySmoke")>=0;
             bool riverFix=Array.IndexOf(args,"-riverFixSmoke")>=0;
+            bool mountainRiver=Array.IndexOf(args,"-mountainRiverSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
-            bool detail=riverFix||valley||Array.IndexOf(args,"-detailSmoke")>=0;
+            bool detail=riverFix||mountainRiver||valley||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -108,6 +109,7 @@ namespace ProjectCounty.Foundation
                 else if(cityBoundary)Debug.Log("City boundary smoke passed. Captured all eight original settlement sites.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
                 else if(riverFix)Debug.Log("World smoke passed. Replayed all five Coastal river reports with contours and regional roads.");
+                else if(mountainRiver)Debug.Log("World smoke passed. Replayed the selected river reports with contours and regional roads.");
                 else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -572,7 +574,7 @@ namespace ProjectCounty.Foundation
                     else quiet=0;
                 }
             }
-            IEnumerator RiverReports(GeneratedWorld world)
+            IEnumerator RiverReports(GeneratedWorld world,bool mountainRiver)
             {
                 while(Read<object>("roadPlan")!=null)yield return null;
                 Check(Read<string>("roadPlanError")==null,"Road generation failed for "+world.Recipe.Code);
@@ -584,23 +586,34 @@ namespace ProjectCounty.Foundation
                 Call("SelectArea",(object)null);
                 // The original 2560 x 1385 reports in capture order. Preserve
                 // the focus and sightline while allowing the ground to change.
-                foreach(var (name,x,z,heading,pitch,range) in new[]{
-                    ("01-curve",451566.3434326276,418606.3360700086,-167.55481f,22.455008f,450.13144f),
-                    ("02-cliff",451145.3003368444,419255.3092629015,-105.51474f,20.430004f,273.85995f),
-                    ("03-bank",450446.8303622372,418576.9085407555,-137.52481f,20.835005f,577.0916f),
-                    ("04-stream",446536.19805250235,416604.4336306751,-130.42982f,18f,577.0916f),
-                    ("05-crossing",413882.76697533124,393891.29436300695,-257.6446f,41.624973f,1559.0729f)})
+                var reports=world.Recipe.type=="AR"?new[]{
+                    ("07-lake",222593.36272249743,547322.8628543699,23.184927f,62.819946f,5399.9966f,11),
+                    ("08-outlet",225315.82570944354,540398.4239729727,23.184927f,62.819946f,1559.0729f,12)}
+                :mountainRiver?new[]{
+                    ("01-fork",427339.4054944217,431057.793006897,-28.295069f,21.645006f,948.54016f,12),
+                    ("02-gorge",423864.6046631336,478774.79002285004,128.28996f,18f,4211.9985f,11),
+                    ("03-slope",432393.24308137037,455248.29939460754,122.84493f,20.43001f,11379.15f,10),
+                    ("04-divide",463316.9779139552,514863.84359931946,-134.22534f,82.93499f,175012.64f,5),
+                    ("05-summits",457781.94382963516,401363.70572280884,-90.830414f,84.42f,175012.64f,5),
+                    ("06-ridges",595184.2291880641,220439.48719215393,-90.830414f,84.42f,175012.64f,5)}
+                :new[]{
+                    ("01-curve",451566.3434326276,418606.3360700086,-167.55481f,22.455008f,450.13144f,10),
+                    ("02-cliff",451145.3003368444,419255.3092629015,-105.51474f,20.430004f,273.85995f,10),
+                    ("03-bank",450446.8303622372,418576.9085407555,-137.52481f,20.835005f,577.0916f,10),
+                    ("04-stream",446536.19805250235,416604.4336306751,-130.42982f,18f,577.0916f,10),
+                    ("05-crossing",413882.76697533124,393891.29436300695,-257.6446f,41.624973f,1559.0729f,10)};
+                foreach(var (name,x,z,heading,pitch,range,minLevel) in reports)
                 {
                     Call("SetFocus",x,z);
                     Write("heading",heading);Write("pitch",pitch);Write("range",range);
                     var settle=SettleTerrain();
                     while(settle.MoveNext())yield return settle.Current;
                     var point=new MapPoint(x,z);
-                    Check(Visible(10)&&Read<MapPoint>("focus").Equals(point)&&Read<float>("range")==range&&
+                    Check(Visible(minLevel)&&Read<MapPoint>("focus").Equals(point)&&Read<float>("range")==range&&
                         Read<bool>("contours"),"River camera did not settle at "+name);
                     Debug.Log(FormattableString.Invariant(
                         $"River report {name} {world.Recipe.Code} X={x:F4} Z={z:F4} range={range} grade={terrain.Suitability.At(x,z).Grade:F3} height={terrain.Height(point):F3}"));
-                    Shot("river-"+name,true);
+                    Shot((mountainRiver?"mountain-river-":"river-")+name,true);
                 }
             }
             IEnumerator DetailSweep(GeneratedWorld world,bool valley)
@@ -1546,25 +1559,32 @@ namespace ProjectCounty.Foundation
                 var smokeArgs=Environment.GetCommandLineArgs();
                 int codeIndex=Array.IndexOf(smokeArgs,"-worldCode");
                 bool riverFixSmoke=Array.IndexOf(smokeArgs,"-riverFixSmoke")>=0;
+                bool mountainRiverSmoke=Array.IndexOf(smokeArgs,"-mountainRiverSmoke")>=0;
+                bool riverReports=riverFixSmoke||mountainRiverSmoke;
                 var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
                 if(riverFixSmoke)
                     Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&smokeArgs[codeIndex+1] is
                         "PCW16-CO-147850-50-50-50-50-R" or "PCW17-CO-147850-50-50-50-50-R",
                         "Use -riverFixSmoke -worldCode PCW17-CO-147850-50-50-50-50-R or the matching PCW16 code.");
+                if(mountainRiverSmoke)
+                    Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&smokeArgs[codeIndex+1] is
+                        "PCW17-MT-608831-50-50-50-50-R" or "PCW18-MT-608831-50-50-50-50-R" or
+                        "PCW17-AR-440809-50-50-50-50-R" or "PCW18-AR-440809-50-50-50-50-R",
+                        "Use -mountainRiverSmoke -worldCode PCW18-MT-608831-50-50-50-50-R, PCW18-AR-440809-50-50-50-50-R or the matching PCW17 code.");
                 if(codeIndex>=0)
                 {
                     Check(codeIndex+1<smokeArgs.Length&&WorldRecipe.TryParse(smokeArgs[codeIndex+1],out captureRecipe)&&
-                        captureRecipe.AutomaticSurvey&&captureRecipe.regionalRoads==riverFixSmoke,
+                        captureRecipe.AutomaticSurvey&&captureRecipe.regionalRoads==riverReports,
                         "Use -worldSmoke -worldCode with a PCW11 or later code without regional roads.");
                     folder=Path.Combine(folder,captureRecipe.Code);
                     Directory.CreateDirectory(folder);
                 }
                 Write("draft",captureRecipe);
                 Call("RequestPreview",true);
-                if(riverFixSmoke)
+                if(riverReports)
                 {
                     while(!Ready())yield return null;
-                    var reports=RiverReports(Accept());
+                    var reports=RiverReports(Accept(),mountainRiverSmoke);
                     while(reports.MoveNext())yield return reports.Current;
                     yield break;
                 }

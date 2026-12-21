@@ -16,15 +16,15 @@ namespace ProjectCounty.Foundation
         public readonly double CellSize;
         readonly double extent,texelsPerMetre;
 
-        internal WorldShorelines(WorldAtlas atlas,int[] links,int[] flow,uint key,ParallelOptions workers)
+        internal WorldShorelines(WorldAtlas atlas,RiverCurves curves,ParallelOptions workers)
         {
             extent=atlas.ExtentMetres;
             texelsPerMetre=Resolution/extent;
             CellSize=atlas.CellSize;
             var field=new byte[Distance.Length];
             Basins(atlas,field,workers);
-            var noise=new WorldAtlas.Noise(key^0x735f97u);
-            Streams=RiverCurves.Draw(atlas,links,flow,field,noise,out Valleys);
+            var noise=curves.Noise;
+            Streams=curves.Draw(field,out Valleys);
 
             // Displace the union once in world space. Both sides of each
             // river and all tributaries move together, even at tile seams.

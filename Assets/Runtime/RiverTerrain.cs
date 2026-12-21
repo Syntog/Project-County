@@ -19,6 +19,57 @@ namespace ProjectCounty.Foundation
             this.streams=streams;
             var segments=streams.Segments;
             int start=streams.MainSegments;
+            if(!atlas.GradedRivers)FitLegacy(atlas,segments,start);
+
+            // A filled depression cannot discharge below its outlet. Where
+            // negative relief would undercut that level, damp it across the
+            // surrounding basin instead of piling up a thin strip of ground.
+            for(int i=0;i<support.Length;i++)
+                if(atlas.Water[i]==3||atlas.Water[i]==2)Protect(i%N,i/N,atlas.Surface[i]);
+            for(int j=start;j<segments.Length;j+=Steps)
+            {
+                ref readonly var s=ref segments[j];
+                Protect(s.X0/streams.CellSize-.5f,s.Z0/streams.CellSize-.5f,s.H0);
+            }
+            void Protect(float x,float z,float level)
+            {
+                int left=Math.Max(0,(int)x-1),right=Math.Min(N-1,(int)x+2);
+                int bottom=Math.Max(0,(int)z-1),top=Math.Min(N-1,(int)z+2);
+                for(int b=bottom;b<=top;b++)
+                for(int a=left;a<=right;a++)
+                {
+                    float d=(a-x)*(a-x)+(b-z)*(b-z);
+                    if(d>=4)continue;
+                    int id=b*N+a;
+                    float room=Math.Max(0,atlas.Surface[id]-level-3);
+                    float effect=(1-Ease((d-1)/3))*(1-Ease(room/46));
+                    support[id]=Math.Max(support[id],(byte)(255*effect));
+                }
+            }
+        }
+
+        // PCW18. Work up one bend at a time, keeping a shared receiving
+        // level at every junction. If the next bend would trench or perch
+        // the creek, leave that slope to unchannelled runoff.
+        internal static bool Fit(WorldAtlas atlas,List<Segment> segments,int first,float head)
+        {
+            for(int j=first+Steps-1;j>=first;j--)
+            {
+                var s=segments[j];
+                float dx=s.X1-s.X0,dz=s.Z1-s.Z0;
+                float rise=(RiverCurves.GradeLimit-.001f)*MathF.Sqrt(dx*dx+dz*dz);
+                float floor=GeneratedWorld.StreamGrade(atlas,s.X0,s.Z0)+2;
+                float desired=GeneratedWorld.ChannelGrade(atlas,s.X0,s.Z0,s.R0);
+                float level=Math.Clamp(Math.Max(floor-12,desired),head,head+rise);
+                if(floor-level>20||level-floor>7)return false;
+                segments[j]=new Segment(new Point(s.X0,s.Z0,s.R0,level),new Point(s.X1,s.Z1,s.R1,head));
+                head=level;
+            }
+            return true;
+        }
+
+        static void FitLegacy(WorldAtlas atlas,Segment[] segments,int start)
+        {
             var caps=new float[segments.Length-start];
             var junctions=new Dictionary<(float,float),float>();
             // Branches were emitted from mouths towards springs, with each
@@ -52,32 +103,6 @@ namespace ProjectCounty.Foundation
                 }
                 var a=segments[i];
                 junctions[(a.X0,a.Z0)]=head;
-            }
-
-            // A filled depression cannot discharge below its outlet. Where
-            // negative relief would undercut that level, damp it across the
-            // surrounding basin instead of piling up a thin strip of ground.
-            for(int i=0;i<support.Length;i++)
-                if(atlas.Water[i]==3||atlas.Water[i]==2)Protect(i%N,i/N,atlas.Surface[i]);
-            for(int j=start;j<segments.Length;j+=Steps)
-            {
-                ref readonly var s=ref segments[j];
-                Protect(s.X0/streams.CellSize-.5f,s.Z0/streams.CellSize-.5f,s.H0);
-            }
-            void Protect(float x,float z,float level)
-            {
-                int left=Math.Max(0,(int)x-1),right=Math.Min(N-1,(int)x+2);
-                int bottom=Math.Max(0,(int)z-1),top=Math.Min(N-1,(int)z+2);
-                for(int b=bottom;b<=top;b++)
-                for(int a=left;a<=right;a++)
-                {
-                    float d=(a-x)*(a-x)+(b-z)*(b-z);
-                    if(d>=4)continue;
-                    int id=b*N+a;
-                    float room=Math.Max(0,atlas.Surface[id]-level-3);
-                    float effect=(1-Ease((d-1)/3))*(1-Ease(room/46));
-                    support[id]=Math.Max(support[id],(byte)(255*effect));
-                }
             }
         }
 

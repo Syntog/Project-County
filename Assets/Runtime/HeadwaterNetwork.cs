@@ -103,7 +103,7 @@ namespace ProjectCounty.Foundation
                 }
                 MainSegments=segments.Count;
             }
-            var pending=new Stack<(int cell,Point here,Point below)>();
+            var pending=new Stack<(int cell,Point here,Point below,int bend)>();
             var feeders=new int[8];
             int[] offsets={-N,1,N,-1,1-N,N+1,N-1,-N-1};
             int Next(int i)=>-links[i]-2;
@@ -118,6 +118,17 @@ namespace ProjectCounty.Foundation
                     int j=i+delta;
                     if((uint)j>=N*N||Math.Abs(j%N-i%N)>1||Next(j)!=i||
                         flow[j]<minimum||atlas.Water[j]!=0)continue;
+                    if(atlas.GradedRivers)
+                    {
+                        // A rejected major reach must stay dry. Require more
+                        // contributing area on steep, exposed mountain faces.
+                        if(flow[j]>=atlas.RiverThreshold)continue;
+                        float height=atlas.Surface[j];
+                        float alpine=Math.Clamp((height-650)/3600,0,1);
+                        float slope=Math.Clamp((height-atlas.Surface[i])/(CellSize*.10f),0,1);
+                        double variation=noise.At((j%N)/8.0,(j/N)/8.0,27);
+                        if(flow[j]<minimum*(1+alpine*3+slope*2)*(1+.42*variation))continue;
+                    }
                     if(top<0||flow[j]>flow[top])top=j;
                     if(store!=null)store[count++]=j;
                 }
@@ -140,6 +151,7 @@ namespace ProjectCounty.Foundation
             foreach(int root in Sources)
             {
                 int minimum=Math.Max(7,flow[root]/(atlas.Surface[root]>650?140:85));
+                if(atlas.GradedRivers)minimum=Math.Max(9,flow[root]/85);
                 Point start=Main(root),below=start;
                 // Bridge the taper where the rasterized river becomes too
                 // narrow to survive filtering. The last link is fully submerged.
@@ -179,12 +191,13 @@ namespace ProjectCounty.Foundation
                     cursor=j;
                     join=end;
                 }
-                pending.Push((root,start,below));
+                pending.Push((root,start,below,-1));
                 while(pending.Count>0)
                 {
-                    var (cell,here,down)=pending.Pop();
+                    var (cell,here,down,bend)=pending.Pop();
                     int count=Incoming(cell,minimum,feeders);
-                    if(count>1)Forks++;
+                    int accepted=0;
+                    if(!atlas.GradedRivers&&count>1)Forks++;
                     for(int n=0;n<count;n++)
                     {
                         int j=feeders[n],up=Incoming(j,minimum);
@@ -199,9 +212,37 @@ namespace ProjectCounty.Foundation
                         source=new Point(source.X,source.Z,Math.Min(here.R,source.R),head);
                         // At forks a long downstream tangent can pull a short
                         // spring through another arm before their shared end.
+                        int first=segments.Count;
                         Bend(source,here,ahead,atlas.CorrectedRivers&&count>1?here:down,segments,atlas.CorrectedRivers?null:atlas);
+                        if(atlas.GradedRivers)
+                        {
+                            if(!RiverTerrain.Fit(atlas,segments,first,here.H))
+                            {
+                                segments.RemoveRange(first,BendSteps);
+                                continue;
+                            }
+                            source=new Point(source.X,source.Z,source.R,segments[first].H0);
+                            accepted++;
+                        }
                         if(up<0)Springs++;
-                        else pending.Push((j,source,here));
+                        else pending.Push((j,source,here,first));
+                    }
+                    if(atlas.GradedRivers)
+                    {
+                        if(accepted>1)Forks++;
+                        if(accepted==0&&bend>=0)
+                        {
+                            // No viable continuation. Taper this new spring
+                            // without moving its downstream junction.
+                            float r=segments[bend+BendSteps-1].R1;
+                            for(int k=0;k<BendSteps;k++)
+                            {
+                                var s=segments[bend+k];
+                                segments[bend+k]=new Segment(new Point(s.X0,s.Z0,r*(k/(float)BendSteps),s.H0),
+                                    new Point(s.X1,s.Z1,r*((k+1)/(float)BendSteps),s.H1));
+                            }
+                            Springs++;
+                        }
                     }
                 }
 
