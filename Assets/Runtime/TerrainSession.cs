@@ -160,7 +160,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=34; // All peers must derive the same PCW11 survey from land coverage.
+        const int ProtocolVersion=35; // All peers must reproduce PCW12 settlement sites and starting limits.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.

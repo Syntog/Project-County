@@ -19,13 +19,16 @@ public static class AutomaticSurveyCheck
             Require(WorldRecipe.CountsForLand(land)==(states,counties),"incorrect counts for "+land+" sq mi");
 
         const string code="PCW11-CO-731946-50-50-50-50";
-        Require(new WorldRecipe().Code=="PCW11-CO-360183-50-50-50-50","new world includes manual counts");
-        foreach(string suffix in new[]{"","-U","-R","-U-R"})
-            Require(WorldRecipe.TryParse(code+suffix,out var parsed)&&parsed.Code==code+suffix&&
-                parsed.AutomaticSurvey&&parsed.regionalRoads==suffix.EndsWith("-R",StringComparison.Ordinal)&&
-                (parsed.conversion==LandConversion.Unrestricted)==suffix.Contains("-U"),"lost options in "+code+suffix);
-        foreach(string suffix in new[]{"-08","-08-04","-300-04-R","-U-04","-R-U"})
-            Require(!WorldRecipe.TryParse(code+suffix,out _),"accepted invalid code "+code+suffix);
+        Require(new WorldRecipe().Code=="PCW12-CO-360183-50-50-50-50","new world includes manual counts");
+        foreach(string preset in new[]{code,"PCW12-CO-731946-50-50-50-50"})
+        {
+            foreach(string suffix in new[]{"","-U","-R","-U-R"})
+                Require(WorldRecipe.TryParse(preset+suffix,out var parsed)&&parsed.Code==preset+suffix&&
+                    parsed.AutomaticSurvey&&parsed.regionalRoads==suffix.EndsWith("-R",StringComparison.Ordinal)&&
+                    (parsed.conversion==LandConversion.Unrestricted)==suffix.Contains("-U"),"lost options in "+preset+suffix);
+            foreach(string suffix in new[]{"-08","-08-04","-300-04-R","-U-04","-R-U"})
+                Require(!WorldRecipe.TryParse(preset+suffix,out _),"accepted invalid code "+preset+suffix);
+        }
 
         // Upgrading an old draft may leave its old counts in memory. A fresh
         // parse of the saved code has neither hint and must rebuild the same map.

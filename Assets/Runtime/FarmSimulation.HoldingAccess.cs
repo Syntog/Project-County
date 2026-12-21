@@ -133,8 +133,46 @@ namespace ProjectCounty.Foundation
             foreach(var parcel in record.parcels)
                 if(parcel.land!=FarmLand.Verge)
                     fields.Add(new AccessField(parcel.id,FarmPlotGeometry.Paths(parcel.rings)));
-            return Evaluate(record.id,new MapPoint(record.x,record.z),record.accessRoad,
-                fields,transfer:transfer).Complete;
+            var yard=new MapPoint(record.x,record.z);
+            if(!Evaluate(record.id,yard,record.accessRoad,fields,transfer:transfer).Complete)return false;
+            if(transfer!=null||farms.ContainsKey(record.id)||map.World==null||map.World.Recipe.version<12)return true;
+            return KeepsApproaches(record,yard);
+        }
+
+        // PCW12. A field with legal frontage may occupy a neighbor's only
+        // way to a rear parcel. Check the proposed ownership before either
+        // the farm or its approach roads are published. Existing access can
+        // change only within the longest driveway (42 m) of the new holding.
+        bool KeepsApproaches(FarmRecord record,MapPoint yard)
+        {
+            var bounds=Around(yard,YardHalf);
+            var proposed=new List<AccessField>(record.parcels.Length);
+            foreach(var parcel in record.parcels)
+            {
+                var plot=new AccessField(parcel.id,FarmPlotGeometry.Paths(parcel.rings));
+                proposed.Add(plot);
+                bounds=new FarmBounds(Math.Min(bounds.Left,plot.Bounds.Left),Math.Min(bounds.Bottom,plot.Bounds.Bottom),
+                    Math.Max(bounds.Right,plot.Bounds.Right),Math.Max(bounds.Top,plot.Bounds.Top));
+            }
+            bool Occupied(MapPoint point)
+            {
+                if(Math.Abs(point.X-yard.X)<=YardHalf&&Math.Abs(point.Z-yard.Z)<=YardHalf)return true;
+                foreach(var plot in proposed)
+                    if(plot.Bounds.Contains(point)&&FarmPlotGeometry.Contains(plot.Shape,point))return true;
+                return false;
+            }
+            var nearby=new HashSet<Farm>();
+            bounds=bounds.Expanded(42);
+            foreach(long key in Buckets(bounds))
+            {
+                if(yards.TryGetValue(key,out var homes))
+                    foreach(var farm in homes)if(bounds.Contains(farm.Home))nearby.Add(farm);
+                if(spatial.TryGetValue(key,out var plots))
+                    foreach(var plot in plots)if(bounds.Overlaps(plot.Bounds))nearby.Add(plot.Owner);
+            }
+            foreach(var farm in nearby)
+                if(!Evaluate(farm.Id,farm.Home,farm.AccessRoad,FieldsFor(farm),occupied:Occupied).Complete)return false;
+            return true;
         }
 
         static List<AccessField> FieldsFor(Farm farm,Dictionary<int,FarmParcel[]> replacements=null)
@@ -182,7 +220,7 @@ namespace ProjectCounty.Foundation
         bool SameNetwork(Path a,Path b)=>map.Roads.SameNetwork(a,b);
 
         HoldingAccess Evaluate(int owner,MapPoint yard,int roadId,List<AccessField> fields,Path proposed=null,
-            Plot transfer=null)
+            Plot transfer=null,Func<MapPoint,bool> occupied=null)
         {
             // The last leg of a remote lane can be kilometres away from
             // its parent road. Require an actual path out of the farmyard.
@@ -252,6 +290,7 @@ namespace ProjectCounty.Foundation
                     double t=run*(i+.5)/(steps*length);
                     var p=new MapPoint(start.X+(end.X-start.X)*t,start.Z+(end.Z-start.Z)*t);
                     if(map.WaterKind(p.X,p.Z)!=0||map.Roads.CoversPavement(p)||map.Towns.OwnsPoint(p))return false;
+                    if(occupied!=null&&occupied(p))return false;
                     if(proposed!=null&&FarmPlotGeometry.Contains(FarmPlotGeometry.Road(proposed),p))return false;
                     // Evaluate both sides of a transfer against the proposed
                     // ownership while the map still shows the original owner.

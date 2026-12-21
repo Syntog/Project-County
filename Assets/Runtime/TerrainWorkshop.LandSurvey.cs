@@ -13,6 +13,7 @@ namespace ProjectCounty.Foundation
         MapPoint? surveyPin;
         MapPoint surveyPoint;
         SiteSurvey surveyReading;
+        string surveyPlace;
         float nextSurvey;
 
         void ToggleLandSurvey()
@@ -55,6 +56,16 @@ namespace ProjectCounty.Foundation
             if(hasSurvey&&Time.unscaledTime<nextSurvey)return;
             surveyPoint=surveyPin??hoveredPoint;
             surveyReading=map.Suitability.At(surveyPoint.X,surveyPoint.Z);
+            surveyPlace=null;
+            if(HasSeatDirectory&&!surveyReading.Wet)
+            {
+                // Use the live limits so a pinned parcel reflects founding and annexation.
+                var city=map.Jurisdictions.CityAt(surveyPoint);
+                if(city!=null)
+                    surveyPlace=map.Towns.InArea(city.Id)==null?"Surveyed site":"Within city limits";
+                else if(map.Jurisdictions.CountyAt(surveyPoint)!=null)
+                    surveyPlace="Unincorporated";
+            }
             hasSurvey=true;
             nextSurvey=Time.unscaledTime+(surveyPin.HasValue?.4f:.08f);
         }
@@ -98,6 +109,8 @@ namespace ProjectCounty.Foundation
             Text(new Rect(x,y+38,w,25),status,18,Paper,bold:true);
             Text(new Rect(x,y+64,w,20),map.ConversionPolicy==LandConversion.Organic?
                 "Organic growth":"Unrestricted conversion",13,Muted);
+            if(hasSurvey&&surveyPlace!=null)
+                Text(new Rect(x,y+64,w,20),surveyPlace,13,Mint,TextAnchor.MiddleRight);
             Fill(new Rect(x,y+89,w,1),Line);
             bool dry=hasSurvey&&!site.Wet;
             Fact(0,93,"Grade",dry?$"{site.Grade:0.0}%":"—",site.Grade switch

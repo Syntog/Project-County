@@ -914,7 +914,7 @@ namespace ProjectCounty.Foundation
             Layer("County lines","boundaries",ref showBorders);
             bool cities=draft.version>=5||reference?.Cities.Count>0;
             bool surveyed=draft.version>=6||reference?.World.Recipe.version>=6;
-            if(cities)Layer(surveyed?"Settlements":"City limits","cities",ref showCities);
+            if(cities)Layer(surveyed?"Surveyed sites":"City limits","cities",ref showCities);
             y+=5;
             if(showSoil)
             {
@@ -1202,12 +1202,12 @@ namespace ProjectCounty.Foundation
                     var state=showStates?inspected.World.States?.StateFor(site):null;
                     var card=Inspection(448,85,state,56);
                     var title=site.Name+"  ·  "+site.SettlementType+(site.IsCountySeat?"  ·  County seat":"");
-                    Text(new Rect(card.x+8,card.y+4,432,25),title,16,Mint,TextAnchor.MiddleCenter,true);
+                    Text(new Rect(card.x+8,card.y+4,432,25),title,TextWidth(title,16,true)>432?14:16,Mint,TextAnchor.MiddleCenter,true);
                     string action=uv.x<split?"Pinned map":site==previewStart?"Opening view":"Click to start here";
                     Text(new Rect(card.x+8,card.y+28,432,20),showBorders?county?.Name+"  ·  "+action:action,
                         14,Paper,TextAnchor.MiddleCenter);
                     hudText.wordWrap=true;
-                    Text(new Rect(card.x+12,card.y+47,424,34),site.SiteReason,14,Muted,TextAnchor.MiddleCenter);
+                    Text(new Rect(card.x+12,card.y+47,424,34),"Surveyed site  ·  "+site.SiteReason,14,Muted,TextAnchor.MiddleCenter);
                     hudText.wordWrap=false;
                 }
                 else if(inside)

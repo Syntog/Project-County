@@ -133,6 +133,7 @@ namespace ProjectCounty.Foundation
             // frontage samples. Check this even with roads off so toggling them
             // cannot rename, move or invalidate a settlement.
             var streets=seatStreets??(recipe.version>=9?new RegionalRouting(terrain,token):null);
+            var commons=recipe.version>=12?RuralReserves(ownership):null;
             var candidates=new List<Site>();
             var local=new List<Site>[polygons.Count];
             for(int n=0;n<local.Length;n++)local[n]=new List<Site>();
@@ -254,13 +255,21 @@ namespace ProjectCounty.Foundation
                 var center=Metres(p).Point;
                 if(!Clear(polygons[site.County],p,radius+.1)||!Usable(terrain,center,seat))return false;
                 if(streets!=null&&!RegionalRoads.HasStarterStreet(streets,center))return false;
+                var reason=site.Reason;
+                JurisdictionMap.Vertex[] limits;
+                if(commons!=null)
+                {
+                    if(!SurveyLimits(world,site,rank,seat,ref commons[site.County],out limits))return false;
+                    if(!seat&&reason=="Frontier")reason="Gentle approach";
+                }
+                else limits=TraceCity(p,Scale[rank]);
                 // Seats are allocated first. Give each site a distinct name without a retry loop.
                 string name=cityNames!=null?cityNames[accepted.Count]:
                     seat?Cities[(recipe.seed+site.County*11)%Cities.Length]:LocalName(site,names);
                 names.Add(name);
-                borders.Add(new Border{points=TraceCity(p,Scale[rank])});
+                borders.Add(new Border{points=limits});
                 areas.Add(new Area{id=seat?"city-"+site.County:"site-"+site.Index,name=name,city=true,
-                    countySeat=seat,countyId="county-"+site.County,settlementType=Classes[rank],siteReason=site.Reason,
+                    countySeat=seat,countyId="county-"+site.County,settlementType=Classes[rank],siteReason=reason,
                     label=Metres(p),ring=new[]{borders.Count}});
                 accepted.Add((p,rank));
                 return true;

@@ -254,12 +254,16 @@ namespace ProjectCounty.Foundation
             if(town!=null||city!=null)
             {
                 var cityRect=new Rect(x+placeWidth,0,Mathf.Min(stats-x-placeWidth,204),TopHeight);
-                if(Hit(cityRect,"Open city details"))
+                bool surveyed=HasSeatDirectory&&town==null&&!string.IsNullOrEmpty(city.CountyId);
+                string tip=surveyed?"Inspect surveyed site":"Open city details";
+                if(city?.IsCountySeat==true)tip+="  ·  Permanent county seat";
+                if(Hit(cityRect,tip))
                 {
                     if(town!=null)SelectTown(town.Id);
                     else SelectArea(city.Id);
                 }
-                Glyph(new Rect(cityRect.x,12,16,16),"pin",Accent);
+                if(surveyed)SiteSymbol(new Vector2(cityRect.x+8,20),6,city.IsCountySeat);
+                else Glyph(new Rect(cityRect.x,12,16,16),"pin",Accent);
                 Text(new Rect(cityRect.x+21,0,cityRect.width-23,TopHeight),town?.Name??city.Name,13,Paper);
             }
             Readout(stats,120,"money","Unlimited","Treasury  ·  No spending limit in the workshop");

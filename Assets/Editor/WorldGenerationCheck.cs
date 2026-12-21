@@ -78,6 +78,7 @@ public static class WorldGenerationCheck
         VerifyStates();
         VerifyLargeSurvey();
         AutomaticSurveyCheck.Verify();
+        SettlementSurveyCheck.Verify();
         BoundaryGeometryCheck.Verify();
         string code="PCW6-RV-004812-84-36-67-50-11";
         Require(WorldRecipe.TryParse(code,out var recipe)&&recipe.Code==code&&recipe.version==6,
@@ -615,7 +616,11 @@ public static class WorldGenerationCheck
         var a=world.Atlas;
         var origin=world.Start;
         Require(map.Height(origin)>1.8&&map.InitialWater(origin.X,origin.Z)==0&&map.Fertility(origin)>=0,"wet spawn");
-        if(world.Recipe.version>=5)SurveyCheck.Verify(world,map);
+        if(world.Recipe.version>=5)
+        {
+            SurveyCheck.Verify(world,map);
+            if(world.Recipe.version>=12)SettlementAccessCheck.VerifyLimits(world);
+        }
         else Require(world.Counties.Areas.Count==world.Recipe.counties,"legacy county count mismatch");
         if(world.Recipe.version>=8)VerifyPartition(world);
         else Require(world.States==null,"legacy survey gained states");

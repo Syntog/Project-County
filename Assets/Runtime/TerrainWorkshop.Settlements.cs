@@ -137,7 +137,7 @@ namespace ProjectCounty.Foundation
             }
             GUI.EndScrollView();
             Text(new Rect(x,y+260,w,21),"Choose a county to see its settlements.",13,Paper);
-            Text(new Rect(x,y+281,w,21),"Choose its seat to go there.",13,Muted);
+            Text(new Rect(x,y+281,w,21),"Select its permanent seat to visit it.",13,Muted);
             if(right>=0)VisitSettlement(countySeats[right].Seat);
             else if(left>=0)SelectArea(countySeats[left].County.Id);
             return true;
@@ -163,13 +163,13 @@ namespace ProjectCounty.Foundation
             Text(new Rect(x,y+62,w,24),$"{county.SquareMiles:N1} sq mi",13,Muted,TextAnchor.MiddleRight);
             if(seat!=null)
             {
-                var button=new Rect(x,y+90,w,32);
+                var button=new Rect(x,y+86,w,42);
                 Fill(button,Well);
                 if(Hit(button,"Go to "+seat.Name))VisitSettlement(seat);
-                Text(new Rect(x+7,button.y,91,32),"County seat",13,Accent,bold:true);
-                Text(new Rect(x+100,button.y,w-108,32),seat.Name,13,Paper,TextAnchor.MiddleRight,true);
+                Text(new Rect(x+7,button.y+1,w-14,19),"PERMANENT COUNTY SEAT",12,Accent,bold:true);
+                SettlementRow(seat,new Rect(x+7,button.y+19,w-14,21),true);
             }
-            Text(new Rect(x,y+126,w,25),"OTHER SETTLEMENTS",12,Accent,bold:true);
+            Text(new Rect(x,y+128,w,25),"OTHER SETTLEMENTS",12,Accent,bold:true);
             int count=related.Count-(seat==null?0:1);
             if(count<=0)
             {
@@ -190,32 +190,46 @@ namespace ProjectCounty.Foundation
                 float top=row++*29;
                 if(top+29<areaScroll.y||top>=areaScroll.y+list.height)continue;
                 Fill(new Rect(0,top,width,1),Line);
-                Text(new Rect(0,top,width-94,29),site.Name,13,Paper);
-                string type=string.IsNullOrEmpty(site.SettlementType)?"Developed":site.SettlementType;
-                Text(new Rect(width-94,top,94,29),type,13,Muted,TextAnchor.MiddleRight);
+                SettlementRow(site,new Rect(0,top,width,29),false);
             }
             GUI.EndScrollView();
             if(next!=null)VisitSettlement(next);
+
+            void SettlementRow(Area site,Rect row,bool primary)
+            {
+                if(Event.current.type!=EventType.Repaint)return;
+                var town=map.Towns.InArea(site.Id);
+                string status=town!=null?"Developed":"Surveyed";
+                string type=town?.Stage??site.SettlementType;
+                int size=primary?14:13;
+                Text(row,site.Name,size,Paper,bold:primary);
+                if(!string.IsNullOrEmpty(type))
+                {
+                    string detail=type+"  ·  "+status;
+                    if(TextWidth(site.Name,size,primary)+TextWidth(detail,12)+8<=row.width)status=detail;
+                }
+                Text(row,status,12,town!=null?Mint:Muted,TextAnchor.MiddleRight);
+            }
         }
 
         void SurveyFacts(Area site,float x,float y,float w)
         {
             Text(new Rect(x,y,w,25),"Surveyed as",13,Muted);
             Text(new Rect(x,y,w,25),site.SettlementType,13,Paper,TextAnchor.MiddleRight,true);
-            Text(new Rect(x,y+24,w,25),"Site",13,Muted);
+            Text(new Rect(x,y+24,w,25),"Location",13,Muted);
             Text(new Rect(x,y+24,w,25),site.SiteReason,13,Paper,TextAnchor.MiddleRight);
             Fill(new Rect(x,y+49,w,1),Line);
         }
 
         void DrawSurveySite(Area site)
         {
-            if(DetailHeader(site.IsCountySeat?"COUNTY SEAT":"SURVEYED SETTLEMENT",site.Name))
+            if(DetailHeader(site.IsCountySeat?"COUNTY SEAT  ·  SURVEYED":"SURVEYED SITE",site.Name))
             {SelectArea(null);return;}
             float x=areaPanel.x+12,y=areaPanel.y,w=areaPanel.width-24;
             SurveyFacts(site,x,y+61,w);
             Text(new Rect(x,y+113,w,24),"Area",13,Muted);
             Text(new Rect(x,y+113,w,24),$"{site.SquareMiles:N1} sq mi",13,Paper,TextAnchor.MiddleRight);
-            Text(new Rect(x,y+137,w,21),"No homes built yet",13,Muted);
+            Text(new Rect(x,y+137,w,21),"No homes yet  ·  Use Cities → Place city",13,Muted);
             var county=map.Jurisdictions.Find(site.CountyId);
             if(county!=null&&Segment(new Rect(x,y+160,w,26),county.Name,icon:"pin",tip:"View county settlements"))
                 SelectArea(county.Id);

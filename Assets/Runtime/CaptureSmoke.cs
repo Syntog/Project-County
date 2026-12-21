@@ -48,7 +48,8 @@ namespace ProjectCounty.Foundation
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
             bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
             bool dense=Array.IndexOf(args,"-denseSmoke")>=0;
-            bool automatic=Array.IndexOf(args,"-automaticSmoke")>=0;
+            bool seatSmoke=Array.IndexOf(args,"-seatSmoke")>=0;
+            bool automatic=seatSmoke||Array.IndexOf(args,"-automaticSmoke")>=0;
             bool boundary=Array.IndexOf(args,"-boundarySmoke")>=0;
             bool world=automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
@@ -95,6 +96,7 @@ namespace ProjectCounty.Foundation
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(setup)Debug.Log("World setup smoke passed.");
+                else if(seatSmoke)Debug.Log("County seat smoke passed. Verified surveyed sites, directory, founding and seat continuity.");
                 else if(automatic)Debug.Log("Automatic survey smoke passed. Verified dry land, preview, county seats and founding.");
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
                 else if(boundary)Debug.Log("Boundary smoke passed. Captured six selected and neighboring county edges.");
@@ -524,7 +526,7 @@ namespace ProjectCounty.Foundation
             {
                 double land=world.States.LandSquareMiles;
                 var (states,counties)=WorldRecipe.CountsForLand(land);
-                Check(world.Recipe.version==11&&world.Recipe.states==states&&world.States.Areas.Count==states&&
+                Check(world.Recipe.AutomaticSurvey&&world.Recipe.states==states&&world.States.Areas.Count==states&&
                     world.Recipe.counties==counties,"Survey counts disagree with dry land coverage.");
                 int assigned=0;
                 foreach(var state in world.States.Areas)assigned+=state.CountyCount;
@@ -725,10 +727,12 @@ namespace ProjectCounty.Foundation
                     }
                     yield break;
                 }
-                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-automaticSmoke")>=0)
+                bool seatSmoke=Array.IndexOf(Environment.GetCommandLineArgs(),"-seatSmoke")>=0;
+                if(seatSmoke||Array.IndexOf(Environment.GetCommandLineArgs(),"-automaticSmoke")>=0)
                 {
                     bool roads=Array.IndexOf(Environment.GetCommandLineArgs(),"-withRoads")>=0;
-                    string code="PCW11-CO-731946-50-50-50-50"+(roads?"-R":"");
+                    // Retain the Phase 4 replay alongside the new terrain-following city limits.
+                    string code=(seatSmoke?"PCW12-RV-004812-84-36-67-50":"PCW11-CO-731946-50-50-50-50")+(roads?"-R":"");
                     string suffix=roads?"regional":"manual";
                     Write("seedEntry",code);
                     Call("LoadSeedEntry");
@@ -736,8 +740,27 @@ namespace ProjectCounty.Foundation
                     var nation=PreviewWorld();
                     Check(nation.Recipe.Code==code,"The original code did not reach the preview.");
                     CheckAutomaticSurvey(nation);
-                    Shot("automatic-overview-"+suffix);
+                    Shot((seatSmoke?"seat-overview-":"automatic-overview-")+suffix);
                     var district=nation.Counties.Find("county-0");
+                    JurisdictionMap.Area neighbor=null;
+                    if(seatSmoke)
+                    {
+                        // Potsdam has a narrow tributary that previously slipped
+                        // between two height probes and split the survey outline.
+                        foreach(var candidate in nation.Counties.Areas)
+                        {
+                            if(!candidate.IsCountySeat||candidate.Name!="Potsdam")continue;
+                            var county=nation.Counties.Find(candidate.CountyId);
+                            foreach(var related in nation.Counties.RelatedAreas(county))
+                            {
+                                if(related.IsCountySeat||related.CountyId!=county.Id)continue;
+                                district=county;
+                                neighbor=related;
+                                break;
+                            }
+                        }
+                        Check(neighbor!=null,"Missing a riverside seat with a neighboring settlement.");
+                    }
                     var seat=nation.Counties.SeatOf(district);
                     Call("FilterPreview",district.Id);
                     float scale=Read<float>("uiScale"),w=Screen.width/scale,h=Screen.height/scale;
@@ -762,10 +785,82 @@ namespace ProjectCounty.Foundation
                             nation.States.StateAt(seatArea.Label)==nation.States.StateFor(seatArea),"Wrong seat owner for "+seatArea.Name);
                     }
                     Check(seats==nation.Recipe.counties,"The playable map lost county seats.");
+                    if(seatSmoke)
+                    {
+                        Check(!live.AutomaticFarmsEnabled&&built.Towns.InArea(seat.Id)==null,
+                            "Surveying a county started farms or developed the seat.");
+                        while(!Visible(TerrainMap.Depth-2))yield return null;
+                        Call("ChooseTab",3);
+                        PaintHud(workshop,target);
+                        void PickSeatRow(float x,float y)=>PaintHud(workshop,target,
+                            (Read<Rect>("inspector").position+new Vector2(x,y))*Read<float>("uiScale"));
+                        PickSeatRow(194,21);
+                        yield return null;
+                        Check(Read<bool>("seatDirectory")&&Read<IList>("countySeats").Count==seats,
+                            "A seat is missing from the directory.");
+                        Call("FilterCountySeats",district.Name);
+                        Shot("seat-directory-"+suffix);
+                        PickSeatRow(204,111);
+                        Call("CollapseTools");
+                        Check(Read<JurisdictionOverlay>("boundaries").Selected?.Id==seat.Id&&Read<int>("selectedTown")==0,
+                            "A surveyed county seat must open as an undeveloped site.");
+                        for(int i=0;i<60;i++)yield return null;
+                        Shot("seat-surveyed-"+suffix);
+                        Call("ToggleLandSurvey");
+                        Call("PinSurvey",seat.Label);
+                        Call("UpdateLandSurvey");
+                        Check(Read<string>("surveyPlace")=="Surveyed site","Empty site marked as developed.");
+                        Call("ToggleLandSurvey");
+                    }
                     Check(live.PlaceTown(seat.Label),"Could not found "+seat.Name);
                     var town=built.Towns.InArea(seat.Id);
                     Check(town!=null&&town.Residents>0&&town.ResidentsByCounty.TryGetValue(district.Id,out int residents)&&
                         town.Residents==residents,"The new town's residents belong to the wrong county.");
+                    if(seatSmoke)
+                    {
+                        Call("VisitSettlement",seat);
+                        Check(Read<int>("selectedTown")==town.Id&&town.Limits.IsCountySeat&&
+                            built.Jurisdictions.SeatOf(district)?.Id==seat.Id,"Founding changed the county seat.");
+                        for(int i=0;i<30;i++)yield return null;
+                        Shot("seat-founded-"+suffix);
+                        Call("SetFocus",town.Center.X,town.Center.Z);
+                        Write("range",330f);
+                        Write("pitch",46f);
+                        for(int i=0;i<90;i++)yield return null;
+                        Shot("seat-homes-"+suffix);
+                        Call("SelectArea",district.Id);
+                        Call("SetFocus",district.Label.X,district.Label.Z);
+                        Write("range",1.35f*(float)Math.Max(district.maxX-district.minX,district.maxZ-district.minZ));
+                        Write("pitch",83f);
+                        for(int i=0;i<56;i++)yield return null;
+                        Shot("seat-county-"+suffix);
+                        Call("VisitSettlement",neighbor);
+                        Check(Read<JurisdictionOverlay>("boundaries").Selected?.Id==neighbor.Id&&
+                            built.Towns.InArea(neighbor.Id)==null&&Read<int>("selectedTown")==0,
+                            "Founding the seat changed the neighboring site.");
+                        for(int i=0;i<70;i++)yield return null;
+                        Shot("seat-neighbor-"+suffix);
+                        Call("ToggleLandSurvey");
+                        Call("PinSurvey",seat.Label);
+                        Call("UpdateLandSurvey");
+                        Check(Read<string>("surveyPlace")=="Within city limits","Town missing from land survey.");
+                        bool openLand=false;
+                        for(int offset=1;offset<=12;offset++)
+                        {
+                            var point=new MapPoint(seat.Label.X+offset*500,seat.Label.Z);
+                            if(!district.Contains(point)||built.WaterKind(point.X,point.Z)!=0||
+                                built.Jurisdictions.CityAt(point)!=null)continue;
+                            Call("SetFocus",point.X,point.Z);
+                            Call("PinSurvey",point);
+                            Call("UpdateLandSurvey");
+                            openLand=Read<string>("surveyPlace")=="Unincorporated";
+                            break;
+                        }
+                        Check(openLand,"Dry land beyond city limits should be unincorporated.");
+                        for(int i=0;i<60;i++)yield return null;
+                        Shot("seat-rural-"+suffix);
+                        yield break;
+                    }
                     while(!Visible(TerrainMap.Depth-2))yield return null;
                     Shot("automatic-seat-"+suffix);
                     Call("FitWorld");
@@ -857,7 +952,7 @@ namespace ProjectCounty.Foundation
                         "Opening New world repeated the starting seed.");
                     Debug.Log($"Fresh opening seeds {initialSeed:D6}, {original.seed:D6}");
                     while(!Ready())yield return null;
-                    Check(original.version==11&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
+                    Check(original.version==12&&original.ExtentMiles==500&&original.regionalRoads,"Unexpected new world defaults.");
                     var opening=PreviewWorld();
                     CheckAutomaticSurvey(opening);
                     string suffix=Screen.width+"x"+Screen.height;
@@ -917,7 +1012,7 @@ namespace ProjectCounty.Foundation
                     CheckReadOnly(prior);
                     Shot("legacy-survey-"+suffix);
                     Click(chart.x*.5f+controls*.5f-46,49);
-                    Check(Read<WorldRecipe>("draft").Code=="PCW11-CO-731946-50-50-50-50-R",
+                    Check(Read<WorldRecipe>("draft").Code=="PCW12-CO-731946-50-50-50-50-R",
                         "Upgrading changed terrain settings or retained manual counts.");
                     while(!Ready())yield return null;
                     var upgraded=PreviewWorld();
