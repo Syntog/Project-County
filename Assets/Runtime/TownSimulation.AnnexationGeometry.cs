@@ -152,7 +152,7 @@ namespace ProjectCounty.Foundation
                 yield return (claim.Shape,claim.Home.Point,0);
         }
 
-        static Paths64 MunicipalShape(JurisdictionMap.Area area)
+        internal static Paths64 MunicipalShape(JurisdictionMap.Area area)
         {
             var points=new FarmVertex[area.Perimeter.Count-1];
             for(int i=0;i<points.Length;i++)points[i]=new FarmVertex(area.Perimeter[i]);

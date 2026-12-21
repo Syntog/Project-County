@@ -13,24 +13,47 @@ namespace ProjectCounty.Foundation
         MapPoint? surveyPin;
         MapPoint surveyPoint;
         SiteSurvey surveyReading;
+        GovernmentSurvey.Address surveyAddress;
+        bool surveyGovernment,restoreSurveyTint;
         string surveyPlace;
         float nextSurvey;
 
         void ToggleLandSurvey()
         {
             if(surveyOpen){surveyOpen=false;return;}
+            OpenSurvey(false);
+        }
+
+        void InspectGovernment(MapPoint point)
+        {
+            OpenSurvey(true);
+            PinSurvey(point);
+        }
+
+        void OpenSurvey(bool government)
+        {
             // The survey owns map clicks. Keep the selected group open when
             // launched from the overlay menu, and dismiss any editing tools.
             CollapseTools();
-            if(!overlaysOpen)CloseMenus();
+            if(government||!overlaysOpen)CloseMenus();
             SelectArea(null);
             selectedBlockPoint=null;
             surveyPin=null;
             surveyRequest=null;
             hasSurvey=false;
             surveyOpen=true;
-            ShowSurveyTint();
-            session.RecordDebugAction("Land survey opened");
+            surveyGovernment=government||!map.IsProcedural;
+            restoreSurveyTint=true;
+            surveyTint=false;
+            if(!surveyGovernment)ShowSurveyTint();
+            session.RecordDebugAction(surveyGovernment?"Property government opened":"Land survey opened");
+        }
+
+        void ShowSurveyGovernment()
+        {
+            restoreSurveyTint=surveyTint;
+            surveyGovernment=true;
+            surveyTint=false;
         }
 
         void ShowSurveyTint()
@@ -56,16 +79,14 @@ namespace ProjectCounty.Foundation
             if(hasSurvey&&Time.unscaledTime<nextSurvey)return;
             surveyPoint=surveyPin??hoveredPoint;
             surveyReading=map.Suitability.At(surveyPoint.X,surveyPoint.Z);
+            // The physical county supplies countywide services even if a
+            // developed city extends beyond the county where it was founded.
+            surveyAddress=surveyReading.Wet?default:Government.At(surveyPoint);
             surveyPlace=null;
-            if(HasSeatDirectory&&!surveyReading.Wet)
-            {
-                // Use the live limits so a pinned parcel reflects founding and annexation.
-                var city=map.Jurisdictions.CityAt(surveyPoint);
-                if(city!=null)
-                    surveyPlace=map.Towns.InArea(city.Id)==null?"Surveyed site":"Within city limits";
-                else if(map.Jurisdictions.CountyAt(surveyPoint)!=null)
-                    surveyPlace="Unincorporated";
-            }
+            if(surveyAddress.City!=null)
+                surveyPlace=surveyAddress.Town==null?"Surveyed site":"Within city limits";
+            else if(surveyAddress.County!=null)
+                surveyPlace="Unincorporated";
             hasSurvey=true;
             nextSurvey=Time.unscaledTime+(surveyPin.HasValue?.4f:.08f);
         }
@@ -83,6 +104,87 @@ namespace ProjectCounty.Foundation
             Fill(new Rect(x-4,y-4,8,8),Ink,4);
         }
 
+        void SurveyLinkText(Rect row,string value,Color color)
+        {
+            if(Event.current.type!=EventType.Repaint)return;
+            if(string.IsNullOrEmpty(value))
+            {
+                Text(row,"—",13,Muted,TextAnchor.MiddleRight);
+                return;
+            }
+            Text(row,"›",18,color,TextAnchor.MiddleRight);
+            row.xMin+=87;
+            row.xMax-=15;
+            int size=13;
+            while(size>11&&TextWidth(value,size,true)>row.width)size--;
+            Text(row,value,size,color,TextAnchor.MiddleRight,true);
+        }
+
+        void DrawSurveyGovernment(float x,float y,float w)
+        {
+            // An empty survey reservation stays under county government
+            // until somebody founds the town. Keep the site itself browsable.
+            var address=hasSurvey?surveyAddress:default;
+            var county=address.County;
+            var city=address.City;
+            bool incorporated=address.Town!=null;
+            var seat=map.Jurisdictions.SeatOf(county);
+            string status=incorporated?"City limits":county!=null?"Unincorporated":null;
+            Text(new Rect(x,y+42,w,21),"LOCAL GOVERNMENT",12,Accent,bold:true);
+            if(status!=null)Text(new Rect(x,y+42,w,21),status,13,Mint,TextAnchor.MiddleRight);
+            string authority=!hasSurvey?"Point to land on the map":surveyReading.Wet?"Water at site":
+                address.Authority??"Outside local boundaries";
+            int size=TextWidth(authority,19,true)>w?16:19;
+            Text(new Rect(x,y+63,w,27),authority,size,Paper,bold:true);
+            Text(new Rect(x,y+99,w,20),"COUNTYWIDE SERVICES",12,Muted,bold:true);
+            Text(new Rect(x,y+119,w,23),address.Provider??"—",15,Paper,bold:true);
+
+            Header(151,"LOCATION");
+            if(Link(0,"State",address.State?.Name,StateLine))OpenGovernment(state:address.State);
+            if(Link(1,"County",county?.Name,Warm))OpenGovernment(area:county);
+            if(Link(2,"County seat",seat?.Name,Mint))OpenGovernment(area:seat);
+            if(city!=null)
+            {
+                if(Link(3,incorporated?"City":"Surveyed site",city.Name,Mint))OpenGovernment(area:city);
+            }
+            else if(Link(3,"City",county==null?null:"Unincorporated",Warm))
+                OpenGovernment(area:county,rural:true);
+
+            Header(319,incorporated?"CITY TOTALS":county!=null?"COUNTY TOTALS":"NATIONAL TOTALS");
+            if(Event.current.type==EventType.Repaint)
+            {
+                var totals=incorporated?Government.City(city):county!=null?Government.County(county):Government.Nation();
+                Stat(0,355,"Residents",totals.Residents.ToString("N0"));
+                Stat(144,355,"Residents / land mi²",GovDensity(totals));
+                bool acres=totals.Land+totals.Water<1;
+                string Area(double miles)=>acres?$"{miles*640:N1} ac":$"{miles:N1} mi²";
+                Stat(0,405,"Land",Area(totals.Land));
+                Stat(144,405,"Water",Area(totals.Water));
+            }
+            var directory=new Rect(x,y+458,w,32);
+            Fill(directory,Well);
+            if(Segment(directory,"Government directory",icon:"crest"))OpenGovernment();
+
+            void Header(float top,string text)
+            {
+                Fill(new Rect(surveyPanel.x+1,y+top,surveyPanel.width-2,29),Hover);
+                Text(new Rect(x,y+top,w,29),text,12,Accent,bold:true);
+            }
+            bool Link(int row,string label,string value,Color color)
+            {
+                var bounds=new Rect(x,y+184+row*32,w,32);
+                bool clicked=value!=null&&Hit(bounds,"Open "+value);
+                Text(bounds,label,13,Muted);
+                SurveyLinkText(bounds,value,color);
+                return clicked;
+            }
+            void Stat(float left,float top,string label,string value)
+            {
+                Text(new Rect(x+left,y+top,130,19),label,13,Muted);
+                Text(new Rect(x+left,y+top+19,130,23),value,16,Paper,bold:true);
+            }
+        }
+
         void DrawLandSurvey()
         {
             var r=surveyPanel;
@@ -92,7 +194,17 @@ namespace ProjectCounty.Foundation
             float w=r.width-24;
             bool pinned=surveyPin.HasValue;
             Fill(new Rect(r.x+1,y+1,r.width-2,32),Hover);
-            Text(new Rect(x,y,130,33),"LAND SURVEY",13,Accent,bold:true);
+            if(map.IsProcedural)
+            {
+                if(Segment(new Rect(r.x+1,y+1,90,31),"Land survey",!surveyGovernment)&&surveyGovernment)
+                {
+                    surveyGovernment=false;
+                    if(restoreSurveyTint)ShowSurveyTint();
+                }
+                if(Segment(new Rect(r.x+91,y+1,101,31),"Government",surveyGovernment)&&!surveyGovernment)
+                    ShowSurveyGovernment();
+            }
+            else Text(new Rect(x,y,170,33),"GOVERNMENT",13,Accent,bold:true);
             var unpin=new Rect(r.xMax-106,y+1,73,31);
             if(pinned&&Segment(unpin,"Unpin"))
             {
@@ -102,18 +214,30 @@ namespace ProjectCounty.Foundation
             if(pinned)Hint(unpin,"Follow the pointer");
             var close=new Rect(r.xMax-31,y+2,28,28);
             if(IconButton(close,"close",null))surveyOpen=false;
-            Hint(close,"Close land survey  ·  L");
+            Hint(close,map.IsProcedural?"Close land survey  ·  L":"Close government");
+            Text(new Rect(x,y+496,w,24),pinned?"Pinned  ·  Click to move the pin":"Click the map to pin a site",
+                13,pinned?Accent:Paper,TextAnchor.MiddleCenter,true);
+            if(surveyGovernment)
+            {
+                DrawSurveyGovernment(x,y,w);
+                return;
+            }
             var site=surveyReading;
             string status=!hasSurvey?"Point to a site on the map":site.Wet?"Water at site":
                 site.Buildable?"Buildable ground":"Limited building potential";
-            Text(new Rect(x,y+38,w,25),status,18,Paper,bold:true);
-            Text(new Rect(x,y+64,w,20),map.ConversionPolicy==LandConversion.Organic?
+            Text(new Rect(x,y+35,w,23),status,17,Paper,bold:true);
+            Text(new Rect(x,y+57,w,19),map.ConversionPolicy==LandConversion.Organic?
                 "Organic growth":"Unrestricted conversion",13,Muted);
             if(hasSurvey&&surveyPlace!=null)
-                Text(new Rect(x,y+64,w,20),surveyPlace,13,Mint,TextAnchor.MiddleRight);
-            Fill(new Rect(x,y+89,w,1),Line);
+                Text(new Rect(x,y+57,w,19),surveyPlace,13,Mint,TextAnchor.MiddleRight);
             bool dry=hasSurvey&&!site.Wet;
-            Fact(0,93,"Grade",dry?$"{site.Grade:0.0}%":"—",site.Grade switch
+            var authority=new Rect(x,y+76,w,24);
+            if(Hit(authority))ShowSurveyGovernment();
+            Hint(authority,"See local government and county services");
+            Text(authority,"Governed by",13,Muted);
+            SurveyLinkText(authority,dry?surveyAddress.Authority:null,Accent);
+            Fill(new Rect(x,y+101,w,1),Line);
+            Fact(0,104,"Grade",dry?$"{site.Grade:0.0}%":"—",site.Grade switch
             {
                 <3=>"Level ground suitable for town centers",
                 <6=>"Gentle grades for farms and residential streets",
@@ -123,19 +247,19 @@ namespace ProjectCounty.Foundation
                 <40=>"Very limited development",
                 _=>"Generally left natural"
             });
-            Fact(144,93,"Fertility",dry?site.Fertility.ToString():"—",site.Fertility switch
+            Fact(144,104,"Fertility",dry?site.Fertility.ToString():"—",site.Fertility switch
             {
                 >=90=>"Prime farmland",>=75=>"Highly productive fields",>=60=>"Productive farmland",
                 >=45=>"Mixed farming and pasture",>=30=>"Grazing and marginal crops",
                 >=15=>"Limited agricultural use",_=>"Generally left undeveloped"
             });
-            Fact(0,117,"Drainage",dry?site.Drainage.ToString("P0"):"—",
+            Fact(0,125,"Drainage",dry?site.Drainage.ToString("P0"):"—",
                 "Dry ground on low banks can still flood");
-            Fact(144,117,"Connected",dry?$"{site.ConnectedAcres:N1} ac":"—",
+            Fact(144,125,"Connected",dry?$"{site.ConnectedAcres:N1} ac":"—",
                 "Connected land in the 7.3-acre survey area");
-            Fact(0,141,"Road access",dry?site.Access.Road.ToString("P0"):"—",
+            Fact(0,146,"Road access",dry?site.Access.Road.ToString("P0"):"—",
                 "Proximity to a road with a dry approach");
-            Fact(144,141,"Job access",dry?site.Access.Jobs.ToString("P0"):"—",
+            Fact(144,146,"Job access",dry?site.Access.Jobs.ToString("P0"):"—",
                 "Road access to towns, farms and factories");
 
             var toggle=new Rect(r.x+1,y+171,r.width-2,31);
@@ -172,8 +296,6 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<=50;i++)
                 Fill(new Rect(x+56+3*i,y+476,3,8),SuitabilityOverlay.ColorFor(i*2));
             Text(new Rect(x+w-62,y+464,62,31),"High   100",12,Muted,TextAnchor.MiddleRight);
-            Text(new Rect(x,y+496,w,24),pinned?"Pinned  ·  Click to move the pin":"Click the map to pin a site",
-                13,pinned?Accent:Paper,TextAnchor.MiddleCenter,true);
 
             void Mode(int index,SurveyMode mode,string label,int value,string tip)
             {
@@ -201,7 +323,7 @@ namespace ProjectCounty.Foundation
 
             void Fact(float left,float top,string label,string value,string tip)
             {
-                var cell=new Rect(x+left,y+top,130,23);
+                var cell=new Rect(x+left,y+top,130,21);
                 Text(cell,label,13,Muted);
                 Text(cell,value,13,Paper,TextAnchor.MiddleRight,true);
                 if(dry)Hint(cell,tip);

@@ -32,7 +32,7 @@ namespace ProjectCounty.Foundation
             // The directory and farm readout share the left slot with pinned selection details.
             if(activeTab!=3&&(activeTab!=4||farmInspectorClosed))return;
             if(boundaries.Selected!=null||selectedTown!=0||ShowBlockDetails)return;
-            inspector=new Rect(Edge,TopHeight+Edge,300,activeTab==3?326:pinnedFarm!=null?409:253);
+            inspector=new Rect(Edge,TopHeight+Edge,300,activeTab==3?(cityTool==CityTool.Directory?362:326):pinnedFarm!=null?445:253);
             boundaryReservations.Add(inspector);
         }
 
@@ -164,6 +164,12 @@ namespace ProjectCounty.Foundation
             if(inspector.height<=0)return;
             Frame(inspector);
             DrawTownInspector(inspector.x+12,inspector.y+10,inspector.width-24);
+            if(cityTool==CityTool.Directory&&inspector.height>326)
+            {
+                var row=new Rect(inspector.x+1,inspector.y+326,inspector.width-2,35);
+                Fill(row,Well);
+                if(Segment(row,"Government directory  ·  G",icon:"crest"))OpenGovernment();
+            }
 
             void Option(RuralLayout layout,string label,string hint)
             {
@@ -381,6 +387,17 @@ namespace ProjectCounty.Foundation
                 }
             }
             if(pinnedFarm!=null)FarmActions(x+1,y+293,w-2);
+            if(pinnedFarm!=null&&inspector.height>409)
+            {
+                var point=pinnedField?.Center??pinnedFarm.Home;
+                var row=new Rect(x+1,y+409,w-2,35);
+                Fill(row,Well);
+                if(Hit(row,"Inspect local government at the "+(pinnedField==null?"farmhouse":"field center")))
+                {InspectGovernment(point);return;}
+                Text(new Rect(x+12,row.y,88,35),"Government",13,Muted);
+                if(Event.current.type==EventType.Repaint)
+                    Text(new Rect(x+100,row.y,w-112,35),Government.At(point).Authority,13,Accent,TextAnchor.MiddleRight,true);
+            }
 
             void Land(int row,FarmLand land,int count)=>Row(row,$"{land}  ·  {count:N0}",$"{farm.Area(land):N1} ac");
             void Row(int index,string label,string value,Color? color=null)

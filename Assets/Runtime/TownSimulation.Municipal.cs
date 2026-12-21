@@ -98,37 +98,70 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        // County totals include farms outside municipalities too. Compute them
-        // independently of municipal service boundaries so a move cannot add people.
-        readonly Dictionary<string,int> countyTotals=new();
-        int countedFarms=-1;
+        // Keep surveyed sites under county government until founding. Count
+        // each farm and rural household in exactly one of the two columns.
+        readonly Dictionary<string,int> incorporatedTotals=new();
+        readonly Dictionary<string,int> ruralTotals=new();
+        readonly Dictionary<string,int> siteTotals=new();
+        (int Farms,int Homes,int Towns,JurisdictionMap Limits) ruralRevision;
         long censusRevision=-1;
         public int CountyResidents(string countyId)
         {
-            if(countedFarms!=map.Farms.Farms.Count||censusRevision!=populationRevision)
-            {
-                countyTotals.Clear();
-                foreach(var town in schedule)
-                    foreach(var entry in town.ResidentsByCounty)Count(entry.Key,entry.Value);
-                foreach(var farm in map.Farms.Farms.Values)
-                {
-                    var city=map.Jurisdictions.CityAt(farm.Home);
-                    if(city==null||InArea(city.Id)==null)Count(map.BaseJurisdictions.CountyAt(farm.Home)?.Id??"",3);
-                }
-                foreach(var property in ruralProperties)
-                    foreach(var home in property.homes)
-                    {
-                        var city=map.Jurisdictions.CityAt(home.Point);
-                        if(city==null||InArea(city.Id)==null)Count(map.BaseJurisdictions.CountyAt(home.Point)?.Id??"",3);
-                    }
-                countedFarms=map.Farms.Farms.Count;censusRevision=populationRevision;
-            }
-            return countyId!=null&&countyTotals.TryGetValue(countyId,out int count)?count:0;
+            var count=CountyCensus(countyId);
+            return count.Incorporated+count.Unincorporated;
+        }
 
-            void Count(string key,int people)
+        internal (int Incorporated,int Unincorporated) CountyCensus(string countyId)
+        {
+            Recount();
+            if(countyId==null)return default;
+            incorporatedTotals.TryGetValue(countyId,out int town);
+            ruralTotals.TryGetValue(countyId,out int rural);
+            return (town,rural);
+        }
+
+        internal int SurveyedResidents(string siteId)
+        {
+            Recount();
+            return siteTotals.TryGetValue(siteId,out int count)?count:0;
+        }
+
+        void Recount()
+        {
+            // A new street house does not require locating every farmhouse
+            // on the map again. A new town or an annexation does.
+            var revision=(map.Farms.Farms.Count,RuralHomes,towns.Count,map.Jurisdictions);
+            if(ruralRevision!=revision)
             {
-                countyTotals.TryGetValue(key,out int n);
-                countyTotals[key]=n+people;
+                ruralTotals.Clear();
+                siteTotals.Clear();
+                foreach(var farm in map.Farms.Farms.Values)CountRural(farm.Home);
+                foreach(var property in ruralProperties)
+                    foreach(var home in property.homes)CountRural(home.Point);
+                ruralRevision=revision;
+            }
+            else if(censusRevision==populationRevision)return;
+            incorporatedTotals.Clear();
+            foreach(var town in schedule)
+                foreach(var entry in town.ResidentsByCounty)
+                {
+                    incorporatedTotals.TryGetValue(entry.Key,out int previous);
+                    incorporatedTotals[entry.Key]=previous+entry.Value;
+                }
+            censusRevision=populationRevision;
+
+            void CountRural(MapPoint point)
+            {
+                var city=map.Jurisdictions.CityAt(point);
+                if(city!=null)
+                {
+                    if(InArea(city.Id)!=null)return;
+                    siteTotals.TryGetValue(city.Id,out int n);
+                    siteTotals[city.Id]=n+3;
+                }
+                string key=map.BaseJurisdictions.CountyAt(point)?.Id??"";
+                ruralTotals.TryGetValue(key,out int previous);
+                ruralTotals[key]=previous+3;
             }
         }
         long populationRevision;

@@ -17,6 +17,7 @@ namespace ProjectCounty.Foundation
         public readonly StateSurvey States;
         public readonly MapPoint Start;
         readonly ushort[] locations;
+        internal readonly (long Dry,long Wet)[] CountyCoverage;
         const int N=WorldAtlas.Size;
         // Reference pitch for the original atlas displacement noise only.
         internal const double Cell=TerrainMap.Extent/N;
@@ -60,8 +61,10 @@ namespace ProjectCounty.Foundation
             }
             token.ThrowIfCancellationRequested();
             Survey=new RegionalSurvey(Atlas,token);
+            CountyCoverage=new (long,long)[r.counties];
             Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States,token):
                 WorldCounties.Survey(reference,r,out locations);
+            if(r.version<5)MeasureCounties(locations,token);
             token.ThrowIfCancellationRequested();
             Start=ChooseStart();
             if(r.regionalRoads)
@@ -75,6 +78,23 @@ namespace ProjectCounty.Foundation
                     if(dx*dx+dz*dz>=nearest)continue;
                     nearest=dx*dx+dz*dz;
                     Start=city.Label;
+                }
+            }
+        }
+
+        // Retain the county surface survey used for rural reserves so opening
+        // the directory never needs a second scan of four million atlas cells.
+        internal void MeasureCounties(ushort[] ownership,CancellationToken token)
+        {
+            for(int z=0,i=0;z<N;z++)
+            {
+                token.ThrowIfCancellationRequested();
+                for(int x=0;x<N;x++,i++)
+                {
+                    int wet=Shores!=null?Shores.Coverage(i):Atlas.Water[i]==0?0:255;
+                    ref var area=ref CountyCoverage[ownership[i]];
+                    area.Dry+=255-wet;
+                    area.Wet+=wet;
                 }
             }
         }

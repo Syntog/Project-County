@@ -139,7 +139,7 @@ namespace ProjectCounty.Foundation
         {
             this.map=map;
             Changed+=_=>populationRevision++;
-            Reset+=()=>populationRevision++;
+            Reset+=()=>{populationRevision++;ruralRevision=default;};
             map.Changed+=InvalidateReview;
             map.Roads.Reset+=CancelReview;
             map.Roads.Reset+=ResetRuralRoads;

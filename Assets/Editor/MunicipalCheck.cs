@@ -68,7 +68,7 @@ public static class MunicipalCheck
         public JurisdictionMap.Definition jurisdictions;
     }
 
-    static TerrainMap Create(bool compact=false)
+    internal static TerrainMap Create(bool compact=false)
     {
         var map=Flat();
         using var session=new TerrainSession(map);

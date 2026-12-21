@@ -18,6 +18,7 @@ namespace ProjectCounty.Foundation
 
         void ChooseTab(int index)
         {
+            CloseGovernment();
             FinishStroke();
             EndAnnexationReview();
             surveyOpen=false;

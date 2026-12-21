@@ -62,7 +62,7 @@ public static class SettlementSurveyCheck
             var world=GeneratedWorld.Generate(recipe);
             SurveyCheck.Verify(world);
             SettlementAccessCheck.VerifyLimits(world);
-            SettlementAccessCheck.Verify(world);
+            GovernmentSurveyCheck.VerifyRegionalFarms(SettlementAccessCheck.Verify(world));
         }
         Debug.Log("Valley, island and mountain settlement checks passed.");
     }

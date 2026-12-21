@@ -48,7 +48,8 @@ namespace ProjectCounty.Foundation
             bool lab=Array.IndexOf(args,"-labSmoke")>=0;
             bool setup=Array.IndexOf(args,"-setupSmoke")>=0;
             bool dense=Array.IndexOf(args,"-denseSmoke")>=0;
-            bool seatSmoke=Array.IndexOf(args,"-seatSmoke")>=0;
+            bool governmentSmoke=Array.IndexOf(args,"-governmentSmoke")>=0;
+            bool seatSmoke=governmentSmoke||Array.IndexOf(args,"-seatSmoke")>=0;
             bool automatic=seatSmoke||Array.IndexOf(args,"-automaticSmoke")>=0;
             bool cityBoundary=Array.IndexOf(args,"-cityBoundarySmoke")>=0;
             bool boundary=cityBoundary||Array.IndexOf(args,"-boundarySmoke")>=0;
@@ -97,6 +98,7 @@ namespace ProjectCounty.Foundation
                 else if(Array.IndexOf(args,"-agricultureSmoke")>=0)Debug.Log("System 05 smoke passed.");
                 else if(regional)Debug.Log("System 04 smoke passed. Verified regional loading, cancellation, starting view, overlays and replacement.");
                 else if(setup)Debug.Log("World setup smoke passed.");
+                else if(governmentSmoke)Debug.Log("Government smoke passed. Verified local authority, county services, founding, directory links and search.");
                 else if(seatSmoke)Debug.Log("County seat smoke passed. Verified surveyed sites, directory, founding and seat continuity.");
                 else if(automatic)Debug.Log("Automatic survey smoke passed. Verified dry land, preview, county seats and founding.");
                 else if(dense)Debug.Log("Dense survey smoke passed. Verified cancellation, 300 counties, seat selection and directory navigation.");
@@ -763,10 +765,12 @@ namespace ProjectCounty.Foundation
                     }
                     yield break;
                 }
-                bool seatSmoke=Array.IndexOf(Environment.GetCommandLineArgs(),"-seatSmoke")>=0;
+                bool governmentSmoke=Array.IndexOf(Environment.GetCommandLineArgs(),"-governmentSmoke")>=0;
+                bool seatSmoke=governmentSmoke||Array.IndexOf(Environment.GetCommandLineArgs(),"-seatSmoke")>=0;
                 if(seatSmoke||Array.IndexOf(Environment.GetCommandLineArgs(),"-automaticSmoke")>=0)
                 {
-                    bool roads=Array.IndexOf(Environment.GetCommandLineArgs(),"-withRoads")>=0;
+                    bool roads=governmentSmoke?Array.IndexOf(Environment.GetCommandLineArgs(),"-manual")<0:
+                        Array.IndexOf(Environment.GetCommandLineArgs(),"-withRoads")>=0;
                     // Retain the Phase 4 replay alongside the new terrain-following city limits.
                     string code=(seatSmoke?"PCW13-RV-004812-84-36-67-50":"PCW11-CO-731946-50-50-50-50")+(roads?"-R":"");
                     string suffix=roads?"regional":"manual";
@@ -776,7 +780,7 @@ namespace ProjectCounty.Foundation
                     var nation=PreviewWorld();
                     Check(nation.Recipe.Code==code,"The original code did not reach the preview.");
                     CheckAutomaticSurvey(nation);
-                    Shot((seatSmoke?"seat-overview-":"automatic-overview-")+suffix);
+                    Shot((governmentSmoke?"gov-overview-":seatSmoke?"seat-overview-":"automatic-overview-")+suffix);
                     var district=nation.Counties.Find("county-0");
                     JurisdictionMap.Area neighbor=null;
                     if(seatSmoke)
@@ -821,7 +825,18 @@ namespace ProjectCounty.Foundation
                             nation.States.StateAt(seatArea.Label)==nation.States.StateFor(seatArea),"Wrong seat owner for "+seatArea.Name);
                     }
                     Check(seats==nation.Recipe.counties,"The playable map lost county seats.");
-                    if(seatSmoke)
+                    if(governmentSmoke)
+                    {
+                        Check(!live.AutomaticFarmsEnabled,"Automatic farms started enabled.");
+                        while(!Visible(TerrainMap.Depth-2))yield return null;
+                        Call("InspectGovernment",seat.Label);
+                        for(int i=0;i<24;i++)yield return null;
+                        var seatAddress=Read<GovernmentSurvey.Address>("surveyAddress");
+                        Check(seatAddress.City?.Id==seat.Id&&seatAddress.Town==null&&seatAddress.Authority==district.Name&&
+                            seatAddress.Provider==district.Name,"A surveyed seat already governs its properties.");
+                        Shot("gov-surveyed-"+suffix);
+                    }
+                    else if(seatSmoke)
                     {
                         Check(!live.AutomaticFarmsEnabled&&built.Towns.InArea(seat.Id)==null,
                             "Surveying a county started farms or developed the seat.");
@@ -852,6 +867,12 @@ namespace ProjectCounty.Foundation
                     var town=built.Towns.InArea(seat.Id);
                     Check(town!=null&&town.Residents>0&&town.ResidentsByCounty.TryGetValue(district.Id,out int residents)&&
                         town.Residents==residents,"The new town's residents belong to the wrong county.");
+                    if(governmentSmoke)
+                    {
+                        var run=GovernmentSmoke(workshop,target,Shot,built,seat,district,roads,suffix);
+                        while(run.MoveNext())yield return run.Current;
+                        yield break;
+                    }
                     if(seatSmoke)
                     {
                         Call("VisitSettlement",seat);
@@ -1912,6 +1933,125 @@ namespace ProjectCounty.Foundation
             {
                 RenderTexture.ReleaseTemporary(target);
                 Destroy(frame);
+            }
+        }
+
+        // -governmentSmoke follows a pin through founding, then navigates
+        // the live directory. With -manual use open land instead of a farm.
+        static IEnumerator GovernmentSmoke(TerrainWorkshop workshop,RenderTexture target,Action<string,bool,Vector2?> shot,
+            TerrainMap map,JurisdictionMap.Area seat,JurisdictionMap.Area county,bool roads,string suffix)
+        {
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var type=typeof(TerrainWorkshop);
+            T Read<T>(string name)=>(T)type.GetField(name,flags).GetValue(workshop);
+            void Write(string name,object value)=>type.GetField(name,flags).SetValue(workshop,value);
+            object Call(string method,params object[] args)=>type.GetMethod(method,flags).Invoke(workshop,args);
+            static void Check(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+            void Capture(string name)=>shot("gov-"+name+"-"+suffix,false,null);
+            void Click(string panel,float x,float y)
+            {
+                var p=Read<Rect>(panel).position+new Vector2(x,y);
+                Check((bool)Call("OnFixedInterface",p),panel+" did not reserve its click.");
+                PaintHud(workshop,target,p*Read<float>("uiScale"));
+            }
+            bool Page(string id)=>Read<bool>("governmentOpen")&&!Read<bool>("surveyOpen")&&Read<string>("governmentId")==id;
+            bool Pinned(MapPoint p)=>Read<bool>("surveyOpen")&&Read<bool>("surveyGovernment")&&!Read<bool>("surveyTint")&&
+                !Read<bool>("governmentOpen")&&Read<MapPoint?>("surveyPin")?.Equals(p)==true;
+
+            // The pin must update without asking the player to select the seat again.
+            Write("nextSurvey",0f);
+            Write("range",530f);
+            Write("pitch",60f);
+            for(int i=0;i<45;i++)yield return null;
+            var city=Read<GovernmentSurvey.Address>("surveyAddress");
+            Check(Pinned(seat.Label)&&city.Town?.Limits.Id==seat.Id&&city.Authority==seat.Name&&
+                city.Provider==county.Name&&city.State==map.World.States.StateFor(county),"Pin missed the change of government.");
+            Capture("city-pin");
+            Click("surveyPanel",45,16);
+            Check(!Read<bool>("surveyGovernment"),"Cannot switch back to the land survey.");
+            yield return null;
+            Capture("land");
+            Click("surveyPanel",140,87);
+            Check(Pinned(seat.Label),"Authority link lost the pin or left the heatmap on.");
+            Click("surveyPanel",140,232);
+            Check(Page(county.Id),"Property survey linked to the wrong county.");
+            yield return null;
+            Capture("county");
+            Click("governmentPanel",85,313);
+            Check(Page(seat.Id),"First county row did not open its permanent seat.");
+            for(int i=0;i<45;i++)yield return null;
+            Capture("city");
+            Click("governmentPanel",248,17);
+            Check(Pinned(seat.Label)&&Read<float>("range")==530f,"Back to pin lost the property or zoom level.");
+            Call("ToggleLandSurvey");
+            Call("FitWorld");
+            for(int i=0;i<32;i++)yield return null;
+            Click("banner",35,20);
+            Check(Page(null)&&Read<StateSurvey.State>("governmentState")==null,"Crest did not open the nation.");
+            yield return null;
+            Capture("nation");
+            Check(Read<IList>("governmentRows").Count==map.World.States.Areas.Count,"Nation lost a state.");
+            Click("governmentPanel",85,313);
+            var state=Read<StateSurvey.State>("governmentState");
+            Check(Page(null)&&state!=null,"State row did not open a state.");
+            for(int i=0;i<32;i++)yield return null;
+            Capture("state");
+            Check(Read<IList>("governmentRows").Count==state.CountyCount,"Wrong number of counties in state.");
+            Click("governmentPanel",85,313);
+            var first=map.Jurisdictions.Find(Read<string>("governmentId"));
+            Check(first is {IsCity:false}&&map.World.States.StateFor(first)==state,"State linked to the wrong county.");
+            Call("FilterGovernment",seat.Name);
+            for(int i=0;i<25;i++)yield return null;
+            Capture("search");
+            Click("governmentPanel",85,131);
+            Check(Page(seat.Id)&&Read<string>("governmentQuery")=="","Search missed the seat or retained its query.");
+            yield return null;
+            Click("governmentPanel",85,313);
+            Check(Page(county.Id),"City did not link back to the founding county.");
+            yield return null;
+            Click("governmentPanel",85,352);
+            Check(Page(county.Id)&&Read<bool>("governmentRural"),"County is missing its unincorporated land.");
+
+            Call("CloseGovernment");
+            MapPoint? rural=null;
+            if(roads)
+            {
+                foreach(var farm in map.Farms.Farms.Values)
+                {
+                    if(map.Jurisdictions.CityAt(farm.Home)!=null||map.Jurisdictions.CountyAt(farm.Home)==null)continue;
+                    rural=farm.Home;
+                    if(county.Contains(farm.Home))break;
+                }
+            }
+            else for(int i=1;i<=12;i++)
+            {
+                var p=new MapPoint(seat.Label.X+500*i,seat.Label.Z);
+                if(county.Contains(p)&&map.Jurisdictions.CityAt(p)==null&&!map.Suitability.At(p.X,p.Z).Wet)
+                {rural=p;break;}
+            }
+            Check(rural.HasValue,"Missing an unincorporated property.");
+            var point=rural.Value;
+            var owner=map.Jurisdictions.CountyAt(point);
+            Call("SetFocus",point.X,point.Z);
+            Write("range",430f);
+            Write("pitch",57f);
+            if(roads)Check((bool)Call("InspectProperty",point),"Farmhouse click was ignored.");
+            else Call("InspectGovernment",point);
+            for(int i=0;i<60;i++)yield return null;
+            var address=Read<GovernmentSurvey.Address>("surveyAddress");
+            Check(Pinned(point)&&address.Town==null&&address.Authority==owner.Name&&address.Provider==owner.Name&&
+                address.County==owner&&address.State==map.World.States.StateFor(owner),"Rural property has the wrong local government.");
+            Capture(roads?"farm":"open-land");
+            Click("surveyPanel",140,296);
+            Check(Page(owner.Id)&&Read<bool>("governmentRural"),"Property did not link to rural addresses.");
+            yield return null;
+            Capture("rural");
+            if(roads)
+            {
+                Click("governmentPanel",85,313);
+                yield return null;
+                Check(Read<MapPoint?>("surveyPin") is MapPoint home&&Pinned(home)&&map.Farms.At(home)!=null&&
+                    Read<GovernmentSurvey.Address>("surveyAddress").County==owner,"Could not return to a county farmhouse.");
             }
         }
 

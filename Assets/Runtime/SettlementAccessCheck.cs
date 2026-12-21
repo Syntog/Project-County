@@ -66,7 +66,7 @@ namespace ProjectCounty.Foundation
 
         // Exercise the same road and farm build used when accepting the preview.
         // Independent island networks are fine. A bridge overhead never counts as frontage.
-        public static void Verify(GeneratedWorld world)
+        public static TerrainMap Verify(GeneratedWorld world)
         {
             var map=FarmSimulation.BuildRegion(world,CancellationToken.None,null);
             var roads=map.Roads;
@@ -105,6 +105,7 @@ namespace ProjectCounty.Foundation
                 "expected initial holdings, no founded towns and automatic farm growth off");
             Debug.Log($"{world.Recipe.Code} verified {served} road approaches and {farms} unincorporated farms "+
                 $"across {networks.Count} settlement network{(networks.Count==1?"":"s")}.");
+            return map;
         }
     }
 }

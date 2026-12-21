@@ -65,7 +65,7 @@ namespace ProjectCounty.Foundation
             results.Sort((a,b)=>string.CompareOrdinal(a.County.Name,b.County.Name));
         }
 
-        string CountySearch(Rect box,string name,string query,out bool enter)
+        string CountySearch(Rect box,string name,string query,out bool enter,string placeholder="Find county or seat")
         {
             var e=Event.current;
             bool focused=GUI.GetNameOfFocusedControl()==name;
@@ -81,7 +81,7 @@ namespace ProjectCounty.Foundation
             string value=GUI.TextField(new Rect(box.x,box.y,box.width-30,box.height),query,64,field);
             if(value.Length==0)
             {
-                if(!focused)Text(new Rect(box.x+8,box.y,box.width-40,box.height),"Find county or seat",14,Muted);
+                if(!focused)Text(new Rect(box.x+8,box.y,box.width-40,box.height),placeholder,14,Muted);
             }
             else if(IconButton(new Rect(box.xMax-28,box.y,28,box.height),"close","Clear search"))
                 return "";

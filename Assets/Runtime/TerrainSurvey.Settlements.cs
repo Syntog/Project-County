@@ -133,7 +133,7 @@ namespace ProjectCounty.Foundation
             // frontage samples. Check this even with roads off so toggling them
             // cannot rename, move or invalidate a settlement.
             var streets=seatStreets??(recipe.version>=9?new RegionalRouting(terrain,token):null);
-            var commons=recipe.version>=12?RuralReserves(ownership):null;
+            var commons=recipe.version>=12?RuralReserves(world):null;
             var candidates=new List<Site>();
             var local=new List<Site>[polygons.Count];
             for(int n=0;n<local.Length;n++)local[n]=new List<Site>();

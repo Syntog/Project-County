@@ -15,15 +15,10 @@ namespace ProjectCounty.Foundation
             public Point Field;
         }
 
-        RuralReserve[] RuralReserves(ushort[] ownership)
+        RuralReserve[] RuralReserves(GeneratedWorld world)
         {
             var reserves=new RuralReserve[polygons.Count];
-            for(int i=0;i<ownership.Length;i++)
-            {
-                if(i%N==0)token.ThrowIfCancellationRequested();
-                reserves[ownership[i]].Remaining+=255-atlas.Shores.Coverage(i);
-            }
-            for(int i=0;i<reserves.Length;i++)reserves[i].Remaining*=.10/255;
+            for(int i=0;i<reserves.Length;i++)reserves[i].Remaining=world.CountyCoverage[i].Dry*(.10/255);
             return reserves;
         }
 

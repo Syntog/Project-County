@@ -161,6 +161,8 @@ namespace ProjectCounty.Foundation
 
         void RefreshRegion()
         {
+            CloseGovernment();
+            government=null;
             ClearMeasurement();
             ClearFarmPin();
             boundaries.Select(null);
@@ -493,6 +495,7 @@ namespace ProjectCounty.Foundation
                     if(debugMenu)debugMenu=false;
                     else if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
+                    else if(governmentOpen)CloseGovernment();
                     else if(ReviewingAnnexation)EndAnnexationReview();
                     else if(Measuring&&measureStart.HasValue)ClearMeasurement();
                     else if(activeTab==4&&pinnedFarm!=null)ClearFarmPin();
@@ -501,6 +504,7 @@ namespace ProjectCounty.Foundation
                 }
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(!ctrl&&map.IsProcedural&&Input.GetKeyDown(KeyCode.L))ToggleLandSurvey();
+                if(!ctrl&&Input.GetKeyDown(KeyCode.G))ToggleGovernment();
                 if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
                 if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
             }
@@ -593,6 +597,12 @@ namespace ProjectCounty.Foundation
                 UpdateCurrentAreas();
                 PickFarm();
                 return;
+            }
+            if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0)&&
+                (governmentOpen||planningMask==0&&(collapsed||activeTab==0&&!editing)))
+            {
+                UpdateCurrentAreas();
+                if(hoverOnMap&&InspectProperty(hoveredPoint))return;
             }
             if(planningMask!=0&&!onInterface&&!orbit&&!pan&&!editing&&!waterTool&&!roadTool&&!PlacingCityItem&&Input.GetMouseButtonDown(0))
             {
@@ -1069,6 +1079,7 @@ namespace ProjectCounty.Foundation
             DrawSimulationSpeed();
             DrawUtilities();
             if(surveyOpen)DrawLandSurvey();
+            else if(governmentOpen)DrawGovernment();
             else if(ShowBlockDetails)DrawBlockDetails();
             else DrawAreaPanel();
             DrawRoadMeasurements();
@@ -1076,6 +1087,7 @@ namespace ProjectCounty.Foundation
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port")||
+                focused=="government-search"&&governmentOpen||
                 focused=="county-search"&&seatDirectory&&inspector.height>0&&activeTab==3;
             GUI.enabled=previousEnabled;
             if(debugOptions)DrawDebugOptions();
@@ -1210,7 +1222,11 @@ namespace ProjectCounty.Foundation
             foreach(var (state,box) in boundaries.StateLabels)
             {
                 Fill(box,StateInk);
-                if(!Measuring&&Hit(box,"Show state areas"))OpenStateOverview(state);
+                if(!Measuring&&Hit(box,"Show state areas"))
+                {
+                    if(governmentOpen)BrowseGovernment(state,null,false,false);
+                    else OpenStateOverview(state);
+                }
                 Fill(new Rect(box.x,box.yMax-2,box.width,2),StateLine);
                 Text(box,state.Name,16,StateLine,TextAnchor.MiddleCenter,true);
             }
@@ -1218,7 +1234,10 @@ namespace ProjectCounty.Foundation
             {
                 if(Measuring)GUI.Label(label.Box,AreaTagText(label.Area),AreaStyle(label.Area));
                 else if(GUI.Button(label.Box,AreaTagText(label.Area),AreaStyle(label.Area)))
-                    SelectArea(label.Area.Id);
+                {
+                    if(governmentOpen)BrowseGovernment(null,label.Area,false,false);
+                    else SelectArea(label.Area.Id);
+                }
             }
         }
 
@@ -1237,6 +1256,7 @@ namespace ProjectCounty.Foundation
 
         void SelectArea(string id)
         {
+            CloseGovernment();
             EndAnnexationReview();
             if(id!=null){selectedBlockPoint=null;surveyOpen=false;ClearFarmPin();}
             var town=map.Towns.InArea(id);
@@ -1258,6 +1278,7 @@ namespace ProjectCounty.Foundation
 
         void SelectTown(int id)
         {
+            CloseGovernment();
             ClearFarmPin();
             EndAnnexationReview();
             areaScroll=Vector2.zero;
@@ -1285,6 +1306,13 @@ namespace ProjectCounty.Foundation
 
         void DrawAreaPanel()
         {
+            if(!ReviewingAnnexation&&boundaries.Selected is { } selection)
+            {
+                var link=new Rect(areaPanel.x,areaPanel.yMax+4,areaPanel.width,32);
+                Frame(link);
+                if(Segment(link,"Government & population",icon:"people",tip:"Explore jurisdictions and residents"))
+                {OpenGovernment(area:selection);return;}
+            }
             if(map.Towns.Towns.TryGetValue(selectedTown,out var town))
             {
                 DrawTownPanel(town);

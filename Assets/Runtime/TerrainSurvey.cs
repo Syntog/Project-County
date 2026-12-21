@@ -491,6 +491,7 @@ namespace ProjectCounty.Foundation
                     label=Metres(label),ring=ring.ToArray()});
                 if(city!=null)areas.Add(city);
             }
+            world.MeasureCounties(pixels,token);
             if(recipe.version>=6)Distribute(world,pixels);
             return Catalog();
         }

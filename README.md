@@ -233,6 +233,38 @@ The screenshot test player also accepts
 `-seatSmoke` with optional `-withRoads` to check the directory, found a
 seat and inspect nearby unincorporated land.
 
+## Government and population
+
+Press **G** or click the crest at the top left to open the government directory.
+Type a state, county or settlement name and press Enter to visit the first match.
+You can also follow **Nation → State → County**. The county seat is listed
+first. **Unincorporated land** lists farmhouses and rural homes you can visit.
+Use the names above the page title to go up a level or the target to center the map.
+
+With the directory open, click the ground to inspect a property. You can
+also click a farmhouse or home up close with your tools closed. On a
+generated map, press **L** and switch between **Land survey** and
+**Government** at the same pin. Open a linked place, then choose **Back to pin**
+to return to the property. **Overlays → Boundaries** and **Cities → City directory**
+also link to the directory on generated maps.
+
+A surveyed site remains under county government until the town is founded.
+Inside a developed city the city governs locally and the county where the
+home stands provides countywide services. The city page identifies its
+founding county and splits residents across all counties the city occupies.
+Each county counts only the homes physically inside it, including rural homes.
+State and national totals add these county counts once.
+
+Density uses dry land in square miles. Generated counties use the same
+land and water measurements as the state survey. City and classic map
+breakdowns estimate the water fraction by sampling within each boundary.
+The directory reads the current world and needs no new seed or save format.
+
+In Unity, **Project County → Verify Government and Population** checks
+founding, county totals and an annexation across a county line. Use
+`-governmentSmoke` in the screenshot test player for a farm visit or
+add `-manual` to check open land without regional roads.
+
 ## System 03 · Municipal growth and annexation
 
 Choose **Cities → Place city** on dry ground with room for three homes.
@@ -419,6 +451,8 @@ The `.county.bak` files are the previous copies.
 - The bottom toolbar has **Terrain**, **Roads**, **Water**, **Cities**, **Farms**
   and **Measure** tabs. Click the selected tab again to close its tray and stop using the tool.
   Press Esc to dismiss an open panel or cancel a tool.
+- **G** opens the government directory. **L** opens the land survey on
+  generated maps. Both let you inspect the local government at a property.
 - **Measure → Distance** starts with a click on the map. Move the mouse to read
   straight-line miles, feet, compass bearing, elevation change and average grade
   between the two points. Click again to keep the reading on the map.

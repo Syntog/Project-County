@@ -53,6 +53,7 @@ public static class FoundationBuild
         VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
         MunicipalCheck.Verify();
+        GovernmentSurveyCheck.Verify();
         VerifyTownLayouts();
         VerifyHousing();
         VerifyCityParcels();

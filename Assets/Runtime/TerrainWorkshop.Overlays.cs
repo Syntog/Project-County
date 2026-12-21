@@ -85,7 +85,7 @@ namespace ProjectCounty.Foundation
                 PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
                 TerrainGroup when SoilVisible=>31,
                 PhaseGroup when cityPhases.enabled=>172,
-                BoundaryGroup when map.World?.States!=null=>StateRow*(2+map.World.States.Areas.Count),
+                BoundaryGroup when map.World?.States!=null=>StateRow*(3+map.World.States.Areas.Count),
                 RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0),
                 WaterGroup when waterDepthOverlay=>31,
                 _=>0
@@ -232,17 +232,18 @@ namespace ProjectCounty.Foundation
                 if(state==active)Fill(box,JurisdictionOverlay.StateShadow);
                 if(Hit(box,"Go to "+state.Name))
                 {
-                    inspectedState=state;
-                    SetFocus(state.Label.X,state.Label.Z);
-                    range=Mathf.Clamp(range,180000,420000);
-                    heading=0;pitch=90;
+                    OpenGovernment(state);
+                    LocateGovernment(null);
+                    return;
                 }
                 Row(state.Name,state.CountyCount.ToString(),state.LandSquareMiles.ToString("N0"),
                     state.WaterSquareMiles.ToString("N0"),state==active?JurisdictionOverlay.StateColor:Paper,13);
             }
             Fill(new Rect(x,y,width,1),Line);
+            if(Hit(new Rect(x+1,y,width-2,StateRow),"Open national directory"))OpenGovernment();
             Row("Nation",map.World.Recipe.counties.ToString(),survey.LandSquareMiles.ToString("N0"),
                 survey.WaterSquareMiles.ToString("N0"),Muted,13);
+            if(Segment(new Rect(x+1,y,width-2,StateRow),"Government directory  ·  G",icon:"crest"))OpenGovernment();
 
             void Row(string name,string counties,string land,string water,Color color,int size)
             {

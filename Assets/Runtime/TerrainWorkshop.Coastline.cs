@@ -89,7 +89,21 @@ namespace ProjectCounty.Foundation
             }
             if(menuOpen)boundaryReservations.Add(optionsPanel);
             if(multiplayerOpen)boundaryReservations.Add(networkPanel);
-            if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)boundaryReservations.Add(areaPanel);
+            governmentPanel=default;
+            if(governmentOpen)
+            {
+                RefreshGovernmentRows(map.Jurisdictions.Find(governmentId));
+                int rows=Mathf.Clamp(governmentRows.Count,1,5);
+                int height=string.IsNullOrWhiteSpace(governmentQuery)?343+rows*GovernmentRow:538;
+                governmentPanel=new Rect(Edge,overlaysOpen?overlayControls.yMax+8:TopHeight+Edge,356,height);
+                boundaryReservations.Add(governmentPanel);
+            }
+            else if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)
+            {
+                var box=areaPanel;
+                if(!ReviewingAnnexation&&boundaries.Selected!=null)box.height+=36;
+                boundaryReservations.Add(box);
+            }
         }
 
         bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!labOpen&&!Measuring&&boundaries.IsLabel(point));
@@ -207,7 +221,7 @@ namespace ProjectCounty.Foundation
         }
         void RefreshTownPopulation(TownSimulation.Town town)
         {
-            if(HasSeatDirectory&&selectedTown==0&&boundaries.Selected?.Id==town.Limits.Id)
+            if(!governmentOpen&&HasSeatDirectory&&selectedTown==0&&boundaries.Selected?.Id==town.Limits.Id)
                 selectedTown=town.Id;
             // All rural households, including those inside towns, are added once in DrawDashboard.
             int estimate=town.StreetHouseholds*3;
@@ -221,6 +235,9 @@ namespace ProjectCounty.Foundation
             Fill(banner,Surface);
             Fill(new Rect(0,banner.yMax-1,banner.width,1),Line);
             Glyph(new Rect(0,0,16,TopHeight),"stripe",Accent);
+            var governmentButton=new Rect(15,0,43,TopHeight);
+            if(governmentOpen)Fill(governmentButton,Hover);
+            if(Hit(governmentButton,"Government directory  ·  G"))ToggleGovernment();
             Glyph(new Rect(24,7,26,26),"crest",Accent);
 
             float stats=simulationControls.x-238;
@@ -239,7 +256,7 @@ namespace ProjectCounty.Foundation
             {
                 Fill(new Rect(x,12,1,16),Line);
                 var stateName=new Rect(x+2,0,stateWidth-4,TopHeight);
-                if(Hit(stateName,"Show state areas"))OpenStateOverview(state);
+                if(Hit(stateName,"Open state government"))OpenGovernment(state);
                 Text(stateName,state.Name,13,StateLine,TextAnchor.MiddleCenter,true);
                 x+=stateWidth;
             }
@@ -249,7 +266,11 @@ namespace ProjectCounty.Foundation
             float placeWidth=Mathf.Min(TextWidth(countyName,13)+28,(stats-x)*.5f);
             Fill(new Rect(x,12,1,16),Line);
             var place=new Rect(x+10,0,placeWidth-12,TopHeight);
-            if(county!=null&&Hit(place,"Open county details"))SelectArea(county.Id);
+            if(county!=null&&Hit(place,"Open county details"))
+            {
+                if(governmentOpen)BrowseGovernment(null,county,false,false);
+                else SelectArea(county.Id);
+            }
             Text(place,countyName,13,county!=null&&county==boundaries.Selected?Accent:Muted);
             if(town!=null||city!=null)
             {
@@ -259,7 +280,8 @@ namespace ProjectCounty.Foundation
                 if(city?.IsCountySeat==true)tip+="  ·  Permanent county seat";
                 if(Hit(cityRect,tip))
                 {
-                    if(town!=null)SelectTown(town.Id);
+                    if(governmentOpen)BrowseGovernment(null,town?.Limits??city,false,false);
+                    else if(town!=null)SelectTown(town.Id);
                     else SelectArea(city.Id);
                 }
                 if(surveyed)SiteSymbol(new Vector2(cityRect.x+8,20),6,city.IsCountySeat);
