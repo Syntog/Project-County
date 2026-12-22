@@ -226,6 +226,46 @@ namespace ProjectCounty.Foundation
                 return apron+mass*(layout.Uplift[peak]*(.44+.76*ridge)+35*fine);
             }
 
+            double SeaShare()
+            {
+                double tide=Random(12);
+                return Shape==Landform.Islands?.54+.08*tide:Shape==Landform.Mixed?.1+.12*tide:.14+.26*tide;
+            }
+
+            // PCW20. Work near the prospective tide line before routing any
+            // rivers. Then a newly opened bay and its catchment share the same
+            // outlet. Keep broad divides and submarine saddles out of the pass.
+            void ShapeTidalBand(Noise noise,CancellationToken token)
+            {
+                var heights=new int[65536];
+                foreach(ushort h in Bed)heights[h]++;
+                int rank=(int)(Count*SeaShare()),tide=0;
+                while(rank>=heights[tide])rank-=heights[tide++];
+                double strength=(Coast-50)/50.0;
+                double reach=16*(Shape==Landform.Islands?85:50);
+                var original=(ushort[])Bed.Clone();
+                Parallel.For(0,Size,new ParallelOptions{MaxDegreeOfParallelism=workers.MaxDegreeOfParallelism,
+                    CancellationToken=token},z=>
+                {
+                    int south=Math.Max(0,z-7)*Size,north=Math.Min(Size-1,z+7)*Size;
+                    for(int x=0,i=z*Size;x<Size;x++,i++)
+                    {
+                        int h=original[i];
+                        double weight=1-Smooth(Math.Abs(h-tide)/reach-.5);
+                        if(weight<=0)continue;
+                        // Low complexity rounds the narrow spits. High
+                        // complexity adds shorter alternating points and cuts.
+                        int left=Math.Max(0,x-7),right=Math.Min(Size-1,x+7);
+                        double mean=(original[south+left]+original[south+right]+original[north+left]+original[north+right]+
+                            2*(original[south+x]+original[north+x]+original[z*Size+left]+original[z*Size+right]))/12.0;
+                        double delta=.64*Math.Clamp(h-mean,-.18*reach,.18*reach);
+                        if(strength>0)
+                            delta+=.13*reach*(noise.At(x/10.5,z/10.5,93)+.46*noise.At(x/4.2,z/4.2,94));
+                        Bed[i]=(ushort)Math.Clamp((int)(h+strength*weight*delta+.5),1,64000);
+                    }
+                });
+            }
+
             // Join successive vents in the same warped coordinates as the peaks.
             // The crest dips between cones, leaving deeper passes across the arc.
             double ArcShelf(double s,double cross,int first,int last)

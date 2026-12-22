@@ -77,11 +77,43 @@ namespace ProjectCounty.Foundation
         readonly List<(Tile tile,double priority)> splits=new();
         readonly Queue<TileBuild> pending=new();
         readonly List<TileBuild> prepared=new();
-        readonly Dictionary<long,int> joinSteps=new();
-        readonly Dictionary<long,float> heightStencil=new();
+        readonly Dictionary<long,int> joinSteps=new(TerrainMap.SampleKeys);
+        readonly Dictionary<long,float> heightStencil=new(TerrainMap.SampleKeys);
+        readonly Plane[] viewPlanes=new Plane[6];
+        readonly Stack<Mesh> freeMeshes=new();
+        const int MeshReserve=16,InactiveTiles=192;
+        MapPoint plannedFocus;
+        float plannedDistance;
+        bool hasView;
         readonly Func<int,int,float> readCover;
         const int SheetPitch=TerrainMap.TileResolution+3;
         readonly Vector2[] sheetLevels=new Vector2[SheetPitch*SheetPitch];
+        const int GridCount=(TerrainMap.TileResolution+1)*(TerrainMap.TileResolution+1);
+        readonly Vector3[] sheetVertices=new Vector3[GridCount];
+        readonly Color[] sheetColors=new Color[GridCount];
+        readonly List<int> sheetTriangles=new(6*TerrainMap.TileResolution*TerrainMap.TileResolution);
+        readonly List<Vector3> planeVertices=new();
+        readonly List<Color> planeColors=new();
+
+        // Generate runs serially. Mesh setters copy the data, so prepared
+        // tiles only need to retain their meshes between frames.
+        sealed class LandBuffers
+        {
+            public readonly Vector3[] Points,Normals,Work;
+            public readonly Vector4[] Masks;
+            public readonly Vector2[] Blend;
+            public readonly Color32[] Cover;
+            public readonly int[] Triangles;
+            public LandBuffers(bool centres)
+            {
+                const int n=TerrainMap.TileResolution;
+                int size=GridCount+4*n+(centres?n*n:0);
+                Points=new Vector3[size];Normals=new Vector3[size];Work=new Vector3[size];
+                Masks=new Vector4[size];Blend=new Vector2[size];Cover=new Color32[size];
+                Triangles=new int[((centres?2:1)*n*n+4*n)*6];
+            }
+        }
+        readonly LandBuffers regularGrid=new(false),fineGrid=new(true);
         MapPoint origin;
         int frame;
         bool staging;
@@ -143,16 +175,16 @@ namespace ProjectCounty.Foundation
         {
             // Loading a save and joining a host may reuse the TerrainMap.
             // Never publish a previously prepared tile into the new world.
-            foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}
+            CancelPlan();
             foreach(var surface in tiles.Values)DestroySurface(surface);
-            tiles.Clear();pending.Clear();prepared.Clear();displayed.Clear();next.Clear();
+            tiles.Clear();displayed.Clear();next.Clear();
+            joinSteps.Clear();heightStencil.Clear();
             refined.Clear();refining.Clear();
             progressive=map.World?.Recipe.version>=15;
             ground.SetFloat("_Progressive",progressive?1:0);
             ground.SetFloat("_Valleys",map.World?.Shores?.Valleys!=null?1:0);
             int seed=progressive?map.World.Recipe.seed:0;
             ground.SetVector("_ReliefOffset",new Vector4(seed%251,seed/251%251,0,0));
-            staging=false;
             DestroyGeometry(worldCover);
             DestroyGeometry(shoreDistance);
             DestroyGeometry(waterCoverage);
@@ -277,10 +309,18 @@ namespace ProjectCounty.Foundation
                     (float)origin.X,(float)origin.Z,(float)(origin.X%256),(float)(origin.Z%256)));
                 foreach(var (tile,surface) in tiles)surface.Root.transform.localPosition=Anchor(tile);
             }
-            if(!staging)
+            // Keep a complete published mesh under the camera while the next
+            // level streams. A teleport or large zoom makes the old queue
+            // irrelevant. Small pans must still let a split finish.
+            if(staging&&Obsolete(focus,distance))
+            {
+                CancelPlan();
+                Prepare(focus,distance,camera);
+            }
+            else if(!staging)
             {
                 if(nearbyRefreshes<2&&RefreshNearby(focus))nearbyRefreshes++;
-                else {nearbyRefreshes=0;Prepare(focus,distance);}
+                else {nearbyRefreshes=0;Prepare(focus,distance,camera);}
             }
             if(staging&&pending.Count>0)
             {
@@ -288,6 +328,10 @@ namespace ProjectCounty.Foundation
                 Generate(build);
                 prepared.Add(build);
             }
+            // Publishing a split also reprojects the trees on its new surfaces.
+            // Leave planting to the next frame. Preparing multiple meshes always
+            // takes multiple frames, so continuous zooming still makes progress.
+            bool batchSwap=staging&&pending.Count==0&&prepared.Count>1;
             if(staging&&pending.Count==0)Publish();
 
             int remaining=2;
@@ -322,7 +366,7 @@ namespace ProjectCounty.Foundation
                 {
                     if(tile.Step>16)continue;
                     var surface=tiles[tile];
-                    forest.Submit(tile.X,tile.Z,tile.Step,surface.Land.sharedMesh);
+                    forest.Submit(tile.X,tile.Z,tile.Step,surface.Land.sharedMesh,surface.LastMeshBuildFrame);
                 }
                 forest.Draw();
             }
@@ -331,21 +375,64 @@ namespace ProjectCounty.Foundation
             {
                 scatter??=new GroundScatter(map);
                 scatter.Begin(camera,origin,fine);
+                // One topology change can expose several unplanted surfaces.
+                // Draw every ready patch and plant just the closest missing one.
+                // Recheck visibility next frame instead of retaining stale work.
+                Tile nearest=default;
+                Vector3 nearestAnchor=default;
+                float best=float.PositiveInfinity;
                 foreach(var tile in displayed)
                 {
                     if(tile.Step!=1)continue;
                     var surface=tiles[tile];
-                    if(!surface.Dirty)scatter.Submit(tile.X,tile.Z,surface.Land.sharedMesh,ref surface.Details);
+                    if(surface.Dirty||!scatter.InView(tile.X,tile.Z,surface.Land.sharedMesh,
+                        out var anchor,out float square))continue;
+                    if(surface.Details!=null)scatter.Submit(anchor,surface.Details);
+                    else if(square<best)
+                    {
+                        best=square;
+                        nearest=tile;
+                        nearestAnchor=anchor;
+                    }
+                }
+                if(!batchSwap&&best<float.PositiveInfinity)
+                {
+                    var surface=tiles[nearest];
+                    surface.Details=scatter.Plant(nearest.X,nearest.Z,surface.Land.sharedMesh);
+                    scatter.Submit(nearestAnchor,surface.Details);
                 }
                 scatter.Draw();
             }
-            if(staging||frame%15!=0)return;
+        }
+
+        bool Obsolete(MapPoint focus,float distance)
+        {
+            double x=focus.X-plannedFocus.X,z=focus.Z-plannedFocus.Z;
+            double reach=Math.Max(1600,plannedDistance*.75);
+            return x*x+z*z>reach*reach||distance>plannedDistance*2.5f||distance*2.5f<plannedDistance;
+        }
+
+        void CancelPlan()
+        {
+            foreach(var build in prepared){Release(build.Land);Release(build.Water);}
+            prepared.Clear();pending.Clear();joinSteps.Clear();
+            staging=false;
+        }
+
+        void TrimTiles()
+        {
+            // One branch for every three additional leaves in the selected
+            // quadtree. Protect all its ancestors and the previous complete
+            // display until Publish switches both land and water together.
+            int selected=next.Count+(next.Count-1)/3;
+            bool pressure=tiles.Count>selected+InactiveTiles;
+            if(!pressure&&frame%15!=0)return;
             stale.Clear();
             foreach(var (tile,surface) in tiles)
-                if(frame-surface.LastUsed>150&&!displayed.Contains(tile))
+                if(surface.LastUsed!=frame&&!displayed.Contains(tile)&&(pressure||frame-surface.LastUsed>150))
                 {
                     stale.Add(tile);
-                    if(stale.Count==4)break;
+                    if(stale.Count==8)break;
                 }
             foreach(Tile tile in stale)
             {
@@ -354,8 +441,10 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        void Prepare(MapPoint focus,float distance)
+        void Prepare(MapPoint focus,float distance,Camera camera)
         {
+            hasView=camera;
+            if(hasView)GeometryUtility.CalculateFrustumPlanes(camera,viewPlanes);
             var rootTile=new Tile(0,0,map.RootLevel);
             Ensure(rootTile);
             next.Clear();splits.Clear();refining.Clear();
@@ -369,7 +458,9 @@ namespace ProjectCounty.Foundation
                 next.Clear();splits.Clear();refining.Clear();
                 Select(rootTile,focus,distance);
             }
+            TrimTiles();
             if(next.SetEquals(displayed))return;
+            plannedFocus=focus;plannedDistance=distance;
             joinSteps.Clear();
             foreach(var tile in next)
             {
@@ -402,14 +493,9 @@ namespace ProjectCounty.Foundation
         void Apply(TileBuild build)
         {
             var surface=tiles[build.Tile];
-            DestroyGeometry(surface.Land.sharedMesh);
-            surface.Land.sharedMesh=build.Land;
+            Replace(surface.Land,build.Land);
             surface.Details=null;
-            if(surface.Water)
-            {
-                DestroyGeometry(surface.Water.sharedMesh);
-                surface.Water.sharedMesh=build.Water;
-            }
+            if(surface.Water)Replace(surface.Water,build.Water);
             surface.Seams=build.Seams;
             surface.Corners=build.Corners;
             surface.Dirty=surface.Revision!=build.Revision;
@@ -472,7 +558,14 @@ namespace ProjectCounty.Foundation
             Children(tile,out var a,out var b,out var c,out var d);
             if(!tiles.ContainsKey(a)||!tiles.ContainsKey(b)||!tiles.ContainsKey(c)||!tiles.ContainsKey(d))
             {
-                splits.Add((tile,away/Math.Max(400,distance*.4)+tile.Level*.45));
+                double priority=away/Math.Max(400,distance*.4)+tile.Level*.45;
+                if(hasView&&surface.Land.sharedMesh)
+                {
+                    var bounds=surface.Land.sharedMesh.bounds;
+                    bounds.center+=Anchor(tile);
+                    if(!GeometryUtility.TestPlanesAABB(viewPlanes,bounds))priority+=2;
+                }
+                splits.Add((tile,priority));
                 next.Add(tile);
                 return;
             }
@@ -783,11 +876,35 @@ namespace ProjectCounty.Foundation
             return child.GetComponent<MeshFilter>();
         }
 
-        static void DestroySurface(Surface surface)
+        Mesh Acquire(string name)
+        {
+            if(freeMeshes.Count==0)return new Mesh{name=name};
+            var mesh=freeMeshes.Pop();
+            // Mask, blend and water channels vary across levels and worlds.
+            mesh.Clear(false);
+            mesh.name=name;
+            return mesh;
+        }
+
+        void Release(Mesh mesh)
+        {
+            if(!mesh)return;
+            if(freeMeshes.Count<MeshReserve)freeMeshes.Push(mesh);
+            else DestroyGeometry(mesh);
+        }
+
+        void Replace(MeshFilter filter,Mesh mesh)
+        {
+            var old=filter.sharedMesh;
+            filter.sharedMesh=mesh;
+            Release(old);
+        }
+
+        void DestroySurface(Surface surface)
         {
             surface.Root.SetActive(false);
-            foreach(MeshFilter filter in surface.Root.GetComponentsInChildren<MeshFilter>(true))
-                DestroyGeometry(filter.sharedMesh);
+            Replace(surface.Land,null);
+            if(surface.Water)Replace(surface.Water,null);
             DestroyGeometry(surface.Crops);
             DestroyGeometry(surface.CropEdges);
             DestroyGeometry(surface.CityParcels);
@@ -835,13 +952,14 @@ namespace ProjectCounty.Foundation
             int topCount=k*k;
             int rimCount=4*n;
             bool centres=progressive&&step==1;
-            vertices=new Vector3[topCount+rimCount+(centres?n*n:0)];
-            var normals=new Vector3[vertices.Length];
-            var cover=map.IsProcedural?new Color32[vertices.Length]:null;
-            var masks=progressive&&step<=8?new Vector4[vertices.Length]:null;
-            var works=progressive&&step<=4?new Vector3[vertices.Length]:null;
+            var scratch=centres?fineGrid:regularGrid;
+            vertices=scratch.Points;
+            var normals=scratch.Normals;
+            var cover=map.IsProcedural?scratch.Cover:null;
+            var masks=progressive&&step<=8?scratch.Masks:null;
+            var works=progressive&&step<=4?scratch.Work:null;
             var grading=new GroundWork(map,step);
-            var triangles=new int[((centres?2:1)*n*n+rimCount)*6];
+            var triangles=scratch.Triangles;
             int at=0;
             for(int z=0;z<k;z++)
             for(int x=0;x<k;x++)
@@ -960,12 +1078,13 @@ namespace ProjectCounty.Foundation
                 int nextIndex=(i+1)%rimCount;
                 Quad(triangles,ref at,inner,PerimeterVertex(nextIndex),outer,topCount+nextIndex);
             }
-            var mesh=new Mesh {name="Elevation tile",vertices=vertices,normals=normals,triangles=triangles};
+            var mesh=Acquire("Elevation tile");
+            mesh.vertices=vertices;mesh.normals=normals;mesh.triangles=triangles;
             if(cover!=null)mesh.colors32=cover;
             if(masks!=null)mesh.SetUVs(2,masks);
             if(works!=null)mesh.SetUVs(3,works);
             if(progressive&&step<=16&&!tiles[tile].Water&&!HasRoad(tile,tiles[tile]))
-                BlendInterior(mesh,vertices,tile,meters);
+                BlendInterior(mesh,vertices,tile,meters,scratch.Blend);
             return mesh;
 
             int PerimeterVertex(int i)
@@ -978,10 +1097,10 @@ namespace ProjectCounty.Foundation
         // As a dry tile approaches its parent's split distance, move only
         // the new interior vertices toward the old triangle. Never move a
         // common edge, an existing survey vertex or a graded/edited tile.
-        void BlendInterior(Mesh mesh,Vector3[] vertices,Tile tile,float metres)
+        void BlendInterior(Mesh mesh,Vector3[] vertices,Tile tile,float metres,Vector2[] blend)
         {
             const int n=TerrainMap.TileResolution,k=n+1;
-            var blend=new Vector2[vertices.Length];
+            Array.Clear(blend,0,blend.Length);
             float inverseRange=.25f/(2*n*metres);
             for(int z=1;z<n;z++)
             for(int x=1;x<n;x++)
@@ -1089,9 +1208,10 @@ namespace ProjectCounty.Foundation
                 wet|=sample.y>=0&&float.IsFinite(sample.x);
             }
             if(!wet)return null;
-            var vertices=new Vector3[k*k];
-            var colors=new Color[k*k];
-            var triangles=new List<int>(6*n*n);
+            var vertices=sheetVertices;
+            var colors=sheetColors;
+            var triangles=sheetTriangles;
+            triangles.Clear();
             for(int z=0,i=0;z<=n;z++)
             for(int x=0;x<=n;x++,i++)
             {
@@ -1105,7 +1225,8 @@ namespace ProjectCounty.Foundation
                 Triangle(i-k,i-1,i);
             }
             if(triangles.Count==0)return null;
-            var mesh=new Mesh{name="Generated water",vertices=vertices,colors=colors};
+            var mesh=Acquire("Generated water");
+            mesh.vertices=vertices;mesh.colors=colors;
             mesh.SetTriangles(triangles,0);
             return mesh;
 
@@ -1168,14 +1289,15 @@ namespace ProjectCounty.Foundation
         Mesh Water(Tile tile,Surface surface,Vector3[] land)
         {
             int n=TerrainMap.TileResolution,k=n+1;
-            var verts=new List<Vector3>();
-            var tris=new List<int>();
-            var colors=new List<Color>();
+            var verts=planeVertices;
+            var tris=sheetTriangles;
+            var colors=planeColors;
+            verts.Clear();tris.Clear();colors.Clear();
             double x0=tile.X*TerrainMap.Spacing,z0=tile.Z*TerrainMap.Spacing;
             if(surface.Ocean)AddPlane(WaterFlow.SeaLevel,true);
             if(surface.Lake)AddPlane(TerrainMap.LakeHeight,false);
             if(tris.Count==0)return null;
-            var mesh=new Mesh {name="Water clipped to terrain"};
+            var mesh=Acquire("Water clipped to terrain");
             mesh.SetVertices(verts);mesh.SetColors(colors);mesh.SetTriangles(tris,0);
             return mesh;
 
@@ -1291,8 +1413,9 @@ namespace ProjectCounty.Foundation
             map.Towns.Reset-=ResetCityParcels;
             map.Farms.LandChanged-=RefreshFarm;
             map.Farms.Reset-=ResetFarms;
-            foreach(var build in prepared){DestroyGeometry(build.Land);DestroyGeometry(build.Water);}
+            CancelPlan();
             foreach(Surface surface in tiles.Values)DestroySurface(surface);
+            while(freeMeshes.Count>0)DestroyGeometry(freeMeshes.Pop());
             forest?.Dispose();
             DestroyGeometry(ground);DestroyGeometry(water);
             DestroyGeometry(surfaceDetail);

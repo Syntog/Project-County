@@ -76,6 +76,16 @@ namespace ProjectCounty.Foundation
                     float bluff=Ease((open-6)/6f)*Ease((rise-3)/3f);
                     float rock=Math.Max(Ease((rise-6)/37f),bluff)*(1-.36f*shelter);
                     float marsh=Ease((16-rise)/11f)*shelter;
+                    float wetlands=atlas.Wetlands;
+                    if(wetlands<0)marsh*=1+wetlands;
+                    else if(wetlands>0)
+                    {
+                        // More wetland allows marshes farther up sheltered
+                        // banks, keeping exposed rock and high bluffs dry.
+                        float reach=Ease((16+14*wetlands-rise)/(11+6*wetlands));
+                        float quiet=Ease((11+3*wetlands-open)/(7+2*wetlands));
+                        marsh=Math.Max(marsh,reach*quiet*(1-rock));
+                    }
                     profiles[i]=(ushort)(0x8000|Pack(rock)<<10|Pack(shelter)<<5|Pack(marsh));
                 }
             }

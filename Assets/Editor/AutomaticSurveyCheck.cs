@@ -19,11 +19,26 @@ public static class AutomaticSurveyCheck
             Require(WorldRecipe.CountsForLand(land)==(states,counties),"incorrect counts for "+land+" sq mi");
 
         const string code="PCW11-CO-731946-50-50-50-50";
-        Require(new WorldRecipe().Code=="PCW19-CO-360183-50-50-50-50","unexpected new world code");
+        Require(new WorldRecipe().Code=="PCW20-CO-360183-50-50-50-50","unexpected new world code");
+        const string advanced="-A000025100075040060100";
+        var full=new WorldRecipe{type="AR",seed=0,rivers=100,lakes=100,hills=100,ocean=100,
+            relief=0,ruggedness=25,erosion=100,moisture=75,forest=40,wetlands=60,coast=100,
+            conversion=LandConversion.Unrestricted,regionalRoads=true};
+        Require(full.Code=="PCW20-AR-000000-100-100-100-100"+advanced+"-U-R"&&
+            WorldRecipe.TryParse(full.Code.ToLowerInvariant(),out var options)&&options.Code==full.Code&&
+            options.relief==0&&options.ruggedness==25&&options.erosion==100&&options.moisture==75&&
+            options.forest==40&&options.wetlands==60&&options.coast==100,"advanced controls changed order");
+        string presetCode=new WorldRecipe().Code;
+        foreach(string bad in new[]{code+advanced,presetCode.Replace("-CO-","-PL-")+advanced,
+            presetCode+"-A050050050050050050050",presetCode+advanced[..^1],presetCode+advanced+"1",
+            presetCode+advanced.Replace("100","101"),presetCode+advanced.Replace("025","2X5"),
+            presetCode+"-U"+advanced,presetCode+advanced+advanced,presetCode+advanced+"-R-U"})
+            Require(!WorldRecipe.TryParse(bad,out _),"accepted invalid settings "+bad);
         foreach(string preset in new[]{code,"PCW12-CO-731946-50-50-50-50","PCW13-CO-731946-50-50-50-50",
             "PCW14-CO-731946-50-50-50-50","PCW15-CO-731946-50-50-50-50","PCW16-CO-731946-50-50-50-50",
             "PCW17-CO-147850-50-50-50-50","PCW17-MT-608831-50-50-50-50","PCW18-MT-608831-50-50-50-50",
-            "PCW18-AR-440809-50-50-50-50","PCW19-AR-440809-50-50-50-50","PCW19-GL-742196-50-80-50-50"})
+            "PCW18-AR-440809-50-50-50-50","PCW19-AR-440809-50-50-50-50","PCW19-GL-742196-50-80-50-50",
+            "PCW20-CO-360183-50-50-50-50","PCW20-CO-360183-50-50-50-50-A000025100075040060100"})
         {
             foreach(string suffix in new[]{"","-U","-R","-U-R"})
                 Require(WorldRecipe.TryParse(preset+suffix,out var parsed)&&parsed.Code==preset+suffix&&

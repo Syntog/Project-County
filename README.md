@@ -48,7 +48,34 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW19** worlds trace the coast and lake banks from the same waterline
+**PCW20** starts with the previous landscape defaults. Choose **Advanced**
+beside **Landscape** to tune one feature. Select **Pin map** before changing
+a value to keep the original beside the new preview. Drag the divider to
+compare the same location. Each advanced value starts at 50.
+
+| Control | Effect of increasing it | Where to compare |
+| --- | --- | --- |
+| Relief | Greater elevation differences across the landscape | Peak height and foothills |
+| Ruggedness | Stronger local ridges and hollows | Zoom into a sloping field |
+| Erosion | Wider valley floors and gentler river shoulders | A river bend |
+| Moisture | Damper turf and more fertile land | Fertility layer |
+| Forest cover | Larger areas of woodland | A forest edge |
+| Wetlands | More marsh on sheltered shores and low banks | A shallow bay |
+| Coast complexity | More small inlets and headlands | Coastal, Archipelago or Mixed |
+
+**Reset** returns the selected control to 50. **Landscape → Reset all**
+restores the four terrain sliders and all seven advanced values. Changing
+landscape also restores those defaults. Leave the settings untouched for
+the short world code. A tuned world adds an `-A` group of seven three-digit
+values in the order above, before any `-U` or `-R`. Copy the entire code to
+share the same terrain. An inland map keeps coast complexity at 50.
+
+Choose **Graphics** on the title screen or **Workshop → Graphics quality**
+while playing. Medium and lower use a smaller forest and shadow budget.
+This preference stays on the local PC. Changing it leaves the terrain,
+water, land ownership, saved edits and world code intact.
+
+**PCW19 and later** trace the coast and lake banks from the same waterline
 used for construction. On **Archipelago**, follow the lighter submerged
 ridges between volcanic islands. Zoom in to see rock shelves at exposed
 points, sandbars in the shallows and patches of sedge and cattails on
@@ -140,8 +167,8 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW19-AR-440809-50-50-50-50-R` opens **Archipelago**
-with regional roads. PCW11 through PCW19 codes contain the landscape, seed,
+For example, `PCW20-AR-440809-50-50-50-50-R` opens **Archipelago**
+with regional roads. PCW11 through PCW20 codes contain the landscape, seed,
 four terrain settings and any farmland or road options. State and county
 counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
@@ -218,11 +245,11 @@ ground contact and shadow geometry together.
 
 Ground cover and property meshes have separate budgets.
 
-**PCW1 through PCW18 saves and full codes keep their original terrain and surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–19 are 500 miles across.
-Entering just six digits uses PCW19 with the selected landscape and default
+**PCW1 through PCW19 saves and full codes keep their original terrain and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–20 are 500 miles across.
+Entering just six digits uses PCW20 with the selected landscape and default
 terrain settings. To compare versions, paste an old full code into **New world**,
-choose **Apply**, then **Pin map** and **Use PCW19**. The new preview uses
+choose **Apply**, then **Pin map** and **Use PCW20**. The new preview uses
 the same seed and terrain settings. Changes to shores, riverbeds and
 valley slopes can affect settlement sites and roads. Comparing a PCW13 or
 earlier code can also change the regional layout, state count and county
@@ -439,7 +466,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW19 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW20 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -781,6 +808,20 @@ It repeats a 480-frame descent, turn and return three times with frame
 limiting disabled, logging the 95th percentile and worst frame times.
 Counts cover submitted forest geometry. The profiler reports the peak
 of each counter independently. It excludes property and ground batches.
+
+The packaged Windows player can also run the route offline. From
+**Play Windows**, use the following PowerShell command.
+
+```powershell
+.\ProjectCounty.exe -batchmode -terrainBenchmark -screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -screen-quality Ultra -logFile "$env:TEMP\ProjectCounty-Terrain.log"
+```
+
+Use `-screen-quality Medium` for the lighter setting or add `-denseForest`
+to set Forest cover to 100 on the PCW20 Rolling Hills fixture. The player
+creates the world, builds a test road, grades a lot and flies three passes.
+It reloads the edited map from memory and exits. The log records generation
+time, frame times, tree and canopy counts, shadow work and frames over 50 ms.
+This check leaves named saves, quicksaves and graphics preferences alone.
 
 Add `-forestLightProfile` to the normal forest test for 120 uncapped
 frames at each of five fixed views. The log includes frame times, shadow

@@ -18,6 +18,10 @@ namespace ProjectCounty.Foundation
         internal readonly int RiverThreshold;
         internal readonly uint DetailKey;
         internal readonly float DetailAmplitude;
+        // Signed PCW20 adjustments, fixed at survey time. Zero is the
+        // original preset for every control, including earlier codes.
+        internal readonly float Ruggedness,Erosion,Moisture,Wetlands;
+        readonly float forestShift;
         internal readonly double DetailScale;
         public readonly WorldShorelines Shores;
         internal readonly bool[] ValleyTrunk;
@@ -47,6 +51,8 @@ namespace ProjectCounty.Foundation
         // Competing banks take the lower envelope, without touching wet cells.
         internal void ShapeRiverBanks(List<int> channels)
         {
+            float limitScale=1-.45f*Erosion;
+            float minimumRise=Erosion>0?3:42*limitScale;
             foreach(int i in channels)
             {
                 int x=i%Size,z=i/Size;
@@ -55,11 +61,15 @@ namespace ProjectCounty.Foundation
                 for(int a=Math.Max(0,x-4);a<=Math.Min(Size-1,x+4);a++)
                 {
                     int j=b*Size+a;
-                    if(Water[j]!=0||Surface[j]<head+42)continue;
+                    if(Water[j]!=0||Surface[j]<head+minimumRise)continue;
                     int d=(x-a)*(x-a)+(z-b)*(z-b);
                     if(d>=25)continue;
                     float distance=MathF.Sqrt(d);
                     float limit=head+26*distance+16*d;
+                    if(Erosion!=0)limit=head+(limit-head)*limitScale;
+                    // Lowland rivers have no steep scarp to cut. Widen
+                    // their bench while keeping freeboard above the river.
+                    if(Erosion>0)limit=Math.Min(limit,Surface[j]-.32f*Erosion*Math.Min(42,Surface[j]-head-3));
                     if(Surface[j]<=limit)continue;
                     float fade=(float)Smooth((distance-1.5)/3.5);
                     Ground[j]=Math.Min(Ground[j],limit+(Surface[j]-limit)*fade);
@@ -100,10 +110,23 @@ namespace ProjectCounty.Foundation
                 for(int x=0,i=z*Size,p=(z+1)*(Size+2)+1;x<Size;x++,i++,p++)
                 {
                     float h=Surface[i];
-                    if(Water[i]!=0||h<=320)continue;
-                    double weight=Smooth((h-320)/640.0)*Smooth(bank[p]/24.0)*(1-Smooth((h-24000)/12000.0));
-                    double shape=.32*(Mean(x,z,2)-h)+.23*(Mean(x,z,7)-h)+.14*(Mean(x,z,18)-h);
-                    Ground[i]=Surface[i]=(float)(h+shape*weight);
+                    if(Water[i]!=0||h<=320&&Ruggedness==0)continue;
+                    double shaped=h;
+                    if(h>320)
+                    {
+                        double weight=Smooth((h-320)/640.0)*Smooth(bank[p]/24.0)*(1-Smooth((h-24000)/12000.0));
+                        double shape=.32*(Mean(x,z,2)-h)+.23*(Mean(x,z,7)-h)+.14*(Mean(x,z,18)-h);
+                        shaped=h+shape*weight;
+                    }
+                    // Sharpen or soften the short ridges around the regional
+                    // mean. Leave water, valley toes and the summit cap alone.
+                    if(Ruggedness!=0&&bank[p]>6)
+                    {
+                        double limit=Math.Min(32,h*.11);
+                        double contrast=Math.Clamp(shaped-Mean(x,z,3),-limit,limit);
+                        shaped=Math.Min(PeakLimit,shaped+.68*Ruggedness*contrast*Smooth((bank[p]-6)/12.0));
+                    }
+                    Ground[i]=Surface[i]=(float)shaped;
                 }
             });
         }
@@ -156,8 +179,12 @@ namespace ProjectCounty.Foundation
             {
                 token.ThrowIfCancellationRequested();
                 bool regional=r.version>=14,planar=r.version>=17;
-                if(cached==null||cached.Shape!=shape||cached.Key!=key||cached.Regional!=regional||cached.Planar!=planar)
-                    cached=new Watershed(shape,key,regional,planar,token);
+                // Coast complexity changes the raw basin before flooding.
+                // All other sliders consume that immutable survey afterwards.
+                int coast=r.version>=20&&r.HasOcean?r.coast:50;
+                if(cached==null||cached.Shape!=shape||cached.Key!=key||cached.Regional!=regional||
+                    cached.Planar!=planar||cached.Coast!=coast)
+                    cached=new Watershed(shape,key,regional,planar,coast,token);
                 token.ThrowIfCancellationRequested();
                 return new WorldAtlas(cached,rivers,lakes,hills,ocean,r,token);
             }
@@ -236,14 +263,15 @@ namespace ProjectCounty.Foundation
             public readonly byte[] Soil=new byte[Count], Woodland=new byte[Count];
             public readonly int[] Sea=new int[101], LakeDepth=new int[101];
             public readonly bool Tidal,Planar;
+            public readonly int Coast;
             const double Span=1280, Step=Span/Size;
             readonly double[] centre, radius, axis;
             readonly bool vertical;
 
             public bool Regional=>layout!=null;
-            public Watershed(Landform shape,uint key,bool regional,bool planar,CancellationToken token)
+            public Watershed(Landform shape,uint key,bool regional,bool planar,int coast,CancellationToken token)
             {
-                Key=key;Shape=shape;Planar=planar;
+                Key=key;Shape=shape;Planar=planar;Coast=coast;
                 Tidal=shape==Landform.Coastal||shape==Landform.Mixed||shape==Landform.Islands;
                 var noise=new Noise(key);
                 var soil=new Noise(Mix(key^0x534f494c));
@@ -274,6 +302,7 @@ namespace ProjectCounty.Foundation
                 }
                 Parallel.For(0,Size,new ParallelOptions{MaxDegreeOfParallelism=workers.MaxDegreeOfParallelism,
                     CancellationToken=token},z=>MakeRow(z,noise,soil,basins));
+                if(Tidal&&Coast!=50)ShapeTidalBand(noise,token);
                 RouteWater(token);
                 token.ThrowIfCancellationRequested();
                 ChooseLakeDepths();
@@ -516,8 +545,7 @@ namespace ProjectCounty.Foundation
                             }
                     }
                 }
-                double tide=Random(12);
-                double share=Shape==Landform.Islands?.54+.08*tide:Shape==Landform.Mixed?.1+.12*tide:.14+.26*tide;
+                double share=SeaShare();
                 for(int v=0;v<=100;v++)
                     Sea[v]=Tidal?Spill[order[(int)(Count*(share+.00085*(v-50)))]]:Datum;
             }
@@ -562,8 +590,16 @@ namespace ProjectCounty.Foundation
             CellSize=ExtentMetres/Size;
             DetailScale=TerrainMap.Extent/ExtentMetres;
             DetailKey=GeneratedWorld.DetailSeed(recipe.seed);
-            DetailAmplitude=.8f+hills*.004f;
             int version=recipe.version;
+            if(version>=20)
+            {
+                Ruggedness=(recipe.ruggedness-50)/50f;
+                Erosion=(recipe.erosion-50)/50f;
+                Moisture=(recipe.moisture-50)/50f;
+                forestShift=(recipe.forest-50)/50f;
+                Wetlands=(recipe.wetlands-50)/50f;
+            }
+            DetailAmplitude=(.8f+hills*.004f)*(1+.47f*Ruggedness);
             HighPeaks=version>=2;
             Alpine=version>=4;
             CorrectedRivers=version>=17;
@@ -572,6 +608,9 @@ namespace ProjectCounty.Foundation
             int sea=baseMap.Sea[ocean],lakeDepth=baseMap.LakeDepth[lakes];
             int threshold=RiverThreshold=1150+(100-rivers)*(100-rivers);
             double relief=(1+(hills-50)*.0045)/16.0;
+            // Scale the entire vertical survey before the common alpine
+            // curve and grade pass, including lake planes and outlets.
+            if(version>=20)relief*=1+(recipe.relief-50)*.0056;
             float summit=3600;
             if(Alpine)
             {
@@ -673,8 +712,22 @@ namespace ProjectCounty.Foundation
                 double altitude=Unit((e-200)/2100);
                 double score=basis.Soil[i]+(23*alluvium*alluvium+10*relief)*(1-steep)
                     -22*steep-39*altitude-30*coast*coast;
+                double woods=basis.Woodland[i];
+                if(Erosion!=0)score+=Erosion*9*alluvium*alluvium*(1-steep);
+                if(Moisture!=0)score+=Moisture*(22-10*steep-6*altitude);
+                if(forestShift!=0)
+                    woods+=forestShift*(forestShift>0?.58*(100-woods):.86*woods);
+                if(Wetlands!=0)
+                {
+                    // Saturated low ground loses farmland and dense tree
+                    // cover. Keep the adjustment local to flat riparian land.
+                    double fringe=Math.Max(Unit(1-fresh[p]/24.0),coast);
+                    double saturation=Wetlands*fringe*fringe*(1-steep);
+                    score-=18*saturation;
+                    woods*=1-.55*Math.Max(0,saturation);
+                }
                 Fertility[i]=(byte)Math.Min(100,Math.Max(0,(int)(score+.5)));
-                Forest[i]=(byte)(basis.Woodland[i]*(1-Smooth((e-1600)/1100.0))+.5);
+                Forest[i]=(byte)(woods*(1-Smooth((e-1600)/1100.0))+.5);
             }
         }
     }

@@ -32,11 +32,11 @@ namespace ProjectCounty.Foundation
         {
             public readonly Mesh Land;
             public readonly Vector3 Corner;
-            public readonly int X,Z,Step;
+            public readonly int X,Z,Step,Build;
             public readonly float Distance;
             public readonly int ClipPlanes;
-            public Request(Mesh land,Vector3 corner,int x,int z,int step,float distance,int clipPlanes)
-            {ClipPlanes=clipPlanes;Land=land;Corner=corner;X=x;Z=z;Step=step;Distance=distance;}
+            public Request(Mesh land,Vector3 corner,int x,int z,int step,float distance,int clipPlanes,int build)
+            {ClipPlanes=clipPlanes;Land=land;Corner=corner;X=x;Z=z;Step=step;Distance=distance;Build=build;}
             public int CompareTo(Request other)
             {
                 int d=Distance.CompareTo(other.Distance);
@@ -63,7 +63,8 @@ namespace ProjectCounty.Foundation
         readonly Material canopy;
         readonly Crown[] crowns=new Crown[CrownCapacity];
         readonly GraphicsBuffer buffer;
-        readonly Dictionary<(int,int),ForestPatch> patches=new();
+        const int PatchLimit=1024;
+        readonly Dictionary<(int,int),(ForestPatch patch,int build)> patches=new();
         readonly List<(int,int)> stale=new();
         readonly List<Request> queue=new(),drawn=new();
         readonly List<(int x,int z)> waiting=new();
@@ -79,7 +80,7 @@ namespace ProjectCounty.Foundation
         MapPoint origin;
         Vector3 eye;
         float projection,range,horizon,threshold;
-        int budget,frame,crownCount,groupLimit;
+        int budget,frame,crownCount,groupLimit,paused;
         bool fine;
         public int Count {get;private set;}
         public int Groups {get;private set;}
@@ -145,19 +146,28 @@ namespace ProjectCounty.Foundation
             sun.Disable();
             SunTriangles=Casters=Count=Groups=Triangles=Draws=Shadows=crownCount=PendingPatches=0;
             reusable=false;
+            // A brief zoom out keeps the return trip warm. A long stay at
+            // regional scale releases the old growth jobs and their maps.
+            if(++paused==240)ReleasePatches();
         }
 
         public void Reset()
         {
+            ReleasePatches();
+            Pause();
+        }
+
+        void ReleasePatches()
+        {
             // Any unfinished jobs own only their original world's immutable
             // inputs. Discard the queue so they cannot publish after a load.
             stream=null;
-            dirty.Clear();recut.Clear();patches.Clear();drawn.Clear();
-            Pause();
+            dirty.Clear();recut.Clear();patches.Clear();drawn.Clear();queue.Clear();
         }
 
         public void Begin(Camera view,MapPoint renderOrigin,MapPoint target,float distance,bool high)
         {
+            paused=0;
             var matrix=view.projectionMatrix*view.worldToCameraMatrix;
             float pixels=.5f*view.pixelHeight/Mathf.Tan(.5f*view.fieldOfView*Mathf.Deg2Rad);
             reusable&=origin.X==renderOrigin.X&&origin.Z==renderOrigin.Z&&fine==high&&range==distance&&
@@ -184,7 +194,7 @@ namespace ProjectCounty.Foundation
             queue.Clear();
         }
 
-        public void Submit(int sx,int sz,int step,Mesh land)
+        public void Submit(int sx,int sz,int step,Mesh land,int build)
         {
             Vector3 anchor=new MapPoint(sx*TerrainMap.Spacing,sz*TerrainMap.Spacing).RelativeTo(origin);
             var bounds=land.bounds;
@@ -208,7 +218,7 @@ namespace ProjectCounty.Foundation
                 float d=box.SqrDistance(eye);
                 if(d>=horizon*horizon)continue;
                 int mask=ClipPlanes(center,box.extents);
-                if(mask>=0)queue.Add(new Request(land,corner,sx+x,sz+z,step,d,mask));
+                if(mask>=0)queue.Add(new Request(land,corner,sx+x,sz+z,step,d,mask,build));
             }
         }
 
@@ -229,8 +239,9 @@ namespace ProjectCounty.Foundation
             foreach(var request in queue)
             {
                 var id=(request.X,request.Z);
-                if(patches.TryGetValue(id,out var patch))
+                if(patches.TryGetValue(id,out var cached))
                 {
+                    var patch=cached.patch;
                     patch.LastFrame=frame;
                     if(!dirty.Contains(id))continue;
                     // Hide only newly blocked roots right away, before even
@@ -257,7 +268,7 @@ namespace ProjectCounty.Foundation
                 if(!stream.Take(id,out var patch))continue;
                 patch.ApplyLandUse(map,sizes);
                 patch.LastFrame=frame;
-                patches[id]=patch;dirty.Remove(id);
+                patches[id]=(patch,0);dirty.Remove(id);
                 added++;
                 if(added>=32||System.Diagnostics.Stopwatch.GetTimestamp()>end)break;
             }
@@ -270,7 +281,7 @@ namespace ProjectCounty.Foundation
             for(int i=0;i<queue.Count;i++)
             {
                 var a=queue[i];var b=drawn[i];
-                if(a.X!=b.X||a.Z!=b.Z||a.Land!=b.Land)return false;
+                if(a.X!=b.X||a.Z!=b.Z||a.Build!=b.Build||a.Land!=b.Land)return false;
             }
             return true;
         }
@@ -282,7 +293,7 @@ namespace ProjectCounty.Foundation
             {
                 // Re-submit the same GPU batches when only the simulation or
                 // UI changed. This avoids revisiting every tree while at rest.
-                foreach(var r in queue)patches[(r.X,r.Z)].LastFrame=frame;
+                foreach(var r in queue)patches[(r.X,r.Z)].patch.LastFrame=frame;
                 SubmitBatches(false);
                 Trim();
                 return;
@@ -297,8 +308,12 @@ namespace ProjectCounty.Foundation
             Mesh last=null;
             foreach(var request in queue)
             {
-                if(!patches.TryGetValue((request.X,request.Z),out var patch)||patch.Plants.Count==0)continue;
-                if(patch.Surface!=request.Land)
+                var id=(request.X,request.Z);
+                if(!patches.TryGetValue(id,out var cached)||cached.patch.Plants.Count==0)continue;
+                var patch=cached.patch;
+                // A mesh can return to the pool and later cover this patch
+                // again with a different grade or seam. Reproject its roots.
+                if(cached.build!=request.Build||patch.Surface!=request.Land)
                 {
                     if(last!=request.Land)
                     {
@@ -309,6 +324,7 @@ namespace ProjectCounty.Foundation
                     patch.Project(request.X/side*side,request.Z/side*side,request.Step,
                         request.Step==1&&map.World?.Recipe.version>=15,vertices,blend);
                     patch.Surface=request.Land;
+                    patches[id]=(patch,request.Build);
                 }
                 float morph=Mathf.SmoothStep(0,1,(range/(8*TerrainMap.TileResolution*request.Step*Unit)-.78f)/.22f);
                 Emit(patch,request.Corner,morph,request.ClipPlanes);
@@ -353,12 +369,20 @@ namespace ProjectCounty.Foundation
 
         void Trim()
         {
-            if(frame%24!=0)return;
+            // The active frustum is already bounded by the fixed horizon.
+            // Never evict a visible patch to satisfy the travel cache.
+            bool pressure=patches.Count>Math.Max(PatchLimit,queue.Count);
+            if(!pressure&&frame%24!=0)return;
             stale.Clear();
             foreach(var pair in patches)
-                if(frame-pair.Value.LastFrame>240||patches.Count>900&&pair.Value.LastFrame<frame-24)stale.Add(pair.Key);
+            {
+                int age=frame-pair.Value.patch.LastFrame;
+                if(age>240||patches.Count>900&&age>24||pressure&&age>0)stale.Add(pair.Key);
+            }
+            if(pressure)stale.Sort((a,b)=>patches[a].patch.LastFrame.CompareTo(patches[b].patch.LastFrame));
             foreach(var id in stale)
             {
+                if(pressure&&patches.Count<=PatchLimit-64&&frame-patches[id].patch.LastFrame<=24)break;
                 patches.Remove(id);dirty.Remove(id);recut.Remove(id);
             }
         }

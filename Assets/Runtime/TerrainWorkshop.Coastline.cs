@@ -18,7 +18,19 @@ namespace ProjectCounty.Foundation
         readonly Dictionary<int,int> townPopulation=new();
         int residents,previousSpeed=1;
         Rect overlayButton,menuButton,optionsPanel,zoomBar,statusRect;
-        bool overlaysOpen,menuOpen,debugMenu,miniExpanded;
+        bool overlaysOpen,menuOpen,debugMenu,qualityMenu,miniExpanded;
+        const string QualityPreference="ProjectCounty.GraphicsQuality";
+        static string[] qualityNames;
+        static string[] QualityNames=>qualityNames??=QualitySettings.names;
+
+        static void ChooseQuality(int index)
+        {
+            QualitySettings.SetQualityLevel(index,true);
+            // Only explicit menu choices are remembered. Hosts, world codes
+            // and saved cameras have no authority over the local renderer.
+            PlayerPrefs.SetString(QualityPreference,QualityNames[index]);
+            PlayerPrefs.Save();
+        }
         GUIStyle hudText;
         readonly GUIContent measuredText=new();
         float statusWidth;
@@ -51,7 +63,8 @@ namespace ProjectCounty.Foundation
             simulationControls=new Rect(overlayButton.x-195,0,195,TopHeight);
             float toolWidth=TabNames.Length*TabWidth;
             toolbar=new Rect(Mathf.Round((w-toolWidth)*.5f),h-Edge-36,toolWidth,36);
-            optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+(debugMenu?5:map.IsProcedural?9:8)*32);
+            int menuRows=qualityMenu?QualityNames.Length+1:debugMenu?5:map.IsProcedural?10:9;
+            optionsPanel=new Rect(w-Edge-256,TopHeight+8,256,36+menuRows*32);
             networkPanel=new Rect(w-Edge-318,TopHeight+8,318,166);
             areaPanel=new Rect(Edge,TopHeight+Edge,300,AreaDetailHeight);
 
@@ -303,7 +316,7 @@ namespace ProjectCounty.Foundation
 
         void CloseMenus()
         {
-            menuOpen=debugMenu=multiplayerOpen=overlaysOpen=miniExpanded=false;
+            menuOpen=debugMenu=qualityMenu=multiplayerOpen=overlaysOpen=miniExpanded=false;
             overlayCategory=-1;
             inspectedState=null;
             if(Event.current!=null)GUI.FocusControl(null);
@@ -387,9 +400,21 @@ namespace ProjectCounty.Foundation
         {
             Frame(optionsPanel);
             float x=optionsPanel.x,y=optionsPanel.y;
-            Text(new Rect(x+12,y,200,34),debugMenu?"DEBUG":"WORKSHOP",13,Accent,bold:true);
+            Text(new Rect(x+12,y,209,34),qualityMenu?"GRAPHICS   /   THIS PC":debugMenu?"DEBUG":"WORKSHOP",13,Accent,bold:true);
             if(IconButton(new Rect(optionsPanel.xMax-31,y+3,27,27),"close","Close menu"))CloseMenus();
             y+=34;
+            if(qualityMenu)
+            {
+                for(int i=0;i<QualityNames.Length;i++)
+                    if(Row("layers",QualityNames[i],i==QualitySettings.GetQualityLevel()?"Active":""))
+                    {
+                        ChooseQuality(i);
+                        Notify("Graphics quality   ·   "+QualityNames[i]+"   ·   This PC");
+                        return;
+                    }
+                if(Row("undo","Back to workshop"))menuOpen=true;
+                return;
+            }
             if(debugMenu)
             {
                 if(Row("layers","Block development lab","F8"))OpenBlockLab();
@@ -415,6 +440,7 @@ namespace ProjectCounty.Foundation
             if(Row("map","Full region","Home"))FitWorld();
             if(Row("undo","Undo terrain","Ctrl+Z",map.CanUndo&&!session.IsGuest))History(false);
             if(Row("redo","Redo terrain","Ctrl+Y",map.CanRedo&&!session.IsGuest))History(true);
+            if(Row("layers","Graphics quality",QualityNames[QualitySettings.GetQualityLevel()]))qualityMenu=menuOpen=true;
             if(Row("layers","Debug","›"))debugMenu=menuOpen=true;
             bool Row(string icon,string label,string key="",bool available=true)
             {

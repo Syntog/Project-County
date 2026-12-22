@@ -49,6 +49,8 @@ namespace ProjectCounty.Foundation
             }
             float damp=.06f+.22f*soil+.14f*flow+.70f*shelter-.20f*ridge-.16f*aspect;
             float dry=.09f+.24f*(1-soil)+.27f*aspect+.47f*ridge-.52f*shelter-.15f*flow;
+            damp+=.27f*world.Atlas.Moisture;
+            dry-=.23f*world.Atlas.Moisture;
             float loose=Rise(.32f,.94f,bank)*(1-Rise(.38f,.75f,grade))*Rise(.35f,5,bowl);
             float deposit=0;
             double px=sx*TerrainMap.Spacing,pz=sz*TerrainMap.Spacing;
@@ -58,7 +60,7 @@ namespace ProjectCounty.Foundation
             {
                 var section=world.BankAt(px,pz,out float head);
                 float rise=Math.Max(0,height-head);
-                float shore=(1-Rise(2,62,distance))*(1-Rise(.4f,4.5f,rise));
+                float shore=(1-Rise(2,62+45*world.Atlas.Wetlands,distance))*(1-Rise(.4f,4.5f,rise));
                 damp=Math.Max(damp,shore);
                 dry*=1-shore;
                 float inner=Math.Max(0,section.Inside);

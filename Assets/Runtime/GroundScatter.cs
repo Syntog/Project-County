@@ -98,14 +98,18 @@ namespace ProjectCounty.Foundation
             Count=Triangles=0;
         }
 
-        internal void Submit(int sx,int sz,Mesh land,ref Patch patch)
+        internal bool InView(int sx,int sz,Mesh land,out Vector3 anchor,out float square)
         {
-            Vector3 anchor=new MapPoint(sx*TerrainMap.Spacing,sz*TerrainMap.Spacing).RelativeTo(origin);
+            anchor=new MapPoint(sx*TerrainMap.Spacing,sz*TerrainMap.Spacing).RelativeTo(origin);
             var bounds=land.bounds;
             bounds.center+=anchor;
             bounds.Expand(28);
-            if(bounds.SqrDistance(eye)>520*520||!GeometryUtility.TestPlanesAABB(planes,bounds))return;
-            patch??=Plant(sx,sz,land);
+            square=bounds.SqrDistance(eye);
+            return square<=520*520&&GeometryUtility.TestPlanesAABB(planes,bounds);
+        }
+
+        internal void Submit(Vector3 anchor,Patch patch)
+        {
             foreach(var item in patch.Items)
             {
                 Vector3 point=anchor+item.Position;
@@ -191,7 +195,7 @@ namespace ProjectCounty.Foundation
             return (v^(v>>16))*(1f/4294967296f);
         }
 
-        Patch Plant(int sx,int sz,Mesh mesh)
+        internal Patch Plant(int sx,int sz,Mesh mesh)
         {
             var patch=new Patch();
             mesh.GetVertices(positions);

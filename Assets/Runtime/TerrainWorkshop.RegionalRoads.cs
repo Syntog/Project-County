@@ -113,7 +113,7 @@ namespace ProjectCounty.Foundation
             Glyph(new Rect(x,y,32,32),"crest",Accent);
             Text(new Rect(x+44,y,width-44,32),"NEW WORLD   /   "+draft.TypeName.ToUpperInvariant(),15,Accent,bold:true);
             Text(new Rect(x,y+52,width,50),roadPlanError==null?"Building roads and farms":"Survey interrupted",30,Paper,bold:true);
-            Text(new Rect(x,y+105,width,24),draft.Code,16,Muted);
+            Text(new Rect(x,y+105,width,24),draft.Code,TextWidth(draft.Code,16)>width?13:16,Muted);
             Fill(new Rect(x,y+159,width,1),Line);
             if(roadPlanError==null)
             {

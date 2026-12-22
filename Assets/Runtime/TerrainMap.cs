@@ -96,7 +96,16 @@ namespace ProjectCounty.Foundation
         }
 
         readonly Dictionary<long,float> edits = new();
-        readonly Dictionary<long,float> baseSamples = new();
+        // The default long hash XORs X with Z, putting thousands of aligned
+        // terrain samples in the same buckets. Mix each axis independently.
+        sealed class GridKeys : IEqualityComparer<long>
+        {
+            public bool Equals(long a,long b)=>a==b;
+            public int GetHashCode(long key)=>unchecked(X(key)*73856093^Z(key)*19349663);
+        }
+        internal static readonly IEqualityComparer<long> SampleKeys=new GridKeys();
+        const int HeightPageSize=131072;
+        Dictionary<long,float> baseSamples=new(SampleKeys),olderSamples=new(SampleKeys);
         readonly List<Stroke> undo = new(), redo = new();
         readonly List<(int x,int z,float height)> brush = new();
         Stroke active;
@@ -154,7 +163,7 @@ namespace ProjectCounty.Foundation
             World=world;
             Roads.ExtentMetres=ExtentMetres;
             Roads.RegionalAccess=world?.Recipe.regionalRoads==true;
-            baseSamples.Clear();
+            baseSamples.Clear();olderSamples.Clear();
             WorldChanged?.Invoke();
         }
         public int EditCount => edits.Count;
@@ -281,8 +290,15 @@ namespace ProjectCounty.Foundation
         float BaseSample(long key,int x,int z)
         {
             if(baseSamples.TryGetValue(key,out float height))return height;
-            if(baseSamples.Count>=262144)baseSamples.Clear();
-            return baseSamples[key]=NaturalHeight(x*Spacing,z*Spacing);
+            // Keep the previous page warm when panning across a boundary.
+            // Only untouched samples from this exact GeneratedWorld qualify.
+            if(!olderSamples.TryGetValue(key,out height))height=NaturalHeight(x*Spacing,z*Spacing);
+            if(baseSamples.Count>=HeightPageSize)
+            {
+                olderSamples.Clear();
+                (baseSamples,olderSamples)=(olderSamples,baseSamples);
+            }
+            return baseSamples[key]=height;
         }
 
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);

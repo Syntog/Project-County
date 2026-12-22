@@ -116,7 +116,10 @@ namespace ProjectCounty.Foundation
                 else if(q>=0)grade=Math.Max(0,Level(i)-Level(q))/cell;
                 int area=drainage.Catchment(i);
                 float depth=Math.Clamp(1.3f+MathF.Sqrt(area)*.018f,1.3f,12);
-                return At(k,Level(i),FloorWidth(area,grade),Confinement(grade),turn,depth);
+                // The erosion slider changes the valley floor, independent
+                // of the river radius, grade and receiving water level.
+                float width=FloorWidth(area,grade)*(1+.4f*atlas.Erosion);
+                return At(k,Level(i),width,Confinement(grade),turn,depth);
             }
             Station Mouth(int i,Station channel)
             {
@@ -224,7 +227,7 @@ namespace ProjectCounty.Foundation
                 float areaWidth=FloorWidth(upstream,0);
                 float bend=Turn(Mean(row-side),s,Mean(row+side));
                 var current=new Station(pt.x,pt.z,atlas.Surface[id],s.R*cell,
-                    Math.Max(areaWidth,cell*(1.5f+s.R)),0,bend,9);
+                    Math.Max(areaWidth,cell*(1.5f+s.R))*(1+.4f*atlas.Erosion),0,bend,9);
                 if(k>0)list.Add(new Reach(lastStation,current,prior,id));
                 lastStation=current;prior=id;
             }

@@ -397,6 +397,32 @@ namespace ProjectCounty.Foundation
         string previewQuery="";
         int previewMatch;
         string retainedStartId;
+        bool advancedTerrain;
+        int advancedIndex;
+        static readonly (string label,string effect,string hint)[] TerrainOptions={
+            ("Relief","Raise hills and mountain peaks.","Watch peak elevation in the overview."),
+            ("Ruggedness","Add smaller ridges and hollows.","Zoom in on a slope to see the detail."),
+            ("Erosion","Widen valleys and soften steep banks.","Zoom in on a river bend."),
+            ("Moisture","Darken grass and enrich the soil.","Use the Fertility layer to compare."),
+            ("Forest cover","Increase the area covered by trees.","Look for darker patches on the map."),
+            ("Wetlands","Spread marshes across low banks.","Inspect a sheltered shore or floodplain."),
+            ("Coast complexity","Shape smaller bays and headlands.","Follow the edges of islands and coasts.")
+        };
+
+        ref int TerrainAmount(int index)
+        {
+            switch(index)
+            {
+                case 0:return ref draft.relief;
+                case 1:return ref draft.ruggedness;
+                case 2:return ref draft.erosion;
+                case 3:return ref draft.moisture;
+                case 4:return ref draft.forest;
+                case 5:return ref draft.wetlands;
+                case 6:return ref draft.coast;
+                default:throw new ArgumentOutOfRangeException(nameof(index));
+            }
+        }
         (GeneratedWorld world,MapPoint point)? pendingPreviewStart;
         bool showSoil,showStates,showBorders,showCities,confirmWorld,dragDivider;
         bool WorldSetupOpen=>draft!=null;
@@ -421,6 +447,8 @@ namespace ProjectCounty.Foundation
         void OpenWorldSetup()
         {
             CloseMenus();
+            advancedTerrain=false;
+            advancedIndex=0;
             showSoil=false;
             showStates=showBorders=showCities=true;
             previewSplit=.5f;
@@ -464,6 +492,8 @@ namespace ProjectCounty.Foundation
 
         void RequestPreview(bool immediate=false)
         {
+            if(draft.version<20)advancedTerrain=false;
+            if(!draft.HasOcean&&advancedIndex==6)advancedIndex=0;
             // Wait for the previous worker to wind down in UpdatePreview before
             // starting another large survey. Fast changes cannot queue up worlds.
             if(previewTask!=null&&buildCode!=draft.Code)previewCancel.Cancel();
@@ -696,6 +726,9 @@ namespace ProjectCounty.Foundation
         }
 
         GUIStyle seedField;
+#if COUNTY_CAPTURE_SMOKE
+        internal Action<string> CaptureWorldCode;
+#endif
 
         void DrawWorldControls(float x,float width,float height)
         {
@@ -734,52 +767,120 @@ namespace ProjectCounty.Foundation
             }
             else if(SetupButton(action,Time.unscaledTime<copyUntil?"Copied":"Copy code"))
             {
-                GUIUtility.systemCopyBuffer=draft.Code;
+                string shared=draft.Code;
+#if COUNTY_CAPTURE_SMOKE
+                if(CaptureWorldCode!=null)CaptureWorldCode(shared);
+                else
+#endif
+                    GUIUtility.systemCopyBuffer=shared;
                 copyUntil=Time.unscaledTime+1.25f;
             }
-            Text(new Rect(x,y+36,width,22),seedError??(SeedPending?$"Apply six digits or a PCW1–PCW{WorldRecipe.CurrentVersion} code.":draft.Code),
-                13,seedError==null?Muted:Warm);
+            // The entry scrolls while pasting. Keep the entire code visible
+            // below it, splitting before the advanced values on narrow screens.
+            string code=SeedPending?seedEntry.Trim():draft.Code;
+            string help=seedError??(SeedPending&&!code.StartsWith("PCW",StringComparison.OrdinalIgnoreCase)?
+                $"Apply six digits or a PCW1–PCW{WorldRecipe.CurrentVersion} code.":code);
+            if(TextWidth(help,13)>width&&help.Length>1)
+            {
+                int split=help.LastIndexOf("-A",StringComparison.OrdinalIgnoreCase);
+                if(split<12||help.Length-split<12)split=help.Length/2;
+                Text(new Rect(x,y+34,width,16),help[..split],13,Muted);
+                Text(new Rect(x,y+50,width,16),help[split..],13,Muted);
+            }
+            else Text(new Rect(x,y+36,width,22),help,13,seedError==null?Muted:Warm);
 
             y+=69+gap;
-            SetupSection(x,y,width,"LANDSCAPE");
-            y+=28;
-            float column=(width+6)*.5f;
-            for(int i=0;i<WorldTypes.Length;i++)
+            if(draft.version>=20)
             {
-                string type=WorldTypes[i];
-                var row=new Rect(x+(i%2)*column,y+(i/2)*30,column-6,28);
-                bool chosen=draft.type==type;
-                if(chosen)Fill(row,new Color32(255,190,64,22));
-                if(Hit(row)&&!chosen)
+                int changed=0;
+                for(int i=0;i<TerrainOptions.Length;i++)if(TerrainAmount(i)!=50)changed++;
+                float half=width*.5f;
+                if(Choice(new Rect(x,y,half,26),"Landscape",!advancedTerrain))advancedTerrain=false;
+                if(Choice(new Rect(x+half,y,half,26),changed==0?"Advanced":$"Advanced · {changed}",advancedTerrain))
+                    advancedTerrain=true;
+            }
+            else SetupSection(x,y,width,"LANDSCAPE");
+            if(advancedTerrain)DrawAdvanced();
+            else DrawBasic();
+
+            void DrawBasic()
+            {
+                y+=28;
+                float column=(width+6)*.5f;
+                for(int i=0;i<WorldTypes.Length;i++)
                 {
-                    draft=new WorldRecipe{version=draft.version,seed=draft.seed,type=type,counties=draft.counties,
-                        states=draft.states,conversion=draft.conversion,regionalRoads=draft.regionalRoads};
-                    RequestPreview(true);
+                    string type=WorldTypes[i];
+                    var row=new Rect(x+(i%2)*column,y+(i/2)*30,column-6,28);
+                    bool chosen=draft.type==type;
+                    if(chosen)Fill(row,new Color32(255,190,64,22));
+                    if(Hit(row)&&!chosen)
+                    {
+                        draft=new WorldRecipe{version=draft.version,seed=draft.seed,type=type,counties=draft.counties,
+                            states=draft.states,conversion=draft.conversion,regionalRoads=draft.regionalRoads};
+                        RequestPreview(true);
+                    }
+                    float cy=row.center.y;
+                    Fill(new Rect(row.x+7,cy-6,12,12),chosen?Accent:Border,6);
+                    Fill(new Rect(row.x+9,cy-4,8,8),Surface,4);
+                    if(chosen)Fill(new Rect(row.x+11,cy-2,4,4),Accent,2);
+                    Text(new Rect(row.x+27,row.y,row.width-27,28),new WorldRecipe{type=type}.TypeName,
+                        15,chosen?Warm:Paper,bold:chosen);
                 }
-                float cy=row.center.y;
-                Fill(new Rect(row.x+7,cy-6,12,12),chosen?Accent:Border,6);
-                Fill(new Rect(row.x+9,cy-4,8,8),Surface,4);
-                if(chosen)Fill(new Rect(row.x+11,cy-2,4,4),Accent,2);
-                Text(new Rect(row.x+27,row.y,row.width-27,28),new WorldRecipe{type=type}.TypeName,
-                    15,chosen?Warm:Paper,bold:chosen);
+                y+=130+gap;
+                SetupSection(x,y,width-74,"TERRAIN");
+                if(SetupLink(new Rect(x+width-70,y,70,24),"Reset all"))
+                {
+                    draft.rivers=draft.lakes=draft.hills=draft.ocean=50;
+                    for(int i=0;i<TerrainOptions.Length;i++)TerrainAmount(i)=50;
+                    RequestPreview();
+                }
+                y+=27;
+                Tune("Rivers",ref draft.rivers);
+                Tune("Lakes",ref draft.lakes);
+                Tune("Hills",ref draft.hills);
+                Tune("Ocean",ref draft.ocean,draft.HasOcean);
             }
-            y+=130+gap;
-            SetupSection(x,y,width-56,"TERRAIN");
-            if(SetupLink(new Rect(x+width-48,y,48,24),"Reset"))
+
+            void DrawAdvanced()
             {
-                draft.rivers=draft.lakes=draft.hills=draft.ocean=50;
-                RequestPreview();
+                y+=34;
+                for(int i=0;i<TerrainOptions.Length;i++,y+=25)
+                {
+                    bool available=i!=6||draft.HasOcean;
+                    var row=new Rect(x,y,width,25);
+                    if(available&&Hit(row))advancedIndex=i;
+                    bool chosen=advancedIndex==i;
+                    if(chosen)
+                    {
+                        Fill(row,new Color32(255,190,64,22));
+                        Fill(new Rect(x,y,3,25),Accent);
+                    }
+                    int amount=TerrainAmount(i);
+                    Text(new Rect(x+10,y,width-106,25),TerrainOptions[i].label,15,
+                        !available?Muted:chosen?Warm:Paper,bold:chosen);
+                    Text(new Rect(x+width-96,y,86,25),available?amount.ToString():"Inland map",14,
+                        available&&amount!=50?Warm:Muted,TextAnchor.MiddleRight);
+                }
+                y+=6+gap;
+                var option=TerrainOptions[advancedIndex];
+                SetupSection(x,y,width-56,option.label.ToUpperInvariant());
+                if(SetupLink(new Rect(x+width-48,y,48,24),"Reset")&&TerrainAmount(advancedIndex)!=50)
+                {
+                    TerrainAmount(advancedIndex)=50;
+                    RequestPreview();
+                }
+                y+=24;
+                Tune("Strength",ref TerrainAmount(advancedIndex));
+                Text(new Rect(x,y,width,19),option.effect,14,Paper);
+                Text(new Rect(x,y+19,width,19),option.hint,14,Muted);
+                y+=36;
             }
-            y+=27;
-            Tune("Rivers",ref draft.rivers);
-            Tune("Lakes",ref draft.lakes);
-            Tune("Hills",ref draft.hills);
-            Tune("Ocean",ref draft.ocean,draft.HasOcean);
 
             y+=13+gap;
             SetupSection(x,y,width,"WORLD SETTINGS");
             y+=29;
             string surveyNote=draft.version==WorldRecipe.CurrentVersion?"Dry land sets state and county counts.":
+                draft.version==19?$"Use PCW{WorldRecipe.CurrentVersion} for advanced terrain controls.":
                 draft.version==18?$"PCW{WorldRecipe.CurrentVersion} reshapes shores and the seabed.":
                 draft.version==17?$"PCW{WorldRecipe.CurrentVersion} changes rivers and lake outlets.":
                 draft.version==16?$"PCW{WorldRecipe.CurrentVersion} reshapes banks and confluences.":

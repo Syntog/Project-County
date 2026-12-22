@@ -20,6 +20,7 @@ namespace ProjectCounty.Foundation
             yield return null;
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
             var args=Environment.GetCommandLineArgs();
+            if(Array.IndexOf(args,"-terrainBenchmark")>=0)yield break;
             if(Array.IndexOf(args,"-housingScaleSmoke")>=0)
             {
                 try
@@ -725,31 +726,7 @@ namespace ProjectCounty.Foundation
                 QualitySettings.SetQualityLevel(Array.IndexOf(QualitySettings.names,medium?"Medium":"Ultra"),true);
                 QualitySettings.vSyncCount=0;
                 Application.targetFrameRate=-1;
-                // A level stretch inside dense woodland, independent of the current
-                // renderer. Use the same site for the uncut, edited and reloaded views.
-                MapPoint site=default;
-                double best=-1;
-                for(int j=96;j<WorldAtlas.Size-96;j+=9)
-                for(int i=96;i<WorldAtlas.Size-96;i+=9)
-                {
-                    int cell=j*WorldAtlas.Size+i;
-                    if(terrain.Atlas.Forest[cell]<93)continue;
-                    double x=(i+.5)*world.CellSize,z=(j+.5)*world.CellSize;
-                    var p=new MapPoint(x,z);
-                    if(terrain.Woodland(x,z)<.9f||terrain.Height(p)<15)continue;
-                    float total=0;
-                    for(int n=-2;n<=2;n++)
-                    for(int m=-2;m<=2;m++)
-                        total+=terrain.Woodland(x+110*m,z+110*n);
-                    if(total<22)continue;
-                    double grade=0;
-                    for(int s=-3;s<=3;s++)
-                        grade=Math.Max(grade,terrain.Gradient(new MapPoint(x+76*s,z)).magnitude);
-                    if(total-50*grade<=best||grade>.11)continue;
-                    best=total-50*grade;
-                    site=p;
-                }
-                Check(best>0,"No forest test site.");
+                var site=TerrainBenchmark.Site(terrain);
                 MapPoint At(double dx,double dz)=>new(site.X+dx,site.Z+dz);
                 void Aim(MapPoint point,float range,float pitch,float heading)
                 {
@@ -935,31 +912,8 @@ namespace ProjectCounty.Foundation
                     Aim(site,45000,90,0);
                     var prime=SettleTerrain();
                     while(prime.MoveNext())yield return prime.Current;
-                    Debug.Log($"Forest hardware {SystemInfo.processorType} / {SystemInfo.graphicsDeviceName} / {Screen.width}x{Screen.height} / {QualitySettings.names[QualitySettings.GetQualityLevel()]}");
-                    for(int run=0;run<3;run++)
-                    {
-                        const int steps=480;
-                        var ms=new double[steps];
-                        int trees=0,groups=0,shadows=0,triangles=0,draws=0;
-                        double previous=Time.realtimeSinceStartupAsDouble;
-                        for(int frameIndex=0;frameIndex<steps;frameIndex++)
-                        {
-                            float s=frameIndex/(steps-1f);
-                            float zoom=Mathf.SmoothStep(0,1,Mathf.Min(s,1-s)*2.75f);
-                            Aim(site,45000*Mathf.Pow(58f/45000,zoom),90-66*zoom,90+158*Mathf.SmoothStep(0,1,(s-.38f)*4));
-                            yield return null;
-                            double now=Time.realtimeSinceStartupAsDouble;
-                            ms[frameIndex]=(now-previous)*1000;previous=now;
-                            trees=Math.Max(trees,tiles.ForestCount);
-                            groups=Math.Max(groups,tiles.ForestGroups);
-                            shadows=Math.Max(shadows,tiles.ForestShadows);
-                            triangles=Math.Max(triangles,tiles.ForestTriangles);
-                            draws=Math.Max(draws,tiles.ForestDraws);
-                        }
-                        Array.Sort(ms);
-                        Debug.Log(FormattableString.Invariant(
-                            $"Forest run {run+1} p95={ms[(steps*95/100)-1]:F2} worst={ms[steps-1]:F2} trees={trees} groups={groups} tris={triangles} draws={draws} shadows={shadows}"));
-                    }
+                    var route=TerrainBenchmark.Route(tiles,site,Aim);
+                    while(route.MoveNext())yield return route.Current;
                     yield break;
                 }
                 var clearing=View("clearing",lot,211,62,15);
@@ -1903,6 +1857,56 @@ namespace ProjectCounty.Foundation
                         upgraded.Recipe.ExtentMetres==prior.Recipe.ExtentMetres&&upgraded.Atlas!=prior.Atlas,
                         "The terrain upgrade altered the old map, reused its atlas or changed the 500-mile extent.");
                     Shot("automatic-survey-"+suffix);
+                    // Pin the upgraded survey, change only the forest slider
+                    // and restore the original map through the actual controls.
+                    float gap=(h-750)/5,mid=chart.x*.5f,left=mid-controls*.5f;
+                    Click(right+summary*.5f-28,445+(h-750)*.75f+12);
+                    Check(Read<object>("reference")!=null,"Could not pin the PCW20 preview.");
+                    Click(mid+controls*.25f,188+gap*2);
+                    Check(Read<bool>("advancedTerrain"),"Advanced terrain tab missed.");
+                    void SelectSetting(int index)
+                    {
+                        Click(mid,221.5f+gap*2+25*index);
+                        Check(Read<int>("advancedIndex")==index,"Could not select terrain setting "+index);
+                    }
+                    for(int i=0;i<7;i++)SelectSetting(i);
+                    SelectSetting(4);
+                    Click(left+72+(controls-116)*.83f,429+gap*3);
+                    var adjusted=Read<WorldRecipe>("draft");
+                    var forestOnly=upgraded.Recipe.Copy();
+                    forestOnly.forest=adjusted.forest;
+                    Check(adjusted.forest>50&&adjusted.Code==forestOnly.Code&&!Ready(),
+                        "Forest slider did not isolate its setting or kept stale terrain.");
+                    while(!Ready())yield return null;
+                    var wooded=PreviewWorld();
+                    Check(wooded!=upgraded&&wooded.Recipe.Code==forestOnly.Code,"Forest preview was not regenerated.");
+                    Toggle(1);Toggle(2);Toggle(3);
+                    Shot("advanced-forest-"+suffix);
+                    Click(left+controls-25,402+gap*3);
+                    Check(Ready()&&PreviewWorld()==upgraded,"Reset did not restore the pinned world.");
+                    Click(right+65,445+(h-750)*.75f+46);
+                    Check(Read<object>("reference")==null,"Could not unpin the forest comparison.");
+
+                    const string tuned="PCW20-AR-440809-56-48-50-52-A065062047071083065080-U-R";
+                    Write("seedEntry",tuned);
+                    Click(left+controls-45,122+gap);
+                    Check(Read<WorldRecipe>("draft").Code==tuned,"Long terrain code did not apply.");
+                    while(!Ready())yield return null;
+                    CheckAutomaticSurvey(PreviewWorld());
+                    SelectSetting(6);
+                    Shot("advanced-code-"+suffix);
+                    // Intercept the button's output without touching the desktop clipboard.
+                    string copied=null;
+                    workshop.CaptureWorldCode=value=>copied=value;
+                    try {Click(left+controls-45,122+gap);}
+                    finally {workshop.CaptureWorldCode=null;}
+                    Check(copied==tuned&&WorldRecipe.TryParse(copied,out var replay)&&replay.Code==PreviewWorld().Recipe.Code,
+                        "Copy code lost the tuned terrain or road and farmland options.");
+                    Click(mid-controls*.25f,188+gap*2);
+                    Click(left+controls-25,345+gap*3);
+                    Check(!Read<bool>("advancedTerrain")&&Read<WorldRecipe>("draft").Code=="PCW20-AR-440809-50-50-50-50-U-R",
+                        "Reset all changed the preset or left advanced controls active.");
+                    Debug.Log("Advanced terrain controls passed. Pinned forest comparison, reset, apply, copy and preset defaults.");
                     Click(chart.x*.5f-controls*.5f+44,h-40);
                     Check(Read<object>("draft")==null,"Cancel failed.");
                     yield break;

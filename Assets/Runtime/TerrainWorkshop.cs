@@ -89,6 +89,9 @@ namespace ProjectCounty.Foundation
 
         void Awake()
         {
+            int quality=Array.IndexOf(QualityNames,PlayerPrefs.GetString(QualityPreference,""));
+            if(quality>=0&&Array.IndexOf(Environment.GetCommandLineArgs(),"-screen-quality")<0)
+                QualitySettings.SetQualityLevel(quality,true);
             saves=new GameSaves(Application.persistentDataPath);
             debugHistory=new WorkshopDebugHistory();
             LoadHudArt();
@@ -101,6 +104,8 @@ namespace ProjectCounty.Foundation
             for(int x=0;x<128;x++)
                 titleShade.SetPixel(x,0,new Color(.035f,.065f,.08f,.74f*Mathf.Pow(1-x/127f,2.2f)));
             titleShade.Apply(false,true);
+            if(Application.isBatchMode&&Array.IndexOf(Environment.GetCommandLineArgs(),"-terrainBenchmark")>=0)
+                StartCoroutine(RunTerrainBenchmark(Array.IndexOf(Environment.GetCommandLineArgs(),"-denseForest")>=0));
         }
 
         // Enter from Update, after the setup screen has released its IMGUI controls.
@@ -492,7 +497,8 @@ namespace ProjectCounty.Foundation
                 if(Input.GetKeyDown(KeyCode.Space))TogglePause();
                 if(Input.GetKeyDown(KeyCode.Escape))
                 {
-                    if(debugMenu)debugMenu=false;
+                    if(qualityMenu)qualityMenu=false;
+                    else if(debugMenu)debugMenu=false;
                     else if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
                     else if(governmentOpen)CloseGovernment();
@@ -1206,12 +1212,28 @@ namespace ProjectCounty.Foundation
             if(brandLogo)GUI.DrawTexture(new Rect(left-4,top+7*scale,69*scale,69*scale),brandLogo,ScaleMode.ScaleToFit);
             GUI.Label(new Rect(left+logoWidth-4,top,width-left-logoWidth,87*scale),label,title);
             title.fontSize=previousSize;
+            if(qualityMenu)
+            {
+                float button=750f/(QualityNames.Length+1);
+                for(int i=0;i<QualityNames.Length;i++)
+                    if(GUI.Button(new Rect(left+i*button*scale,top+91*scale,(button-5)*scale,43*scale),
+                        QualityNames[i],i==QualitySettings.GetQualityLevel()?activeAction:action))
+                    {
+                        ChooseQuality(i);
+                        qualityMenu=false;
+                    }
+                if(GUI.Button(new Rect(left+QualityNames.Length*button*scale,top+91*scale,(button-5)*scale,43*scale),
+                    "Back",action))qualityMenu=false;
+                return;
+            }
             if(GUI.Button(new Rect(left,top+91*scale,180*scale,43*scale),"New world",activeAction))
                 OpenWorldSetup();
             if(GUI.Button(new Rect(left+190*scale,top+91*scale,180*scale,43*scale),"Cedar Coast",action))
                 openWorkshop=true;
             if(GUI.Button(new Rect(left+380*scale,top+91*scale,180*scale,43*scale),"Load game",action))
                 OpenSaveMenu(SaveMenu.Load);
+            if(GUI.Button(new Rect(left+570*scale,top+91*scale,180*scale,43*scale),
+                "Graphics  ·  "+QualityNames[QualitySettings.GetQualityLevel()],action))qualityMenu=true;
         }
 
         void DrawBoundaryLabels()

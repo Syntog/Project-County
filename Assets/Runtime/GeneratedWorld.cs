@@ -417,6 +417,7 @@ namespace ProjectCounty.Foundation
             };
             float side=Smooth(Clamp((slope-.045f)*5));
             float strength=(.8f+Recipe.hills*.004f)*(rolling+side*Math.Min(10,13*slope));
+            strength*=1+.65f*Atlas.Ruggedness;
             float relief=3.4f*Fold(191,327)+1.28f*Fold(81,328)+
                 .42f*Noise(p,q,41,329)+.17f*Noise(a,b,22,330);
 
