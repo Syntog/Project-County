@@ -22,7 +22,7 @@ namespace ProjectCounty.Foundation
         public int speed,resumeSpeed=1;
         public float range,heading,pitch;
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
-        public bool showFertility,structureOverlay,waterDepthOverlay,shorelineOverlay;
+        public bool showFertility,structureOverlay,streetPlanOverlay,waterDepthOverlay,shorelineOverlay;
         public bool stateLines,settlementLines;
         public int planningMask,legendIndex;
 
@@ -663,6 +663,10 @@ namespace ProjectCounty.Foundation
             Farms.Replace(file.farms,seconds,file.farmSchedule);
             Towns.RefreshEconomy();
             Changed?.Invoke(new SampleArea(0,0,SampleCount,SampleCount));
+            // This redraw is not a player edit. Resume each saved survey on
+            // the same review, including completed surveys with no candidates.
+            if(file.towns!=null)foreach(var record in file.towns)
+                Towns.Towns[record.id].PlanDirty=!record.planSurveyed;
             beforeReloaded?.Invoke();
             Reloaded?.Invoke();
             return file.water;

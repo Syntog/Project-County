@@ -238,6 +238,7 @@ namespace ProjectCounty.Foundation
             town.policy.outline=outline;
             town.policy.awaitingDevelopment=true;
             town.Limits=town.Limits.WithOutline(outline);
+            town.PlanDirty=true;
             town.Review?.End();town.Review=null;
             town.Frontage.Reset();
             foreach(var block in Blocks)

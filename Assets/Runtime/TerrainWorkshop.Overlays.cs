@@ -30,6 +30,7 @@ namespace ProjectCounty.Foundation
         {
             int count=(SoilVisible?1:0)+(structureOverlay?1:0)+(waterDepthOverlay?1:0)+(shorelineOverlay?1:0);
             if(surveyOpen)count++;
+            if(streetPlanOverlay)count++;
             if(map.World?.States!=null)
             {
                 if(boundaries.StateLines)count++;
@@ -41,7 +42,7 @@ namespace ProjectCounty.Foundation
 
         void ClearOverlays()
         {
-            waterDepthOverlay=shorelineOverlay=structureOverlay=false;
+            waterDepthOverlay=shorelineOverlay=structureOverlay=streetPlanOverlay=false;
             surveyOpen=false;
             tiles.Fertility=showFertility=false;
             if(map.World?.States!=null)
@@ -57,7 +58,8 @@ namespace ProjectCounty.Foundation
             BoundaryGroup=>boundaries.Visible||boundaries.StateLines||boundaries.SettlementLines,
             PlanningGroup=>planningMask!=0,
             WaterGroup=>waterDepthOverlay||shorelineOverlay,
-            _=>LayerOn(OverlayGroups[i].layer)||(i==RoadGroup&&structureOverlay)||(i==TerrainGroup&&(SoilVisible||surveyOpen))
+            RoadGroup=>roadOverlay||structureOverlay||streetPlanOverlay,
+            _=>LayerOn(OverlayGroups[i].layer)||(i==TerrainGroup&&(SoilVisible||surveyOpen))
         };
 
         Rect OverlayTabRect(int i)
@@ -76,7 +78,8 @@ namespace ProjectCounty.Foundation
 
             int rows=overlayCategory switch {
                 PlanningGroup=>PlanningTitles.Length,
-                RoadGroup or WaterGroup=>2,
+                RoadGroup=>3,
+                WaterGroup=>2,
                 BoundaryGroup when map.World?.States!=null=>3,
                 TerrainGroup when map.IsProcedural=>3,
                 _=>1
@@ -86,7 +89,8 @@ namespace ProjectCounty.Foundation
                 TerrainGroup when SoilVisible=>31,
                 PhaseGroup when cityPhases.enabled=>172,
                 BoundaryGroup when map.World?.States!=null=>StateRow*(3+map.World.States.Areas.Count),
-                RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0),
+                RoadGroup=>(roadOverlay?76:0)+(structureOverlay?28:0)+(streetPlanOverlay?102:0)+
+                    (streetPlanOverlay&&roadOverlay?44:0),
                 WaterGroup when waterDepthOverlay=>31,
                 _=>0
             };
@@ -159,6 +163,22 @@ namespace ProjectCounty.Foundation
                 if(overlayCategory==RoadGroup)
                 {
                     if(Option("Bridges and tunnels",structureOverlay))structureOverlay=!structureOverlay;
+                    if(Option("City street plans",streetPlanOverlay))streetPlanOverlay=!streetPlanOverlay;
+                    if(streetPlanOverlay)
+                    {
+                        if(roadOverlay)
+                        {
+                            Text(new Rect(x+13,y,218,22),"CITY STREET PLANS",11,Accent,bold:true);
+                            y+=22;
+                        }
+                        DrawStreetPlanKey(x,y);
+                        y+=102;
+                        if(roadOverlay)
+                        {
+                            Text(new Rect(x+13,y,218,22),"ROAD NETWORK",11,Accent,bold:true);
+                            y+=22;
+                        }
+                    }
                     if(roadOverlay)
                     {
                         Key(0,0,"Highway",RoadType.RegionalHighway);

@@ -13,7 +13,8 @@ namespace ProjectCounty.Foundation
         const string Keyword="COUNTY_CITY_PHASES";
         Material material;
         JurisdictionMap catalog;
-        ComputeBuffer cells,indices,cities,edges;
+        ComputeBuffer cells,indices,cities,edges,phaseRanges,phaseValues;
+        int phaseRevision=-1;
         internal MapPoint Origin { get; set; }
 
         internal void Initialize(TerrainMap terrain,Material ground)
@@ -28,6 +29,7 @@ namespace ProjectCounty.Foundation
             if(!material)return;
             if(!material.IsKeywordEnabled(Keyword))material.EnableKeyword(Keyword);
             if(catalog!=map.Jurisdictions)IndexCities(map.Jurisdictions);
+            if(phaseRevision!=map.Towns.PhaseRevision)UploadActivity();
         }
 
         void OnDisable()
@@ -71,14 +73,34 @@ namespace ProjectCounty.Foundation
                 JurisdictionMap.Area.PhaseCoreBoost,JurisdictionMap.Area.PhaseTransitionEnd));
             material.SetVector("_PhaseCore",new Vector4(JurisdictionMap.Area.PhaseCoreStart,JurisdictionMap.Area.PhaseCoreEnd,0,0));
             catalog=next;
+            phaseRevision=-1;
+        }
+
+        void UploadActivity()
+        {
+            var ranges=new List<Vector3Int>();
+            var values=new List<float>();
+            foreach(var city in catalog.Areas)
+            {
+                if(!city.IsCity)continue;
+                var field=city.LocalActivity?.Field;
+                ranges.Add(new Vector3Int(values.Count,field?.Width??0,field?.Height??0));
+                if(field!=null)values.AddRange(field.Values);
+            }
+            Upload(ref phaseRanges,"_PhaseRanges",ranges.ToArray(),12);
+            Upload(ref phaseValues,"_PhaseValues",values.ToArray(),4);
+            phaseRevision=map.Towns.PhaseRevision;
         }
 
         int Cell(double value)=>Mathf.Clamp((int)(value*GridSize/map.ExtentMetres),0,GridSize-1);
 
         void Upload<T>(ref ComputeBuffer buffer,string property,T[] data,int stride) where T:struct
         {
-            buffer?.Release();
-            buffer=new ComputeBuffer(Mathf.Max(data.Length,1),stride);
+            if(buffer==null||buffer.count<data.Length)
+            {
+                buffer?.Release();
+                buffer=new ComputeBuffer(Mathf.Max(data.Length,1),stride);
+            }
             if(data.Length>0)buffer.SetData(data);
             material.SetBuffer(property,buffer);
         }
@@ -86,6 +108,7 @@ namespace ProjectCounty.Foundation
         void OnDestroy()
         {
             cells?.Release();indices?.Release();cities?.Release();edges?.Release();
+            phaseRanges?.Release();phaseValues?.Release();
         }
     }
 }

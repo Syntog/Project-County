@@ -82,6 +82,7 @@ namespace ProjectCounty.Foundation
             public TownHome[] townHomes;
             public TownHome townHome;
             public TownGrowthDecision townDecision;
+            public PlannedStreet[] streetPlan;
             public bool townStalled;
             public FarmRecord farm;
             public FarmRecord[] farms;
@@ -160,7 +161,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=43; // Peers must reproduce all PCW20 terrain settings.
+        const int ProtocolVersion=44; // PCW20 terrain settings, street plans and multi-road projects.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -212,6 +213,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Built+=PublishBuiltRoad;
             map.Roads.FarmAccessBuilt+=PublishFarmAccess;
             map.Towns.Changed+=PublishTown;
+            map.Towns.StreetPlanChanged+=PublishStreetPlan;
             map.Towns.RuralAdded+=PublishRural;
             map.Towns.MunicipalityChanged+=PublishMunicipality;
             map.Farms.Changed+=PublishFarm;
@@ -442,7 +444,7 @@ namespace ProjectCounty.Foundation
                 if(generatedRoads.Busy&&message.kind is ("road-add" or "road-built" or "road-remove" or
                     "farm-founded" or "farm-divided" or "farm-operator" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
                     or "ready" or "farms" or "farm-parcels" or "workplaces" or "rural" or "rural-progress"
-                    or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "city-policy"))
+                    or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "street-plan" or "city-policy"))
                 {
                     if(deferredRoadMessages.Count>=1024)throw new ArgumentException("Too many queued road updates.");
                     deferredRoadMessages.Enqueue(packet);
@@ -529,6 +531,7 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="city-policy")map.Towns.ReceiveMunicipality(message.requestId,message.municipality);
                 else if(message.kind=="town-growth")
                     map.Towns.ReceiveGrowth(message.townDecision,message.townHome,message.townStalled);
+                else if(message.kind=="street-plan")map.Towns.ReceiveStreetPlan(message.requestId,message.streetPlan);
                 else if(message.kind=="town-start")
                 {
                     if(incomingTown!=null||message.town==null||
@@ -807,6 +810,15 @@ namespace ProjectCounty.Foundation
             }
             status=kind==IndustryKind.Plaza?"Factory plaza opened":"Factory opened";
             return true;
+        }
+
+        // A survey can finish before its housing review. Replicate it even if
+        // the player pauses or edits the terrain before the next house goes up.
+        void PublishStreetPlan(TownSimulation.Town town)
+        {
+            if(loadingSave||!IsHost||ready.Count==0)return;
+            byte[] packet=Encode(new Message{kind="street-plan",requestId=town.Id,streetPlan=town.plans});
+            foreach(Peer peer in ready)peer.Send(packet);
         }
 
         void PublishTown(TownSimulation.Town town)
@@ -1275,6 +1287,7 @@ namespace ProjectCounty.Foundation
             map.Roads.Built-=PublishBuiltRoad;
             map.Roads.FarmAccessBuilt-=PublishFarmAccess;
             map.Towns.Changed-=PublishTown;
+            map.Towns.StreetPlanChanged-=PublishStreetPlan;
             map.Towns.RuralAdded-=PublishRural;
             map.Towns.MunicipalityChanged-=PublishMunicipality;
             map.Farms.Changed-=PublishFarm;

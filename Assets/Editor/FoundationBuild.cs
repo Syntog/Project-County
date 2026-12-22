@@ -48,6 +48,10 @@ public static class FoundationBuild
         RegionalRoadCheck.VerifySwitchbacks();
         RegionalRoadCheck.VerifyEntrances();
         VerifyTownGrowth();
+        RoadNetwork.VerifyTurnarounds();
+        TownSimulation.VerifyEconomicPhases();
+        TownSimulation.VerifyStreetReservations();
+        CityRoadCheck.Verify();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();
         VerifyThroughRoadGrowth();

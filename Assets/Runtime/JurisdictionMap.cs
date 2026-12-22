@@ -49,6 +49,19 @@ namespace ProjectCounty.Foundation
             internal const float PhaseCoreBoost=1.8f,PhaseTransitionEnd=.5f;
             internal const float PhaseCoreStart=.075f,PhaseCoreEnd=.15f;
             internal readonly float PhaseAngle;
+            // The survey can be shared by several games. Only a private copy of
+            // a developed city ever receives a live, per-simulation phase field.
+            internal sealed class Activity
+            {
+                internal volatile TownSimulation.PhaseField Field;
+            }
+            internal Activity LocalActivity;
+            internal Area WithActivity()
+            {
+                var copy=(Area)MemberwiseClone();
+                copy.LocalActivity=new Activity();
+                return copy;
+            }
             internal readonly double minX,minZ,maxX,maxZ;
             internal TerrainMap.SampleArea SampleBounds=>new(
                 (int)Math.Floor(minX/TerrainMap.Spacing),(int)Math.Floor(minZ/TerrainMap.Spacing),
@@ -158,7 +171,9 @@ namespace ProjectCounty.Foundation
                 // back to the original curve by the midpoint.
                 float inner=Mathf.Max(0,1-phase/PhaseTransitionEnd);
                 float ramp=Mathf.SmoothStep(0,1,Mathf.InverseLerp(PhaseCoreStart,PhaseCoreEnd,phase));
-                return phase*(1+PhaseCoreBoost*ramp*inner*inner);
+                phase*=1+PhaseCoreBoost*ramp*inner*inner;
+                var field=LocalActivity?.Field;
+                return field==null?phase:phase/(1+field.Sample(point));
             }
 
             internal bool Overlaps(Area other)
@@ -247,8 +262,11 @@ namespace ProjectCounty.Foundation
                 if(original==null)areas.Add(area.Describe(borders.Count));
                 else areas[areas.FindIndex(item=>item.id==area.Id)]=area.Describe(borders.Count);
             }
-            return areas==null?this:new JurisdictionMap(new Definition{mapId=MapId,zoomScale=ZoomScale,
+            if(areas==null)return this;
+            var result=new JurisdictionMap(new Definition{mapId=MapId,zoomScale=ZoomScale,
                 borders=borders.ToArray(),areas=areas.ToArray()},derived:true);
+            foreach(var town in towns)result.Find(town.Limits.Id).LocalActivity=town.Limits.LocalActivity;
+            return result;
         }
         public string ToJson()=>JsonUtility.ToJson(definition);
 

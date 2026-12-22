@@ -119,6 +119,19 @@ namespace ProjectCounty.Foundation
             void VerifyCopy(TerrainMap copy)
             {
                 var current=copy.Towns.ExportRural();
+                var otherTown=copy.Towns.Towns[1];
+                Check(local.Roads.Count==otherTown.Roads.Count&&local.PlannedStreets.Count==otherTown.PlannedStreets.Count,
+                    "Street or proposal count changed.");
+                for(int i=0;i<local.Roads.Count;i++)
+                    Check(local.Roads[i]==otherTown.Roads[i]&&copy.Roads.Roads.ContainsKey(local.Roads[i]),
+                        "The town lost a built street.");
+                for(int i=0;i<local.PlannedStreets.Count;i++)
+                {
+                    var a=local.PlannedStreets[i];var b=otherTown.PlannedStreets[i];
+                    Check(a.type==b.type&&a.project==b.project&&a.leg==b.leg&&a.next==b.next&&a.reason==b.reason&&
+                        a.turnaround==b.turnaround&&a.width==b.width&&SamePoint(a.Start,b.Start)&&SamePoint(a.End,b.End),
+                        "The town plan changed.");
+                }
                 Check(copy.Towns.Towns[1].Residents==residents&&TownSimulation.ValidRural(current)&&
                     current.properties.Length==properties.properties.Length,"The rural census or property count changed.");
                 foreach(var site in properties.properties)

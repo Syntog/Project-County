@@ -112,10 +112,13 @@ public static class EconomyCheck
             if(active.HouseholdCount>=active.HouseholdTarget)break;
             stalled=active.Stalled?stalled+1:0;
         }
-        Require(map.Towns.Towns.Count==1&&map.Roads.Roads.Count==roads,
-            "Expected one autonomous settlement on the original road network.");
+        Require(map.Towns.Towns.Count==1,"Expected one autonomous settlement.");
         var town=map.Towns.Towns[1];
+        Require(map.Roads.Roads.Count==roads+town.Roads.Count-1,
+            "A road was duplicated or created outside the employment settlement.");
+        int settledRoads=map.Roads.Roads.Count;
         for(int i=0;i<4;i++)map.Towns.Advance(time+=5.1,_=>false);
+        Require(map.Roads.Roads.Count==settledRoads,"The town built streets after satisfying demand.");
         Debug.Log($"{kind} drew {town.HouseholdCount}/{town.HouseholdTarget} households in " +
             $"{town.Homes.Count} buildings. Desirability {local.Score}/100. {town.LastDecision.reason}");
         Require(town.Automatic&&town.Homes.Count>0&&town.HouseholdCount==town.HouseholdTarget&&
@@ -147,22 +150,25 @@ public static class EconomyCheck
         Road(-300,135,300,135);
         Require(session.PlaceIndustry(At(0,24),IndustryKind.Factory),"Access fixture could not place a factory.");
         double time=session.Clock.Seconds;
-        void Run(int steps)
+        void Run(int steps,bool flooded=false)
         {
-            for(int i=0;i<steps;i++)map.Towns.Advance(time+=5.1,_=>false);
+            for(int i=0;i<steps;i++)map.Towns.Advance(time+=5.1,p=>flooded&&
+                (Math.Abs(p.X-center.X)>86||Math.Abs(p.Z-center.Z)>41&&Math.Abs(p.Z-center.Z-135)>34));
         }
-        Run(32);
+        // With open ground, the town now supplies its own streets. Isolate the
+        // disconnected frontage behind flooding until the water recedes.
+        Run(32,true);
         var town=map.Towns.Towns[1];
         int constrained=town.HouseholdCount;
         Require(town.Stalled&&constrained<town.HouseholdTarget,"Growth ignored a lack of connected frontage.");
         foreach(var home in town.Homes)Require(home.parcel.roadId==1,"Housing jumped to a disconnected road.");
-        Road(85,0,235,0);
-        Road(235,0,235,135);
-        Run(38);
-        Require(town.HouseholdCount>constrained,"Connecting more land did not restart growth.");
+        Run(45);
+        Require(town.HouseholdCount>constrained&&town.Roads.Count>1,
+            "The town did not build its own streets and restart growth as the water receded.");
         int original=town.HouseholdTarget;
         var before=map.Towns.EconomyAt(center);
-        Require(session.PlaceIndustry(At(-248,155),IndustryKind.Factory),"An additional employer could not open.");
+        if(!session.PlaceIndustry(At(-248,155),IndustryKind.Factory))
+            Require(session.PlaceIndustry(At(248,155),IndustryKind.Factory),"An additional employer could not open.");
         var after=map.Towns.EconomyAt(center);
         Require(after.Score>before.Score&&after.Score<=100&&town.HouseholdTarget==original*2,
             "Nearby jobs did not raise desirability and housing demand.");

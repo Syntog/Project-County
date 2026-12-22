@@ -519,6 +519,7 @@ namespace ProjectCounty.Foundation
         bool CommitFarm(MapPoint home,Vector2 facing,float angle,Paths64 first,Paths64 second,int road,
             IReadOnlyList<RoadRequest> requests,Func<MapPoint,bool> wet,bool terrainFollowing=false,List<RoadRecord> surveyed=null)
         {
+            if(map.Towns.DriveCrossesReservation(home,FarmPlotGeometry.Move(home,facing,22),3.3f))return false;
             int id=nextId;
             float heading=Mathf.Atan2(facing.x,facing.y)*Mathf.Rad2Deg;
             var parcels=StarterParcels(id,first,second,angle);
@@ -534,7 +535,7 @@ namespace ProjectCounty.Foundation
             {
                 bool shortDrive=requests?.Count==1;
                 double limit=shortDrive?4:14;
-                if(path.GradePercent>(surveyed!=null?12.4:shortDrive?9:14))return false;
+                if(path.GradePercent>(surveyed!=null?12.4:shortDrive?9:14)||map.Towns.FarmLaneReserved(path))return false;
                 foreach(var point in path.Stations)
                     if(!path.OnSpan(point.Distance)&&(!Dry(point.Point,wet)||Math.Abs(point.Height-map.GroundHeight(point.Point))>limit))
                         return false;

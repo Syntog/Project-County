@@ -58,6 +58,7 @@ namespace ProjectCounty.Foundation
     public struct RoadRecord
     {
         public int id,startRoadId,endRoadId;
+        public bool stagedArterial;
         public RoadType type;
         public double x0,z0,x1,z1,bendX,bendZ,controlX,controlZ,viaX,viaZ;
         public float y0,y1;
@@ -65,6 +66,7 @@ namespace ProjectCounty.Foundation
         public bool curved,cubic,loop;
         public bool generated;
         public bool farmConnector;
+        public bool turnaround;
         public RoadStructure structure;
         public float lift,spanStart,spanEnd;
         public float[] groundProfile;
@@ -84,6 +86,10 @@ namespace ProjectCounty.Foundation
         public double x0,z0,x1,z1,bendX,bendZ;
         public bool curved;
         public int parallelTo,fromRoadEnd;
+        // A surveyed street may start at an existing endpoint as a T-junction.
+        // Preserve its surveyed bearing instead of bending it into a continuation.
+        internal bool surveyed,stagedArterial;
+        internal bool turnaround;
         public RoadStructure structure;
         public float lift;
         public float offset;
@@ -99,6 +105,8 @@ namespace ProjectCounty.Foundation
     {
         internal const float MaximumFootprint=125;
         public const float MaximumSpacing=220;
+        // Radius to the outside of the sidewalk at a local cul-de-sac.
+        public const float TurnaroundRadius=14;
         const float SnapDistance=25,MaximumLength=6500;
         const float EndpointSnapDistance=12;
         const double BucketSize=128;
@@ -117,6 +125,9 @@ namespace ProjectCounty.Foundation
         {
             public readonly RoadRecord Road;
             public RoadProfile Profile=>RoadProfile.For(Road.type);
+            // A two-lane first stage leaves the future sidewalks outside the
+            // developable parcel, even across a save or a late multiplayer join.
+            internal float LandHalfWidth=>Road.stagedArterial?RoadProfile.For(RoadType.Arterial).HalfWidth:Profile.HalfWidth;
             public readonly Station[] Stations;
             public readonly TerrainMap.SampleArea Area;
             internal readonly List<Junction> Junctions=new();
@@ -177,7 +188,7 @@ namespace ProjectCounty.Foundation
                         GradePercent=Math.Max(GradePercent,100*Math.Abs(Stations[i].Height-prev.Height)/Math.Max(.01f,a.Distance-prev.Distance));
                     }
                 }
-                if(!Structured)GradePercent=Mathf.Abs(road.y1-road.y0)*100/Length;
+                if(!Structured)GradePercent=Mathf.Abs(road.y1-road.y0)*100/GradeLength;
                 Area=new TerrainMap.SampleArea((int)Math.Floor((minX-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Floor((minZ-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Ceiling((maxX+MaximumFootprint)/TerrainMap.Spacing),
@@ -219,9 +230,12 @@ namespace ProjectCounty.Foundation
                     (point.X-nearest.Point.X)*nearest.Direction.y);
             }
 
+            // Keep one full station level before the curb turns.
+            float GradeLength=>Road.turnaround?Mathf.Max(1,Length-TurnaroundRadius-5):Length;
+
             internal float BaseElevation(float travel)
             {
-                float ratio=Length>0?Mathf.Clamp01(travel/Length):0;
+                float ratio=Length>0?Mathf.Clamp01(travel/GradeLength):0;
                 if(Structured)return Mathf.Lerp(Road.y0,Road.y1,ratio)+
                     (Road.structure==RoadStructure.Bridge?1:-1)*Rise(Length,travel,Road.lift,Road.generated);
                 if(Road.groundProfile is not {Length:>=2})return Mathf.Lerp(Road.y0,Road.y1,ratio);
@@ -347,8 +361,13 @@ namespace ProjectCounty.Foundation
                 !ValidPoint(road.BaseStart,extent)||!ValidPoint(road.BaseEnd,extent)||!ValidPoint(road.Start,extent)||!ValidPoint(road.End,extent)||
                 Distance(road.Start,road.End)<(road.type==RoadType.Interstate?45:Math.Max(12,RoadProfile.For(road.type).HalfWidth*2.55))||
                 Distance(road.Start,road.End)>(road.generated||road.farmConnector?14000:MaximumLength))return false;
+            if(road.stagedArterial&&(road.type!=RoadType.Collector||road.curved||road.structure!=RoadStructure.Surface))return false;
             if(road.farmConnector&&(road.type!=RoadType.RuralGravel||road.lateralOffset!=0||
                 road.curved&&(!road.generated||!road.cubic)))return false;
+            if(road.turnaround&&(road.type!=RoadType.LocalStreet||road.endRoadId!=0||road.structure!=RoadStructure.Surface||
+                road.generated||road.lateralOffset!=0||Distance(road.Start,road.End)<3*TurnaroundRadius||
+                road.End.X<TurnaroundRadius||road.End.Z<TurnaroundRadius||
+                road.End.X>extent-TurnaroundRadius||road.End.Z>extent-TurnaroundRadius))return false;
             if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector)||road.groundProfile.Length is <2 or >256||
                 Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
@@ -411,6 +430,8 @@ namespace ProjectCounty.Foundation
         public Blueprint Plan(TerrainMap map,RoadRequest request,Func<MapPoint,bool> wet)
         {
             if(!RoadProfile.Valid(request.type))return new Blueprint(null,"Choose a road type.");
+            if(request.turnaround&&(request.type!=RoadType.LocalStreet||request.parallelTo!=0||
+                request.structure!=RoadStructure.Surface))return new Blueprint(null,"A turnaround needs a local surface street.");
             var profile=RoadProfile.For(request.type);
             if(request.parallelTo!=0)
             {
@@ -423,6 +444,7 @@ namespace ProjectCounty.Foundation
                 parallel.id=0;
                 parallel.startRoadId=parallel.endRoadId=0;
                 parallel.generated=false;parallel.farmConnector=false;parallel.groundProfile=null;
+                parallel.turnaround=false;parallel.stagedArterial=false;
                 parallel.lateralOffset+=request.offset;
                 if(!ValidShape(parallel,ExtentMetres))return new Blueprint(null,"The offset road would extend outside the map.");
                 parallel.y0=map.GroundHeight(parallel.Start)+.45f;
@@ -441,6 +463,7 @@ namespace ProjectCounty.Foundation
             }
             var bSnap=FindConnection(end);
             bool joinsStart=aSnap.Id!=0,joinsEnd=bSnap.Id!=0;
+            if(request.turnaround&&joinsEnd)return new Blueprint(null,"A turnaround needs an open end.");
             if(joinsStart)start=aSnap.Point;
             if(joinsEnd)end=bSnap.Point;
             var control=new MapPoint(request.bendX,request.bendZ);
@@ -452,10 +475,11 @@ namespace ProjectCounty.Foundation
                     control=Along(join.Point,join.Outward,handle.magnitude);
             }
             var road=new RoadRecord{type=request.type,startRoadId=aSnap.Id,endRoadId=bSnap.Id,x0=start.X,z0=start.Z,x1=end.X,z1=end.Z,
+                turnaround=request.turnaround,stagedArterial=request.stagedArterial,
                 bendX=request.curved?control.X:0,bendZ=request.curved?control.Z:0,
                 curved=request.curved,y0=joinsStart?aSnap.Height:map.GroundHeight(start)+.45f,
                 y1=joinsEnd?bSnap.Height:map.GroundHeight(end)+.45f};
-            SmoothJoin(ref road,aSnap,bSnap,control);
+            if(!request.surveyed)SmoothJoin(ref road,aSnap,bSnap,control);
             if(!ValidShape(road,ExtentMetres))return new Blueprint(null,"Choose a longer segment or adjust its endpoints.");
             return Design(map,road,request,wet);
         }
@@ -468,6 +492,8 @@ namespace ProjectCounty.Foundation
                 path.CurveAngle>profile.RecommendedTurn?"Above the recommended turn angle for this road.":null;
             var contacts=FindContacts(path);
             if(preview)AttachPreview(path,contacts);
+            if(road.turnaround&&!FitsTurnaround(map,path,wet))
+                return new Blueprint(path,"The turnaround needs clear, dry, nearly level ground.");
             for(int i=0;i<path.Stations.Length;i++)
             {
                 Station station=path.Stations[i];
@@ -491,7 +517,7 @@ namespace ProjectCounty.Foundation
                     CrossesWater(map,path,station,right,wet))
                     return new Blueprint(path,road.structure==RoadStructure.Bridge?
                         "Raise the bridge or move both ends farther inland.":"Water crossing needs a bridge.");
-                if(OverlapsPavement(path,station,contacts))
+                if(OverlapsPavement(path,station,contacts)||turnarounds!=0&&i>0&&HitsTurnaround(new Span(path,i-1)))
                     return new Blueprint(path,"This alignment overlaps existing pavement. Move it or make a clearer junction.");
             }
             return new Blueprint(path,null,warning);
@@ -530,7 +556,7 @@ namespace ProjectCounty.Foundation
             if(!buckets.TryGetValue(Key(Bucket(p.X),Bucket(p.Z)),out var spans))return null;
             foreach(Span span in spans)
             {
-                double distance=Project(span,p,out float t);
+                double distance=SurfaceDistance(span,p,out float t,out _);
                 if(distance>=nearest)continue;
                 nearest=distance;best=span.Path;
                 Station a=best.Stations[span.Index],b=best.Stations[span.Index+1];
@@ -589,7 +615,7 @@ namespace ProjectCounty.Foundation
             float roadCeiling=float.PositiveInfinity;
             foreach(Span span in spans)
             {
-                double d=Project(span,p,out float t,out float extended);
+                double d=SurfaceDistance(span,p,out float t,out float extended);
                 if(span.Path.Structured)
                 {
                     if(OffGround(span,t))continue;
@@ -634,7 +660,7 @@ namespace ProjectCounty.Foundation
             foreach(var span in spans)
             {
                 float edge=span.Path.Profile.HalfWidth+(span.Path.Profile.Ditches?5:1.5f);
-                if(Project(span,point,out float t)<edge*edge&&!(span.Path.Road.structure==RoadStructure.Tunnel&&OffGround(span,t)))return true;
+                if(SurfaceDistance(span,point,out float t,out _)<edge*edge&&!(span.Path.Road.structure==RoadStructure.Tunnel&&OffGround(span,t)))return true;
             }
             return false;
         }
@@ -645,7 +671,7 @@ namespace ProjectCounty.Foundation
             foreach(var span in spans)
             {
                 float width=span.Path.Profile.HalfWidth;
-                if(Project(span,point,out float t)<width*width&&!OffGround(span,t))return true;
+                if(SurfaceDistance(span,point,out float t,out _)<width*width&&!OffGround(span,t))return true;
             }
             return false;
         }
@@ -760,6 +786,7 @@ namespace ProjectCounty.Foundation
 
         void Index(Path path,bool add)
         {
+            if(path.Road.turnaround)turnarounds+=add?1:-1;
             for(int i=0;i<path.Stations.Length-1;i++)
             {
                 MapPoint a=path.Stations[i].Point,b=path.Stations[i+1].Point;
@@ -793,6 +820,7 @@ namespace ProjectCounty.Foundation
         internal void Replace(RoadRecord[] replacement,int firstUnusedId=1)
         {
             roads.Clear();buckets.Clear();junctionBuckets.Clear();nextId=firstUnusedId;
+            turnarounds=0;
             if(replacement!=null)
             {
                 var ordered=(RoadRecord[])replacement.Clone();
@@ -809,6 +837,7 @@ namespace ProjectCounty.Foundation
             roads=ready.roads;
             buckets=ready.buckets;
             junctionBuckets=ready.junctionBuckets;
+            turnarounds=ready.turnarounds;
             nextId=Math.Max(nextId,ready.nextId);
             Revision++;
             TopologyRevision++;

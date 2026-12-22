@@ -160,8 +160,8 @@ Inland settlement surveys look for a possible approach at the recommended
 the game checks the final road profile. It can change which sites the game
 selects for a new world, even with the same seed as an older world.
 
-Choose **Regional** to start with roads or **No roads** to lay out
-the whole network yourself. Higher fertility gives
+Choose **Regional** to start with roads or **No roads** to start with
+open land. Cities can build streets in either mode. Higher fertility gives
 established farms a better chance to expand where the ground is suitable.
 To see the soil score at the pointer, open **Overlays → Terrain → Fertility**.
 
@@ -390,8 +390,41 @@ add `-manual` to check open land without regional roads.
 
 Choose **Cities → Place city** on dry ground with room for three homes.
 The city uses suitable nearby frontage or creates a local starter street.
-Let the clock run to watch it fill vacant lots, extend connected streets
-and redevelop properties. Regional roads and farm access keep their own rules.
+Resume the clock to watch the city grow. Settlements founded by factories
+also build streets, stopping when they meet local housing demand.
+
+Cities usually fill vacant lots first. They can open a side street before
+development stretches too far along a main road. Where space and demand
+allow, a parallel street and a return connection can complete a block.
+Outer neighborhoods can have curved streets and cul-de-sacs. The city
+checks slopes, water, existing properties, city limits and room for new
+homes before building. Regional roads and farm access follow separate rules.
+
+Open **Overlays → Roads → City street plans** to see what a city is considering.
+Hover over a proposal to see its purpose and any reserved width.
+
+- **White** shows built roads. Enable **Road network** alongside this layer
+  to see road types inside the white outlines.
+- **Red** marks proposed arterials, **orange** collectors and **yellow**
+  local streets. **Green** highlights the next candidate. The city can
+  change its choice when it checks the route again.
+- **Blue** marks land held clear of new development for collectors and
+  arterials. Local proposals leave the land available. A smaller city can
+  open two lanes on a planned arterial while keeping space for widening.
+  Cities do not yet widen existing roads automatically.
+
+Hiding the overlay leaves the street plans and reservations in effect.
+After you add a road or reshape the terrain, let the city finish its
+next growth review. It checks whether reserved routes still fit and
+looks for ways to connect to the new streets. With the clock paused,
+the overlay shows the last survey.
+
+To try this on level ground, place a factory plaza beside a short street
+away from farms and existing towns. Watch the city fill the first lots,
+then compare its street plan with **Overlays → City phases** as it grows.
+The planner varies block length and depth with local lot sizes and leaves
+extra depth around employment sites. Its commercial frontage estimates
+do not create stores or simulate shopping trips.
 
 New detached homes draw from 42 designs. The ten original ranches are
 joined by eight cottages and bungalows, eight ranches and split-levels,
@@ -427,13 +460,14 @@ leaves its owner, fields and access intact.
 - **Block requests** pauses annexation. **Allow requests** resumes it.
   **Release city** restores autonomous decisions.
 
-Saves retain claims, deferred proposals and approved limits. A multiplayer
-host checks each boundary decision. A guest claim follows the same local
-game profile on rejoining. The host can manage the city offline.
+Saves retain street plans, claims, deferred proposals and approved limits.
+A multiplayer host checks each boundary decision. A guest claim follows the
+same local game profile on rejoining. The host can manage the city offline.
 
 Run **Project County → Verify Municipal Growth and Annexation** in Unity
 for the simulation, save and multiplayer checks. Use `-municipalSmoke`
-in the screenshot test player to exercise the city controls.
+in the screenshot test player to exercise the city controls and inspect
+the street plan overlay.
 
 ## System 04 · Regional road networks
 
@@ -591,9 +625,10 @@ The `.county.bak` files are the previous copies.
 - **Overlays → City phases** shows the planner's transition from dense
   centers in red to rural fringes in cyan. The tint is 50% transparent.
   Keep the panel open and point inside a city to see the target lot size
-  at that location. The compact center transitions to larger lots sooner.
-  The color follows the city's limits as they change. Existing lots keep
-  their boundaries.
+  at that location. Connected workplaces and nearby housing can create
+  several dense centers in the same city. Housing influence updates in
+  groups of eight street households and when buildings gain units.
+  New lots follow the changing pattern. Existing lots keep their boundaries.
   City phases, fertility and land suitability share the ground tint, so
   switching maps keeps the scale readable.
 - **Overlays → Water** highlights shorelines and colors local water from
@@ -681,14 +716,11 @@ The `.county.bak` files are the previous copies.
   or tunnel depth. Page Up and Page Down adjust elevation in 3 m steps.
   Hold Shift for 1 m steps. **Overlays → Roads → Bridges and tunnels**
   highlights these structures.
-- Choose **Place city** and click dry, mostly flat ground. A town can build
-  its own first street. Towns use surveyed limits or receive a starter
-  boundary on unincorporated land. They fill
-  available frontage on eligible streets, including player-built roads,
-  before extending their street network. When a town reaches its limits
-  and runs out of room, houses can upgrade to duplexes, apartments, then
-  skyscrapers on the same lots. Select the town to see its building counts
-  and highlighted boundary.
+- Choose **Place city** and click dry, mostly flat ground. Towns use surveyed
+  limits or receive a starter boundary on unincorporated land. They can
+  extend player-built roads or start their own street network. When land
+  runs short, houses can upgrade to duplexes, apartments, then skyscrapers
+  on the same lots. Select the town to see its building counts and boundary.
 - Open **Overlays → Planning → Land Utilization** and click an enclosed
   block in Explore. The inspector reports the percentage of land inside the
   roads already in use or allocated to planned properties. Blue shows
@@ -700,7 +732,8 @@ The `.county.bak` files are the previous copies.
   between two street lots. Vacant lots can absorb adjoining gaps within the
   local acreage range. Occupied parcels stay in place. The survey can plan
   blocks over 100 acres, and the overlay shows outlines only for regional
-  blocks over 5 km wide or deep. Planning adds no public roads.
+  blocks over 5 km wide or deep. The block survey allocates lots within
+  existing roads. Cities plan new streets separately.
 - Choose **Cities → Rural homes** and click beside a road in the countryside
   or on the outskirts of town. The side you click determines which side of the road the house
   occupies. Try **Roadside** for a short driveway, **Deep lot** for a
@@ -727,8 +760,8 @@ for the basin, volume conservation, idle, save, and multiplayer checks.
 
 ## Factories and local housing demand
 
-Pause, draw a long local street on level ground and connect a few side
-streets. Open **Cities**, choose **Factory** or **Factory plaza**, and click
+Pause and draw a local street on level ground with room for homes.
+Open **Cities**, choose **Factory** or **Factory plaza**, and click
 beside the street when the parcel outline turns green. Resume at 10× to
 watch the first households move in. The first home establishes a settlement.
 
@@ -746,8 +779,10 @@ works on suitable nearby land, and existing settlements keep their homes.
 
 Homes need dry, buildable lots with a road connection to work. Select an
 automatic settlement to compare household count with local demand. If
-there is demand but no room, add connected streets. If the target is met,
-add nearby jobs. The live classification follows estimated residents from
+growth stalls below the target, check **Overlays → Roads → City street plans**
+and look for dry land with access to jobs. You can also connect that land
+yourself. Once the target is met, nearby jobs can raise it.
+The live classification follows estimated residents from
 homestead through megacity. High demand can support duplexes, apartments
 and towers.
 

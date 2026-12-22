@@ -502,7 +502,8 @@ namespace ProjectCounty.Foundation
             var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"..",".."));
             var target=RenderTexture.GetTemporary(Screen.width,Screen.height,24);
             var frame=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
-            void Shot(string name,bool terrainOnly=false,Vector2? hover=null)
+            void Shot(string name,bool terrainOnly=false,Vector2? hover=null)=>RenderShot(name,terrainOnly,hover);
+            void RenderShot(string name,bool terrainOnly=false,Vector2? hover=null,Vector2? mapHover=null)
             {
                 var previous=RenderTexture.active;
                 try
@@ -515,7 +516,7 @@ namespace ProjectCounty.Foundation
                         try {camera.Render();}
                         finally {camera.targetTexture=old;}
                     }
-                    else PaintHud(workshop,target,hover:hover);
+                    else PaintHud(workshop,target,hover:hover,mapHover:mapHover);
                     RenderTexture.active=target;
                     frame.ReadPixels(new Rect(0,0,target.width,target.height),0,0);
                     frame.Apply();
@@ -2361,6 +2362,14 @@ namespace ProjectCounty.Foundation
                     }
                     Check(newLot&&town.Claimed&&town.Homes.Count>3,
                         $"Claimed city had {town.Roads.Count} streets, {town.Homes.Count} homes and no home on a new street.");
+                    bool staged=false;
+                    foreach(int id in town.Roads)
+                    {
+                        var path=terrain.Roads.Roads[id];
+                        if(path.Road.stagedArterial&&path.Profile.LanesPerSide==1&&
+                            path.LandHalfWidth==RoadProfile.For(RoadType.Arterial).HalfWidth)staged=true;
+                    }
+                    Check(staged,"The small city failed to protect the full width of its two-lane arterial.");
                     Check(town.Proposal==null,"Riverton requested expansion while its center was far from the boundary.");
                     // Frame the full development, accounting for the left inspector.
                     double west=center.X,east=center.X,south=center.Z,north=center.Z;
@@ -2376,6 +2385,57 @@ namespace ProjectCounty.Foundation
                     Call("SetFocus",(east+west)*.5-distance*.14,(north+south)*.5);
                     for(int i=0;i<100;i++)yield return null;
                     Shot("municipal-growth");
+                    // Open the real overlay row and fit both the developed area and the next streets.
+                    var planFocus=Read<MapPoint>("focus");
+                    var planRange=Read<float>("range");
+                    int planLayers=(int)Call("ActiveLayerCount");
+                    Check(!Read<bool>("streetPlanOverlay")&&!Read<bool>("overlaysOpen"),
+                        "The municipal fixture already has a street plan overlay open.");
+                    Call("ToggleOverlays");
+                    ClickOverlay(workshop,target,0,2);
+                    Check(Read<bool>("streetPlanOverlay")&&(int)Call("ActiveLayerCount")==planLayers+1,
+                        "The city street plan layer failed to turn on.");
+                    foreach(var planned in town.PlannedStreets)
+                    {
+                        west=Math.Min(west,Math.Min(planned.Start.X,planned.End.X));
+                        east=Math.Max(east,Math.Max(planned.Start.X,planned.End.X));
+                        south=Math.Min(south,Math.Min(planned.Start.Z,planned.End.Z));
+                        north=Math.Max(north,Math.Max(planned.Start.Z,planned.End.Z));
+                    }
+                    float streetRange=(float)Math.Max((east-west+70)*1.35,(north-south+70)*1.87);
+                    Write("range",streetRange);
+                    Call("SetFocus",(east+west)*.5-streetRange*.035,(north+south)*.5);
+                    for(int i=0;i<45;i++)yield return null;
+                    RenderShot("municipal-street-plans",mapHover:new Vector2(-1,-1));
+                    // Use the displayed stroke, so the hover test also covers curved streets and terrain relief.
+                    var planStrokes=Read<List<(Vector3 a,Vector3 b,Color color,bool next)>>("streetStrokes");
+                    float bestDistance=float.PositiveInfinity;
+                    Vector2? planPointer=null;
+                    foreach(var segment in planStrokes)
+                    {
+                        var mid=(segment.a+segment.b)*.5f;
+                        var point=new Vector2(mid.x,Screen.height-mid.y);
+                        if(point.x<0||point.y<0||point.x>=Screen.width||point.y>=Screen.height||
+                            (bool)Call("OnInterface",point/Read<float>("uiScale")))continue;
+                        float score=Vector2.Distance(point,new Vector2(Screen.width*.5f,Screen.height*.5f));
+                        if(segment.next)score-=Screen.width+Screen.height;
+                        if(score>=bestDistance)continue;
+                        bestDistance=score;
+                        planPointer=point;
+                    }
+                    Check(planPointer.HasValue,$"No visible planned street among {town.PlannedStreets.Count} plans.");
+                    RenderShot("municipal-street-inspection",mapHover:planPointer);
+                    var streetPick=Read<(RoadType type,string town,string reason,float width,bool next)?>("streetPick");
+                    Check(streetPick.HasValue&&streetPick.Value.town==town.Name&&!string.IsNullOrEmpty(streetPick.Value.reason),
+                        "The street overlay did not identify a planned route and its reason.");
+                    Debug.Log($"City street plans passed. {town.PlannedStreets.Count} planned segments. Hovered {streetPick.Value.type} for {town.Name}.");
+                    ClickOverlay(workshop,target,0,2);
+                    Call("ToggleOverlays");
+                    Check(!Read<bool>("streetPlanOverlay")&&(int)Call("ActiveLayerCount")==planLayers,
+                        "The street plan toggle left other map layers changed.");
+                    Write("range",planRange);
+                    Call("SetFocus",planFocus.X,planFocus.Z);
+                    for(int i=0;i<24;i++)yield return null;
                     Bottom(210,59);
                     Check(town.Restricted,"Block requests failed.");
                     Bottom(210,23);
@@ -3176,7 +3236,8 @@ namespace ProjectCounty.Foundation
 
         // Hidden Windows players can skip back-buffer and IMGUI repaints.
         // Give the real workshop GUI its own offscreen paint event in this test player.
-        static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null,Vector2? hover=null)
+        static void PaintHud(TerrainWorkshop workshop,RenderTexture target,Vector2? click=null,Vector2? hover=null,
+            Vector2? mapHover=null)
         {
             const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
             var utility=typeof(GUIUtility);
@@ -3223,7 +3284,12 @@ namespace ProjectCounty.Foundation
                             try { typeof(TerrainWorkshop).GetMethod(setup?"DrawWorldSetup":"DrawHud",instance).Invoke(workshop,null); }
                             finally { GUI.matrix=previousMatrix; }
                         }
-                        else typeof(TerrainWorkshop).GetMethod("OnGUI",instance).Invoke(workshop,null);
+                        else
+                        {
+                            // World overlays read screen pixels before the HUD scales its controls.
+                            if(mapHover.HasValue)Event.current.mousePosition=mapHover.Value;
+                            typeof(TerrainWorkshop).GetMethod("OnGUI",instance).Invoke(workshop,null);
+                        }
                     }
                     finally { utility.GetMethod("EndContainer",flags).Invoke(null,null); }
                 }

@@ -73,7 +73,7 @@ namespace ProjectCounty.Foundation
             if(face.Box.Width<=5000&&face.Box.Height<=5000)
             {
                 var occupied=new Paths64();
-                CollectPropertyBlockers(face.Box,occupied);
+                CollectSiteBlockers(face.Box,occupied);
                 map.Farms.CollectTownBlockers(face.Box,occupied);
                 if(occupied.Count>0)open=Clipper.Difference(open,occupied,FillRule.NonZero);
             }
@@ -306,7 +306,7 @@ namespace ProjectCounty.Foundation
                 double reach=Math.Min(90,Math.Sqrt(before*SquareMetresPerAcre)*.42);
                 var box=layout.Boxes[i].Expanded(reach+1);
                 var blockers=layout.Neighbors(box,i);
-                CollectPropertyBlockers(box,blockers);
+                CollectSiteBlockers(box,blockers);
                 map.Farms.CollectTownBlockers(box,blockers);
                 var available=Clipper.Intersect(layout.Face.Land,Box(box),FillRule.NonZero);
                 if(blockers.Count>0)available=Clipper.Difference(available,blockers,FillRule.NonZero);

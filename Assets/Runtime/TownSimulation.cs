@@ -31,6 +31,8 @@ namespace ProjectCounty.Foundation
         public int halfSize;
         public TownGrowthDecision decision;
         public MunicipalRecord municipality;
+        public PlannedStreet[] streetPlan;
+        public bool planSurveyed;
     }
 
     [Serializable]
@@ -38,6 +40,7 @@ namespace ProjectCounty.Foundation
     {
         public int townId,review,roadId,homeIndex;
         public string action,reason;
+        public int[] blockRoads;
     }
 
     public sealed partial class TownSimulation
@@ -91,7 +94,9 @@ namespace ProjectCounty.Foundation
             internal readonly List<TownHome> homes;
             internal readonly List<Claim> Claims=new();
             internal readonly uint LayoutSeed;
-            internal int Layout => (int)(LayoutSeed%3);
+            internal PlannedStreet[] plans=Array.Empty<PlannedStreet>();
+            public IReadOnlyList<PlannedStreet> PlannedStreets=>plans;
+            internal bool PlanDirty;
             internal GrowthReview Review;
             internal readonly FrontageInventory Frontage=new();
             internal double Due;
@@ -111,6 +116,8 @@ namespace ProjectCounty.Foundation
                 Automatic=record.automatic;
                 HalfSize=record.halfSize;
                 LayoutSeed=SiteSeed(Center);
+                plans=record.streetPlan??Array.Empty<PlannedStreet>();
+                PlanDirty=!record.planSurveyed;
                 roads=new List<int>(record.roads);
                 homes=new List<TownHome>(record.homes.Length);
                 Stalled=record.stalled;
@@ -168,6 +175,7 @@ namespace ProjectCounty.Foundation
                     area.MaxZ*sample<Math.Min(town.Center.Z-pad,town.Limits.minZ)||
                     area.MinZ*sample>Math.Max(town.Center.Z+pad,town.Limits.maxZ))continue;
                 town.Frontage.Invalidate(area);
+                town.PlanDirty=true;
                 if(town.Review!=null)town.Review.Invalidated=true;
             }
         }
@@ -413,40 +421,41 @@ namespace ProjectCounty.Foundation
         IEnumerable<byte> Grow(GrowthReview work,Func<MapPoint,bool> wet)
         {
             var town=work.Town;
-            if(town.Automatic)
+            if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)
             {
-                if(town.HouseholdCount>=town.HouseholdTarget)
-                {
-                    Decide(town,"Waited","Local housing demand met");
-                    yield break;
-                }
-                if(town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet))
-                {work.Grew=true;yield break;}
+                if(town.PlanDirty&&town.plans.Length>0)
+                    foreach(var step in SurveyStreets(work,GrowthStreets(town),wet))yield return step;
+                Decide(town,"Waited","Local housing demand met");
+                yield break;
             }
             var streets=GrowthStreets(town);
             var bounds=town.Limits.SampleBounds;
             streets.RemoveAll(path=>!HasFrontage(path)||path.Area.MinX>bounds.MaxX||path.Area.MaxX<bounds.MinX||
                 path.Area.MinZ>bounds.MaxZ||path.Area.MaxZ<bounds.MinZ);
+            // A prospective job settlement must actually place its first household
+            // before reserving land or spending on a street.
+            if(town.roads.Count>0&&(town.PlanDirty||town.plans.Length==0&&town.LastDecision.review%6==0||
+                town.LastDecision.review%12==11))
+                foreach(var step in SurveyStreets(work,streets,wet))yield return step;
+            if(town.Automatic&&town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet))
+            {work.Grew=true;yield break;}
+            // A steady supply of short new streets can otherwise keep the normal
+            // frontage search in the core forever, even after a large annexation.
+            if(RuralEnabled&&town.homes.Count>=6&&town.LastDecision.review%12==9)
+            {
+                foreach(byte step in ReviewOutskirts(work,streets,wet))yield return step;
+                if(work.Grew)yield break;
+            }
             var frontage=new FrontageChoice();
             foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
 
             // Sell a surveyed lot as drawn before considering a street extension
             // or a differently sized rural property on that frontage.
-            bool reviewedStreet=!frontage.Reserved&&!town.Automatic&&NeedsStreetReview(town,streets.Count,frontage.Site);
+            bool reviewedStreet=!frontage.Reserved&&town.roads.Count>0&&NeedsStreetReview(town,frontage.Site);
             if(reviewedStreet)
             {
-                var plan=new StreetPlan();
-                foreach(byte step in PlanStreet(work,streets,frontage.Site,wet,plan))yield return step;
-                if(plan.Request.HasValue&&TryStreet(plan.Request.Value,town.Limits,wet,out _)&&
-                    plan.Sites.FindAll(home=>DryParcel(FarmPlotGeometry.Paths(home.parcel.boundary),
-                        map.GroundHeight(home.Point),wet)).Count>=TownGrowthRules.Current.tuning.version_one.minimum_street_sites&&
-                    map.Roads.Build(map,plan.Request.Value,wet,out _,out int id))
-                {
-                    town.roads.Add(id);
-                    Decide(town,"Opened street",plan.Reason,id);
-                    work.Grew=true;
-                    yield break;
-                }
+                foreach(byte step in OpenStreet(work,streets,frontage.Site,wet))yield return step;
+                if(work.Grew)yield break;
             }
             if(frontage.Site is LotSite site)
             {
@@ -514,13 +523,18 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        bool TryStreet(RoadRequest request,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,out RoadNetwork.Path path)
+        bool TryStreet(RoadRequest request,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,out RoadNetwork.Path path,
+            RoadNetwork network=null)
         {
-            var preview=map.Roads.Plan(map,request,wet);
+            var preview=(network??map.Roads).Plan(map,request,wet);
             path=preview.Path;
             if(!preview.CanBuild||path.GradePercent>11||BlocksRoad(path)||map.Farms.BlocksRoad(path)||
                 map.Farms.PlanCuts(path).Length>0)return false;
-            float edge=path.Profile.HalfWidth;
+            if(path.Road.turnaround)
+                for(int k=0;k<16;k++)
+                    if(!limits.ContainsSegment(path.Road.End,Move(path.Road.End,Rotate(Vector2.right,k*22.5f),
+                        RoadNetwork.TurnaroundRadius)))return false;
+            float edge=path.LandHalfWidth;
             var first=path.Stations[0];
             if(!limits.ContainsSegment(first.Offset(-edge),first.Offset(edge)))return false;
             for(int i=1;i<path.Stations.Length;i++)
@@ -571,7 +585,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal TownRecord Export(Town town)=>new(){id=town.Id,x=town.Center.X,z=town.Center.Z,homes=town.homes.ToArray(),
-            automatic=town.Automatic,halfSize=town.HalfSize,municipality=town.policy.Copy(),
+            automatic=town.Automatic,halfSize=town.HalfSize,municipality=town.policy.Copy(),streetPlan=town.plans,planSurveyed=!town.PlanDirty,
             roads=town.roads.ToArray(),stalled=town.Stalled,decision=town.LastDecision,wait=Math.Clamp(town.Due-currentTime,-3600,3600)};
 
         internal TownRecord[] Export()
@@ -586,7 +600,7 @@ namespace ProjectCounty.Foundation
         {
             if(record==null||record.id<=0||record.id==int.MaxValue||!ValidPoint(new MapPoint(record.x,record.z),extent)||
                 !double.IsFinite(record.wait)||record.wait< -3600||record.wait>3600||
-                !ValidDecision(record.decision)||
+                !ValidDecision(record.decision)||!ValidPlan(record.streetPlan,extent)||
                 record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality,extent)||
                 (record.automatic?record.halfSize is <60 or >600:record.halfSize!=0)||
                 record.roads==null||record.roads.Length<1)return false;
@@ -601,12 +615,14 @@ namespace ProjectCounty.Foundation
             (home.type==HousingType.House||home.parcel?.ranchId is null or 0);
 
         static bool ValidDecision(TownGrowthDecision decision)=>decision.review>=0&&
+            decision.blockRoads is not {Length:>2}&&
             (decision.action==null||decision.action.Length<=32)&&(decision.reason==null||decision.reason.Length<=128);
 
         internal void ReceiveGrowth(TownGrowthDecision decision,TownHome home,bool stalled)
         {
             if(!towns.TryGetValue(decision.townId,out var town)||!ValidDecision(decision)||
-                decision.review<=town.LastDecision.review)throw new ArgumentException("Invalid city growth update.");
+                decision.review<=town.LastDecision.review)
+                throw new ArgumentException("Invalid city growth update.");
             switch(decision.action)
             {
                 case "Built home":
@@ -622,9 +638,17 @@ namespace ProjectCounty.Foundation
                     town.SetType(decision.homeIndex,home.type);
                     break;
                 case "Opened street":
-                    if(decision.roadId<=0||town.roads.Contains(decision.roadId))
+                    if(decision.roadId<=0||town.roads.Contains(decision.roadId)||!map.Roads.Roads.ContainsKey(decision.roadId))
                         throw new ArgumentException("Invalid new city street.");
+                    if(decision.blockRoads is {Length:>0} block)
+                    {
+                        var seen=new HashSet<int>{decision.roadId};
+                        foreach(var id in block)
+                            if(!seen.Add(id)||!map.Roads.Roads.ContainsKey(id)||town.roads.Contains(id))
+                                throw new ArgumentException("Invalid block project.");
+                    }
                     town.roads.Add(decision.roadId);
+                    if(decision.blockRoads!=null)town.roads.AddRange(decision.blockRoads);
                     break;
                 case "Built rural property": // Property geometry arrives through RuralAdded.
                 case "Waited":
@@ -661,6 +685,8 @@ namespace ProjectCounty.Foundation
             towns[town.Id]=town;
             foreach(var home in town.Homes)IndexHome(town,home);
             nextId=Math.Max(nextId,town.Id+1);
+            economicRevision.towns=-1;
+            RefreshReservations(town);
             Changed?.Invoke(town);
         }
 
@@ -687,6 +713,7 @@ namespace ProjectCounty.Foundation
                 nextId=Math.Max(nextId,record.id+1);
             }
             ReplaceRural(ruralState);
+            RefreshReservations();
             Reset?.Invoke();
         }
 

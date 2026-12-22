@@ -262,7 +262,7 @@ namespace ProjectCounty.Foundation
                 var box=new FarmBounds(site.Edge.X-reach,site.Edge.Z-reach,site.Edge.X+reach,site.Edge.Z+reach);
                 Area=box.Samples;
                 var shapes=new Paths64();
-                sim.CollectPropertyBlockers(box,shapes);
+                sim.CollectSiteBlockers(box,shapes);
                 sim.map.Farms.CollectTownBlockers(box,shapes);
                 foreach(var path in sim.map.Roads.PathsNear(site.Edge,reach+35))
                     shapes.AddRange(FarmPlotGeometry.Road(path));
@@ -326,6 +326,28 @@ namespace ProjectCounty.Foundation
 
             var lists=streets.ConvertAll(path=>inventory.Streets[path]);
             int[] cursors=lists.ConvertAll(list=>list.Open(0)).ToArray();
+            // Give a nearby player extension a chance before a growing supply
+            // of more central frontage pushes it out of the search indefinitely.
+            // Once it serves a home, ordinary distance scoring applies again.
+            HashSet<int> unused=null;
+            if(!town.Automatic&&town.roads.Count>0&&town.LastDecision.review%12==5)
+            {
+                unused=new HashSet<int>();
+                foreach(var path in streets)
+                    if(!path.Road.generated&&path.Road.id>town.roads[0])unused.Add(path.Road.id);
+                unused.ExceptWith(town.roads);
+                foreach(var home in town.Homes)unused.Remove(home.parcel?.roadId??0);
+            }
+            bool Prefer(LotSite candidate,LotSite current)
+            {
+                if(unused is {Count:>0})
+                {
+                    bool NewFrontage(LotSite s)=>unused.Contains(s.Road.Road.id)&&DistanceSquared(town.Center,s.Edge)<=250*250;
+                    bool first=NewFrontage(candidate);
+                    if(first!=NewFrontage(current))return first;
+                }
+                return CompareSites(candidate,current)<0;
+            }
             var visited=new HashSet<(int,float,int)>();
             var batch=new List<LotSite>(HousingShortlist);
             float reach=SurveyReach();
@@ -335,7 +357,7 @@ namespace ProjectCounty.Foundation
                 int best=-1;
                 for(int i=0;i<lists.Count;i++)
                     if(cursors[i]<lists[i].Sites.Length&&(best<0||
-                        CompareSites(lists[i].Sites[cursors[i]],lists[best].Sites[cursors[best]])<0))best=i;
+                        Prefer(lists[i].Sites[cursors[i]],lists[best].Sites[cursors[best]])))best=i;
                 if(best<0)yield break;
                 var street=lists[best];
                 int index=cursors[best];
@@ -345,7 +367,7 @@ namespace ProjectCounty.Foundation
                 if(visited.Contains(Key(anchor))||Unavailable(anchor))continue;
                 if(BlockedDriveway(anchor)){street.Occupy(index);inventory.Ready.Remove(Key(anchor));continue;}
 
-                var range=DrivewayRange(ResidentialPhase(town.Limits,anchor));
+                var range=DrivewayRange(town.Limits.SettlementPhase(anchor.Edge));
                 // A fully sized lot anywhere in the window wins. Only keep a
                 // modestly smaller alternative in the initial search distance.
                 var fallback=new FrontageChoice();
@@ -426,7 +448,10 @@ namespace ProjectCounty.Foundation
                 }
             }
 
-            bool Unavailable(LotSite site)=>choice.Enclosed?.Covers(site.Road,site.Side,site.Travel)==true||
+            // A submerged access point cannot serve a new dwelling. Do not mark
+            // it permanently occupied, since water can recede between reviews.
+            bool Unavailable(LotSite site)=>wet?.Invoke(site.Edge)==true||
+                choice.Enclosed?.Covers(site.Road,site.Side,site.Travel)==true||
                 inventory.Ready.TryGetValue(Key(site),out var lot)&&lot.Home.parcel==null;
 
             bool BlockedDriveway(LotSite site)
@@ -457,6 +482,8 @@ namespace ProjectCounty.Foundation
             var ground=map.GroundHeight(home.Point);
             if(!Dry(home.Point,wet))return false;
             var entry=site.Road.At(site.Travel);
+            if(DriveCrossesReservation(home.Point,DriveEdge(site,entry),3.4f)||
+                PadReserved(home.Point,entry,home.parcel.buildingWidth,home.parcel.buildingDepth))return false;
             if(map.IsProcedural&&!DryHome(home.Point,entry,site.Road.Profile.HalfWidth,
                 home.parcel.buildingWidth,home.parcel.buildingDepth,wet))return false;
             foreach(var corner in BuildingCorners(home.Point,entry.Direction,home.parcel.buildingWidth,home.parcel.buildingDepth))
@@ -484,6 +511,7 @@ namespace ProjectCounty.Foundation
                 if(travel<0||travel>road.Length)return false;
                 var start=Move(apron,axis,along);
                 var entry=road.At(travel);
+                if(live&&i==0&&DriveCrossesReservation(start,DriveEdge(site,entry),ranch.DriveWidth))return false;
                 if(live&&!LandAccess.ClearDriveway(map,start,entry.Point,road.Profile.HalfWidth,wet))return false;
                 if(i==0)continue;
                 approach[i<0?0:1]=new FarmVertex(start);
@@ -597,15 +625,12 @@ namespace ProjectCounty.Foundation
         }
 
         static readonly int[] LotSides={-1,1};
-        static float ResidentialPhase(JurisdictionMap.Area limits,LotSite site)
-        {
-            float phase=limits.SettlementPhase(site.Edge);
-            if(site.Demand<=0)return phase;
-            // Keep room for yards around farms and allow compact lots near larger job centers.
-            float compact=Mathf.InverseLerp(22,80,site.Demand);
-            return Mathf.Lerp(Mathf.Max(.52f,phase),phase*.35f,compact);
-        }
-        static float FrontOffset(RoadNetwork.Path path)=>path.Profile.HalfWidth+(path.Profile.Ditches?2.5f:1)+ParcelClearance;
+        static float FrontOffset(RoadNetwork.Path path)=>path.LandHalfWidth+(path.Profile.Ditches?2.5f:1)+ParcelClearance;
+
+        // A trial street's own right of way can still be reserved. Only the
+        // part of the driveway outside its curb needs land of its own.
+        static MapPoint DriveEdge(LotSite site,RoadNetwork.Station entry)=>
+            entry.Offset(site.Side*(site.Road.Profile.HalfWidth+.03f));
 
         internal bool OwnsPoint(MapPoint edge)
         {
@@ -633,7 +658,7 @@ namespace ProjectCounty.Foundation
             var rules=TownGrowthRules.Current;
             var lots=rules.parcel_templates;
             uint seed=SiteSeed(site.Edge);
-            float phase=ResidentialPhase(limits,site);
+            float phase=limits.SettlementPhase(site.Edge);
             float rank=Mathf.Clamp(1+6*phase+(FarmPlotGeometry.Roll(seed)-.5f)*.6f,1,7);
             int low=Mathf.FloorToInt(rank),high=Mathf.CeilToInt(rank);
             var lower=Dimensions(low);
@@ -846,7 +871,7 @@ namespace ProjectCounty.Foundation
             }
             else
             {
-                CollectPropertyBlockers(bounds,blockers);
+                CollectSiteBlockers(bounds,blockers);
                 if(pending!=null)
                     foreach(var item in pending)blockers.AddRange(FarmPlotGeometry.Paths(item.parcel.boundary));
                 map.Farms.CollectTownBlockers(bounds,blockers);
@@ -949,6 +974,8 @@ namespace ProjectCounty.Foundation
                     if(survey==null&&map.IsProcedural&&
                         !DryHome(place,at,road.Profile.HalfWidth,buildingWidth,buildingDepth,wet))return false;
                 }
+                if(survey==null&&(DriveCrossesReservation(place,DriveEdge(site,at),3.4f)||
+                    PadReserved(place,at,buildingWidth,buildingDepth)))return false;
                 home=new TownHome{x=place.X,z=place.Z,heading=Mathf.Atan2(look.x,look.y)*Mathf.Rad2Deg,
                     parcel=new TownParcel{roadId=road.Road.id,boundary=FarmPlotGeometry.Rings(piece),template=template,
                         accessX=at.Point.X,accessZ=at.Point.Z,frontage=width,stories=stories,
@@ -1019,11 +1046,12 @@ namespace ProjectCounty.Foundation
         }
 
         // Claims are stored at centimeter precision, so touching edges are allowed and any shared interior is rejected.
-        internal bool OverlapsProperty(Paths64 shape)
+        internal bool OverlapsProperty(Paths64 shape,bool includeReservations=false)
         {
             var bounds=FarmPlotGeometry.Bounds(shape);
             var blockers=new Paths64();
             CollectPropertyBlockers(bounds,blockers);
+            if(includeReservations)CollectReservations(bounds,blockers);
             return blockers.Count>0&&Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5;
         }
 
@@ -1031,7 +1059,7 @@ namespace ProjectCounty.Foundation
         {
             var bounds=FarmPlotGeometry.Bounds(shape);
             var blockers=new Paths64();
-            CollectPropertyBlockers(bounds,blockers);
+            CollectSiteBlockers(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             if(Intersects(shape,blockers))return false;
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))

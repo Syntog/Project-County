@@ -280,6 +280,7 @@ namespace ProjectCounty.Foundation
             float setback=map.ManualRoadsOnly?35:55;
             MapPoint home=entry.Offset(side*setback);
             bool OpenYard(MapPoint yard)=>CanFoundAt(yard,wet)&&
+                !map.Towns.DriveCrossesReservation(yard,entry.Point,3.3f)&&
                 (!map.IsProcedural||LandAccess.ClearDriveway(map,yard,entry.Point,road.Profile.HalfWidth,wet));
             bool available=OpenYard(home);
             var other=entry.Offset(-side*setback);
@@ -651,7 +652,7 @@ namespace ProjectCounty.Foundation
                 // in each direction. Keep older seeds' original acceptance rule.
                 if(FarmPlotGeometry.Overlaps(paths,plot.Paths)||
                     map.World?.Recipe.version>=7&&FarmPlotGeometry.Overlaps(plot.Paths,paths))return false;
-            return !map.Towns.OverlapsProperty(paths);
+            return !map.Towns.OverlapsProperty(paths,includeReservations:true);
         }
 
         IEnumerable<Paths64> Available(Paths64 subject,MapPoint? pendingYard,FarmPlotGeometry.WorkableGround land,
@@ -661,7 +662,7 @@ namespace ProjectCounty.Foundation
             FarmBounds bounds=FarmPlotGeometry.Bounds(subject);
             var blockers=new Paths64();
             if(draft!=null)blockers.AddRange(draft.Properties);
-            else map.Towns.CollectPropertyBlockers(bounds,blockers);
+            else map.Towns.CollectSiteBlockers(bounds,blockers);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))blockers.AddRange(plot.Paths);
             foreach(long key in Buckets(bounds.Expanded(protectHomesteads?66:YardHalf)))
                 if(yards.TryGetValue(key,out var list))
@@ -707,7 +708,7 @@ namespace ProjectCounty.Foundation
             var request=RoadRequest.Between(start,end,null,type:RoadType.RuralGravel);
             var preview=map.Roads.Plan(map,request,wet);
             if(!preview.CanBuild||preview.Path.GradePercent>9||preview.Path.Road.startRoadId==0||
-                PlanCuts(preview.Path).Length!=0)return;
+                PlanCuts(preview.Path).Length!=0||map.Towns.FarmLaneReserved(preview.Path))return;
             foreach(var station in preview.Path.Stations)
                 if(!Dry(station.Point,wet)||Math.Abs(station.Height-map.GroundHeight(station.Point))>4)return;
             map.Roads.Build(map,request,wet,out _,out _);
@@ -719,7 +720,7 @@ namespace ProjectCounty.Foundation
 
         bool SuitableYard(MapPoint home,Func<MapPoint,bool> wet,Plot transferring=null)
         {
-            if(map.Towns.OverlapsProperty(FarmPlotGeometry.Yard(home)))return false;
+            if(map.Towns.OverlapsProperty(FarmPlotGeometry.Yard(home),includeReservations:true))return false;
             float height=map.GroundHeight(home);
             for(int z=-1;z<=1;z++)
             for(int x=-1;x<=1;x++)

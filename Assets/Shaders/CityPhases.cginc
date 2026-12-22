@@ -2,6 +2,8 @@ StructuredBuffer<int2> _Cells;
 StructuredBuffer<int> _Members;
 StructuredBuffer<float4> _Cities;
 StructuredBuffer<float2> _Vertices;
+StructuredBuffer<int3> _PhaseRanges;
+StructuredBuffer<float> _PhaseValues;
 float4 _PhaseShape;
 float2 _PhaseCore;
 int _GridSize;
@@ -13,7 +15,8 @@ float3 CityPhaseTint(float3 ground,float2 position,float footprint)
     int2 range=_Cells[cell.y*_GridSize+cell.x];
     [loop] for(int n=0;n<range.y;n++)
     {
-        int city=3*_Members[range.x+n];
+        int index=_Members[range.x+n];
+        int city=3*index;
         float4 bounds=_Cities[city];
         if(any(position<bounds.xy)||any(position>bounds.zw))continue;
         float3 center=_Cities[city+1].xyz;
@@ -41,6 +44,18 @@ float3 CityPhaseTint(float3 ground,float2 position,float footprint)
         float inner=saturate(1-phase/_PhaseShape.w);
         float ramp=smoothstep(_PhaseCore.x,_PhaseCore.y,phase);
         phase*=1+_PhaseShape.z*ramp*inner*inner;
+        // Bilinear lookup of the exact immutable grid used by PhaseField.Sample.
+        int3 grid=_PhaseRanges[index];
+        if(grid.y>0)
+        {
+            float2 uv=saturate((position-bounds.xy)/max(bounds.zw-bounds.xy,.001))*(grid.yz-1);
+            int2 ij=min((int2)uv,grid.yz-2);
+            float2 t=uv-ij;
+            int k=grid.x+ij.y*grid.y+ij.x;
+            float lower=lerp(_PhaseValues[k],_PhaseValues[k+1],t.x);
+            float upper=lerp(_PhaseValues[k+grid.y],_PhaseValues[k+grid.y+1],t.x);
+            phase/=1+lerp(lower,upper,t.y);
+        }
         // Antialias the inner edge without extending the tint outside the city.
         float coverage=smoothstep(0,max(.025,footprint),border);
         return lerp(ground,SurveyTint(phase),.5*coverage);

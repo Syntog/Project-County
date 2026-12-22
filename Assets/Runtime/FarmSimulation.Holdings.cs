@@ -55,7 +55,8 @@ namespace ProjectCounty.Foundation
                         var point=entry.Offset(side*35);
                         var yard=new MapPoint(Math.Round(point.X,2),Math.Round(point.Z,2));
                         if(!bounds.Contains(yard)||PlotAt(yard)!=plot||YardAt(yard,2*YardHalf)!=null||
-                            !SuitableYard(yard,wet,plot)||!LandAccess.ClearDriveway(map,yard,entry.Point,road.Profile.HalfWidth,wet))continue;
+                            !SuitableYard(yard,wet,plot)||map.Towns.DriveCrossesReservation(yard,entry.Point,3.3f)||
+                            !LandAccess.ClearDriveway(map,yard,entry.Point,road.Profile.HalfWidth,wet))continue;
                         created=Division(plot,nextId,road,yard);
                         if(created==null)continue;
                         CommitDivision(plot,created);

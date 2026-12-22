@@ -143,7 +143,8 @@ namespace ProjectCounty.Foundation
         internal void RefreshEconomy()
         {
             var revision=(map.Roads.TopologyRevision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
-            if(economicRevision==revision||TownGrowthRules.Current==null)return;
+            if(TownGrowthRules.Current==null)return;
+            if(economicRevision==revision){RefreshPhases(false);return;}
             int farmReach=TownGrowthRules.Current.tuning.version_one.economy.farm.reach_m;
             bool append=economicRevision.roads==map.Roads.TopologyRevision&&economicRevision.industry==workplaces.Count&&
                 economicRevision.towns==towns.Count&&economicRevision.farms>=0&&
@@ -181,6 +182,7 @@ namespace ProjectCounty.Foundation
                 town.Frontage.Reset();
                 if(town.Review!=null)town.Review.Invalidated=true;
             }
+            RefreshPhases(true);
 
             void Register(MapPoint point,int roadId,IndustryKind? kind)
             {
@@ -268,6 +270,8 @@ namespace ProjectCounty.Foundation
                 var record=new TownRecord{id=nextId,x=point.X,z=point.Z,automatic=true,halfSize=size,
                     roads=Array.Empty<int>(),homes=Array.Empty<TownHome>()};
                 var proposed=new Town(record,currentTime,limits,map){Employers=new[]{source},HouseholdTarget=source.Households};
+                proposed.Limits=proposed.Limits.WithActivity();
+                proposed.Limits.LocalActivity.Field=PhaseField.Build(proposed);
                 founding=new GrowthReview{Town=proposed,Background=background};
                 founding.Steps=Grow(founding,wet).GetEnumerator();
             }

@@ -178,7 +178,7 @@ namespace ProjectCounty.Foundation
             directoryCatalog=null;
             seatDirectory=false;
             surveyOpen=false;
-            showFertility=waterDepthOverlay=shorelineOverlay=false;
+            showFertility=waterDepthOverlay=shorelineOverlay=streetPlanOverlay=false;
             tiles.Fertility=false;
             selectedBlockPoint=null;
             hudJurisdictions=null;
@@ -1090,6 +1090,7 @@ namespace ProjectCounty.Foundation
             else DrawAreaPanel();
             DrawRoadMeasurements();
             DrawHudStatus();
+            if(streetPlanOverlay)DrawStreetInspection();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port")||
@@ -1412,7 +1413,8 @@ namespace ProjectCounty.Foundation
                 actionLabel=$"Households  {town.HouseholdCount:N0}  ·  Target  {target:N0}";
                 why=target==0?"Restore road access or add nearby jobs.":
                     town.HouseholdCount>=target?"Add nearby jobs to attract more homes.":
-                    town.Stalled?"Add a street with open land near jobs.":
+                    town.Stalled&&town.PlannedStreets.Count>0?"Check Overlays → Roads → City street plans.":
+                    town.Stalled?"Check for dry land with access to jobs.":
                     Clock.Speed==0?"Resume to let more households move in.":"Nearby jobs are attracting households.";
             }
             Text(new Rect(x,y+87,w,20),actionLabel,13,Accent);
@@ -1494,7 +1496,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
+            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!streetPlanOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1514,13 +1516,14 @@ namespace ProjectCounty.Foundation
                 return;
             }
             if(planningMask!=0)DrawPlanning();
-            if(roadOverlay||structureOverlay)
+            if(roadOverlay||structureOverlay||streetPlanOverlay)
             {
                 GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);
                 GL.Begin(GL.QUADS);
+                if(streetPlanOverlay)PrepareStreetPlans();
                 foreach(var road in map.Roads.Roads.Values)
                 {
-                    if(!roadOverlay&&!road.Structured)continue;
+                    if(!streetPlanOverlay&&!roadOverlay&&!road.Structured)continue;
                     var area=road.Area;
                     double spacing=TerrainMap.Spacing;
                     var center=new MapPoint((area.MinX+area.MaxX)*spacing*.5,(area.MinZ+area.MaxZ)*spacing*.5);
@@ -1530,7 +1533,7 @@ namespace ProjectCounty.Foundation
                             (float)((area.MaxZ-area.MinZ)*spacing)));
                     if(!GeometryUtility.TestPlanesAABB(overlayFrustum,bounds))continue;
                     bool highlighted=structureOverlay&&road.Structured;
-                    GL.Color(highlighted?(road.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):(Color)RoadColor(road.Road.type));
+                    Color color=highlighted?(road.Road.structure==RoadStructure.Tunnel?BoreTint:DeckTint):(Color)RoadColor(road.Road.type);
                     float halfWidth=highlighted?2:road.Road.type is RoadType.RegionalHighway or
                         RoadType.DividedHighway or RoadType.Interstate?1.6f:1;
                     var stations=road.Stations;
@@ -1545,15 +1548,24 @@ namespace ProjectCounty.Foundation
                             Mathf.Max(previous.x,next.x)>=-2&&Mathf.Min(previous.x,next.x)<=Screen.width+2&&
                             Mathf.Max(previous.y,next.y)>=-2&&Mathf.Min(previous.y,next.y)<=Screen.height+2)
                         {
-                            Vector2 direction=((Vector2)next-(Vector2)previous).normalized;
-                            Vector3 side=new(-direction.y,direction.x,0);
-                            side*=halfWidth;
-                            Vertex(previous-side);Vertex(previous+side);Vertex(next+side);Vertex(next-side);
+                            if(streetPlanOverlay)
+                            {
+                                // Keep the road class and structure overlays visible inside the white casing.
+                                bool classified=roadOverlay||highlighted;
+                                if(road.Road.stagedArterial)
+                                    Stroke(previous,next,ReservedStreet,Mathf.Max(6*uiScale,2*halfWidth+5*uiScale));
+                                Stroke(previous,next,Color.white,classified?2*halfWidth+2*uiScale:2.5f*uiScale);
+                                if(road.Road.stagedArterial)
+                                    InspectStreet(previous,next,RoadType.Arterial,null,"Two lanes open. Land held for widening.",road.LandHalfWidth*2);
+                                else InspectStreet(previous,next,road.Road.type);
+                            }
+                            if(roadOverlay||highlighted)Stroke(previous,next,color,2*halfWidth);
                         }
                         if(i==stations.Length-1)break;
                         previous=next;
                     }
                 }
+                if(streetPlanOverlay)DrawStreetPlans();
                 GL.End();
             }
             if(farmOverlay&&range>=2500&&(pitch>=54||range>EditDistance))

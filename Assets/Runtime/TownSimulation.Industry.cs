@@ -64,7 +64,7 @@ namespace ProjectCounty.Foundation
                 throw new ArgumentException("Invalid workplace or missing access road.");
             var claim=new Claim(workplace.site);
             var blockers=new Paths64();
-            CollectPropertyBlockers(claim.Bounds,blockers);
+            CollectSiteBlockers(claim.Bounds,blockers);
             map.Farms.CollectTownBlockers(claim.Bounds,blockers);
             if(Intersects(claim.Shape,blockers))throw new ArgumentException("Occupied industrial site.");
             workplaces.Add(workplace);

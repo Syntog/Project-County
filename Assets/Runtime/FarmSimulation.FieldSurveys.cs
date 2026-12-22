@@ -54,7 +54,7 @@ namespace ProjectCounty.Foundation
             finally{livePlanning=false;liveWater=null;}
         }
 
-        void InvalidateFields(TerrainMap.SampleArea area)
+        internal void InvalidateFields(TerrainMap.SampleArea area)
         {
             foreach(var job in pendingFields)
             {
@@ -107,7 +107,7 @@ namespace ProjectCounty.Foundation
         {
             var job=new FieldSurvey{Area=bounds.Samples,World=map.World,Limits=map.Jurisdictions,
                 Holding=source==null?null:Export(source),NextId=nextId,Edits=map.LocalEdits(bounds.Samples)};
-            map.Towns.CollectPropertyBlockers(bounds,job.Properties);
+            map.Towns.CollectSiteBlockers(bounds,job.Properties);
             foreach(var plot in PlotsIn(bounds.Left,bounds.Bottom,bounds.Right,bounds.Top))
                 if(plot.Owner!=source)job.Neighbors.Add(plot);
             foreach(long key in Buckets(bounds.Expanded(66)))
@@ -217,7 +217,8 @@ namespace ProjectCounty.Foundation
             if(job.Roadside is { } site)
             {
                 var home=new MapPoint(site.x,site.z);
-                if(!CanFoundAt(home,wet)||!LandAccess.ClearDriveway(map,home,plan.Entry,road.Profile.HalfWidth,wet)||
+                if(!CanFoundAt(home,wet)||map.Towns.DriveCrossesReservation(home,plan.Entry,3.3f)||
+                    !LandAccess.ClearDriveway(map,home,plan.Entry,road.Profile.HalfWidth,wet)||
                     !CanWork(site))return false;
                 foreach(var parcel in site.parcels)if(!StillAvailable(job,FarmPlotGeometry.Paths(parcel.rings)))return false;
                 Receive(site);

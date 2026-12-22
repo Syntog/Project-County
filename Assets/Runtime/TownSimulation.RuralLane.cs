@@ -33,6 +33,8 @@ namespace ProjectCounty.Foundation
             lane=null;
             var entry=road.At(station);
             var edge=entry.Offset(side*(FrontOffset(road)+.6f));
+            const float laneWidth=3.7f;
+            if(DriveCrossesReservation(entry.Point,edge,laneWidth))return false;
             var inward=new Vector2(-entry.Direction.y,entry.Direction.x)*side;
             var front=Rotate(Vector2.up,-home.heading);
             var ranch=RanchCatalog.Get(home.parcel.ranchId);
@@ -84,7 +86,7 @@ namespace ProjectCounty.Foundation
                 }
                 points[at++]=new FarmVertex(approach);
                 points[at]=new FarmVertex(apron);
-                var candidate=new RuralLane{points=points,width=3.7f};
+                var candidate=new RuralLane{points=points,width=laneWidth};
                 if(!ContainsRuralLane(shape,candidate,map.ExtentMetres)||!Passable(candidate))return false;
                 result=candidate;
                 return true;

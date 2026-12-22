@@ -522,6 +522,7 @@ namespace ProjectCounty.Foundation
             Color medianLine=preview?line:Yellow;
             var openings=new List<(float from,float to)>();
             foreach(var junction in path.Junctions)if(junction.Paved)openings.Add(junction.Cut(path));
+            if(path.Road.turnaround)openings.Add((path.Length-RoadNetwork.TurnaroundRadius,path.Length));
             openings.Sort((a,b)=>a.from.CompareTo(b.from));
             var sections=new List<(float from,float to)>();
             float cursor=0;
@@ -579,6 +580,7 @@ namespace ProjectCounty.Foundation
                 }
                 for(int lane=1;lane<profile.LanesPerSide;lane++)Dash(side*(inner+lane*profile.Lane),line);
             }
+            if(path.Road.turnaround)Turnaround();
             if(preview)
             {
                 if(sections.Count>0&&sections[0].from==0)EndCap(path.Stations[0]);
@@ -594,6 +596,57 @@ namespace ProjectCounty.Foundation
             Upload(target);
 
             void Mark(float lateral,Color color)=>Strip(lateral-lineWidth*.5f,lateral+lineWidth*.5f,color,.035f);
+
+            // Join the asphalt, curb, sidewalk and subgrade to the last full
+            // cross-section. Trimming the straight strips keeps paint and
+            // sidewalks out of the turning area with no overlapping pavement.
+            void Turnaround()
+            {
+                const float radius=RoadNetwork.TurnaroundRadius;
+                const int segments=48;
+                var mouth=path.At(path.Length-radius);
+                var mid=Point(mouth,0,0);
+                var center=Point(path.Stations[^1],0,0);
+                var forward=new Vector3(center.x-mid.x,0,center.z-mid.z).normalized;
+                var left=new Vector3(-forward.z,0,forward.x);
+                float asphaltRadius=radius-profile.Sidewalk;
+                float innerAngle=Mathf.PI-Mathf.Asin(lanes/asphaltRadius);
+                float outerAngle=Mathf.PI-Mathf.Asin(edge/radius);
+                float curbY=profile.Elevation(center.y,lanes);
+                float walkY=profile.Elevation(center.y,edge)+.13f;
+                var rise=Vector3.up*.13f;
+                var drop=Vector3.down*BankDrop;
+                var previous=Point(mouth,lanes,0);
+                var lastTop=Point(mouth,edge,.13f);
+                var walk=preview?shoulder:Concrete;
+                Triangle(center,mid,previous,main);
+                for(int i=0;i<=segments;i++)
+                {
+                    float t=1-2*i/(float)segments;
+                    Segment(Arc(innerAngle*t,asphaltRadius,curbY),Arc(outerAngle*t,radius,walkY));
+                }
+                Segment(Point(mouth,-lanes,0),Point(mouth,-edge,.13f));
+                Triangle(center,previous,mid,main);
+
+                Vector3 Arc(float angle,float r,float y)=>new Vector3(center.x,y,center.z)+
+                    (forward*Mathf.Cos(angle)+left*Mathf.Sin(angle))*r;
+
+                void Segment(Vector3 curb,Vector3 top)
+                {
+                    Triangle(center,previous,curb,main);
+                    Quad(previous,previous+rise,curb,curb+rise,walk*.8f);
+                    Quad(previous+rise,lastTop,curb+rise,top,walk);
+                    if(preview)
+                    {
+                        var up=Vector3.up*.05f;
+                        float portion=Mathf.Clamp01(lineWidth/profile.Sidewalk);
+                        Quad(lastTop+up,Vector3.Lerp(lastTop,previous+rise,portion)+up,
+                            top+up,Vector3.Lerp(top,curb+rise,portion)+up,line);
+                    }
+                    else Quad(lastTop,lastTop+drop,top,top+drop,Subgrade);
+                    previous=curb;lastTop=top;
+                }
+            }
 
             void Dash(float lateral,Color color)
             {

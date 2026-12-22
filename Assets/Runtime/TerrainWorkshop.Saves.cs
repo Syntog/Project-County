@@ -121,7 +121,7 @@ namespace ProjectCounty.Foundation
                     var game=new GameState{seconds=Clock.Seconds,speed=menuSpeed??savePreparationSpeed.Value,resumeSpeed=previousSpeed,
                         focusX=focus.X,focusZ=focus.Z,
                         range=range,heading=heading,pitch=pitch,framingRegion=framingRegion,contours=contours,
-                        boundaries=boundaries.Visible,roadOverlay=roadOverlay,farmOverlay=farmOverlay,
+                        boundaries=boundaries.Visible,roadOverlay=roadOverlay,streetPlanOverlay=streetPlanOverlay,farmOverlay=farmOverlay,
                         stateLines=boundaries.StateLines,settlementLines=boundaries.SettlementLines,
                         cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
                         waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
@@ -182,6 +182,7 @@ namespace ProjectCounty.Foundation
                 boundaries.SettlementLines=game?.settlementLines??true;
                 inspectedState=null;
                 roadOverlay=game?.roadOverlay??false;
+                streetPlanOverlay=game?.streetPlanOverlay??false;
                 farmOverlay=game?.farmOverlay??false;
                 cityPhases.enabled=game?.cityPhases??false;
                 showFertility=map.IsProcedural&&game?.showFertility==true;

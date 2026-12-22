@@ -120,8 +120,24 @@ namespace ProjectCounty.Foundation
             }
             var points=new Path64(path.Stations.Length);
             foreach(var station in path.Stations)points.Add(Point(station.Point.X,station.Point.Z));
-            return path.ParcelCorridor=Clipper.InflatePaths(new Paths64{points},(path.Profile.HalfWidth+(path.Profile.Ditches?2.5:1))*Units,
+            var corridor=Clipper.InflatePaths(new Paths64{points},(path.LandHalfWidth+(path.Profile.Ditches?2.5:1))*Units,
                 JoinType.Round,EndType.Butt,2,Units*.15);
+            if(path.Road.turnaround)
+            {
+                // Circumscribe the sidewalk plus the normal one-metre verge.
+                var center=path.Stations[^1].Point;
+                const int count=48;
+                double radius=(RoadNetwork.TurnaroundRadius+1.01)/Math.Cos(Math.PI/count);
+                var circle=new Path64(count);
+                for(int i=0;i<count;i++)
+                {
+                    double a=i*2*Math.PI/count;
+                    circle.Add(Point(center.X+radius*Math.Cos(a),center.Z+radius*Math.Sin(a)));
+                }
+                corridor.Add(circle);
+                corridor=Clipper.Union(corridor,FillRule.NonZero);
+            }
+            return path.ParcelCorridor=corridor;
         }
 
         public static bool Contains(Paths64 paths,MapPoint point)

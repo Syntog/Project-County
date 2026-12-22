@@ -51,6 +51,32 @@ namespace ProjectCounty.Foundation
             return phase>=.52f||distance>=550*550&&phase>=.38f;
         }
 
+        IEnumerable<byte> ReviewOutskirts(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet)
+        {
+            var town=work.Town;
+            BlockFrontages blocks=null;
+            int budget=12;
+            foreach(var road in streets)
+            {
+                if(road.Length<400||road.Road.type==RoadType.Arterial||road.Road.stagedArterial)continue;
+                int shift=town.LastDecision.review/12;
+                for(int i=0;i<12;i++)
+                {
+                    var travel=road.Length*(.07f+((shift+i*5)%12)*.078f);
+                    int side=((i+shift)&1)==0?1:-1;
+                    var edge=road.At(travel).Offset(side*FrontOffset(road));
+                    if(!OnOutskirts(town.Limits,town.Center,edge)||!Dry(edge,wet))continue;
+                    float pull=(float)Appeal(town.Employers,edge,road.Road.id);
+                    if(town.Automatic&&pull<1)continue;
+                    if(map.ManualRoadsOnly)blocks??=new BlockFrontages(this,town);
+                    var site=new LotSite(road,travel,side,edge,DistanceSquared(town.Center,edge),pull);
+                    if(GrowOutskirts(town,site,wet,blocks)){work.Grew=true;yield break;}
+                    if(--budget==0)yield break;
+                    yield return 0;
+                }
+            }
+        }
+
         // The winner of the town's normal frontage review establishes demand
         // and road access. Fit the whole property on the live map, after any
         // worker surveys and street proposals have finished.
@@ -158,7 +184,7 @@ namespace ProjectCounty.Foundation
                 if(subject.Count==0||Land.Acres(subject)<minimumArea)return false;
             }
             var blockers=new Paths64();
-            CollectPropertyBlockers(bounds,blockers);
+            CollectSiteBlockers(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+40))
                 blockers.AddRange(Land.Road(street));
