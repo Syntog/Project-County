@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ProjectCounty.Foundation
 {
@@ -87,16 +89,22 @@ namespace ProjectCounty.Foundation
             static double Square(double x)=>x*x;
             static double Dome(double offset,double radius)=>Smooth(1-Math.Abs(offset)/radius);
 
-            double RegionalHeight(Noise n,double x,double z,double u,double v,double fine,double ridge,int j)
+            void SurveyAxes(Noise n,double x,double z,double u,double v,
+                out double a,out double b,out double s,out double t,out double cross)
             {
                 // Long and cross axes are locked to the full code. Bring adjacent
                 // forms through the same warp so their shoulders meet continuously.
-                double a=(x-Span*.5)*layout.AlongX+(z-Span*.5)*layout.AlongZ;
-                double b=((z-Span*.5)*layout.AlongX-(x-Span*.5)*layout.AlongZ)*layout.Sign;
-                double s=a+.58*((u-x)*layout.AlongX+(v-z)*layout.AlongZ);
-                double t=b+.58*((v-z)*layout.AlongX-(u-x)*layout.AlongZ)*layout.Sign-layout.Offset;
+                a=(x-Span*.5)*layout.AlongX+(z-Span*.5)*layout.AlongZ;
+                b=((z-Span*.5)*layout.AlongX-(x-Span*.5)*layout.AlongZ)*layout.Sign;
+                s=a+.58*((u-x)*layout.AlongX+(v-z)*layout.AlongZ);
+                t=b+.58*((v-z)*layout.AlongX-(u-x)*layout.AlongZ)*layout.Sign-layout.Offset;
+                cross=t-112*n.At(s/320,0,73)-31*n.At(s/108,0,74);
+            }
+
+            double RegionalHeight(Noise n,double x,double z,double u,double v,double fine,double ridge,int j)
+            {
+                SurveyAxes(n,x,z,u,v,out double a,out double b,out double s,out double t,out double cross);
                 double broad=n.At(s/361,t/267,71),fold=n.At(s/174,t/64,72);
-                double cross=t-112*n.At(s/320,0,73)-31*n.At(s/108,0,74);
                 switch(Shape)
                 {
                     case Landform.Plains:
@@ -216,6 +224,69 @@ namespace ProjectCounty.Foundation
                 double apron=104*core+185*shelf-(110+48*broad)*(1-gap)+
                     (84*ridge+16*fine-28)*Smooth((nearest-.18)/.59);
                 return apron+mass*(layout.Uplift[peak]*(.44+.76*ridge)+35*fine);
+            }
+
+            // Join successive vents in the same warped coordinates as the peaks.
+            // The crest dips between cones, leaving deeper passes across the arc.
+            double ArcShelf(double s,double cross,int first,int last)
+            {
+                var vents=layout.Vents;
+                int k=first;
+                while(k+1<last&&s>vents[k+1].X)k++;
+                Basin a=vents[k],b=vents[k+1];
+                double along=Smooth((s-a.X)/(b.X-a.X));
+                double axis=a.Z+(b.Z-a.Z)*along;
+                double radius=a.Rz+(b.Rz-a.Rz)*along;
+                double end=Math.Max(0,Math.Max(a.X-s,s-b.X));
+                double saddle=4*along*(1-along);
+                return Dome(end,radius)*Dome(cross-axis,radius*(1.45-.26*saddle))*(1-.55*saddle);
+            }
+
+            // PCW19. Apply after drainage and bank tracing. Only the ocean bed
+            // changes, never the shared watershed, water footprint or sea plane.
+            public void ShapeShelf(WorldAtlas atlas,CancellationToken token)
+            {
+                // Only the broad uplift needs a second survey. Interpolate its
+                // strength across the original, full-resolution seabed relief.
+                const int step=8,stride=Size/step+1;
+                var shelf=new float[stride*stride];
+                var n=new Noise(Key);
+                Parallel.For(0,stride,workers,row=>{
+                    double z=(row*step+.5)*Step;
+                    for(int col=0;col<stride;col++)
+                    {
+                        double x=(col*step+.5)*Step;
+                        WarpSurvey(n,x,z,x*.8-z*.6,z*.8+x*.6,out double u,out double v);
+                        double bank=.5+.5*n.At(u/135,v/87,92);
+                        double lift=.0014*bank;
+                        if(Shape==Landform.Islands)
+                        {
+                            SurveyAxes(n,x,z,u,v,out _,out _,out double s,out _,out double cross);
+                            double crest=ArcShelf(s,cross,0,3)+ArcShelf(s,cross,4,layout.Vents.Length-1);
+                            lift=.0016*Dome(cross,630)+(.010+.005*bank)*crest;
+                        }
+                        shelf[row*stride+col]=(float)lift;
+                    }
+                });
+                token.ThrowIfCancellationRequested();
+                Parallel.For(0,Size,workers,z=>{
+                    double fz=(z%step)/(double)step;
+                    for(int x=0,i=z*Size;x<Size;x++,i++)
+                    {
+                        if(atlas.Water[i]!=Ocean)continue;
+                        int p=z/step*stride+x/step;
+                        double fx=(x%step)/(double)step;
+                        double south=shelf[p]*(1-fx)+shelf[p+1]*fx;
+                        double north=shelf[p+stride]*(1-fx)+shelf[p+stride+1]*fx;
+                        double lift=south*(1-fz)+north*fz;
+                        // Keep the 2 m flooded minimum. A gently sloping shelf
+                        // steepens offshore and rolls out into the deep basin.
+                        double d=-atlas.Ground[i]-2;
+                        double slope=.75+Smooth(d/160);
+                        atlas.Ground[i]=(float)(-2-d*slope/(1+d*(.0009+lift)));
+                    }
+                });
+                token.ThrowIfCancellationRequested();
             }
         }
     }

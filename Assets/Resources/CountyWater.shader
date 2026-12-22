@@ -29,7 +29,7 @@ Shader "County/Water"
             float2 _CountyWaterOverlay;
             float _CountySimulationTime, _CountyWaterPresentationTime;
             sampler2D _CountyWaterMask, _CountyWaterAtlas, _CountyWaterWaves;
-            sampler2D _ShoreDistance;
+            sampler2D _ShoreDistance, _CountyShelf;
             float _SmoothShores;
             float4 _CountyWaterMaskArea, _CountyWaterOrigin, _CountyVessel;
             static const float TileCells=32;
@@ -220,6 +220,19 @@ Shader "County/Water"
                 float3 shallow=float3(.102,.34,.335);
                 float3 deep=float3(.058,.244,.30);
                 float3 color=lerp(shallow,deep,smoothstep(.02,.42,depth));
+                float3 offshore=0;
+                float marsh=0;
+                if(_CountyShelfScale>0)
+                {
+                    float4 survey=CountySurfaceTexture(_CountyShelf,p,dx,dz,1/_CountyShelfScale);
+                    offshore=CountyShelfColor(survey);
+                    marsh=survey.b;
+                    float rock=saturate((survey.g-.25)*1.3333);
+                    float3 shoal=lerp(float3(.191,.466,.421),float3(.085,.325,.331),rock);
+                    shoal=lerp(shoal,float3(.216,.342,.235),marsh);
+                    float3 shelf=lerp(shoal,offshore,smoothstep(.07,.99,depth));
+                    color=lerp(color,shelf,saturate(survey.g*4+survey.a*12));
+                }
                 float3 reflected=reflect(-view,normal);
                 float3 sky=lerp(float3(.46,.62,.65),float3(.23,.43,.61),saturate(reflected.y));
                 color=lerp(color,sky,fresnel);
@@ -237,12 +250,13 @@ Shader "County/Water"
                         (1-smoothstep(3,28,pixelMeters))*saturate(1-distanceToView/6500);
                 }
                 float2 wakes=Wake(input.world.xz);
-                float foam=shore+(wakes.x*.67+wakes.y*(.25+.25*fine.b))*saturate(1-distanceToView/6500);
+                float foam=shore*(1-.88*marsh)+(wakes.x*.67+wakes.y*(.25+.25*fine.b))*saturate(1-distanceToView/6500);
                 color=lerp(color,float3(.90,.96,.94),saturate(foam));
                 if(_SmoothShores>.5)
                 {
                     // Match the regional surface before dropping this sheet.
                     float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),smoothstep(0,8,shoreDistance));
+                    if(_CountyShelfScale>0)water=offshore;
                     color=lerp(color,water,smoothstep(6500,11500,distanceToView));
                 }
                 // Both static surfaces and the simulation encode depth as 1 - exp(-metres / 2).

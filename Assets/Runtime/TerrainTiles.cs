@@ -165,7 +165,12 @@ namespace ProjectCounty.Foundation
             streamTextures=StreamTextures.Bind(shores?.Streams,ground,water);
             ground.SetFloat("_Alpine",map.Atlas?.Alpine==true?1:0);
             shoreDistance=shores!=null?MakeShoreDistance(shores):null;
-            waterCoverage=shores!=null?MakeWaterCoverage(shores):null;
+            waterCoverage=shores!=null?MakeWaterCoverage(map.World):null;
+            // Share one shelf texture with the simulated pages and the
+            // background sheet, just like the water origin and page mask.
+            bool shelf=map.World?.Coasts!=null;
+            Shader.SetGlobalFloat("_CountyShelfScale",shelf?1/(float)map.ExtentMetres:0);
+            Shader.SetGlobalTexture("_CountyShelf",shelf?waterCoverage:null);
             ground.SetTexture("_ShoreDistance",shoreDistance);
             ground.SetTexture("_WaterCoverage",waterCoverage);
             ground.SetFloat("_SmoothShores",shoreDistance?1:0);
@@ -189,13 +194,33 @@ namespace ProjectCounty.Foundation
         }
 
         // At world scale filter wet area from the same field as the preview.
-        static Texture2D MakeWaterCoverage(WorldShorelines shores)
+        static Texture2D MakeWaterCoverage(GeneratedWorld world)
         {
             const int n=WorldAtlas.Size;
-            var texture=new Texture2D(n,n,TextureFormat.R8,true,true){
+            var shores=world.Shores;
+            var coasts=world.Coasts;
+            var texture=new Texture2D(n,n,coasts==null?TextureFormat.R8:TextureFormat.RGBA32,true,true){
                 name="Regional water coverage",filterMode=FilterMode.Trilinear,wrapMode=TextureWrapMode.Clamp};
-            var pixels=texture.GetPixelData<byte>(0);
-            for(int i=0;i<n*n;i++)pixels[i]=shores.Coverage(i);
+            if(coasts==null)
+            {
+                var pixels=texture.GetPixelData<byte>(0);
+                for(int i=0;i<n*n;i++)pixels[i]=shores.Coverage(i);
+            }
+            else
+            {
+                // Preserve red exactly. Green identifies the bank and rock
+                // fraction, blue is marsh. Filter shelf depth by wet area.
+                var pixels=texture.GetPixelData<Color32>(0);
+                var a=world.Atlas;
+                for(int i=0;i<n*n;i++)
+                {
+                    byte area=shores.Coverage(i);
+                    var bank=coasts.At(i);
+                    float depth=a.Water[i]==1||a.Water[i]==2?Math.Max(0,a.Surface[i]-a.Ground[i]):0;
+                    pixels[i]=new Color32(area,(byte)(64*bank.Weight+191*bank.Rock+.5f),
+                        (byte)(255*bank.Marsh+.5f),(byte)(area*depth/(depth+42)+.5f));
+                }
+            }
             texture.Apply(true,true);
             return texture;
         }
@@ -1273,6 +1298,8 @@ namespace ProjectCounty.Foundation
             DestroyGeometry(surfaceDetail);
             if(scatter!=null)DestroyGeometry(scatter.Footprint);
             streamTextures?.Dispose();
+            Shader.SetGlobalFloat("_CountyShelfScale",0);
+            Shader.SetGlobalTexture("_CountyShelf",null);
             DestroyGeometry(worldCover);
             DestroyGeometry(shoreDistance);
             DestroyGeometry(waterCoverage);

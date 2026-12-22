@@ -336,6 +336,12 @@ namespace ProjectCounty.Foundation
                 return sum;
             }
 
+            static void WarpSurvey(Noise n,double x,double z,double a,double b,out double u,out double v)
+            {
+                u=x+96*n.At(a/255,b/255,1)+21*n.At(x/67,z/67,2)+5*n.At(a/17,b/17,3);
+                v=z+96*n.At(a/255,b/255,4)+21*n.At(x/67,z/67,5)+5*n.At(a/17,b/17,6);
+            }
+
             void MakeRow(int row,Noise n,Noise soil,Basin[] basins)
             {
                 double dx=(Mix(unchecked(Key+1))&1)!=0?1:-1,dz=(Random(2)-.5)*2.5;
@@ -354,8 +360,7 @@ namespace ProjectCounty.Foundation
                 {
                     // Rotate successive octaves and warp the survey to break up axial ridges.
                     double x=(col+.5)*Step,a=x*.8-z*.6,b=z*.8+x*.6;
-                    double u=x+96*n.At(a/255,b/255,1)+21*n.At(x/67,z/67,2)+5*n.At(a/17,b/17,3);
-                    double v=z+96*n.At(a/255,b/255,4)+21*n.At(x/67,z/67,5)+5*n.At(a/17,b/17,6);
+                    WarpSurvey(n,x,z,a,b,out double u,out double v);
                     double p=.6*u+.8*v,q=.8*u-.6*v;
                     double fine=n.At(p/29,q/29,14)+.52*n.At(u/13,v/13,15)
                         +.25*n.At(a/6,b/6,16)+.12*n.At(x/2.9,z/2.9,17);
@@ -617,6 +622,7 @@ namespace ProjectCounty.Foundation
             Parallel.For(0,Size,workers,z=>ScoreSoil(z,baseMap,fresh,salt));
             token.ThrowIfCancellationRequested();
             if(curves!=null)Shores=new WorldShorelines(this,curves,workers);
+            if(version>=19&&baseMap.Tidal)baseMap.ShapeShelf(this,token);
         }
 
         // Two-pass chamfer distance, in thirds of a cell. A padded border

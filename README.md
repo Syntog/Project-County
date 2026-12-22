@@ -48,7 +48,13 @@ Archipelago or Mixed. Each opening starts with a fresh six-digit seed.
 Choose **New seed** to roll again, or enter six digits to revisit a seed.
 Rivers, Lakes, Hills and Ocean tune that landscape. Inland maps keep Ocean at 50.
 
-New **PCW18** worlds limit river and creek grades to 12 metres of drop
+New **PCW19** worlds trace the coast and lake banks from the same waterline
+used for construction. On **Archipelago**, follow the lighter submerged
+ridges between volcanic islands. Zoom in to see rock shelves at exposed
+points, sandbars in the shallows and patches of sedge and cattails on
+low, sheltered banks. Each lake uses its own surface elevation.
+
+**PCW18 and later** limit river and creek grades to 12 metres of drop
 per 100 horizontal metres. Springs start farther down steep mountain
 slopes. Where a lake has enough drainage, follow its outlet downstream
 or trace a tributary into the lake. At a bend in **River Valley**, look
@@ -134,8 +140,8 @@ To see the soil score at the pointer, open **Overlays → Terrain → Fertility*
 
 Use **Copy code** in the preview or **Copy world code** in the workshop menu.
 Enter the full code on another computer to reproduce the base world offline.
-For example, `PCW18-MT-608831-50-50-50-50-R` opens the **Mountains** landscape
-with regional roads. PCW11 through PCW18 codes contain the landscape, seed,
+For example, `PCW19-AR-440809-50-50-50-50-R` opens **Archipelago**
+with regional roads. PCW11 through PCW19 codes contain the landscape, seed,
 four terrain settings and any farmland or road options. State and county
 counts are recalculated from that landscape.
 Save the game to preserve sculpting and construction.
@@ -212,12 +218,12 @@ ground contact and shadow geometry together.
 
 Ground cover and property meshes have separate budgets.
 
-**PCW1 through PCW17 saves and full codes keep their original terrain and surveys.**
-PCW1–6 remain 1,000 miles across. PCW7–18 are 500 miles across.
-Entering just six digits uses PCW18 with the selected landscape and default
+**PCW1 through PCW18 saves and full codes keep their original terrain and surveys.**
+PCW1–6 remain 1,000 miles across. PCW7–19 are 500 miles across.
+Entering just six digits uses PCW19 with the selected landscape and default
 terrain settings. To compare versions, paste an old full code into **New world**,
-choose **Apply**, then **Pin map** and **Use PCW18**. The new preview uses
-the same seed and terrain settings. Changes to riverbeds, water levels and
+choose **Apply**, then **Pin map** and **Use PCW19**. The new preview uses
+the same seed and terrain settings. Changes to shores, riverbeds and
 valley slopes can affect settlement sites and roads. Comparing a PCW13 or
 earlier code can also change the regional layout, state count and county
 count. The original save keeps its buildings and edits.
@@ -433,7 +439,7 @@ surveys the whole network before play. **Back to setup** cancels the survey.
   **Bridges and tunnels** to highlight structures. Zoom out to trace routes
   between towns or zoom in to see individual intersections.
 
-The final `-R` in a PCW6 through PCW18 code includes roads. It follows `-U` if land
+The final `-R` in a PCW6 through PCW19 code includes roads. It follows `-U` if land
 conversion is unrestricted. Switching to **No roads** preserves terrain,
 county lines and settlement sites. Older codes keep their original settings.
 Loading a save preserves the exact road layout, including removed segments.
@@ -736,6 +742,10 @@ one specific landscape, run `-worldSmoke -worldCode PCW18-RV-360183-50-50-50-50`
 Use a PCW11 or later code without `-R`. The player writes the terrain,
 survey and opening views to a folder named for the code under `Build`.
 Use `-setupSmoke` to check new world defaults and upgrading a legacy preview.
+Run `-shoreSmoke -worldCode PCW19-AR-440809-50-50-50-50` to check an island
+channel at different zoom levels and graphics settings. Use
+`PCW19-CO-360183-50-50-50-50` for the bay, headland and saved waterfront lot,
+or `PCW19-GL-360183-50-50-50-50` for an inland lake and its outlet.
 For matched zoom views, run the screenshot player with
 `-detailSmoke -worldCode PCW18-PL-360183-50-50-50-50`. Replace `PL` with
 `MT` for the mountain site or use a prefix from `PCW14` through `PCW17` for older terrain.

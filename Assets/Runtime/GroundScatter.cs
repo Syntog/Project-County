@@ -210,6 +210,20 @@ namespace ProjectCounty.Foundation
                 var cover=masks[m];
                 float forest=colors[m].g/255f;
                 float stone=cover.z,shore=cover.w;
+                float marsh=0,rock=0;
+                if(map.World.Coasts!=null&&(shore>.06f||positions[m].y<6))
+                {
+                    double east=(sx+x+cx)*TerrainMap.Spacing,north=(sz+z+cz)*TerrainMap.Spacing;
+                    var bank=map.World.Coasts.Sample(east,north);
+                    if(bank.Weight>0)
+                    {
+                        float inland=-map.World.Shores.MainBank(east,north)*(float)map.World.CellSize;
+                        // Fade out on the dry shoulder. The broader survey
+                        // also covers inland flats below six metres.
+                        rock=bank.Rock*bank.Weight*Mathf.Clamp01((34-inland)/25)*.64f;
+                        marsh=bank.Marsh*bank.Weight*Mathf.Clamp01((66-inland)/45);
+                    }
+                }
                 float density=.82f+.24f*shore+.18f*stone;
                 if(Roll(seed,3)>density)continue;
                 int count=5+(int)((10+8*shore)*Roll(seed,4));
@@ -240,7 +254,8 @@ namespace ProjectCounty.Foundation
                     Kind kind;
                     if(shore>.13f||p.y<6)
                     {
-                        if(slope>.29f)kind=p.y<10?Kind.Shelf:Kind.Granite;
+                        if(slope<.15f&&habitat<marsh)kind=choice<.36f?Kind.Cattails:Kind.Sedge;
+                        else if(slope>.29f||j==0&&habitat<rock)kind=p.y<10?Kind.Shelf:Kind.Granite;
                         else if(p.y<7)kind=choice<.48f?Kind.Dune:Kind.Gravel;
                         else if(habitat<.47f)kind=choice<.38f?Kind.Stone:Kind.Gravel;
                         else if(cover.x>.58f)kind=habitat>.78f?Kind.Cattails:Kind.Sedge;

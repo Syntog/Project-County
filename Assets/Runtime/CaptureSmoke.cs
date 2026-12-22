@@ -57,8 +57,9 @@ namespace ProjectCounty.Foundation
             bool mountainRiver=Array.IndexOf(args,"-mountainRiverSmoke")>=0;
             bool valley=Array.IndexOf(args,"-valleySmoke")>=0;
             bool materials=Array.IndexOf(args,"-materialSmoke")>=0;
+            bool shores=Array.IndexOf(args,"-shoreSmoke")>=0;
             bool forests=Array.IndexOf(args,"-forestSmoke")>=0||Array.IndexOf(args,"-forestLoadSmoke")>=0;
-            bool detail=riverFix||mountainRiver||valley||materials||forests||Array.IndexOf(args,"-detailSmoke")>=0;
+            bool detail=riverFix||mountainRiver||valley||materials||forests||shores||Array.IndexOf(args,"-detailSmoke")>=0;
             bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
@@ -114,6 +115,7 @@ namespace ProjectCounty.Foundation
                 else if(mountainRiver)Debug.Log("World smoke passed. Replayed the selected river reports with contours and regional roads.");
                 else if(valley)Debug.Log("World smoke passed. Verified bank, river bed and water surface across zoom levels and return.");
                 else if(forests)Debug.Log("World smoke passed. Forest camera route completed.");
+                else if(shores)Debug.Log("World smoke passed. Shoreline camera route and water checks completed.");
                 else if(materials)Debug.Log("World smoke passed. Verified ground and survey at both quality levels with trees hidden.");
                 else if(detail)Debug.Log("World smoke passed. Verified terrain meshes, ground heights and site survey across zoom levels and return.");
                 else if(world)Debug.Log("World smoke passed: title preview, overlays, regional streaming and world replacement.");
@@ -977,6 +979,202 @@ namespace ProjectCounty.Foundation
                 while(rows.MoveNext())yield return rows.Current;
                 var apple=View("apple",At(85,122),57,27,15);
                 while(apple.MoveNext())yield return apple.Current;
+            }
+            IEnumerator ShoreSweep(GeneratedWorld world)
+            {
+                var terrain=Read<TerrainMap>("map");
+                var session=Read<TerrainSession>("session");
+                session.SetSimulationSpeed(0);
+                Write("contours",false);
+                Call("SelectArea",(object)null);
+                int original=QualitySettings.GetQualityLevel();
+                int high=Array.IndexOf(QualitySettings.names,"Ultra"),low=Array.IndexOf(QualitySettings.names,"Low");
+                Check(high>=0&&low>=0,"Missing shore capture quality settings.");
+                const int n=WorldAtlas.Size;
+                double cell=world.CellSize;
+                var atlas=world.Atlas;
+                bool islands=world.Recipe.type=="AR",lakes=world.Recipe.type=="GL";
+                int water=lakes?2:1;
+                // Search at atlas scale first, then bracket the actual waterline
+                // along a terrain tile boundary. Positive distances go inland.
+                (MapPoint point,int inland) Bank(bool cliff)
+                {
+                    double best=double.NegativeInfinity;
+                    (MapPoint point,int inland) result=default;
+                    for(int j=40;j<n-40;j++)
+                    for(int i=40;i<n-40;i++)
+                    {
+                        int k=j*n+i;
+                        if(atlas.Water[k]!=water)continue;
+                        int dir=atlas.Water[k+1]==0?1:atlas.Water[k-1]==0?-1:0;
+                        if(dir==0||atlas.Water[k-dir]!=water||atlas.Water[k+2*dir]!=0)continue;
+                        float rise=atlas.Ground[k+2*dir]-atlas.Surface[k];
+                        double score;
+                        if(islands)
+                        {
+                            int span=2;
+                            while(span<14&&atlas.Water[k-span*dir]==water)span++;
+                            if(span<3||span>=14||atlas.Water[k-span*dir]!=0)continue;
+                            int mid=k-(span/2)*dir;
+                            if(atlas.Water[mid-4*n]!=water||atlas.Water[mid+4*n]!=water)continue;
+                            score=Math.Min(180,rise+atlas.Ground[k-(span+2)*dir])-12*Math.Abs(span-5);
+                        }
+                        else
+                        {
+                            // Prefer sheltered low banks for the bay, convex
+                            // projections with a large inland rise for cliffs.
+                            int arms=0;
+                            for(int side=-12;side<=12;side+=3)
+                            for(int depth=2;depth<=8;depth+=3)
+                                if(atlas.Water[k+side*n+(cliff?dir:-dir)*depth]==water)arms++;
+                            score=cliff?rise+arms*5:lakes?arms*3-Math.Abs(rise-20)*.1:-arms-Math.Abs(rise-7)*.2;
+                        }
+                        if(score+(cliff?240:25)<=best)continue;
+                        double wet=(i+.5)*cell,dry=wet+dir*cell,z=(j+1)*cell;
+                        if(world.Shores.MainBank(wet,z)<0||world.Shores.MainBank(dry,z)>=0)continue;
+                        for(int step=0;step<16;step++)
+                        {
+                            double x=(wet+dry)*.5;
+                            if(world.Shores.MainBank(x,z)<0)dry=x;
+                            else wet=x;
+                        }
+                        if(world.Shores.MainBank(wet-48*dir,z)<.06f||world.Shores.MainBank(dry+48*dir,z)>-.06f||
+                            terrain.WaterKind(wet-95*dir,z)!=water||terrain.WaterKind(dry+95*dir,z)!=0)continue;
+                        var profile=world.Coasts.Sample(dry,z);
+                        score+=cliff?240*profile.Rock:islands?25*profile.Rock:lakes?25*profile.Marsh:25*profile.Shelter;
+                        if(score<=best)continue;
+                        if(terrain.WaterKind(wet-48*dir,z)!=water||terrain.WaterKind(dry+48*dir,z)!=0||
+                            terrain.GroundHeight(new MapPoint(dry+48*dir,z))<=WaterFlow.SeaLevel+.12f)continue;
+                        if(!islands&&!lakes&&!cliff)
+                        {
+                            bool clear=true;
+                            for(int a=85;a<=325;a+=40)
+                            for(int b=-150;b<=150;b+=50)
+                                if(terrain.WaterKind(dry+dir*a,z+b)!=0)clear=false;
+                            if(!clear)continue;
+                        }
+                        best=score;
+                        result=(new MapPoint(dry,z),dir);
+                    }
+                    Check(result.inland!=0,"Missing shoreline crossing.");
+                    return result;
+                }
+                MapPoint Outlet()
+                {
+                    var valleys=world.Shores.Valleys;
+                    int best=-1;
+                    MapPoint result=default;
+                    for(int i=0;i<valleys.Count;i++)
+                    {
+                        var r=valleys[i];
+                        if(r.From<0||r.To<0||atlas.Water[r.From]!=2||atlas.Water[r.To]!=3)continue;
+                        int x=r.From%n,z=r.From/n;
+                        if(x<20||x>=n-20||z<20||z>=n-20)continue;
+                        int count=0;
+                        for(int a=-8;a<=8;a++)
+                        for(int b=-8;b<=8;b++)
+                            if(atlas.Water[r.From+a*n+b]==2)count++;
+                        if(count<=best||terrain.WaterKind(r.A.X,r.A.Z)==0||terrain.WaterKind(r.B.X,r.B.Z)==0)continue;
+                        var middle=new MapPoint((r.A.X+r.B.X)*.5,(r.A.Z+r.B.Z)*.5);
+                        if(!session.WaterCover(middle))continue;
+                        best=count;
+                        result=middle;
+                    }
+                    Check(best>=0,"No wet lake-to-river outlet.");
+                    return result;
+                }
+                var bank=Bank(false);
+                MapPoint At(double inland,double along=0)=>new(bank.point.X+inland*bank.inland,bank.point.Z+along);
+                void Transect(MapPoint crossing,int dir)
+                {
+                    foreach(int offset in new[]{-95,-48,48,95})
+                    {
+                        var p=new MapPoint(crossing.X+offset*dir,crossing.Z);
+                        float level=terrain.WaterLevel(p.X,p.Z),height=terrain.GroundHeight(p);
+                        bool wet=session.WaterCover(p);
+                        Debug.Log(FormattableString.Invariant(
+                            $"Shore probe {offset}m height={height:F3} level={level:F3} wet={wet}"));
+                        Check(terrain.WaterKind(p.X,p.Z)==(offset<0?water:0)&&wet==(offset<0)&&
+                            (wet?height<level:session.CanPlaceTownOn(p)),"Shore water or build check at "+offset+"m.");
+                    }
+                }
+                IEnumerator View(string name,MapPoint p,float range,float pitch,float heading,int? inland=null)
+                {
+                    Call("SetFocus",p.X,p.Z);
+                    Write("heading",heading);Write("pitch",pitch);Write("range",range);
+                    float height=terrain.Height(p);
+                    foreach(int setting in inland.HasValue?new[]{low,high}:new[]{high})
+                    {
+                        QualitySettings.SetQualityLevel(setting,true);
+                        var settle=SettleTerrain();
+                        while(settle.MoveNext())yield return settle.Current;
+                        Check(terrain.Height(p)==height&&Read<MapPoint>("focus").Equals(p)&&Read<float>("range")==range,
+                            "Shore camera or elevation changed at "+name);
+                        var profile=world.Coasts.Sample(p.X,p.Z);
+                        if(inland==0)Check(session.WaterCover(p),"Dry lake outlet at "+name);
+                        else if(inland.HasValue)
+                        {
+                            Check(profile.Weight>0,"Missing shore survey at "+name);
+                            Transect(p,inland.Value);
+                        }
+                        Debug.Log(FormattableString.Invariant(
+                            $"Shore {world.Recipe.Code} {name} X={p.X:F3} Z={p.Z:F3} height={height:F3} pitch={pitch} heading={heading} range={range} quality={QualitySettings.names[setting]} rock={profile.Rock:F2} shelter={profile.Shelter:F2} marsh={profile.Marsh:F2} weight={profile.Weight:F2}"));
+                        Shot("shore-"+name+(setting==high?"-ultra":"-low"),true);
+                    }
+                }
+                IEnumerable<IEnumerator> Views()
+                {
+                    string site=islands?"channel":lakes?"lake":"bay";
+                    float heading=bank.inland*62;
+                    yield return View(site+"-overview",bank.point,21000,90,0);
+                    yield return View(site+"-middle",bank.point,3400,58,heading);
+                    yield return View(site+"-close",bank.point,240,37,heading,bank.inland);
+                    yield return View(site+"-south",At(0,-28),160,34,heading);
+                    yield return View(site+"-north",At(0,28),160,34,heading);
+                    if(islands)yield break;
+                    if(lakes)
+                    {
+                        var p=Outlet();
+                        yield return View("outlet",p,2600,72,0);
+                        yield return View("outlet-close",p,530,54,15,0);
+                        yield break;
+                    }
+                    var headland=Bank(true);
+                    yield return View("headland",headland.point,3400,55,headland.inland*68);
+                    yield return View("headland-close",headland.point,310,39,headland.inland*68,headland.inland);
+
+                    var pad=At(195);
+                    float natural=terrain.GroundHeight(pad);
+                    terrain.BeginStroke();
+                    terrain.Dab(pad,180,1,4,BrushMode.Flatten,natural+1.5f);
+                    terrain.EndStroke();
+                    Check(session.BuildRoad(RoadRequest.Between(At(195,-118),At(195,118),null,type:RoadType.LocalStreet)),
+                        "Waterfront street rejected.");
+                    Check(session.PlaceIndustry(At(165),IndustryKind.Factory),"Waterfront factory rejected.");
+                    var lot=terrain.Towns.Workplaces[0].site.Point;
+                    int roads=terrain.Roads.Roads.Count;
+                    float grade=terrain.GroundHeight(pad),floor=terrain.Height(lot);
+                    Check(roads>0&&grade>natural+1&&!session.WaterCover(lot),"Waterfront grading failed.");
+                    yield return View("waterfront",At(112),470,47,heading);
+                    // Preserve the solver pages created by grading the lot.
+                    var saved=terrain.CreateSave(Read<WaterWorld>("water").CaptureSave());
+                    session.LoadSave(TerrainMap.ParseSave(saved,terrain));
+                    session.SetSimulationSpeed(0);
+                    Check(terrain.Roads.Roads.Count==roads&&terrain.Towns.Workplaces.Count==1,
+                        $"Waterfront road count {roads} to {terrain.Roads.Roads.Count}, lots {terrain.Towns.Workplaces.Count}.");
+                    var restored=terrain.Towns.Workplaces[0].site.Point;
+                    Debug.Log($"Shore reload X {lot.X:R} to {restored.X:R}, Z {lot.Z:R} to {restored.Z:R}, "+
+                        $"grade {grade:R} to {terrain.GroundHeight(pad):R}, floor {floor:R} to {terrain.Height(restored):R}, roads {roads}.");
+                    Check(Math.Abs(restored.X-lot.X)<.001&&Math.Abs(restored.Z-lot.Z)<.001,"Waterfront factory moved.");
+                    Check(Math.Abs(terrain.GroundHeight(pad)-grade)<.001&&Math.Abs(terrain.Height(restored)-floor)<.001,
+                        "Waterfront grade changed on reload.");
+                    Check(!session.WaterCover(restored),"Waterfront lot flooded on reload.");
+                    Transect(bank.point,bank.inland);
+                    yield return View("reloaded",At(112),470,47,heading);
+                }
+                foreach(var view in Views())
+                    while(view.MoveNext())yield return view.Current;
+                QualitySettings.SetQualityLevel(original,true);
             }
             IEnumerator MaterialSweep(GeneratedWorld world)
             {
@@ -2072,6 +2270,17 @@ namespace ProjectCounty.Foundation
                     yield return null;
                     Debug.Log($"Forest generation {accepted.Recipe.Code} elapsed={Time.realtimeSinceStartupAsDouble-forestStart:F2}s");
                     var sweep=ForestSweep(accepted);
+                    while(sweep.MoveNext())yield return sweep.Current;
+                    yield break;
+                }
+                if(Array.IndexOf(smokeArgs,"-shoreSmoke")>=0)
+                {
+                    Check(codeIndex>=0&&captureRecipe.version==19&&captureRecipe.type is "AR" or "CO" or "GL",
+                        "Use -shoreSmoke -worldCode with a PCW19 Archipelago, Coastal or Great Lakes code.");
+                    while(!Ready())yield return null;
+                    var accepted=Accept();
+                    yield return null;
+                    var sweep=ShoreSweep(accepted);
                     while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }

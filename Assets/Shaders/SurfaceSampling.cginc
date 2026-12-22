@@ -2,6 +2,16 @@
 #define COUNTY_SURFACE_SAMPLING
 
 float _MapExtent;
+float _CountyShelfScale;
+
+// Divide out wet area after filtering, so a narrow channel does not
+// become a pale line as the overview switches to lower mip levels.
+float3 CountyShelfColor(float4 survey)
+{
+    float basin=saturate(survey.a/max(.004,survey.r));
+    float3 water=lerp(float3(.094,.345,.355),float3(.065,.263,.321),smoothstep(0,.46,basin));
+    return lerp(water,float3(.040,.178,.273),smoothstep(.40,.98,basin));
+}
 
 // Project a pixel onto the horizontal material plane. Mesh slope and tile density
 // must not select different texture mips on either side of an LOD boundary.

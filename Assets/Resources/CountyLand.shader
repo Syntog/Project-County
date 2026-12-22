@@ -463,7 +463,8 @@ Shader "County/Land"
                         float aa=max(.05,.64*fwidth(shore));
                         float coverage=smoothstep(-aa,aa,shore);
                         float remote=smoothstep(240,720,footprint);
-                        float area=CountySurfaceTexture(_WaterCoverage,p,dx,dz,_MapExtent).r;
+                        float4 survey=CountySurfaceTexture(_WaterCoverage,p,dx,dz,_MapExtent);
+                        float area=survey.r;
                         coverage=lerp(coverage,area,remote);
 
                         // Step 16 and coarser have no water mesh. On fine tiles
@@ -493,7 +494,8 @@ Shader "County/Land"
                         #if !defined(COUNTY_CITY_PHASES)
                         // A flat point bar exposes a broad fan of alluvium.
                         // Steeper faces show a thinner edge of darker earth.
-                        if(_Valleys>.5&&!simulated&&_Survey<.5&&_Fertility<.5&&_CountyWaterOverlay.y<.5)
+                        if(_Valleys>.5&&(!simulated||(_CountyShelfScale>0&&survey.g>.01))&&
+                            _Survey<.5&&_Fertility<.5&&_CountyWaterOverlay.y<.5)
                         {
                             float metres=max(0,-shore)*_CountyStreamLayout.w;
                             float cut=smoothstep(.035,.20,length(normal.xz));
@@ -505,10 +507,34 @@ Shader "County/Land"
                             float3 sediment=lerp(float3(.72,.64,.47),float3(.43,.34,.25),cut);
                             sediment*=1-.32*(1-smoothstep(.4,4.2,metres))*input.cover.x;
                             sediment*=light*(1+grain+(broad.b-.5)*.21)*lerp(.68,1,smoothstep(0,5,metres));
-                            rgb=lerp(rgb,sediment,exposed*.86);
+                            if(!simulated)rgb=lerp(rgb,sediment,exposed*.86);
+                            if(_CountyShelfScale>0&&survey.g>.01)
+                            {
+                                float rock=saturate((survey.g-.25)*1.3333);
+                                float marsh=survey.b;
+                                float mottling=(broad.b-.5)*.33+(landscape.g-.5)*.28+grain;
+                                float width=(19+bar*22+marsh*27)*(1-.55*rock);
+                                float fringe=(1-smoothstep(.24*width,width,metres))*geometry;
+                                fringe*=smoothstep(.015,.24,survey.g)*(1-saturate(occupied+worked));
+                                float3 sandbar=lerp(float3(.48,.405,.292),float3(.787,.713,.545),smoothstep(0,9,metres));
+                                float reeds=smoothstep(.22,.80,marsh+mottling);
+                                float3 tidal=lerp(sandbar,lerp(float3(.33,.30,.19),float3(.39,.46,.23),bar),reeds);
+                                float3 ledge=lerp(float3(.247,.255,.242),float3(.465,.456,.42),bar);
+                                float3 bank=lerp(tidal,ledge,saturate(rock*1.27+cut*.27));
+                                rgb=lerp(rgb,bank*light*(1+mottling),fringe*(.92-.28*rock));
+                            }
                         }
                         #endif
                         float3 water=lerp(float3(.11,.35,.35),float3(.073,.26,.313),max(remote,smoothstep(0,8,shore)));
+                        if(_CountyShelfScale>0)
+                        {
+                            water=CountyShelfColor(survey);
+                            // Fill sub-grid slivers between the triangulated
+                            // bed and the exact bank. Simulation and graded
+                            // surfaces continue to own their waterline.
+                            if(!simulated&&survey.g>.01)
+                                coverage=max(coverage,smoothstep(-aa,aa,shore)*(1-saturate(occupied+worked)));
+                        }
                         // Regional tiles have no local water mesh. Carry the shoreline onto the atlas.
                         if(_CountyWaterOverlay.y>.5)
                             water=lerp(float3(.94,1,1),water,smoothstep(0,aa*3,abs(shore)));

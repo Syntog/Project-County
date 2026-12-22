@@ -13,6 +13,7 @@ namespace ProjectCounty.Foundation
         public double CellSize=>Atlas.CellSize;
         public readonly RegionalSurvey Survey;
         public WorldShorelines Shores=>Atlas.Shores;
+        public readonly ShoreSurvey Coasts;
         public readonly JurisdictionMap Counties;
         public readonly StateSurvey States;
         public readonly MapPoint Start;
@@ -60,6 +61,7 @@ namespace ProjectCounty.Foundation
                 Atlas=original.Code==r.Code?reference:WorldAtlas.Generate(r,token);
             }
             token.ThrowIfCancellationRequested();
+            if(r.version>=19)Coasts=new ShoreSurvey(Atlas,token);
             Survey=new RegionalSurvey(Atlas,token);
             CountyCoverage=new (long,long)[r.counties];
             Counties=r.version>=5?TerrainSurvey.Build(reference,this,out locations,out States,token):
@@ -210,6 +212,7 @@ namespace ProjectCounty.Foundation
             if(cover<=0)return 0;
             int x=i%N,z=i/N;
             float total=0,head=0,bed=0,strongest=0;
+            int nearest=i;
             byte kind=0;
             void Gather(int radius)
             {
@@ -227,23 +230,26 @@ namespace ProjectCounty.Foundation
                     total+=w;
                     head+=Atlas.Surface[j]*w;
                     bed+=Atlas.Ground[j]*w;
-                    if(w>strongest){strongest=w;kind=wet;}
+                    if(w>strongest){strongest=w;kind=wet;nearest=j;}
                 }
             }
             Gather(2);
             if(total==0)Gather(4);
             if(total==0)return 0;
-            level=kind==1?WaterFlow.SeaLevel:head/total;
+            // A lake has its own spill elevation. Nearby reaches, or a
+            // second lake on another terrace, must not tilt its surface.
+            level=kind==1?WaterFlow.SeaLevel:kind==2&&Coasts!=null?Atlas.Surface[nearest]:head/total;
             depth=Math.Max(.6f,level-bed/total);
-            return cover>=.5f?kind:(byte)0;
+            return kind;
         }
 
         // Main rivers use the atlas. For a narrow creek, shape the bank and
         // bed to its local width, and use the head interpolated along its path.
         byte Hydrology(double x,double z,int i,float u,float v,out float level,out float depth,out float cover,
-            out float margin,out RiverValleys.Section section,bool ground=false)
+            out float margin,out RiverValleys.Section section,out byte body,bool ground=false)
         {
             section=default;
+            body=0;
             if(Shores==null)
             {
                 byte legacy=Water(i,u,v,out level,out depth,out cover);
@@ -298,7 +304,8 @@ namespace ProjectCounty.Foundation
                 return margin>=0?(byte)3:(byte)0;
             }
             cover=Clamp(.5f+margin);
-            byte kind=Channel(i,u,v,cover,out level,out depth);
+            body=Channel(i,u,v,cover,out level,out depth);
+            byte kind=cover>=.5f?body:(byte)0;
             if(section.Width>0)
             {
                 level=section.Weight==1?section.Head:Lerp(level,section.Head,section.Weight);
@@ -312,20 +319,20 @@ namespace ProjectCounty.Foundation
         internal RiverValleys.Section BankAt(double x,double z,out float level)
         {
             Grid(x,z,out int i,out float u,out float v);
-            Hydrology(x,z,i,u,v,out level,out _,out _,out _,out var section);
+            Hydrology(x,z,i,u,v,out level,out _,out _,out _,out var section,out _);
             return section;
         }
 
         internal byte WaterAt(double x,double z,out float level)
         {
             Grid(x,z,out int i,out float u,out float v);
-            return Hydrology(x,z,i,u,v,out level,out _,out _,out _,out _);
+            return Hydrology(x,z,i,u,v,out level,out _,out _,out _,out _,out _);
         }
 
         internal float ShoreSample(double x,double z,out float level)
         {
             Grid(x,z,out int i,out float u,out float v);
-            Hydrology(x,z,i,u,v,out level,out _,out _,out float margin,out _);
+            Hydrology(x,z,i,u,v,out level,out _,out _,out float margin,out _,out _);
             return Shores==null?margin:Math.Clamp(margin,-.5f,.5f);
         }
 
@@ -425,6 +432,42 @@ namespace ProjectCounty.Foundation
             return relief*strength*weight*Smooth(Clamp((.45f-cover)*3));
         }
 
+        // Shape both sides of a bank in metres. Cuts in a ledge line up
+        // across the waterline. Shoals and pools always remain submerged.
+        float ShoreHeight(double x,double z,float margin,float level,float original,float relief,float weight)
+        {
+            bool wet=margin>=0;
+            float d=Math.Abs(margin)*(float)CellSize;
+            float reach=wet?310:192;
+            if(d>=reach||weight<=0)return original;
+            var p=Coasts.Sample(x,z);
+            if(p.Weight<=0)return original;
+            float bend=Noise(x,z,107,631);
+            float cut=Noise(x,z,34,632);
+            float rock=p.Rock;
+            float beach=(1-rock)*(1-p.Marsh);
+            float slope=.012f*p.Marsh+.054f*beach*(1-.70f*p.Shelter)+.39f*rock;
+            float ramp=d*slope*(1+.32f*bend+.12f*cut);
+            float ledge=Smooth(Clamp((d+7*cut+10*bend-13)/8));
+            ramp+=rock*(wet?2.1f:3.2f)*ledge;
+            if(wet)
+            {
+                float bar=Clamp(1-Math.Abs(d-46-19*bend-7*cut)/19);
+                float pool=Smooth(Clamp((cut-.15f)*2))*Smooth(Clamp(d/12))*(1-Smooth(Clamp((d-30)/45)));
+                ramp*=1-.68f*Smooth(bar)*beach;
+                ramp+=pool*(.36f+.96f*rock);
+            }
+            // A low bluff runs out of relief quickly. Round the shoulder
+            // over to the plain, or into the basin below the waterline.
+            float limit=Math.Max(wet?.6f:1.8f,relief)+rock*(wet?1.5f:2.5f);
+            if(ramp>limit*.5f)ramp=limit*(1-.25f*limit/ramp);
+            float exposure=wet?55+58*p.Shelter:24+34*p.Shelter;
+            float fade=Smooth(Clamp((d-exposure)/(reach-exposure)));
+            float target=wet?level-Math.Max(.12f,ramp):level+Math.Max(.08f,ramp);
+            float shaped=Lerp(original,target,weight*p.Weight*(1-fade));
+            return wet?Math.Min(level-.08f,shaped):Math.Max(level+.06f,shaped);
+        }
+
         public float Height(double x,double z)
         {
             Grid(x,z,out int i,out float u,out float v);
@@ -433,7 +476,8 @@ namespace ProjectCounty.Foundation
             var g=Shores==null?Atlas.Ground:Atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
             if(Atlas.Alpine)h=Foothill(g,i,u,v,h);
-            byte kind=Hydrology(x,z,i,u,v,out float level,out float depth,out float cover,out float margin,out var section,true);
+            byte kind=Hydrology(x,z,i,u,v,out float level,out float depth,out float cover,out float margin,out var section,out byte body,true);
+            bool coast=Coasts!=null&&(body==1||body==2);
             if(kind!=0)
             {
                 float taper=Clamp((cover-.5f)*(kind==3?7:3.1f));
@@ -442,7 +486,9 @@ namespace ProjectCounty.Foundation
                     float fraction=Clamp(-section.Distance/Math.Max(1,section.Radius));
                     taper=Lerp(taper,1-(1-fraction)*(1-fraction),section.Weight);
                 }
-                return Math.Max(TerrainMap.MinHeight,level-Math.Max(.04f,depth*taper));
+                float bed=level-Math.Max(.04f,depth*taper);
+                if(coast&&kind!=3)bed=ShoreHeight(x,z,margin,level,bed,depth,1-section.Weight);
+                return Math.Max(TerrainMap.MinHeight,bed);
             }
             // Octaves around 98 m and 12 m sample spacing. Detail tapers to
             // zero toward water and low plains, increasing on steeper uplands.
@@ -459,6 +505,7 @@ namespace ProjectCounty.Foundation
                 if(Atlas.Alpine)land=Lerp(land,toe,bank);
                 else land=Math.Max(toe,Lerp(land,toe,bank));
             }
+            if(coast)land=ShoreHeight(x,z,margin,level,land,h-level,1-section.Weight);
             if(section.Width>0)land=section.Bank(land);
             if(Atlas.CorrectedRivers)land=Shores.Streams.Terrain.Bank(x,z,-margin*(float)CellSize,land);
             return Math.Min(Atlas.HighPeaks?WorldAtlas.PeakLimit:3800f,land);

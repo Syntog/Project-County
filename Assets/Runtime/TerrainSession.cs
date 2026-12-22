@@ -160,7 +160,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=41; // All peers must agree on PCW18 headwaters and terrain heights.
+        const int ProtocolVersion=42; // All peers must agree on PCW19 shore and seafloor heights.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -862,6 +862,10 @@ namespace ProjectCounty.Foundation
             }
             if(!includeNatural)return float.NaN;
             int source=map.WaterAt(point.X,point.Z,out float level);
+            // At a curved shore the four surrounding height samples can
+            // straddle the waterline. Use the same signed edge as the shader
+            // until a fill or simulation page takes over this patch.
+            if((source==1||source==2)&&map.World?.Coasts!=null&&!map.EditedAt(point))return level;
             return source!=0&&map.GroundHeight(point)<level-.05f?level:float.NaN;
         }
 

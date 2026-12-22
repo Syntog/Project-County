@@ -287,6 +287,15 @@ namespace ProjectCounty.Foundation
 
         internal float UneditedSample(int x,int z)=>BaseSample(Key(x,z),x,z);
 
+        internal bool EditedAt(MapPoint point)
+        {
+            if(edits.Count==0)return false;
+            int x=ClampSample((int)(point.X/Spacing)),z=ClampSample((int)(point.Z/Spacing));
+            int nextX=ClampSample(x+1),nextZ=ClampSample(z+1);
+            return edits.ContainsKey(Key(x,z))||edits.ContainsKey(Key(nextX,z))||
+                edits.ContainsKey(Key(x,nextZ))||edits.ContainsKey(Key(nextX,nextZ));
+        }
+
         // The same four survey samples follow a wild tree through every tile
         // level, save and guest replay. A cut beside a fill must not cancel it.
         // Roads, buildings and planted fields have their own saved footprints.
