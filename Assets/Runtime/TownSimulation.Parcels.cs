@@ -19,6 +19,14 @@ namespace ProjectCounty.Foundation
 
         public MapPoint Access=>new(accessX,accessZ);
 
+        internal TownParcel WithBoundary(FarmRing[] rings,float width)
+        {
+            var copy=(TownParcel)MemberwiseClone();
+            copy.boundary=rings;
+            copy.frontage=width;
+            return copy;
+        }
+
         internal TownParcel WithoutRanch()
         {
             // Town records and cached site surveys can still own the old parcel.
@@ -256,13 +264,14 @@ namespace ProjectCounty.Foundation
             readonly MapPoint center;
             internal bool Covers(LotSite site)=>Street==site.Road&&DistanceSquared(center,site.Edge)<=64*64;
 
-            internal ParcelSurvey(TownSimulation sim,LotSite site,float reach)
+            internal ParcelSurvey(TownSimulation sim,LotSite site,float reach,Acquisition acquisition=null)
             {
                 Street=site.Road;center=site.Edge;reach+=64;
                 var box=new FarmBounds(site.Edge.X-reach,site.Edge.Z-reach,site.Edge.X+reach,site.Edge.Z+reach);
                 Area=box.Samples;
                 var shapes=new Paths64();
                 sim.CollectSiteBlockers(box,shapes);
+                acquisition?.Project(box,shapes);
                 sim.map.Farms.CollectTownBlockers(box,shapes);
                 foreach(var path in sim.map.Roads.PathsNear(site.Edge,reach+35))
                     shapes.AddRange(FarmPlotGeometry.Road(path));
@@ -393,7 +402,9 @@ namespace ProjectCounty.Foundation
 
                 IEnumerable<byte> EvaluateBatch()
                 {
-                    if(work.Background)
+                    // Keep synchronous procedural replays on the same cached
+                    // survey and live validation path as a running game.
+                    if(work.Background||map.IsProcedural)
                     {
                         ParcelSurvey local=null;
                         var missingLots=new List<(LotSite site,ParcelSurvey survey)>();
@@ -427,7 +438,7 @@ namespace ProjectCounty.Foundation
                     {
                         yield return 0;
                         TownHome home;bool preferred;
-                        if(work.Background&&inventory.Ready.TryGetValue(Key(site),out var prepared))
+                        if(inventory.Ready.TryGetValue(Key(site),out var prepared))
                         {
                             home=prepared.Home;preferred=prepared.Preferred;
                             if(home.parcel==null)continue;
@@ -477,7 +488,7 @@ namespace ProjectCounty.Foundation
             map.Suitability.CanBuild(place,entry.Direction,width,depth,wet)&&
             LandAccess.ClearDriveway(map,place,entry.Point,halfRoad,wet);
 
-        bool ValidatePrepared(LotSite site,TownHome home,Func<MapPoint,bool> wet)
+        bool ValidatePrepared(LotSite site,TownHome home,Func<MapPoint,bool> wet,Acquisition acquisition=null)
         {
             var ground=map.GroundHeight(home.Point);
             if(!Dry(home.Point,wet))return false;
@@ -491,7 +502,7 @@ namespace ProjectCounty.Foundation
             var shape=FarmPlotGeometry.Paths(home.parcel.boundary);
             if(home.parcel.ranchId!=0&&!GarageAccess(site,home.Point,RanchCatalog.Get(home.parcel.ranchId),
                 shape,wet,true))return false;
-            return ParcelBoundaryClear(shape)&&DryParcel(shape,ground,wet);
+            return ParcelBoundaryClear(shape,acquisition)&&DryParcel(shape,ground,wet);
         }
 
         // Local +Z points at the road. Local +X runs against road travel on
@@ -534,9 +545,27 @@ namespace ProjectCounty.Foundation
             return reach+24+MaxAdjustment*2;
         }
 
-        IEnumerable<byte> PreviewStreetLots(GrowthReview work,RoadNetwork.Path street,Func<MapPoint,bool> wet,int limit,List<TownHome> lots)
+        IEnumerable<byte> PreviewStreetLots(GrowthReview work,RoadNetwork.Path street,Func<MapPoint,bool> wet,
+            int limit,List<TownHome> lots,Acquisition acquisition=null)
         {
             var town=work.Town;
+            if(acquisition?.Changed==true)
+            {
+                // A proposed division may create new frontage inside a former
+                // rear yard. Fit against the future parcels one site at a time.
+                ParcelSurvey projected=null;
+                foreach(var site in SurveyStreet(street,town.Limits,town.Center,town.LayoutSeed,FrontageStep()))
+                {
+                    if(work.Invalidated||!acquisition.Current(town)){lots.Clear();yield break;}
+                    projected??=new ParcelSurvey(this,site,SurveyReach()+street.Length,acquisition);
+                    if(FitHome(site,town.Limits,null,lots,out var proposed,projected)&&
+                        ValidatePrepared(site,proposed,wet,acquisition))lots.Add(proposed);
+                    if(lots.Count>=limit)yield break;
+                    yield return 0;
+                }
+                if(work.Invalidated||!acquisition.Current(town))lots.Clear();
+                yield break;
+            }
             var candidates=LotSites(street,town.Limits,town.Center,town.LayoutSeed);
             if(work.Background)
             {
@@ -1055,11 +1084,12 @@ namespace ProjectCounty.Foundation
             return blockers.Count>0&&Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5;
         }
 
-        bool ParcelBoundaryClear(Paths64 shape)
+        bool ParcelBoundaryClear(Paths64 shape,Acquisition acquisition=null)
         {
             var bounds=FarmPlotGeometry.Bounds(shape);
             var blockers=new Paths64();
             CollectSiteBlockers(bounds,blockers);
+            acquisition?.Project(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             if(Intersects(shape,blockers))return false;
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
@@ -1112,12 +1142,17 @@ namespace ProjectCounty.Foundation
             foreach(var claim in town.Claims)
             {
                 if(claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
-                foreach(long key in ClaimKeys(claim.Bounds))
-                {
-                    var entries=parcelIndex[key];
-                    entries.Remove(claim);
-                    if(entries.Count==0)parcelIndex.Remove(key);
-                }
+                UnindexClaim(claim);
+            }
+        }
+
+        void UnindexClaim(Claim claim)
+        {
+            foreach(long key in ClaimKeys(claim.Bounds))
+            {
+                var entries=parcelIndex[key];
+                entries.Remove(claim);
+                if(entries.Count==0)parcelIndex.Remove(key);
             }
         }
 

@@ -156,6 +156,55 @@ namespace ProjectCounty.Foundation
             outlinedTown=0;
         }
 
+        void RemoveChunk(int town,int chunk)
+        {
+            if(meshes.Remove((town,chunk),out var old))
+            {
+                for(int slot=0;slot<BuildingsPerMesh;slot++)old.RemoveRanch(slot);
+                if(old.Filter)
+                {
+                    old.Filter.gameObject.SetActive(false);
+                    Object.Destroy(old.Filter.sharedMesh);
+                    Object.Destroy(old.Filter.gameObject);
+                }
+            }
+            dirty.Remove((town,chunk));
+        }
+
+        void MarkAcquisition(TownSimulation.Town town)
+        {
+            var decision=town.LastDecision;
+            int count=town.Homes.Count;
+            if(decision.demolishedLots is {Length:1} cleared)
+            {
+                // A demolition fills the gap with the last building. Drop the
+                // old tail slot from any pending frame-by-frame mesh updates.
+                int end=count/BuildingsPerMesh;
+                int slots=count%BuildingsPerMesh;
+                if(slots==0)RemoveChunk(town.Id,end);
+                else
+                {
+                    var key=(town.Id,end);
+                    dirty[key]=dirty.GetValueOrDefault(key)&((1u<<slots)-1);
+                    QueueHome(town.Id,count-1);
+                }
+                if(cleared[0]<count)QueueHome(town.Id,cleared[0]);
+                if(outlinedTown==town.Id)ResetOutlines();
+            }
+            if(decision.trimmedLots==null)return;
+            foreach(int index in decision.trimmedLots)
+            {
+                if(index>=count)continue; // A trimmed tail moved into the cleared slot.
+                QueueHome(town.Id,index);
+                if(outlinedTown!=town.Id)continue;
+                var claim=town.Claims[index];
+                int slot=outlinedClaims.FindIndex(c=>c.Home.x==claim.Home.x&&c.Home.z==claim.Home.z);
+                if(slot<0)continue;
+                outlinedClaims[slot]=claim;
+                QueueOutline(slot);
+            }
+        }
+
         void Mark(TownSimulation.Town town)
         {
             string action=town.LastDecision.action;
@@ -174,26 +223,14 @@ namespace ProjectCounty.Foundation
                 {
                     int previous=(view.town.Homes.Count+BuildingsPerMesh-1)/BuildingsPerMesh;
                     int current=(town.Homes.Count+BuildingsPerMesh-1)/BuildingsPerMesh;
-                    for(int i=current;i<previous;i++)
-                    {
-                        if(meshes.Remove((town.Id,i),out var old))
-                        {
-                            for(int slot=0;slot<BuildingsPerMesh;slot++)old.RemoveRanch(slot);
-                            if(old.Filter)
-                            {
-                                old.Filter.gameObject.SetActive(false);
-                                Object.Destroy(old.Filter.sharedMesh);
-                                Object.Destroy(old.Filter.gameObject);
-                            }
-                        }
-                        dirty.Remove((town.Id,i));
-                    }
+                    for(int i=current;i<previous;i++)RemoveChunk(town.Id,i);
                 }
                 townRoots[town.Id]=(town,view.root);
                 for(int i=0;i<town.Homes.Count;i+=BuildingsPerMesh)
                     dirty[(town.Id,i/BuildingsPerMesh)]=(1u<<Math.Min(BuildingsPerMesh,town.Homes.Count-i))-1;
             }
             else if(action=="Built home"||action=="Added density")QueueHome(town.Id,town.LastDecision.homeIndex);
+            else if(action=="Opened street")MarkAcquisition(town);
             if(town.Id==outlinedTown)
             {
                 if(!same)ResetOutlines();

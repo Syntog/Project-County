@@ -47,10 +47,32 @@ public static class FoundationBuild
         RegionalRoadCheck.VerifyMountainCapture();
         RegionalRoadCheck.VerifySwitchbacks();
         RegionalRoadCheck.VerifyEntrances();
+        VerifyCityGrowth();
+        VerifyFarms();
+        VerifyFarmRoadCuts();
+        AgricultureCheck.Verify();
+        FarmRoadCheck.Verify();
+        FarmSessionCheck.Verify();
+        VerifyJurisdictions();
+        VerifyMapCamera();
+        MeasurementCheck.Verify();
+        BlockPlanningCheck.Verify();
+        BlockLabCheck.Verify();
+        VerifyCaptureArchives();
+        DebugReportArchiveCheck.Verify();
+        PackageWindows();
+    }
+
+    [MenuItem("Project County/Verify City Growth")]
+    public static void VerifyCityGrowth()
+    {
         VerifyTownGrowth();
         RoadNetwork.VerifyTurnarounds();
         TownSimulation.VerifyEconomicPhases();
         TownSimulation.VerifyStreetReservations();
+        TownSimulation.VerifyRegionalLinks();
+        TownSimulation.VerifyStreetAcquisition();
+        TownSimulation.VerifyStreetConnections();
         CityRoadCheck.Verify();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();
@@ -64,18 +86,11 @@ public static class FoundationBuild
         VerifyRuralProperties();
         VerifyPhaseLotSizes();
         VerifyDynamicBoundaries();
-        VerifyFarms();
-        VerifyFarmRoadCuts();
-        AgricultureCheck.Verify();
-        FarmRoadCheck.Verify();
-        FarmSessionCheck.Verify();
-        VerifyJurisdictions();
-        VerifyMapCamera();
-        MeasurementCheck.Verify();
-        BlockPlanningCheck.Verify();
-        BlockLabCheck.Verify();
-        VerifyCaptureArchives();
-        DebugReportArchiveCheck.Verify();
+        Debug.Log("City growth checks passed.");
+    }
+
+    static void PackageWindows()
+    {
         var scene=EditorSceneManager.OpenScene(Scene);
         Require(scene.rootCount==1 && scene.GetRootGameObjects()[0].GetComponent<TerrainWorkshop>(),
             "The runtime terrain workshop is missing from Cedar Coast.");
@@ -612,7 +627,7 @@ public static class FoundationBuild
             map.Load(file);
             var checkBoundary=typeof(TownSimulation).GetMethod("ParcelBoundaryClear",
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
-            bool Clear(Paths64 shape)=>(bool)checkBoundary.Invoke(map.Towns,new object[]{shape});
+            bool Clear(Paths64 shape)=>(bool)checkBoundary.Invoke(map.Towns,new object[]{shape,null});
             Paths64 Square(MapPoint center)=>new(){Polygon(new[]{
                 new FarmVertex(new MapPoint(center.X-5,center.Z-5)),new FarmVertex(new MapPoint(center.X+5,center.Z-5)),
                 new FarmVertex(new MapPoint(center.X+5,center.Z+5)),new FarmVertex(new MapPoint(center.X-5,center.Z+5))})};
@@ -676,7 +691,7 @@ public static class FoundationBuild
         }
     }
 
-    static void VerifyDynamicBoundaries()
+    public static void VerifyDynamicBoundaries()
     {
         CheckStreet("straight");
         CheckStreet("curve");

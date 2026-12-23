@@ -9,6 +9,7 @@ namespace ProjectCounty.Foundation
     [Serializable] public sealed class AnnexParcel
     {
         public FarmVertex[] points;
+        public PlannedStreet[] access;
         public string name;
         public int properties,farms,homes;
         public double Acres=>FarmPlotGeometry.Acres(new Paths64{FarmPlotGeometry.Path(points)});
@@ -19,10 +20,11 @@ namespace ProjectCounty.Foundation
     [Serializable] public sealed class MunicipalRecord
     {
         public string owner;
-        public int revision,pressure,capacity;
+        public int revision,pressure,capacity,frontier;
         public bool restricted,deferred,awaitingDevelopment;
         public FarmVertex[] outline;
         public AnnexParcel[] parcels;
+        public PlannedStreet[] access;
         internal MunicipalRecord Copy()=>(MunicipalRecord)MemberwiseClone();
     }
 
@@ -48,6 +50,7 @@ namespace ProjectCounty.Foundation
             public bool Deferred=>policy.deferred;
             public int MunicipalRevision=>policy.revision;
             public int RemainingCapacity=>policy.capacity;
+            internal PlannedStreet FringeStreet=>policy.access is {Length:1}?policy.access[0]:null;
             public AnnexParcel[] Proposal=>policy.parcels is {Length:>0}?policy.parcels:null;
             public int Residents {get{CountResidents();return population;}}
             public IReadOnlyDictionary<string,int> ResidentsByCounty {get{CountResidents();return distribution;}}
@@ -166,39 +169,95 @@ namespace ProjectCounty.Foundation
         }
         long populationRevision;
 
-        // Only reviews that exhausted the current frontage and tested upgrades
-        // count as pressure. A job-driven town stops when its demand is met.
-        void ReviewBoundary(Town town,bool grew,Func<MapPoint,bool> wet)
+        void ReviewBoundary(Town town,bool grew)
         {
             var policy=town.policy;
-            if(grew&&town.LastDecision.action is "Built home" or "Built rural property" or "Opened street")
+            if(grew&&town.LastDecision.action is "Built home" or "Built rural property" or "Opened street" or "Regional link")
             {
                 policy.awaitingDevelopment=false;
+                policy.access=null;
                 policy.pressure=0;
-                return;
             }
-            if(policy.restricted||policy.awaitingDevelopment||town.Proposal!=null||
-                town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)
-            {policy.pressure=0;return;}
-            if(++policy.pressure<3)return;
+            if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)policy.pressure=0;
+        }
+
+        // Only a failed search for usable lots and streets increases pressure.
+        // A successful scheduled upgrade near jobs never invokes this check.
+        IEnumerable<byte> CheckExpansion(GrowthReview work,Func<MapPoint,bool> wet)
+        {
+            var town=work.Town;
+            var policy=town.policy;
+            if(town.roads.Count==0||Unmet(town)==0)yield break;
+            if(policy.restricted||town.Proposal!=null)
+            {
+                work.Report.annexation=policy.restricted?"Expansion restricted":"Awaiting review of a proposal";
+                yield break;
+            }
+            if(policy.pressure<2&&(policy.pressure<0||town.Automatic||policy.awaitingDevelopment||
+                town.homes.Exists(home=>home.type<HousingType.Apartment&&Dry(home.Point,wet))))
+            {
+                work.Report.annexation=policy.pressure<0?"Allow time for another frontage search":"Checking sustained demand";
+                policy.pressure++;
+                yield break;
+            }
+            if(!town.homes.Exists(home=>Dry(home.Point,wet)))
+            {work.Report.annexation="No dry homes";policy.pressure=-9;yield break;}
+
+            int revision=policy.revision,roads=map.Roads.Revision;
+            int examined=0,next=0;
+            var limits=town.Limits;
+            var served=new HashSet<int>(town.roads);
+            foreach(var home in town.homes)if(home.parcel!=null)served.Add(home.parcel.roadId);
+            // New land must be within reach of an occupied or city-built street.
+            // Rotating the shortlist lets another side recover after an edit,
+            // flooding or a failed expansion, without growing every review.
+            foreach(var option in AnnexationOptions(town,wet,served))
+            {
+                yield return 0;
+                if(ChangedDuringSurvey())yield break;
+                if(option.parcel==null)continue;
+                var added=new Paths64{FarmPlotGeometry.Path(option.parcel.points)};
+                var expanded=limits.WithOutline(option.outline);
+                var proof=new AnnexationAccess();
+                foreach(var step in FindAnnexationAccess(town,expanded,added,served,proof,wet))
+                {
+                    yield return step;
+                    if(ChangedDuringSurvey())yield break;
+                }
+                if(proof.Served)
+                {
+                    var parcels=new[]{option.parcel};
+                    if(!TryAnnexationOutline(town,parcels,1,out var outline,out _))continue;
+                    policy.pressure=-9;
+                    policy.frontier=0;
+                    var access=proof.Street==null?null:new[]{proof.Street};
+                    if(town.Claimed)
+                    {
+                        work.Report.annexation="Proposed "+option.parcel.name+" for approval";
+                        option.parcel.access=access;
+                        policy.parcels=parcels;policy.capacity=0;policy.deferred=false;
+                    }
+                    else
+                    {
+                        Expand(town,outline,duringReview:true);
+                        policy.access=access;
+                        work.Report.annexation="Approved "+option.parcel.name;
+                        Decide(town,"Waited",proof.Street==null?"Expanded along available road frontage":
+                            "Expanded for a surveyed neighborhood street");
+                        work.Grew=true;
+                    }
+                    PublishPolicy(town);
+                    yield break;
+                }
+                if(++examined>=4){next=option.next;break;}
+            }
             policy.pressure=-9;
-            // Failure to extend one downtown street does not imply the city
-            // has outgrown its borders. Look for dry, occupied fringe lots.
-            if(!town.homes.Exists(home=>town.Limits.NearEdge(home.Point,StreetLength+45)&&Dry(home.Point,wet)))return;
-            // Require a new street or dwelling between automatic expansions.
-            var parcels=SurveyAnnexation(town,wet);
-            if(parcels==null||parcels.Length==0)return;
-            if(town.Claimed)
-            {
-                policy.parcels=parcels;policy.capacity=0;policy.deferred=false;
-            }
-            else
-            {
-                if(!TryAnnexationOutline(town,parcels,(1<<parcels.Length)-1,out var outline,out _))return;
-                Expand(town,outline);
-            }
-            policy.pressure=0;
-            PublishPolicy(town);
+            policy.frontier=next;
+            work.Report.annexation=examined==0?"No compact dry land beside a city road":
+                "No usable frontage or extension on "+examined+" surveyed parcels";
+
+            bool ChangedDuringSurvey()=>town.policy!=policy||policy.revision!=revision||
+                map.Roads.Revision!=roads||town.Limits!=limits||work.Invalidated;
         }
 
         // Vacant sites are an estimate at review time. Include reserved lots and
@@ -233,16 +292,35 @@ namespace ProjectCounty.Foundation
             MunicipalityChanged?.Invoke(town);
         }
 
-        void Expand(Town town,FarmVertex[] outline)
+        void Expand(Town town,FarmVertex[] outline,bool duringReview=false)
         {
+            var previous=town.Limits;
             town.policy.outline=outline;
             town.policy.awaitingDevelopment=true;
+            town.policy.frontier=0;
             town.Limits=town.Limits.WithOutline(outline);
             town.PlanDirty=true;
-            town.Review?.End();town.Review=null;
+            if(!duringReview){town.Review?.End();town.Review=null;}
             town.Frontage.Reset();
-            foreach(var block in Blocks)
-                if(Overlaps(town.Limits.SampleBounds,block.Face.Box.Samples))block.Invalidate("City limits changed");
+            if(Blocks.Count>0)
+            {
+                var changed=FarmPlotGeometry.Bounds(Clipper.Difference(MunicipalShape(town.Limits),
+                    MunicipalShape(previous),FillRule.NonZero));
+                foreach(var block in Blocks)
+                {
+                    var box=block.Face.Box;
+                    if(!Overlaps(town.Limits.SampleBounds,box.Samples))continue;
+                    // Phase depends on the nearest boundary. A retained edge
+                    // closer than any moved edge at every point in this block
+                    // means the interior survey remains valid.
+                    var c=box.Center;
+                    double dx=Math.Max(0,Math.Max(changed.Left-c.X,c.X-changed.Right));
+                    double dz=Math.Max(0,Math.Max(changed.Bottom-c.Z,c.Z-changed.Top));
+                    double clearance=Math.Sqrt(dx*dx+dz*dz)-Math.Sqrt(box.Width*box.Width+box.Height*box.Height)-.1;
+                    if(clearance>0&&previous.NearEdge(c,(float)clearance))continue;
+                    block.Invalidate("City limits changed");
+                }
+            }
             economicRevision=(-1,-1,-1,-1);
             CancelFounding();
             BoundaryChanged?.Invoke();
@@ -307,13 +385,17 @@ namespace ProjectCounty.Foundation
                     case MunicipalAction.Approve:
                         if(town.Proposal==null||state.restricted)return false;
                         if(!TryAnnexationOutline(town,state.parcels,mask,out var outline,out status))return false;
+                        state.access=null;
+                        for(int i=0;i<state.parcels.Length;i++)
+                            if((mask&(1<<i))!=0&&state.parcels[i].access is {Length:1} street)
+                            {state.access=street;break;}
                         Expand(town,outline);
                         Clear();status=town.Name+" has expanded.";
                         break;
                     default:return false;
                 }
             }
-            state.pressure=action==MunicipalAction.Reject?-9:0;
+            state.pressure=action is MunicipalAction.Reject or MunicipalAction.Approve?-9:0;
             PublishPolicy(town);
             return true;
 
@@ -344,12 +426,14 @@ namespace ProjectCounty.Foundation
             if(record==null)return true;
             bool pending=record.parcels is {Length:>0};
             if(record.revision<0||record.revision==int.MaxValue||record.owner?.Length>80||
-                record.pressure is <-9 or >2||record.capacity<0||record.parcels?.Length>6||
+                record.pressure is <-9 or >2||record.frontier<0||record.capacity<0||record.parcels?.Length>6||
+                record.access is {Length:>1}||!ValidPlan(record.access,extent)||
                 (pending||record.restricted)&&string.IsNullOrEmpty(record.owner)||
                 record.restricted&&pending||record.deferred&&!pending||
                 record.outline is {Length:>0}&&!ValidMunicipalPolygon(record.outline,4096,extent))return false;
             if(pending)foreach(var parcel in record.parcels)
                 if(parcel==null||parcel.name==null||parcel.name.Length>96||parcel.farms<0||
+                    parcel.access is {Length:>1}||!ValidPlan(parcel.access,extent)||
                     parcel.properties<0||parcel.homes<0||!ValidMunicipalPolygon(parcel.points,1024,extent))return false;
             return true;
         }

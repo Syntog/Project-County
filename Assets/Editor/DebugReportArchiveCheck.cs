@@ -22,6 +22,7 @@ public static class DebugReportArchiveCheck
             ["report.json"]=Encoding.UTF8.GetBytes("{\"schemaVersion\":"+BuildCaptureArchive.DebugSchemaVersion+"}"),
             ["player-log.txt"]=Encoding.UTF8.GetBytes("Terrain edit completed"),
             ["block-lab.json"]=Encoding.UTF8.GetBytes("{\"schemaVersion\":1}"),
+            ["city-roads.json"]=Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"cities\":[]}"),
             ["note.txt"]=Encoding.UTF8.GetBytes("Lowered the coast and rotated the camera.")
         };
         try

@@ -11,17 +11,20 @@ namespace ProjectCounty.Foundation
     // A slot is one portable archive. Browsing reads only the small header, even on large maps.
     internal sealed class GameSaves
     {
-        const int Format=2,MaxMapBytes=512*1024*1024;
+        const int Format=3,MaxMapBytes=512*1024*1024;
         internal const int WaterBytes=WaterFlow.Count*2*sizeof(float);
         public const int NameLimit=40;
-        readonly string root;
+        // The package and the launcher installation share Unity's build GUID.
+        // Even a quicksave from another release stays untouched on disk.
+        internal static readonly string Build=UnityEngine.Application.isEditor?"editor-city-1.1":UnityEngine.Application.buildGUID;
+        internal const string Incompatible="Different game build. Start a new game.";
         public string Folder {get;}
-        string QuickPath=>Path.Combine(Folder,"Quicksave.county");
+        string QuickPath=>Path.Combine(Folder,"Quicksave - "+Build+".county");
 
         [Serializable] sealed class Header
         {
             public int format,towns,roads,farms;
-            public string name,sha256,waterSha256;
+            public string name,build,sha256,waterSha256;
             public long utcTicks;
         }
 
@@ -29,22 +32,18 @@ namespace ProjectCounty.Foundation
         {
             public string Path,Name,Details;
             public DateTime Saved;
-            public bool Legacy,Backup,Quick,Unreadable;
-            public bool CanOverwrite=>!Legacy&&!Backup&&!Quick&&!Unreadable;
+            public bool Backup,Quick,Unreadable;
+            public bool CanOverwrite=>!Backup&&!Quick&&!Unreadable;
         }
 
         public GameSaves(string root)
         {
-            this.root=root;
             Folder=Path.Combine(root,"SaveGames");
         }
 
         public List<Entry> List()
         {
             var entries=new List<Entry>();
-            AddLegacy("FoundationMap.json","Workshop map");
-            AddLegacy("BoundaryDemo.json","Boundary demo");
-            AddLegacy("EconomyMap.json","Economy preview");
             if(Directory.Exists(Folder))
             {
                 foreach(string path in Directory.EnumerateFiles(Folder,"*.county*"))
@@ -66,7 +65,7 @@ namespace ProjectCounty.Foundation
                                                ArgumentException or UnauthorizedAccessException)
                     {
                         row.Name=Path.GetFileName(path);
-                        row.Details="Cannot read this save";
+                        row.Details=error.Message==Incompatible?Incompatible:"Cannot read this save";
                         row.Unreadable=true;
                     }
                     entries.Add(row);
@@ -77,13 +76,6 @@ namespace ProjectCounty.Foundation
 
             static string Count(int n,string label)=>n.ToString("N0")+" "+label+(n==1?"":"s");
 
-            void AddLegacy(string file,string name)
-            {
-                string path=Path.Combine(root,file);
-                if(File.Exists(path))
-                    entries.Add(new Entry{Path=path,Name=name,Legacy=true,
-                        Saved=File.GetLastWriteTimeUtc(path),Details="Legacy map"});
-            }
         }
 
         public void Write(TerrainMap map,WaterFrame[] water,GameState game,string name,Entry target=null,bool quick=false)
@@ -127,7 +119,7 @@ namespace ProjectCounty.Foundation
             internal PendingWrite(string path,string temporary,bool overwrite,string name,byte[] data,int towns,int roads,int farms)
             {
                 this.path=path;this.temporary=temporary;this.overwrite=overwrite;this.data=data;
-                header=new Header{format=Format,name=name,utcTicks=DateTime.UtcNow.Ticks,towns=towns,roads=roads,farms=farms};
+                header=new Header{format=Format,build=Build,name=name,utcTicks=DateTime.UtcNow.Ticks,towns=towns,roads=roads,farms=farms};
             }
 
             internal void Write(Action<BinaryWriter> writeWater)
@@ -171,7 +163,6 @@ namespace ProjectCounty.Foundation
 
         public TerrainMap.SaveFile Read(Entry entry,TerrainMap current=null)
         {
-            if(entry.Legacy)return TerrainMap.ParseSave(File.ReadAllText(entry.Path),current);
             using var zip=ZipFile.OpenRead(entry.Path);
             Header header=ReadHeader(zip);
             var data=ReadEntry(zip,"map.json",MaxMapBytes);
@@ -179,12 +170,9 @@ namespace ProjectCounty.Foundation
                 throw new InvalidDataException("This save is damaged. Try its previous copy.");
             var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current);
             if(file.game==null)throw new InvalidDataException("This save is missing its game state.");
-            if(header.format==Format)
-            {
-                // The active map may be a different size from the incoming save.
-                int tilesPerSide=WaterFlow.TileCount>>(file.validatedWorld?.Recipe.RootLevel??0);
-                file.water=ReadWater(zip,header.waterSha256,tilesPerSide);
-            }
+            // The active map may be a different size from the incoming save.
+            int tilesPerSide=WaterFlow.TileCount>>(file.validatedWorld?.Recipe.RootLevel??0);
+            file.water=ReadWater(zip,header.waterSha256,tilesPerSide);
             return file;
         }
 
@@ -232,10 +220,11 @@ namespace ProjectCounty.Foundation
         static Header ReadHeader(ZipArchive zip)
         {
             var header=JsonUtility.FromJson<Header>(Encoding.UTF8.GetString(ReadEntry(zip,"info.json",4096)));
-            if(header==null||header.format is not (1 or Format)||!ValidName(header.name)||header.utcTicks<=0||
+            if(header!=null&&(header.format!=Format||header.build!=Build))throw new InvalidDataException(Incompatible);
+            if(header==null||!ValidName(header.name)||header.utcTicks<=0||
                 header.utcTicks>DateTime.MaxValue.Ticks||string.IsNullOrEmpty(header.sha256))
                 throw new InvalidDataException("This save has an invalid or unsupported header.");
-            if(header.format==Format&&string.IsNullOrEmpty(header.waterSha256))
+            if(string.IsNullOrEmpty(header.waterSha256))
                 throw new InvalidDataException("This save is missing its water checksum.");
             return header;
         }

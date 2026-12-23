@@ -187,7 +187,7 @@ In PCW15 and newer worlds, zoom into a shallow field to see darker grass
 in hollows and tawny patches on exposed shoulders. Look for fragments below
 rock faces and a narrow strip of wet sediment between a river and its bar.
 Road edges, excavations, farm boundaries and building pads interrupt the
-natural cover. These changes apply to existing saves. They leave the survey,
+natural cover. These changes leave the survey,
 terrain elevations, water levels and construction rules unchanged.
 
 The **Terrain Models** library supplies the E01–E08 stone and F01–F08
@@ -214,8 +214,7 @@ positions and species come from the original terrain and seed. Roots
 follow the current terrain triangles during refinement. Grading clears
 wild growth where the weighted change in surrounding ground heights
 reaches 35 cm. Undo restores the original plants. Roads, water, building
-pads, farm lanes and planted parcels use their own footprints. Existing
-saves already store these edits and require no migration.
+pads, farm lanes and planted parcels use their own footprints.
 
 The game prepares nearby trees in the background, starting near the
 camera's focus. Zooming out keeps recent patches available for the
@@ -245,7 +244,7 @@ ground contact and shadow geometry together.
 
 Ground cover and property meshes have separate budgets.
 
-**PCW1 through PCW19 saves and full codes keep their original terrain and surveys.**
+**PCW1 through PCW19 full codes keep their original terrain and surveys.**
 PCW1–6 remain 1,000 miles across. PCW7–20 are 500 miles across.
 Entering just six digits uses PCW20 with the selected landscape and default
 terrain settings. To compare versions, paste an old full code into **New world**,
@@ -398,7 +397,25 @@ development stretches too far along a main road. Where space and demand
 allow, a parallel street and a return connection can complete a block.
 Outer neighborhoods can have curved streets and cul-de-sacs. The city
 checks slopes, water, existing properties, city limits and room for new
-homes before building. Regional roads and farm access follow separate rules.
+homes before building.
+
+The city can finish a through street even where the last stretch adds no
+lots. It measures the trip along existing roads and weighs the detour
+against road class and neighborhood density. Intentional turning circles
+remain dead ends. The planner checks junction spacing after snapping each
+street, including the sides of a complete block.
+
+If frontage runs out, the city can split a large block in a denser
+neighborhood and check more approaches farther from the center. For
+important connections it can acquire part of a yard while keeping the home
+and its driveway. A collector or arterial can displace one home if the
+building or access is in the way. The unused land becomes available for
+new lots. Skyscrapers remain visible when placed cities run out of options.
+
+With regional roads enabled, nearby cities can jointly request a county
+road or a state highway across county lines. This requires a reachable
+approach in both cities and a clear route between them. Existing public
+connections, farms and terrain can rule out a new link.
 
 Open **Overlays → Roads → City street plans** to see what a city is considering.
 Hover over a proposal to see its purpose and any reserved width.
@@ -435,7 +452,7 @@ Mobile homes are most common on small lots, with their selection weight
 tapering to zero at 0.4 acres. The three side carports each reserve an
 additional 3.2 metres of frontage.
 
-Existing saves retain the homes already placed. New construction keeps its
+New construction keeps its
 design, dimensions and story count across saves and multiplayer sessions.
 If no catalogue design fits, a compact procedural house can still occupy
 a suitable site.
@@ -445,7 +462,9 @@ game switches to lighter meshes with the same rooflines and textured walls.
 
 Select a developed city to see its population, area and county breakdown.
 Cities can annex adjoining land after repeated growth reviews find no room
-for additional lots. A county line can run through a city. Each residence
+for additional lots. Automatic expansion checks one compact area for
+usable frontage or a feasible extension. If development fails there,
+the city can try another side. A county line can run through a city. Each residence
 counts in the county where it stands, including farmhouses. Annexing a farm
 leaves its owner, fields and access intact.
 
@@ -468,6 +487,26 @@ Run **Project County → Verify Municipal Growth and Annexation** in Unity
 for the simulation, save and multiplayer checks. Use `-municipalSmoke`
 in the screenshot test player to exercise the city controls and inspect
 the street plan overlay.
+
+**Project County → Verify City Growth on Capture Seeds** runs 400 reviews
+each in Barneveld and Highland Park. It starts fresh games at the surveyed
+sites from the original world codes. In the screenshot test player,
+`-cityGrowthSmoke` runs Barneveld for 800 reviews with the normal frame
+budget. Add `-highland` to run Highland Park instead.
+
+F9 includes the following data even with **Include map** and overlays off.
+
+- `report.json` includes each city's last 12 reviews in `cityQueues`.
+  It distinguishes approved lots from cached frontage fits and failures.
+  Review times include waiting for workers and frames.
+- `city-roads.json` records city centers, street IDs and geometry, open
+  ends, density, boundary pressure, recent surveys and sample locations for
+  rejected projects. A gap of −1 means no other frontage road was found
+  within 200 m. A nearby road may still be unsuitable for connection.
+  History starts when the host creates or loads a game.
+- `block-planning.csv` lists block bounds, surrounding roads, access and
+  land area. The coverage column distinguishes completed inspections from
+  pending or skipped ones. A capture checks nearby blocks first.
 
 ## System 04 · Regional road networks
 
@@ -571,6 +610,10 @@ of farms on the same map.
 
 ## Save and load games
 
+**Start a new game after each update.** Saves require the same game build
+that wrote them. Other builds' saves remain on disk, and each build has
+its own quicksave. To revisit a landscape, enter its full world code.
+
 Choose **Save game** in the upper-right workshop menu or press **Ctrl+S**. Give the
 game a name, or leave it blank for a dated name, then choose **New save**.
 Use **Overwrite** to replace an existing named save. **F5** updates a
@@ -589,9 +632,7 @@ roads, bridges, tunnels, boundaries, towns, homes,
 farm parcels, rural properties and private drives, growth timers, automatic
 farming and rural home settings, simulation time and speed,
 camera position and map overlays. Loading returns you to Explore and clears
-undo and redo history. Old `FoundationMap.json` and `BoundaryDemo.json`
-files appear as legacy maps. Load one and make a new save to keep playing
-in the new format. The original files stay intact.
+undo and redo history.
 
 Use **Open save folder** to find the local files. Each `.county` file
 contains one game. Copy it to the same folder on another PC and choose
@@ -902,13 +943,11 @@ should use map coordinates. Water and vegetation rendering share the
 terrain view and can evolve into their own data layers.
 
 Run **Project County → Verify Save Games** for slot isolation, recovery,
-legacy maps, generated worlds, city and farm growth timing, queued water and host reloads.
+build compatibility, generated worlds, city and farm growth timing, queued water and host reloads.
 Each save is a ZIP containing `info.json` for browsing and a checksummed
 `map.json` for the full game. The save stores edited elevation samples
 separately from the base terrain.
-If the generator changes, retain the previous generator or add a save
-migration before accepting older saves with the new terrain. Run
-**Project County → Verify Terrain Data** to check cross-tile edits, history,
+Run **Project County → Verify Terrain Data** to check cross-tile edits, history,
 and persistence after changes.
 
 ## Multiplayer

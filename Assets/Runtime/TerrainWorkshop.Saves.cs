@@ -316,7 +316,7 @@ namespace ProjectCounty.Foundation
             }
             if(!string.IsNullOrEmpty(saveError))GUI.Label(new Rect(24,401,604,23),saveError,saveErrorStyle);
             else GUI.Label(new Rect(24,401,602,23),saving?"F5 saves to a separate quicksave slot.":
-                "You can copy .county files into your save folder, then refresh this list.",saveNote);
+                "Only saves made with this build can be loaded.",saveNote);
             if(GUI.Button(new Rect(24,433,158,30),"Open save folder",action))
             {
                 try

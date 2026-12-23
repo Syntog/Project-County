@@ -48,7 +48,7 @@ namespace ProjectCounty.Foundation
         const int MaxPlanLines=24;
         static bool ValidPlan(PlannedStreet[] plan,double extent)
         {
-            if(plan==null)return true; // Older maps survey their first plan on the next review.
+            if(plan==null)return true;
             if(plan.Length>MaxPlanLines)return false;
             int selected=0;
             foreach(var line in plan)
@@ -70,15 +70,19 @@ namespace ProjectCounty.Foundation
 
         // Prefer infill, but do not wait for a strip of development to stretch far
         // out of town before opening a second row. A bounded lead prevents sprawl.
-        static bool NeedsStreetReview(Town t,LotSite? vacant)
+        bool NeedsStreetReview(Town t,LotSite? vacant)
         {
             if(!vacant.HasValue)return true;
+            if(t.policy.awaitingDevelopment)return false;
             int count=t.homes.Count;
             if(count<6||t.LastDecision.action=="Opened street"||Unmet(t)<4)return false;
             bool surge=t.Automatic&&Unmet(t)>=18;
             int interval=surge?5:7;
             if(count<t.roads.Count*(surge?3:4)||count%interval!=0)return false;
-            return surge||t.roads.Count==1||DistanceSquared(vacant.Value.Edge,t.Center)>52*52;
+            // Fill the core of a compact street network. On a long through
+            // route, open the second row earlier to avoid ribbon development.
+            float infill=map.Roads.Roads.TryGetValue(t.roads[0],out var first)&&first.Length>400?52:90;
+            return surge||t.roads.Count==1||DistanceSquared(vacant.Value.Edge,t.Center)>infill*infill;
         }
 
         // Estimate two rows of lots from the same phase used by the parcel fitter.
@@ -148,7 +152,7 @@ namespace ProjectCounty.Foundation
             yield return PlannedStreet.From(c,"Return to the existing street to complete the block",project,2);
         }
 
-        IEnumerable<byte> SurveyStreets(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet)
+        IEnumerable<byte> SurveyStreets(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet,bool wider=false)
         {
             // Establish closed blocks before reserving land. The outcome must
             // not depend on whether the planning overlay has traced them yet.
@@ -169,7 +173,7 @@ namespace ProjectCounty.Foundation
             foreach(var line in t.plans)
             {
                 if(line.width<=0)continue;
-                if(TryStreet(line.Request,t.Limits,wet,out var p)&&ids.Contains(p.Road.startRoadId)&&
+                if(TryStreet(line.Request,t.Limits,wet,out var p)&&FitsJunctions(p)&&ids.Contains(p.Road.startRoadId)&&
                     DistanceSquared(line.Start,p.Road.Start)<1&&DistanceSquared(line.End,p.Road.End)<1&&
                     ReservationFree(p.Road.Start,p.Road.End,line.width))
                 {
@@ -183,13 +187,17 @@ namespace ProjectCounty.Foundation
             // Consider the original approach, the newest street (including one
             // drawn by the player) and a rotating selection of other street ends.
             int attempts=0;
-            int cursor=t.LastDecision.review*3;
-            if(map.Roads.Roads.TryGetValue(backbone,out var main)&&ids.Contains(backbone))
+            int limit=wider?112:44;
+            int cursor=!wider&&eligible.Count<8?t.LastDecision.review*3:
+                (int)((uint)(t.LastDecision.review*2654435761u)*(double)eligible.Count/4294967296.0);
+            if(!wider&&map.Roads.Roads.TryGetValue(backbone,out var main)&&ids.Contains(backbone))
                 foreach(var step in Inspect(main))yield return step;
-            for(int i=0;i<eligible.Count&&attempts<44;i++)
+            for(int i=0;i<eligible.Count&&attempts<limit;i++)
             {
-                var path=eligible[i==0?eligible.Count-1:(int)(((long)(uint)cursor+i-1)%Math.Max(1,eligible.Count-1))];
-                if(path.Road.id==backbone)continue;
+                var path=eligible[wider?(cursor+eligible.Count/2+i)%eligible.Count:
+                    i==0?eligible.Count-1:(cursor+i-1)%Math.Max(1,eligible.Count-1)];
+                if(!wider&&path.Road.id==backbone)continue;
+                yield return 0;
                 foreach(var step in Inspect(path))yield return step;
             }
 
@@ -245,13 +253,24 @@ namespace ProjectCounty.Foundation
                 var positions=new List<float>{path.Length,0};
                 if(path.Length>110)
                 {
+                    if(wider)
+                    {
+                        // Sample long streets away from the center and the two
+                        // endpoints, including the portions opened by annexation.
+                        float offset=(t.LastDecision.review%5+1)*.15f*gap;
+                        for(int k=1;k<=4;k++)
+                        {
+                            positions.Add(center.Distance+gap*k+offset);
+                            positions.Add(center.Distance-gap*k-offset);
+                        }
+                    }
                     positions.Add(center.Distance+gap);
                     positions.Add(center.Distance-gap);
                     positions.Add(center.Distance);
                 }
                 foreach(float travel in positions)
                 {
-                    if(attempts>=44)yield break;
+                    if(attempts>=limit)yield break;
                     if(travel<0||travel>path.Length||path.Road.turnaround&&travel>path.Length-2*RoadNetwork.TurnaroundRadius)continue;
                     var at=path.At(travel);
                     if(!t.Limits.Contains(at.Point)||!Dry(at.Point,wet))continue;
@@ -288,12 +307,12 @@ namespace ProjectCounty.Foundation
 
                 IEnumerable<byte> Trace(MapPoint start,Vector2 heading,RoadType type,float distance,bool side,DistrictSize size)
                 {
-                    if(attempts>=44)yield break;
+                    if(attempts>=limit)yield break;
                     if(type==RoadType.Arterial)distance=Mathf.Max(170,distance*1.65f);
                     else if(type==RoadType.Collector)distance*=1.16f;
                     // Fit the district to small municipal limits, with full-length
                     // corridors on open ground. Only local proposals can sweep.
-                    for(int trial=0;trial<3&&attempts<44;trial++)
+                    for(int trial=0;trial<3&&attempts<limit;trial++)
                     {
                         float reach=distance*(trial==0?1:trial==1?.72f:.47f);
                         if(reach<41)break;
@@ -303,28 +322,36 @@ namespace ProjectCounty.Foundation
                         MapPoint end=Move(start,Rotate(heading,sweep),reach);
                         if(!t.Limits.ContainsSegment(start,end))continue;
                         // Prefer tying to a nearby street over leaving a short gap.
-                        if(sweep==0&&kind!=RoadType.Arterial)
+                        bool tied=false;
+                        if(sweep==0)
                         {
-                            double best=Math.Min(44,reach*.30f);
-                            foreach(var neighbor in eligible)
+                            float best=reach+Mathf.Min(68,reach*.5f);
+                            foreach(var neighbor in NearbyStreets(end,Math.Min(80,reach)))
                             {
-                                if(neighbor==path)continue;
-                                var join=neighbor.Nearest(end);
-                                double d=DistanceSquared(join.Point,end);
-                                if(d>=best*best||Vector2.Dot(heading,Axis(start,join.Point))<.98f)continue;
-                                best=Math.Sqrt(d);end=join.Point;
+                                if(neighbor==path||!ids.Contains(neighbor.Road.id))continue;
+                                var join=TieIn(neighbor,start,heading,Math.Max(34,reach*.58f),best,Major(kind)?.995f:.973f);
+                                if(!join.HasValue||!t.Limits.ContainsSegment(start,join.Value))continue;
+                                end=join.Value;tied=true;
+                                best=(float)Math.Sqrt(DistanceSquared(start,end));
                             }
                         }
                         MapPoint? via=sweep==0?null:Move(start,heading,reach*.52f);
                         attempts++;
                         var request=PlannedStreet.Surveyed(start,end,via,kind);
-                        request.turnaround=kind==RoadType.LocalStreet&&side&&!size.Industry&&trial==0&&
-                            size.Phase>.24f&&reach>=55&&FarmPlotGeometry.Roll(SiteSeed(end)^t.LayoutSeed)<.14f;
-                        bool valid=TryStreet(request,t.Limits,wet,out var p);
+                        request.turnaround=!tied&&kind==RoadType.LocalStreet&&side&&!size.Industry&&trial==0&&
+                            size.Phase>.24f&&reach>=72&&FarmPlotGeometry.Roll(SiteSeed(end)^t.LayoutSeed)<.14f;
+                        bool valid=TryStreet(request,t.Limits,wet,out var p,diagnostic:work.Report);
+                        work.Report.alignments++;
                         yield return 0;
-                        if(!valid||!ids.Contains(p.Road.startRoadId)||p.Road.endRoadId==p.Road.startRoadId||
-                            p.GradePercent>p.Profile.RecommendedGrade+1||!map.Roads.HasStreetRoom(p,Mathf.Lerp(36,64,size.Phase))||
-                            Major(kind)&&!ReservationFree(p.Road.Start,p.Road.End,p.Profile.HalfWidth*2,newRoute:true))continue;
+                        if(!valid){work.Report.rejectedGeometry++;continue;}
+                        string rejected=!ids.Contains(p.Road.startRoadId)||p.Road.endRoadId==p.Road.startRoadId?"Invalid road attachment":
+                            !FitsJunctions(p)?"Junction spacing or angle":LeavesGap(p)?"Would leave a short gap":
+                            p.GradePercent>p.Profile.RecommendedGrade+1?"Above design grade":
+                            !map.Roads.HasStreetRoom(p,Mathf.Lerp(36,64,size.Phase))?"Parallel streets too close":
+                            Major(kind)&&!ReservationFree(p.Road.Start,p.Road.End,p.Profile.HalfWidth*2,newRoute:true)?
+                            "Reserved width conflicts with a block or property":null;
+                        if(rejected!=null)
+                        {work.Report.rejectedGeometry++;work.Report.Reject(request,rejected,p);continue;}
                         string reason=kind==RoadType.Arterial?"Continue a main approach and reserve its full width":
                             kind==RoadType.Collector?"Connect neighborhood streets to the main route":
                             p.Road.turnaround?"Serve outer lots with a cul-de-sac and turning circle":
@@ -361,6 +388,13 @@ namespace ProjectCounty.Foundation
                 double score=path.Length*.14+grade+cut/path.Stations.Length*5+
                     Math.Sqrt(DistanceSquared(mid,t.Center))*.10-Appeal(t.Employers,mid,basis.Road.id)*.32;
                 if(path.Road.endRoadId!=0)score-=21;
+                if(t.roads.Count>=6)
+                {
+                    int served=Neighbors(t,start,145);
+                    score-=Math.Min(10,served)*2.2;
+                    if(served<2&&path.Road.endRoadId==0)score+=28;
+                    if(!side&&Major(Role(basis))&&Role(path)==Role(basis))score-=18;
+                }
                 if(committed)score-=5;
                 if(path.Road.type==RoadType.Arterial)
                     score+=(hasArterial?6:t.homes.Count>=18||t.HouseholdTarget>=60?-54:29);
@@ -396,10 +430,10 @@ namespace ProjectCounty.Foundation
             return Math.Abs((c.X-a.X+(d.X-c.X)*t)*dir.y-(c.Z-a.Z+(d.Z-c.Z)*t)*dir.x)<spacing;
         }
 
-        static bool DisplacesCorridor(Town town,PlannedStreet proposal)
+        static bool DisplacesCorridor(Town town,PlannedStreet proposal,bool independent=false)
         {
             foreach(var line in town.plans)
-                if(line.width>0&&line.project!=proposal.project&&
+                if(line.width>0&&(independent||line.project!=proposal.project)&&
                     Alongside(line.Start,line.End,proposal.Start,proposal.End,36))return true;
             return false;
         }
@@ -431,6 +465,15 @@ namespace ProjectCounty.Foundation
             var town=work.Town;
             int min=TownGrowthRules.Current.tuning.version_one.minimum_street_sites;
             int opened=0;
+            // Give the road used to justify the new boundary first access to
+            // the land, before another project can reserve the same corridor.
+            if(!vacant.HasValue&&town.FringeStreet is PlannedStreet extension)
+            {
+                foreach(byte step in Attempt(extension,true))yield return step;
+                if(opened!=0)yield break;
+            }
+            foreach(var step in ConnectStreets(work,streets,wet,!vacant.HasValue))yield return step;
+            if(work.Grew)yield break;
             foreach(var line in town.plans)
             {
                 if(line.leg!=0)continue;
@@ -438,6 +481,20 @@ namespace ProjectCounty.Foundation
                 if(opened!=0)yield break;
             }
             if(vacant.HasValue)yield break;
+            if(streets.Count>1)
+            {
+                work.Report.widerSearch=true;
+                foreach(byte step in SurveyStreets(work,streets,wet,true))yield return step;
+                foreach(var line in town.plans)
+                {
+                    if(line.leg!=0)continue;
+                    foreach(byte step in Attempt(line))yield return step;
+                    if(opened!=0)yield break;
+                }
+            }
+
+            foreach(byte step in ExtendApproach(work,streets,wet))yield return step;
+            if(work.Grew)yield break;
 
             // Steep ground and awkward property corners may leave no full-sized
             // block. Try shorter, contour-following branches before redeveloping.
@@ -469,16 +526,18 @@ namespace ProjectCounty.Foundation
                 }
             }
 
-            IEnumerable<byte> Attempt(PlannedStreet line)
+            IEnumerable<byte> Attempt(PlannedStreet line,bool fringe=false)
             {
-                if(DisplacesCorridor(town,line)||!TryStreet(line.Request,town.Limits,wet,out var p)||
+                if(DisplacesCorridor(town,line,fringe)||!TryStreet(line.Request,town.Limits,wet,out var p)||
                     p.Road.startRoadId==0||p.Road.startRoadId==p.Road.endRoadId||
-                    !map.Roads.HasStreetRoom(p,35))yield break;
+                    !FitsJunctions(p)||LeavesGap(p)||!map.Roads.HasStreetRoom(p,35))
+                {work.Report.rejectedGeometry++;yield break;}
                 if(town.Automatic&&Appeal(town.Employers,p.Road.Start,p.Road.startRoadId)<1)yield break;
                 var sites=new List<TownHome>(min+1);
                 foreach(byte step in PreviewStreetLots(work,p,wet,min+1,sites))yield return step;
                 bool link=p.Road.endRoadId!=0;
-                if(sites.Count<min&&(!link||sites.Count==0))yield break;
+                if(sites.Count<min&&(!link||sites.Count==0)||p.Road.turnaround&&sites.Count<3)
+                {work.Report.insufficientLots++;work.Report.Reject(line.Request,"Too few usable street lots",p);yield break;}
                 if(town.Automatic&&!sites.Exists(h=>Appeal(town.Employers,h.Point,p.Road.startRoadId)>=1))yield break;
                 if(!TryStreet(line.Request,town.Limits,wet,out p)||
                     sites.FindAll(h=>DryParcel(FarmPlotGeometry.Paths(h.parcel.boundary),map.GroundHeight(h.Point),wet))
@@ -486,17 +545,12 @@ namespace ProjectCounty.Foundation
                 // Complete a block in one review only when enough households are
                 // waiting, or a growing town is already using its street network.
                 var sides=new List<PlannedStreet>();
-                if(line.project>0&&(town.Automatic?Unmet(town)>=12:town.homes.Count>=14)&&
+                if(!fringe&&line.project>0&&(town.Automatic?Unmet(town)>=12:town.homes.Count>=14)&&
                     town.homes.Count>=town.roads.Count*3)
                     foreach(var other in town.plans)
                         if(other.project==line.project&&other.leg>0)sides.Add(other);
                 bool whole=sides.Count==2&&!sides.Exists(side=>DisplacesCorridor(town,side))&&BlockFits(town,p,sides,wet);
-                var construction=line.Request;
-                if(line.type==RoadType.Arterial&&town.HouseholdCount<80&&town.HouseholdTarget<120)
-                {
-                    construction.type=RoadType.Collector;
-                    construction.stagedArterial=true;
-                }
+                var construction=Construction(town,line);
                 if(!map.Roads.Build(map,construction,wet,out _,out opened))yield break;
                 town.roads.Add(opened);
                 var extra=new List<int>();
@@ -516,7 +570,7 @@ namespace ProjectCounty.Foundation
                 }
                 var pending=new List<PlannedStreet>();
                 foreach(var other in town.plans)
-                    if(other.project!=line.project&&other.width>0)pending.Add(other);
+                    if((fringe||other.project!=line.project)&&other.width>0)pending.Add(other);
                 SetPlan(work,pending.ToArray());
                 town.PlanDirty=true;
                 work.Grew=true;
@@ -539,7 +593,7 @@ namespace ProjectCounty.Foundation
             {
                 if(!TryStreet(line.Request,town.Limits,wet,out var path,network)||
                     path.Road.startRoadId==0||path.Road.startRoadId==path.Road.endRoadId||
-                    !network.HasStreetRoom(path,36)||DistanceSquared(path.Road.Start,road.End)>1)return false;
+                    !FitsJunctions(path)||!network.HasStreetRoom(path,36)||DistanceSquared(path.Road.Start,road.End)>1)return false;
                 road=path.Road;
                 road.id=id++;
                 if(!network.Add(road,false))return false;

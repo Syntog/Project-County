@@ -1407,6 +1407,12 @@ namespace ProjectCounty.Foundation
             }
             string actionLabel=town.LastDecision.action??"Growing within city limits";
             string why=town.LastDecision.reason??"";
+            if(!town.Automatic&&town.plans.Length>0)
+            {
+                int projects=0;
+                foreach(var plan in town.plans)if(plan.leg==0)projects++;
+                actionLabel+=projects==1?"  ·  1 street project":$"  ·  {projects} street projects";
+            }
             if(town.Automatic)
             {
                 int target=town.HouseholdTarget;

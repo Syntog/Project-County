@@ -57,9 +57,27 @@ namespace ProjectCounty.Foundation
                 string legacy=Path.Combine(root,"FoundationMap.json");
                 File.WriteAllText(legacy,"{\"version\":1,\"generator\":1,\"samples\":[{\"x\":2,\"z\":5,\"height\":35}]}");
                 map.Save(Path.Combine(root,"BoundaryDemo.json"));
-                var old=fresh.List().Where(e=>e.Legacy).ToArray();
-                Require(old.Length==2&&old.All(e=>!e.CanOverwrite&&fresh.Read(e).game==null)&&
-                    fresh.Read(old.Single(e=>e.Path==legacy)).samples.Length==1,"Legacy save discovery failed.");
+                Require(fresh.List().Count==copies.Count,"A legacy map was offered for play.");
+                string retired=Path.Combine(saves.Folder,"Quicksave.county");
+                File.Copy(first.Path,retired);
+                using(var zip=ZipFile.Open(retired,ZipArchiveMode.Update))
+                {
+                    var info=zip.GetEntry("info.json");
+                    string header;
+                    using(var reader=new StreamReader(info.Open()))header=reader.ReadToEnd();
+                    info.Delete();
+                    using var writer=new StreamWriter(zip.CreateEntry("info.json").Open());
+                    writer.Write(header.Replace(GameSaves.Build,"different-release"));
+                }
+                var stale=fresh.List().Single(e=>e.Path==retired);
+                Require(stale.Unreadable&&!stale.CanOverwrite&&!stale.Quick&&stale.Details==GameSaves.Incompatible,
+                    "A different build shared a playable or writable save slot.");
+                bool incompatible=false;
+                try {fresh.Read(stale);}
+                catch(InvalidDataException e){incompatible=e.Message==GameSaves.Incompatible;}
+                Require(incompatible,"Directly opening an earlier build succeeded.");
+                saves.Write(map,null,state,null,quick:true);
+                Require(fresh.List().Single(e=>e.Path==retired).Unreadable,"A new quicksave replaced an old build.");
                 VerifyEconomy(root);
                 VerifyGeneratedWorld(root,first);
                 VerifyWaterArchive(root,map,state);
@@ -258,12 +276,6 @@ namespace ProjectCounty.Foundation
             Require(map.Towns.Towns[1].Automatic&&map.Towns.Towns[1].HouseholdTarget>0,
                 "Quicksave lost the automatic settlement or its local demand.");
 
-            // The local prototype wrote standalone Cedar Coast maps as v8, before named saves.
-            string preview=map.CreateSave(null).Replace("\"version\":10","\"version\":8");
-            File.WriteAllText(Path.Combine(root,"EconomyMap.json"),preview);
-            var legacy=saves.Read(saves.List().Single(e=>e.Legacy&&e.Name=="Economy preview"));
-            Require(legacy.version==8&&legacy.game==null&&legacy.workplaces.Length==1&&legacy.towns[0].automatic,
-                "The original economy preview could not be imported.");
             restored.workplaces[0].site.parcel.roadId=int.MaxValue;
             try {TerrainMap.ParseSave(JsonUtility.ToJson(restored));}
             catch(InvalidDataException){return;}
@@ -324,22 +336,18 @@ namespace ProjectCounty.Foundation
             var classic=reopened.Read(classicEntry);
             Require(classic.version==10&&classic.generator==1&&string.IsNullOrEmpty(classic.worldCode),
                 "The classic game used the wrong save version or generator.");
-            // Early .county saves used version 7 for a full Cedar Coast game.
             var early=reopened.Read(classicEntry);
-            early.version=7;
-            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
-                "A version 7 Cedar Coast game lost its simulation state.");
-            early.version=8;
-            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game?.seconds==classic.game.seconds,
-                "A version 8 Cedar Coast game was mistaken for the economy preview.");
+            early.build=null;
+            RequireRejected();
+            early.build=GameSaves.Build;
             early.version=9;
-            early.rural=null;
-            var prior=TerrainMap.ParseSave(JsonUtility.ToJson(early));
-            Require(prior.game?.seconds==classic.game.seconds&&prior.rural==null,
-                "A version 9 game did not migrate with its clock and rural defaults.");
-            early.mapOnly=true;
-            Require(TerrainMap.ParseSave(JsonUtility.ToJson(early)).game==null,
-                "A version 9 map was mistaken for a full game.");
+            RequireRejected();
+            void RequireRejected()
+            {
+                try {TerrainMap.ParseSave(JsonUtility.ToJson(early));}
+                catch(InvalidDataException e) when(e.Message==GameSaves.Incompatible){return;}
+                throw new InvalidOperationException("An incompatible full game was accepted.");
+            }
             session.LoadSave(classic);
             float coastHeight=map.Height(untouched);
             Require(!map.IsProcedural&&map.Roads.Roads.Count==0&&map.EditCount==classic.samples.Length&&
@@ -360,7 +368,8 @@ namespace ProjectCounty.Foundation
             CheckWorld();
             Require(session.SimulationSpeed==0&&session.Clock.Seconds==quickState.seconds&&
                 map.Suitability.At(start.X,start.Z).Equals(flooded),"The quicksave lost its paused tick or flooded site.");
-            var old=reopened.Read(reopened.List().Single(e=>e.Path==legacy),map);
+            Require(!reopened.List().Any(e=>e.Path==legacy),"Map-only exports must stay out of the game resume menu.");
+            var old=TerrainMap.ParseSave(File.ReadAllText(legacy),map);
             Require(old.version==7&&old.generator==2&&old.worldCode==code&&old.game==null,
                 "The legacy seeded map was mistaken for a full game.");
             session.LoadSave(classic);

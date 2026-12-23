@@ -29,9 +29,10 @@ public static class MunicipalCheck
         StarterRoad();
         Pressure(false);
         Pressure(true);
+        RetryFrontage();
         CompetingRequests();
         Review();
-        Debug.Log("System 03 passed. Infill, autonomous and claimed expansion, edited approvals, county totals, farms, saves and multiplayer.");
+        Debug.Log("System 03 passed. Infill, autonomous and claimed expansion, flood recovery, edited approvals, county totals, farms, saves and multiplayer.");
     }
 
     static readonly MapPoint Center=new(Math.Round(TerrainMap.ShoreX(TerrainMap.Extent*.5))+17000,TerrainMap.Extent*.5+9500);
@@ -50,11 +51,24 @@ public static class MunicipalCheck
     {
         var map=Flat(true);
         using var session=new TerrainSession(map);
+        session.SetRuralEnabled(false);
         Require(session.PlaceTown(Center)&&map.Roads.Roads.Count==1,
             "Place city did not create its own starter street on an empty map.");
         var town=map.Towns.Towns[1];
-        for(int i=1;i<=30&&town.Roads.Count==1;i++)map.Towns.Advance(i*5.1,_=>false);
+        int tick=0;
+        void Next()=>map.Towns.Advance(++tick*5.1,_=>false);
+        var before=town.Limits;
+        while(tick<30&&town.Roads.Count==1)Next();
         Require(town.Roads.Count>1&&town.Homes.Count>3,"The new city never extended its starter street.");
+        while(tick<180&&town.Limits.SquareMiles==before.SquareMiles)Next();
+        Require(town.Limits.SquareMiles>before.SquareMiles,
+            "A city without a county through road could not plan access to its first expansion.");
+        int revision=town.MunicipalRevision;
+        bool Reached()=>town.Homes.Any(h=>!before.Contains(h.Point));
+        for(int i=0;i<40&&!Reached();i++)Next();
+        Require(Reached()&&town.MunicipalRevision==revision&&town.Roads.Any(id=>
+            map.Roads.Roads[id].Stations.Any(station=>!before.Contains(station.Point))),
+            "The first expansion needed another annexation before it could serve new homes.");
     }
 
     // Import a small pre-annexation map through the public classic save loader.
@@ -129,6 +143,8 @@ public static class MunicipalCheck
         if(!claim)
         {
             Require(town.Limits.SquareMiles>size&&town.Proposal==null,"An autonomous town could not expand under pressure.");
+            Require((town.Limits.SquareMiles-size)*640<6,
+                "A single need for frontage absorbed more than one side of the compact town.");
             int count=town.Homes.Count;
             bool UsesNewLand()=>town.Homes.Skip(count).Any(home=>home.parcel.boundary[0].points.Any(vertex=>
                 !original.Contains(vertex.Point)));
@@ -148,6 +164,37 @@ public static class MunicipalCheck
         Act(session,town,MunicipalAction.Release);
         for(int i=0;i<25&&town.Limits.SquareMiles==size;i++)Next();
         Require(!town.Claimed&&town.Limits.SquareMiles>size,"Releasing the city did not restore autonomy.");
+    }
+
+    // An approved eastern parcel floods before the first new house. The city
+    // must wait through flooding, then use the western approach without needing
+    // a new building in the failed expansion to unlock a second request.
+    static void RetryFrontage()
+    {
+        var map=Create(compact:true);
+        using var session=new TerrainSession(map);
+        Require(session.PlaceTown(Center),"Could not found the recovery town.");
+        var town=map.Towns.Towns[1];
+        Act(session,town,MunicipalAction.Claim);
+        Act(session,town,MunicipalAction.Request);
+        int east=Array.FindIndex(town.Proposal,p=>p.name.StartsWith("East",StringComparison.Ordinal));
+        Require(east>=0,"No eastern parcel for the flood test.");
+        Act(session,town,MunicipalAction.Approve,1<<east);
+        Act(session,town,MunicipalAction.Release);
+        var before=town.Limits;
+        int homes=town.Homes.Count;
+        double time=0;
+        bool Existing(MapPoint p)=>town.Homes.Any(h=>Math.Abs(h.x-p.X)<.01&&Math.Abs(h.z-p.Z)<.01);
+        for(int i=0;i<16;i++)map.Towns.Advance(time+=5.1,p=>!Existing(p));
+        // Binding the nearby farm's activity field can replace Area with a
+        // copy of the same survey even while the legal boundary is unchanged.
+        Require(town.Limits.SquareMiles==before.SquareMiles&&town.Homes.Count==homes,
+            $"A flood changed the town from {before.SquareMiles*640:F1} to {town.Limits.SquareMiles*640:F1} acres, "+
+            $"or from {homes} to {town.Homes.Count} homes.");
+        for(int i=0;i<30&&town.Homes.Count==homes;i++)
+            map.Towns.Advance(time+=5.1,p=>p.X>=Center.X-95&&!Existing(p));
+        Require(town.Limits.SquareMiles>before.SquareMiles&&town.Homes.Count>homes&&town.Homes[^1].x<Center.X-95,
+            "An unbuilt annexation permanently blocked the usable approach on the other side.");
     }
 
     static void CompetingRequests()

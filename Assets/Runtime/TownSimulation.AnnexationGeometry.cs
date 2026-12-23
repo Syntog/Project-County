@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Clipper2Lib;
+using UnityEngine;
 using Land=ProjectCounty.Foundation.FarmPlotGeometry;
 
 namespace ProjectCounty.Foundation
@@ -22,35 +23,78 @@ namespace ProjectCounty.Foundation
         // independently so leaving an intervening group out remains possible.
         internal AnnexParcel[] SurveyAnnexation(Town town,Func<MapPoint,bool> wet)
         {
+            var choices=new List<AnnexParcel>();
+            foreach(var option in AnnexationOptions(town,wet,null))
+                if(option.parcel!=null)choices.Add(option.parcel);
+            return choices.ToArray();
+        }
+
+        // At a player's request display up to six independent choices. Under
+        // growth pressure consider one compact addition at a time. Null steps
+        // give the scheduler a chance to pause long boundary walks.
+        IEnumerable<(AnnexParcel parcel,FarmVertex[] outline,int next)> AnnexationOptions(
+            Town town,Func<MapPoint,bool> wet,HashSet<int> served)
+        {
             var city=MunicipalShape(town.Limits);
             var edge=city[0];
+            bool growth=served!=null;
             var fronts=new List<(double score,int order,MapPoint start,double dx,double dz,double width,bool road)>();
             for(int i=0;i<edge.Count;i++)
             {
+                if(i%8==7)yield return default;
                 var a=edge[i];var b=edge[(i+1)%edge.Count];
                 double dx=(b.X-a.X)/Land.Units,dz=(b.Y-a.Y)/Land.Units;
                 double length=Math.Sqrt(dx*dx+dz*dz);
                 if(length<36)continue;
                 dx/=length;dz/=length;
-                int count=Math.Min(64,Math.Max(1,(int)Math.Round(length/200)));
+                int count=Math.Min(64,Math.Max(1,(int)Math.Round(length/(growth?300:200))));
                 double width=length/count;
+                // Surveyed cities use 32-48 short chords around a gently
+                // rounded perimeter. Their vertices are not property lines.
+                // Carry a neighborhood across shallow bends, stopping at a
+                // real corner. Clip the back of the strip to the old boundary.
+                double left=0,right=0;
+                if(growth&&count==1&&width<300)
+                {
+                    if(Continues(edge[(i+edge.Count-1)%edge.Count],a))left=(300-width)*.5;
+                    if(Continues(b,edge[(i+2)%edge.Count]))right=(300-width)*.5;
+                }
+                bool Continues(Point64 from,Point64 to)
+                {
+                    double x=to.X-from.X,z=to.Y-from.Y;
+                    return x*dx+z*dz>.78*Math.Sqrt(x*x+z*z);
+                }
                 for(int j=0;j<count;j++)
                 {
-                    var p=new MapPoint(a.X/Land.Units+dx*width*(j+.5),a.Y/Land.Units+dz*width*(j+.5));
+                    if(j%8==7)yield return default;
+                    double along=width*(j+.5)+(right-left)*.5;
+                    var p=new MapPoint(a.X/Land.Units+dx*along,a.Y/Land.Units+dz*along);
                     // MunicipalShape is counterclockwise. Its right hand side is outside.
                     var probe=new MapPoint(p.X+dz*110,p.Z-dx*110);
                     if(!ValidPoint(probe))continue;
-                    double access=0;
-                    foreach(var road in map.Roads.PathsNear(probe,190))
+                    double access=0,approach=0;
+                    foreach(var road in map.Roads.PathsNear(growth?p:probe,growth?235:190))
                     {
                         if(!HasFrontage(road)&&!road.Structured)continue;
                         var hit=road.Nearest(probe);
                         double distance=Math.Sqrt(DistanceSquared(probe,hit.Point));
                         access=Math.Max(access,190-distance);
+                        if(growth&&served.Contains(road.Road.id)&&HasFrontage(road))
+                            approach=Math.Max(approach,235-Math.Sqrt(DistanceSquared(p,road.Nearest(p).Point)));
                     }
-                    double score=access+(map.Farms.NearFarmhouse(probe,150)?100:0)
-                        -Math.Sqrt(DistanceSquared(p,town.Center))*.01;
-                    fronts.Add((score,fronts.Count,p,dx,dz,Math.Min(250,width),access>65));
+                    if(growth&&approach<=0)continue;
+                    double radius=Math.Sqrt(DistanceSquared(p,town.Center));
+                    double score=access+(growth?approach-radius*.18:
+                        (map.Farms.NearFarmhouse(probe,150)?100:0)-radius*.01);
+                    if(growth)
+                    {
+                        // Prefer filling a notch to stretching a corridor farther
+                        // from the built-up area each time a through road wins.
+                        double span=width*.5+25;
+                        if(town.Limits.Contains(new MapPoint(probe.X+dx*span,probe.Z+dz*span)))score+=100;
+                        if(town.Limits.Contains(new MapPoint(probe.X-dx*span,probe.Z-dz*span)))score+=100;
+                    }
+                    fronts.Add((score,fronts.Count,p,dx,dz,Math.Min(growth?360:250,width+left+right),access>65));
                 }
             }
             fronts.Sort((a,b)=>a.score==b.score?a.order.CompareTo(b.order):b.score.CompareTo(a.score));
@@ -58,8 +102,13 @@ namespace ProjectCounty.Foundation
             var proposals=new List<AnnexParcel>(6);
             var taken=new Paths64(city);
             var world=Land.Box(new FarmBounds(0,0,map.ExtentMetres,map.ExtentMetres));
-            foreach(var f in fronts)
+            // Rotate past previously examined fronts when none of the most
+            // promising ones had buildable access. Manual requests stay stable.
+            int start=growth&&fronts.Count>0?town.policy.frontier%fronts.Count:0;
+            for(int i=0;i<fronts.Count;i++)
             {
+                yield return default;
+                var f=fronts[(start+i)%fronts.Count];
                 if(proposals.Count>=6)break;
                 MapPoint At(double along,double depth)=>new(f.start.X+f.dx*along+f.dz*depth,
                     f.start.Z+f.dz*along-f.dx*depth);
@@ -67,16 +116,18 @@ namespace ProjectCounty.Foundation
                 // Stop short of a lake or ridge. A road or a bridge can still
                 // lead to usable frontage on the far bank.
                 int depth=0;
-                for(int reach=20;reach<=(f.road?320:240);reach+=40)
+                int limit=growth?Math.Min(240,Math.Max(120,(int)f.width)):f.road?320:240;
+                for(int reach=20;reach<=limit;reach+=40)
                 {
                     if(Usable(At(0,reach))||Usable(At(half*.6,reach))||Usable(At(-half*.6,reach)))
                         depth=reach+20;
                     else if(!f.road)break;
                 }
                 if(depth<100)continue;
+                double back=growth?-54:-4;
                 var seed=new Paths64{Land.Path(new[]{
-                    new FarmVertex(At(-half,-4)),new FarmVertex(At(-half,depth)),
-                    new FarmVertex(At(half,depth)),new FarmVertex(At(half,-4))})};
+                    new FarmVertex(At(-half,back)),new FarmVertex(At(-half,depth)),
+                    new FarmVertex(At(half,depth)),new FarmVertex(At(half,back))})};
                 var addition=new Paths64(seed);
                 var exclude=new Paths64(taken);
                 // Follow existing lots instead of bisecting each one at an
@@ -113,24 +164,32 @@ namespace ProjectCounty.Foundation
                         if(lot.farm!=0)farms.Add(lot.farm);
                     }
                     string side=Math.Abs(f.dz)>=Math.Abs(f.dx)?(f.dz>0?"East":"West"):(f.dx>0?"South":"North");
-                    proposals.Add(new AnnexParcel{
+                    var parcel=new AnnexParcel{
                         name=side+(farms.Count>0?" farm":f.road?" road":" lots"),
                         points=Land.Rings(part)[0].points,properties=properties,farms=farms.Count,
                         // Gross planning estimate, including space for local streets.
-                        homes=(int)Math.Floor(Land.Acres(part)*4*free/samples)});
+                        homes=(int)Math.Floor(Land.Acres(part)*4*free/samples)};
+                    proposals.Add(parcel);
                     var test=proposals.ToArray();
                     int bit=1<<(test.Length-1);
-                    if(!TryAnnexationOutline(town,test,bit,out _,out _)||
+                    if(!TryAnnexationOutline(town,test,bit,out var outline,out _)||
                         bit>1&&!TryAnnexationOutline(town,test,bit*2-1,out _,out _))
                     {
                         proposals.RemoveAt(test.Length-1);
                         continue;
                     }
-                    taken.AddRange(part);
+                    if(growth)
+                    {
+                        proposals.Clear();
+                        // Count only *new* perimeter. A long strip filling a
+                        // recess can shorten the border and is worth keeping.
+                        if(!CompactAddition(town.Limits,outline,part))continue;
+                    }
+                    else taken.AddRange(part);
+                    yield return (parcel,outline,(start+i+1)%fronts.Count);
                     break;
                 }
             }
-            return proposals.ToArray();
 
             bool Usable(MapPoint p)
             {
@@ -139,6 +198,109 @@ namespace ProjectCounty.Foundation
                 if(wet==null&&map.WaterAt(p.X,p.Z,out float level)!=0&&h<level)return false;
                 return Math.Abs(map.GroundHeight(new MapPoint(p.X+16,p.Z))-h)<3.2f&&
                     Math.Abs(map.GroundHeight(new MapPoint(p.X,p.Z+16))-h)<3.2f;
+            }
+        }
+
+        static bool CompactAddition(JurisdictionMap.Area previous,FarmVertex[] outline,Paths64 addition)
+        {
+            double perimeter=0;
+            for(int i=0;i<outline.Length;i++)
+                perimeter+=Math.Sqrt(DistanceSquared(outline[i].Point,outline[(i+1)%outline.Length].Point));
+            for(int i=1;i<previous.Perimeter.Count;i++)
+                perimeter-=Math.Sqrt(DistanceSquared(previous.Perimeter[i-1],previous.Perimeter[i]));
+            // A square on a straight border adds twice its side length. Reject
+            // deep, narrow projections even after clipping around occupied lots.
+            return perimeter<=2.6*Math.Sqrt(Math.Abs(Clipper.Area(addition)))/Land.Units;
+        }
+
+        sealed class AnnexationAccess
+        {
+            internal bool Served;
+            internal PlannedStreet Street;
+        }
+
+        // An empty field beside a line on the map is insufficient. Try actual
+        // frontage first, then a buildable extension from an occupied street.
+        // No trial road or parcel enters the live network during this survey.
+        IEnumerable<byte> FindAnnexationAccess(Town town,JurisdictionMap.Area expanded,Paths64 added,
+            HashSet<int> served,AnnexationAccess proof,Func<MapPoint,bool> wet)
+        {
+            var box=Land.Bounds(added);
+            var center=box.Center;
+            var streets=NearbyStreets(center,Math.Max(box.Width,box.Height)*.5+230);
+            streets.RemoveAll(p=>!HasFrontage(p)||!served.Contains(p.Road.id));
+            var fronts=new BlockFrontages(this,town);
+            foreach(var path in streets)
+            {
+                yield return 0;
+                if(!box.Overlaps(new FarmBounds(path.Area.MinX*TerrainMap.Spacing,path.Area.MinZ*TerrainMap.Spacing,
+                    path.Area.MaxX*TerrainMap.Spacing,path.Area.MaxZ*TerrainMap.Spacing)))continue;
+                foreach(var step in Probe(path,path.Road.id,2))yield return step;
+                if(proof.Served)yield break;
+            }
+            int attempts=0;
+            foreach(var path in streets)
+            {
+                var at=path.Nearest(center);
+                if(!town.Limits.Contains(at.Point)||!Dry(at.Point,wet)||
+                    town.Automatic&&Appeal(town.Employers,at.Point,path.Road.id)<1||
+                    path.Road.turnaround&&at.Distance>path.Length-2*RoadNetwork.TurnaroundRadius)continue;
+                bool end=at.Distance<1||at.Distance>path.Length-1;
+                var toward=Axis(at.Point,center);
+                var along=at.Distance<1?-at.Direction:at.Direction;
+                bool forward=end&&Vector2.Dot(along,toward)>.72f;
+                var side=new Vector2(-along.y,along.x);
+                var direction=forward?along:Vector2.Dot(side,toward)>0?side:-side;
+                var type=forward&&Major(path.Road.type)?Role(path):
+                    Role(path)==RoadType.Arterial?RoadType.Collector:RoadType.LocalStreet;
+                float distance=(float)Math.Sqrt(DistanceSquared(at.Point,center));
+                foreach(float offset in new[]{72f,8f,-40f})
+                {
+                    var target=Move(at.Point,direction,Math.Clamp(distance+offset,85,320));
+                    if(!Land.Contains(added,target))continue;
+                    if(++attempts>8)yield break;
+                    yield return 0;
+                    var request=PlannedStreet.Surveyed(at.Point,target,null,type);
+                    if(!TryStreet(request,expanded,wet,out var street)||street.Road.startRoadId!=path.Road.id||
+                        street.Road.startRoadId==street.Road.endRoadId||!Land.Contains(added,street.Road.End)||
+                        street.GradePercent>street.Profile.RecommendedGrade+1||
+                        !map.Roads.HasStreetRoom(street,48)||!FitsJunctions(street)||LeavesGap(street)||
+                        Major(type)&&!ReservationFree(street.Road.Start,street.Road.End,street.Profile.HalfWidth*2,true))continue;
+                    var plan=PlannedStreet.From(street,"Extend a city street to surveyed frontage",0);
+                    if(DisplacesCorridor(town,plan))continue;
+                    int minimum=TownGrowthRules.Current.tuning.version_one.minimum_street_sites;
+                    foreach(var step in Probe(street,path.Road.id,minimum))yield return step;
+                    if(!proof.Served)continue;
+                    // Keep the ID outside the range used by active survey
+                    // projects, including after the next neighborhood survey.
+                    plan.project=MaxPlanLines;
+                    proof.Street=plan;
+                    yield break;
+                }
+            }
+
+            IEnumerable<byte> Probe(RoadNetwork.Path road,int access,int required)
+            {
+                var lots=new List<TownHome>();
+                float previous=-100;
+                int tested=0;
+                foreach(var site in LotSites(road,expanded,center,town.LayoutSeed,Math.Max(box.Width,box.Height)))
+                {
+                    if(!box.Contains(site.Edge)||!Land.Contains(added,site.Edge)||
+                        fronts.Covers(road,site.Side,site.Travel)||!Dry(site.Edge,wet))continue;
+                    if(map.ManualRoadsOnly&&OwnsPoint(road.At(site.Travel).Offset(site.Side*(FrontOffset(road)+6))))continue;
+                    if(site.Travel!=previous&&site.Travel-previous<12)continue;
+                    previous=site.Travel;
+                    if(++tested>32)yield break;
+                    yield return 0;
+                    if(!FitHome(site,expanded,wet,lots,out var home)||!Land.Contains(added,home.Point)||
+                        town.Automatic&&Appeal(town.Employers,home.Point,access)<1||
+                        map.IsProcedural&&!map.Suitability.At(home.x,home.z).Buildable||
+                        map.IsProcedural&&!ValidatePrepared(site,home,wet)||
+                        fronts.Overlaps(home.parcel))continue;
+                    lots.Add(home);
+                    if(lots.Count>=required){proof.Served=true;yield break;}
+                }
             }
         }
 

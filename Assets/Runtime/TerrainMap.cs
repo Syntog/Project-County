@@ -67,6 +67,7 @@ namespace ProjectCounty.Foundation
         [Serializable] public struct SavedSample { public int x,z; public float height; }
         [Serializable] internal sealed class SaveFile
         {
+            public string build;
             public int version, generator;
             public string worldCode;
             public SavedSample[] samples;
@@ -564,6 +565,7 @@ namespace ProjectCounty.Foundation
                 automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
             if(game!=null)
             {
+                file.build=GameSaves.Build;
                 file.game=game;
                 file.manualRoadsOnly=ManualRoadsOnly;
                 file.nextRoadId=Roads.NextId;
@@ -603,6 +605,8 @@ namespace ProjectCounty.Foundation
             }
             else
             {
+                if(file.version!=SaveVersion||file.build!=GameSaves.Build)
+                    throw new InvalidDataException(GameSaves.Incompatible);
                 if(file.game==null||!file.game.Valid(extent))
                     throw new InvalidDataException("The save contains an invalid camera or simulation clock.");
                 if(file.roads==null||file.towns==null||file.farms==null||

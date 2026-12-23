@@ -21,6 +21,17 @@ namespace ProjectCounty.Foundation
             var workshop=FindFirstObjectByType<TerrainWorkshop>();
             var args=Environment.GetCommandLineArgs();
             if(Array.IndexOf(args,"-terrainBenchmark")>=0)yield break;
+            if(Array.IndexOf(args,"-cityGrowthSmoke")>=0)
+            {
+                try
+                {
+                    CityGrowthReplay.VerifyExtended(Array.IndexOf(args,"-highland")>=0);
+                    Debug.Log("Extended city growth passed.");
+                    Application.Quit(0);
+                }
+                catch(Exception error){Debug.LogException(error);Application.Quit(1);}
+                yield break;
+            }
             if(Array.IndexOf(args,"-housingScaleSmoke")>=0)
             {
                 try
@@ -287,6 +298,7 @@ namespace ProjectCounty.Foundation
             if(!json.Contains("\"schemaVersion\": 1")||!json.Contains("County/Land")||
                 !Text("frames.csv").Contains("city_growth_ms,farm_growth_ms,town_view_ms")||
                 !Text("block-planning.csv").Contains("geometryIssues,missingAccess")||
+                !Text("city-roads.json").Contains("\"cities\"")||
                 !Text("frames.csv").Contains("water_mesh_update_ms")||!Text("map-save.json").Contains("\"samples\"")||
                 !Text("note.txt").Contains("Water shoreline test")||!logs.Contains("Debug capture test warning")||
                 logs.Contains("127.0.0.2"))
@@ -2385,6 +2397,16 @@ namespace ProjectCounty.Foundation
                     Call("SetFocus",(east+west)*.5-distance*.14,(north+south)*.5);
                     for(int i=0;i<100;i++)yield return null;
                     Shot("municipal-growth");
+                    var debugFiles=(Dictionary<string,byte[]>)Call("CollectDebugReport",Screen.width,Screen.height,
+                        "Explore","","",false,Array.Empty<string>());
+                    string streets=System.Text.Encoding.UTF8.GetString(debugFiles["city-roads.json"]);
+                    string cityReport=System.Text.Encoding.UTF8.GetString(debugFiles["report.json"]);
+                    string blocks=System.Text.Encoding.UTF8.GetString(debugFiles["block-planning.csv"]);
+                    Check(!debugFiles.ContainsKey("map-save.json")&&streets.Contains("\"lastStreetSurvey\"")&&
+                        streets.Contains("\"stagedArterial\": true")&&cityReport.Contains("\"recentReviews\"")&&
+                        cityReport.Contains("\"review\": 65")&&blocks.Contains("boundaryRoadIds"),
+                        "The no-map F9 report lost city road diagnostics.");
+                    Debug.Log("F9 city diagnostics passed without a map or street overlays.");
                     // Open the real overlay row and fit both the developed area and the next streets.
                     var planFocus=Read<MapPoint>("focus");
                     var planRange=Read<float>("range");

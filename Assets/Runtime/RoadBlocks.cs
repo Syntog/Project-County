@@ -63,8 +63,13 @@ namespace ProjectCounty.Foundation
             var edges=new List<Edge>();
             var streets=new List<Street>(network.Roads.Values);
             streets.Sort((a,b)=>a.Road.id.CompareTo(b.Road.id));
+            // Regional maps contain thousands of very short through segments.
+            // Check the frame budget in small batches, including during the
+            // node sort, so the growth step limit doesn't delay local infill.
+            int scanned=0;
             foreach(var road in streets)
             {
+                if(++scanned%16==0)yield return 0;
                 if(road.Structured||road.Road.farmConnector)continue;
                 var stops=new List<Node>(road.Junctions);
                 stops.Sort((a,b)=>a.Roads[road].CompareTo(b.Roads[road]));
@@ -77,8 +82,6 @@ namespace ProjectCounty.Foundation
                 }
                 if(stops.Count==0||stops[0].Roads[road]>1)CheckEnd(road.At(0),-1);
                 if(stops.Count==0||road.Length-stops[^1].Roads[road]>1)CheckEnd(road.At(road.Length),1);
-                yield return 0;
-
                 Edge Add(Node a,Node b)
                 {
                     var e=new Edge{Street=road,Start=a,End=b,From=a.Roads[road],To=b.Roads[road]};
@@ -104,6 +107,7 @@ namespace ProjectCounty.Foundation
             }
             foreach(var pair in nodes)
             {
+                if(++scanned%32==0)yield return 0;
                 Nodes.Add(pair.Key.Point);
                 var list=pair.Value;
                 list.Sort((a,b)=>a.Bearing.CompareTo(b.Bearing));
