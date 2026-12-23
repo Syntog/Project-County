@@ -15,15 +15,64 @@ namespace ProjectCounty.Foundation
             public double x0,z0,x1,z1;
         }
 
+        [Serializable] internal sealed class RejectedLot
+        {
+            public string stage,reason;
+            public int count,roadId,side;
+            public float travel;
+            public double x,z;
+            public bool final;
+        }
+
         [Serializable] internal sealed class StreetReview
         {
             public int review,alignments,rejectedGeometry,insufficientLots,openTips,nearbyLinks,blockedLinks,shortDetours;
             public int roadId,homeIndex,trimmedLots,demolishedLots,buildings,steps;
+            public int households,unmetHouseholds,lotReserveTarget,verifiedSpareLots,lotRetries;
+            public int streetHouseholds,reserveSitesChecked;
+            public int rejectedLots,failedPlacements;
             public double simulatedSeconds,reviewMilliseconds;
             public bool checkedFrontage,foundFrontage,widerSearch;
-            public string action,reason,annexation;
+            public bool sustainedDemand,streetConsidered,streetAttempted,frontageExhausted;
+            public string action,reason,annexation,streetDecision;
             public List<RejectedStreet> rejections;
+            public List<RejectedLot> lotRejections;
             internal long Started=System.Diagnostics.Stopwatch.GetTimestamp();
+
+            // Count failed checks, including repeat visits. Keep failed placements
+            // and live refits ahead of raw survey samples in a busy search.
+            internal void RejectLot(LotSite site,string stage,string why,bool final=false)
+            {
+                const int limit=8;
+                rejectedLots++;
+                if(final)failedPlacements++;
+                lotRejections??=new List<RejectedLot>();
+                int priority=Priority(stage,final),index=0;
+                for(;index<lotRejections.Count;index++)
+                {
+                    var sample=lotRejections[index];
+                    if(priority>Priority(sample.stage,sample.final))break;
+                    if(sample.stage==stage&&sample.reason==why&&sample.final==final)
+                    {
+                        sample.count++;
+                        if(final)Locate(sample);
+                        return;
+                    }
+                }
+                if(index>=limit)return;
+                if(lotRejections.Count>=limit)lotRejections.RemoveAt(limit-1);
+                var item=new RejectedLot{stage=stage,reason=why,count=1,final=final};
+                Locate(item);
+                lotRejections.Insert(index,item);
+
+                static int Priority(string step,bool placement)=>placement?3:step=="refit"?2:step=="survey"?0:1;
+
+                void Locate(RejectedLot sample)
+                {
+                    sample.roadId=site.Road.Road.id;sample.side=site.Side;sample.travel=site.Travel;
+                    sample.x=site.Edge.X;sample.z=site.Edge.Z;
+                }
+            }
 
             // Keep one location per distinct reason and a count of occurrences.
             // A deep search may visit hundreds of similar property conflicts.
@@ -41,7 +90,8 @@ namespace ProjectCounty.Foundation
 
         public sealed partial class Town
         {
-            internal StreetReview LastSurvey,LastExpansion;
+            internal StreetReview LastSurvey,LastExpansion,LastReview,LastStreetAttempt,LastFailedPlacement;
+            internal StreetReview LastReserveCheck;
             internal int LastStreetReview,LastHomeReview;
             internal void RecordReview(StreetReview report,double now)
             {
@@ -58,6 +108,10 @@ namespace ProjectCounty.Foundation
                     System.Diagnostics.Stopwatch.Frequency;
                 if(Recent.Count>=12)Recent.Dequeue();
                 Recent.Enqueue(report);
+                LastReview=report;
+                if(report.streetAttempted)LastStreetAttempt=report;
+                if(report.lotReserveTarget>0)LastReserveCheck=report;
+                if(report.failedPlacements>0)LastFailedPlacement=report;
                 if(report.alignments>0||report.openTips>0||report.widerSearch)LastSurvey=report;
                 if(report.action=="Opened street")LastStreetReview=report.review;
                 if(report.action=="Built home")LastHomeReview=report.review;
@@ -67,7 +121,7 @@ namespace ProjectCounty.Foundation
 
         [Serializable] sealed class CityRoadReport
         {
-            public int schemaVersion=1;
+            public int schemaVersion=2;
             public bool currentBlocks;
             public string worldCode;
             public List<CityRoadState> cities=new();
@@ -82,6 +136,7 @@ namespace ProjectCounty.Foundation
             public string name;
             public PlannedStreet pendingExtension;
             public StreetReview lastStreetSurvey,lastBoundaryReview,inProgress;
+            public StreetReview lastReview,lastStreetAttempt,lastFailedPlacement,lastReserveCheck;
             public List<StreetState> streets=new();
         }
 
@@ -114,6 +169,8 @@ namespace ProjectCounty.Foundation
                     municipalRevision=town.MunicipalRevision,expansionPressure=town.policy.pressure,restricted=town.Restricted,
                     pendingApproval=town.Proposal!=null,waitingForDevelopment=town.policy.awaitingDevelopment,
                     planDirty=town.PlanDirty,pendingExtension=town.FringeStreet,lastStreetSurvey=town.LastSurvey,
+                    lastReview=town.LastReview,lastStreetAttempt=town.LastStreetAttempt,lastFailedPlacement=town.LastFailedPlacement,
+                    lastReserveCheck=town.LastReserveCheck,
                     lastBoundaryReview=town.LastExpansion,lastStreetReviewThisSession=town.LastStreetReview,
                     lastHomeReviewThisSession=town.LastHomeReview,inProgress=town.Review?.Report};
                 report.cities.Add(city);

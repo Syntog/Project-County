@@ -76,6 +76,11 @@ namespace ProjectCounty.Foundation
             internal Town Town;
             internal IEnumerator<byte> Steps;
             internal bool Grew,Invalidated,Background;
+            // Temporary failures (water, an edited reservation) must not
+            // permanently remove a driveway from the city's inventory.
+            HashSet<(int,float,int)> skipped;
+            internal bool Skipped(LotSite site)=>skipped?.Contains((site.Road.Road.id,site.Travel,site.Side))==true;
+            internal void Skip(LotSite site)=>(skipped??=new()).Add((site.Road.Road.id,site.Travel,site.Side));
             internal Task Waiting;
             internal CancellationTokenSource Cancellation;
             internal void End()
@@ -428,12 +433,19 @@ namespace ProjectCounty.Foundation
         IEnumerable<byte> Grow(GrowthReview work,Func<MapPoint,bool> wet)
         {
             var town=work.Town;
+            var report=work.Report;
+            bool strong=StrongDemand(town);
+            report.households=town.HouseholdCount;
+            report.streetHouseholds=town.StreetHouseholds;
+            report.unmetHouseholds=town.Automatic?Unmet(town):-1;
+            report.sustainedDemand=strong;
             foreach(byte step in ReviewRegionalLink(work,wet))yield return step;
-            if(work.Grew)yield break;
+            if(work.Grew){report.streetDecision="Regional link";yield break;}
             if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)
             {
                 if(town.PlanDirty&&town.plans.Length>0)
                     foreach(var step in SurveyStreets(work,GrowthStreets(town),wet))yield return step;
+                report.streetDecision="Local housing demand met";
                 Decide(town,"Waited","Local housing demand met");
                 yield break;
             }
@@ -447,29 +459,56 @@ namespace ProjectCounty.Foundation
                 town.LastDecision.review%12==11))
                 foreach(var step in SurveyStreets(work,streets,wet))yield return step;
             if(town.Automatic&&town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet,true))
-            {work.Grew=true;yield break;}
+            {report.streetDecision="Scheduled housing near jobs";work.Grew=true;yield break;}
             // A steady supply of short new streets can otherwise keep the normal
             // frontage search in the core forever, even after a large annexation.
             if(RuralEnabled&&!town.policy.awaitingDevelopment&&town.homes.Count>=6&&town.LastDecision.review%12==9)
             {
                 foreach(byte step in ReviewOutskirts(work,streets,wet))yield return step;
-                if(work.Grew)yield break;
+                if(work.Grew){report.streetDecision="Rural frontage";yield break;}
             }
-            var frontage=new FrontageChoice();
-            foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
-            work.Report.checkedFrontage=true;
-            work.Report.foundFrontage=frontage.Site.HasValue;
+            // A failed winner is not a vacancy. Try alternatives within this
+            // review so the same driveway cannot indefinitely defer new roads.
+            const int maxRetries=3;
+            for(int attempt=0;attempt<=maxRetries;attempt++)
+            {
+                report.lotRetries=attempt;
+                var frontage=new FrontageChoice();
+                foreach(byte step in FindFrontage(work,streets,wet,frontage))yield return step;
+                report.checkedFrontage=true;
+                if(frontage.Site is not LotSite site)break;
+                report.foundFrontage=true;
 
-            // Sell a surveyed lot as drawn before considering a street extension
-            // or a differently sized rural property on that frontage.
-            bool reviewedStreet=!frontage.Reserved&&town.roads.Count>0&&NeedsStreetReview(town,frontage.Site);
-            if(reviewedStreet)
-            {
-                foreach(byte step in OpenStreet(work,streets,frontage.Site,wet))yield return step;
-                if(work.Grew)yield break;
-            }
-            if(frontage.Site is LotSite site)
-            {
+                // Sell surveyed blocks as drawn. Only hold back ordinary
+                // roadside lots to open a street ahead of new households.
+                if(attempt==0&&!frontage.Reserved&&town.roads.Count>0)
+                {
+                    report.streetConsidered=true;
+                    bool open=NeedsStreetReview(town,site);
+                    report.streetDecision=open?"Neighborhood street due":"Fill existing frontage";
+                    int target=open?0:ReserveTarget(town,strong);
+                    if(target>0)
+                    {
+                        var reserve=new LotReserve(frontage.Home,target);
+                        report.lotReserveTarget=target;
+                        var probe=new FrontageChoice{Enclosed=frontage.Enclosed};
+                        foreach(byte step in FindFrontage(work,streets,wet,probe,reserve))yield return step;
+                        report.verifiedSpareLots=reserve.Count;
+                        report.reserveSitesChecked=reserve.Checked;
+                        // A truncated survey cannot establish a shortage.
+                        open=!reserve.Done;
+                        report.streetDecision=open?"Low supply of buildable lots":
+                            reserve.Count>=target?"Enough spare lots":"Lot survey limit reached";
+                    }
+                    if(open)
+                    {
+                        report.streetAttempted=true;
+                        foreach(byte step in OpenStreet(work,streets,site,wet))yield return step;
+                        if(work.Grew)yield break;
+                    }
+                }
+                else if(attempt==0)report.streetDecision=frontage.Reserved?"Use surveyed block lot":"First building";
+
                 // Keep the first lot on newly annexed frontage for a street
                 // home. A deep rural property can otherwise close the entire
                 // approach that justified the expansion on the previous turn.
@@ -479,10 +518,12 @@ namespace ProjectCounty.Foundation
                 var home=frontage.Home;
                 // Comparing sites can span frames. Recheck water and ownership
                 // before publishing the winner in case the surroundings changed.
-                bool valid=reviewedStreet?FitHome(site,town.Limits,wet,null,out home):
-                    map.IsProcedural||frontage.Reserved?ValidatePrepared(site,home,wet):
-                    ParcelBoundaryClear(FarmPlotGeometry.Paths(home.parcel.boundary));
-                if(valid&&(frontage.Reserved?StillReserved(home):frontage.Enclosed?.Overlaps(home.parcel)!=true))
+                bool valid=ValidatePrepared(site,home,wet,out string why);
+                if(valid&&frontage.Reserved&&!StillReserved(home))
+                {valid=false;why="Block reservation changed";}
+                if(valid&&!frontage.Reserved&&frontage.Enclosed?.Overlaps(home.parcel)==true)
+                {valid=false;why="Overlaps a planned block lot";}
+                if(valid)
                 {
                     town.Add(home);
                     IndexHome(town,home);
@@ -491,7 +532,22 @@ namespace ProjectCounty.Foundation
                     work.Grew=true;
                     yield break;
                 }
+                report.RejectLot(site,"placement",why,final:true);
+                work.Skip(site);
+                town.Frontage.Ready.Remove((site.Road.Road.id,site.Travel,site.Side));
             }
+
+            report.frontageExhausted=true;
+            if(town.roads.Count>0)
+            {
+                // Try the wider search, extensions and short branches that a
+                // speculative review with an available lot skips.
+                report.streetConsidered=report.streetAttempted=true;
+                report.streetDecision=report.foundFrontage?"Selected lots failed final checks":"No usable frontage";
+                foreach(byte step in OpenStreet(work,streets,null,wet))yield return step;
+                if(work.Grew)yield break;
+            }
+            else report.streetDecision="No street in this settlement";
 
             foreach(byte step in CheckExpansion(work,wet))yield return step;
             if(work.Grew)yield break;

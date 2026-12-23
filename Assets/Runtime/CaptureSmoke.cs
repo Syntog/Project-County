@@ -25,7 +25,7 @@ namespace ProjectCounty.Foundation
             {
                 try
                 {
-                    CityGrowthReplay.VerifyExtended(Array.IndexOf(args,"-highland")>=0);
+                    CityGrowthReplay.VerifyExtended(args);
                     Debug.Log("Extended city growth passed.");
                     Application.Quit(0);
                 }
@@ -2403,6 +2403,10 @@ namespace ProjectCounty.Foundation
                     string cityReport=System.Text.Encoding.UTF8.GetString(debugFiles["report.json"]);
                     string blocks=System.Text.Encoding.UTF8.GetString(debugFiles["block-planning.csv"]);
                     Check(!debugFiles.ContainsKey("map-save.json")&&streets.Contains("\"lastStreetSurvey\"")&&
+                        streets.Contains("\"schemaVersion\": 2")&&streets.Contains("\"lastStreetAttempt\"")&&
+                        streets.Contains("\"lastFailedPlacement\"")&&streets.Contains("\"lotReserveTarget\"")&&
+                        streets.Contains("\"verifiedSpareLots\"")&&streets.Contains("\"streetDecision\"")&&
+                        cityReport.Contains("\"lotRejections\"")&&cityReport.Contains("\"failedPlacements\"")&&
                         streets.Contains("\"stagedArterial\": true")&&cityReport.Contains("\"recentReviews\"")&&
                         cityReport.Contains("\"review\": 65")&&blocks.Contains("boundaryRoadIds"),
                         "The no-map F9 report lost city road diagnostics.");

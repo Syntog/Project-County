@@ -176,8 +176,9 @@ namespace ProjectCounty.Foundation
             }
         }
 
-        IEnumerable<byte> PlannedFrontage(Town town,Func<MapPoint,bool> wet,FrontageChoice choice)
+        IEnumerable<byte> PlannedFrontage(GrowthReview work,Func<MapPoint,bool> wet,FrontageChoice choice)
         {
+            var town=work.Town;
             while(!StepNetwork())yield return 0;
             var revision=tracedRevision;
             var nearby=map.IsProcedural?new List<(LotSite site,TownHome home)>(HousingShortlist):null;
@@ -204,7 +205,7 @@ namespace ProjectCounty.Foundation
                         if(plan!=b.Revision)break;
                     }
                     var lot=b.Lots[i];
-                    if(!town.Limits.Contains(lot.home.Point))continue;
+                    if(work.Skipped(lot.site)||!town.Limits.Contains(lot.home.Point))continue;
                     // A planned block can lie inside the limits yet have no route
                     // to the employer. Rank a local copy, leaving the plan reusable.
                     if(town.Automatic)
@@ -224,14 +225,16 @@ namespace ProjectCounty.Foundation
                         yield return 0;
                         if(revision!=map.Roads.Revision)yield break;
                         if(plan!=b.Revision)break;
-                        if(!ValidatePrepared(lot.site,lot.home,wet))continue;
+                        if(!ValidatePrepared(lot.site,lot.home,wet,out string problem))
+                        {work.Report.RejectLot(lot.site,"block",problem);continue;}
                         int rank=0;
                         while(rank<nearby.Count&&CompareSites(nearby[rank].site,lot.site)<=0)rank++;
                         if(nearby.Count==HousingShortlist)nearby.RemoveAt(HousingShortlist-1);
                         nearby.Insert(rank,lot);
                         continue;
                     }
-                    if(!ValidatePrepared(lot.site,lot.home,wet))continue;
+                    if(!ValidatePrepared(lot.site,lot.home,wet,out string issue))
+                    {work.Report.RejectLot(lot.site,"block",issue);continue;}
                     choice.Site=lot.site;choice.Home=lot.home;
                 }
             }
@@ -240,7 +243,7 @@ namespace ProjectCounty.Foundation
             {
                 yield return 0;
                 if(revision!=map.Roads.Revision){choice.Site=null;yield break;}
-                ConsiderHousing(choice,lot.site,lot.home,town.Homes.Count);
+                ConsiderHousing(choice,lot.site,lot.home,town.Homes.Count,work.Report);
             }
         }
     }

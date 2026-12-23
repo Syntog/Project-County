@@ -399,6 +399,18 @@ Outer neighborhoods can have curved streets and cul-de-sacs. The city
 checks slopes, water, existing properties, city limits and room for new
 homes before building.
 
+An established neighborhood periodically checks for two buildable lots
+beyond the home about to go up. It checks twice as often and looks for
+three spare lots when many households are waiting for jobs-based housing
+or when a placed city has absorbed substantial growth in existing buildings.
+Overlapping driveway options count only once. A shortfall can bring a
+planned street forward. An incomplete survey alone cannot trigger a road.
+
+If a selected lot fails its final checks, the city can try three other
+sites in that review. With no usable lot it searches for streets, including
+short branches, before falling back to expansion or redevelopment. Scheduled
+housing upgrades near jobs can still happen in a growing neighborhood.
+
 The city can finish a through street even where the last stretch adds no
 lots. It measures the trip along existing roads and weighs the detour
 against road class and neighborhood density. Intentional turning circles
@@ -499,18 +511,29 @@ for the simulation, save and multiplayer checks. Use `-municipalSmoke`
 in the screenshot test player to exercise the city controls and inspect
 the street plan overlay.
 
-**Project County → Verify City Growth on Capture Seeds** runs 400 reviews
-each in Barneveld and Highland Park. It starts fresh games at the surveyed
-sites from the original world codes. In the screenshot test player,
-`-cityGrowthSmoke` runs Barneveld for 800 reviews with the normal frame
-budget. Add `-highland` to run Highland Park instead.
+**Project County → Verify City Growth on Capture Seeds** runs 180 reviews
+in Harrell and 400 each in Barneveld and Highland Park. It starts fresh
+games using the original world codes. Harrell uses the captured center and
+regional farm network. The other two runs use the original surveyed sites.
+In the screenshot test player, `-cityGrowthSmoke` runs Barneveld for 800
+reviews with the normal frame budget. Add `-highland` to run Highland Park,
+`-harrell` for the 180-review regression or `-barneveld` for 300 reviews.
 
 F9 includes the following data even with **Include map** and overlays off.
 
 - `report.json` includes each city's last 12 reviews in `cityQueues`.
   It distinguishes approved lots from cached frontage fits and failures.
+  Each review shows the household load before construction, the street
+  decision, verified spare lots, retries and final failures. A reserve
+  target of zero means the city skipped that check. Unmet households
+  of −1 indicates a placed city with no fixed job-based housing target.
   Review times include waiting for workers and frames.
-- `city-roads.json` records city centers, street IDs and geometry, open
+- `city-roads.json` (schema 2) retains the latest review, actual street
+  attempt, reserve check and final placement failure. Each review groups
+  rejected lot checks by stage and reason. Up to eight samples identify
+  the street, side, distance along it and map coordinates. Counts include
+  repeated checks of the same site. Final failures take priority.
+  The file also records city centers, street IDs and geometry, open
   ends, density, boundary pressure, recent surveys and sample locations for
   rejected projects. A gap of −1 means no other frontage road was found
   within 200 m. A nearby road may still be unsuitable for connection.

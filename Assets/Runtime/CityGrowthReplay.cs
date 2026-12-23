@@ -8,37 +8,51 @@ using UnityEditor;
 using UnityEngine;
 using Stopwatch=System.Diagnostics.Stopwatch;
 
-// The captures contain the camera focus and world recipe, but no map or
-// founding click. Start a fresh city on each original surveyed site.
+// Rebuild the capture worlds without importing old saves. Harrell records the
+// exact town center. Older captures only identify the surveyed settlement.
 public static class CityGrowthReplay
 {
+    enum Site { Barneveld, HighlandPark, Harrell }
+
 #if UNITY_EDITOR
     [MenuItem("Project County/Verify City Growth on Capture Seeds")]
 #endif
     public static void Verify()
     {
-        Run(false,400,false);
-        Run(true,400,false);
+        Run(Site.Harrell,180,false);
+        Run(Site.Barneveld,400,false);
+        Run(Site.HighlandPark,400,false);
     }
 
-    internal static void VerifyExtended(bool highland)=>Run(highland,800,true);
-
-    static void Run(bool highland,int reviews,bool frameBudget)
+    internal static void VerifyExtended(string[] args)
     {
-        string code=highland?"PCW20-CO-992145-50-50-50-50-R":"PCW20-CO-758392-50-50-50-50-R";
-        string name=highland?"Highland Park":"Barneveld";
-        var focus=highland?new MapPoint(414836.040,457237.620):new MapPoint(408802.144,407575.955);
+        if(args.Contains("-harrell"))Run(Site.Harrell,180,true);
+        else if(args.Contains("-barneveld"))Run(Site.Barneveld,300,true);
+        else Run(args.Contains("-highland")?Site.HighlandPark:Site.Barneveld,800,true);
+    }
+
+    static void Run(Site site,int reviews,bool frameBudget)
+    {
+        var (name,code,focus)=site switch
+        {
+            Site.Harrell=>("Harrell","PCW20-CO-407167-50-50-50-50-R",new MapPoint(289832.1669921875,439486.98498535159)),
+            Site.HighlandPark=>("Highland Park","PCW20-CO-992145-50-50-50-50-R",new MapPoint(414836.040,457237.620)),
+            _=>("Barneveld","PCW20-CO-758392-50-50-50-50-R",new MapPoint(408802.144,407575.955))
+        };
         var timer=Stopwatch.StartNew();
         if(!WorldRecipe.TryParse(code,out var recipe))throw new InvalidOperationException("Unknown world "+code);
         Debug.Log($"City replay generating {name} on {code}.");
         var world=GeneratedWorld.Generate(recipe);
-        var map=new TerrainMap(world:world,manualRoadsOnly:true);
+        // Include Harrell's generated farm approaches. Road IDs affect the
+        // driveway samples. Keep the older control runs on their original map.
+        var map=site==Site.Harrell?FarmSimulation.BuildRegion(world,default,null):
+            new TerrainMap(world:world,manualRoadsOnly:true);
         var settlement=world.Counties.Areas.Where(a=>a.IsCity&&a.Label.RelativeTo(focus).sqrMagnitude<5000*5000)
             .OrderByDescending(a=>a.Name.Equals(name,StringComparison.OrdinalIgnoreCase))
             .ThenBy(a=>a.Label.RelativeTo(focus).sqrMagnitude).FirstOrDefault();
         if(settlement==null||!settlement.Name.Equals(name,StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("No matching surveyed settlement near the capture for "+name);
-        map.InstallRegionalRoads(RegionalRoads.Build(world));
+        if(site!=Site.Harrell)map.InstallRegionalRoads(RegionalRoads.Build(world));
         using var session=new TerrainSession(map);
         var sim=map.Towns;
         var roads=map.Roads;
@@ -46,7 +60,12 @@ public static class CityGrowthReplay
         // try the captured focus and nearby public road projections.
         var label=settlement.Label;
         bool Found(MapPoint spot)=>settlement.Contains(spot)&&session.PlaceTown(spot);
-        if(!Found(label)&&!Found(focus)&&!roads.PathsNear(label,400)
+        if(site==Site.Harrell)
+        {
+            if(!Found(focus)||sim.Towns[1].Roads[0]!=285)
+                throw new InvalidOperationException("Harrell did not start on the captured arterial.");
+        }
+        else if(!Found(label)&&!Found(focus)&&!roads.PathsNear(label,400)
             .Where(TownSimulation.HasFrontage).OrderBy(p=>p.Road.id)
             .Any(p=>Found(p.Nearest(label).Point)))
             throw new InvalidOperationException("No viable starter site in "+settlement.Name);
@@ -57,6 +76,7 @@ public static class CityGrowthReplay
         double time=session.Clock.Seconds;
         double step=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
         int annexations=0,whole=0,trimmed=0,removed=0,waiting=0,lastHome=0,lastRoad=0;
+        int longestGap=0,probes=0,low=0,earlyRoads=0,retries=0,refits=0;
         var previous=town.Limits;
         for(int i=1;i<=reviews;i++)
         {
@@ -74,6 +94,22 @@ public static class CityGrowthReplay
             }
             sim.AdvanceRural(time,session.WaterCover,true);
             var decision=town.LastDecision;
+            var review=town.LastReview;
+            if(review==null||review.review!=i||string.IsNullOrEmpty(review.streetDecision)||
+                review.verifiedSpareLots>review.lotReserveTarget||review.lotRejections?.Count>8||
+                review.frontageExhausted&&!review.streetAttempted||
+                review.failedPlacements>0&&review.lotRetries==0)
+                throw new InvalidOperationException("Missing or inconsistent street review in "+name+" at "+i);
+            if(review.lotReserveTarget>0)probes++;
+            if(review.streetDecision=="Low supply of buildable lots")
+            {
+                low++;
+                if(decision.action=="Opened street")earlyRoads++;
+            }
+            retries+=review.lotRetries;
+            if(review.lotRejections?.FirstOrDefault(r=>r.stage=="refit") is { } refit&&++refits==1)
+                Debug.Log($"City replay {name} first rejected refit at review {i} on road {refit.roadId}, "+
+                    $"{refit.reason}. Decision {decision.action}.");
             if(decision.review!=i)throw new InvalidOperationException($"Missed growth review {i} in {name}.");
             if(town.Limits.SquareMiles>previous.SquareMiles+.000001)annexations++;
             previous=town.Limits;
@@ -83,7 +119,12 @@ public static class CityGrowthReplay
             if(decision.blockRoads?.Length==2)whole++;
             trimmed+=decision.trimmedLots?.Length??0;
             removed+=decision.demolishedLots?.Length??0;
-            if(i%50!=0)continue;
+            int gap=i-Math.Max(lastRoad,lastHome);
+            if(gap==12&&longestGap<12)
+                Debug.Log($"City replay {name} first 12 reviews without new frontage or buildings at {i}: "+
+                    JsonUtility.ToJson(town.Recent.Last()));
+            longestGap=Math.Max(longestGap,gap);
+            if(i%50!=0&&i!=reviews&&!(site==Site.Harrell&&(i==56||i==136)))continue;
             var opened=town.Roads.Skip(1).Select(id=>roads.Roads[id]).ToArray();
             int curves=opened.Count(p=>p.Road.curved);
             int arterial=opened.Count(p=>p.Road.stagedArterial||p.Road.type==RoadType.Arterial);
@@ -92,13 +133,27 @@ public static class CityGrowthReplay
                 $"{opened.Length} new streets, {curves} curves, {arterial} arterial segments, {whole} whole blocks, "+
                 $"{annexations} annexations, {town.Limits.SquareMiles*640-acres:F1} acres gained, "+
                 $"{trimmed} lots trimmed, {removed} cleared, {waiting} waits. Last new home {lastHome}, "+
-                $"last street {lastRoad}. {decision.action} ({decision.reason}). {timer.Elapsed.TotalSeconds:F1}s.");
+                $"last street {lastRoad}, longest gap {longestGap}, {town.HouseholdCount} households. "+
+                $"{decision.action} ({decision.reason}). {timer.Elapsed.TotalSeconds:F1}s.");
             if(opened.Any(p=>p.Road.startRoadId==0||!roads.Roads.ContainsKey(p.Road.startRoadId)||
                 p.Road.turnaround&&p.Length<70))
                 throw new InvalidOperationException("Detached street or undersized turnaround in "+name);
+
+            // The 1.1 capture had 43 street buildings and 11 roads at review 136.
+            // Demand kept converting homes after the last street (54) and home (56).
+            if(site==Site.Harrell&&i==136&&(town.Homes.Count<=43||town.Roads.Count<=11||
+                lastRoad<=54||lastHome<=56||longestGap>=40))
+                throw new InvalidOperationException("Harrell stopped opening streets or building new homes.");
+            // Healthy Barneveld had 90 buildings, 13 new streets and one complete
+            // block at 100. Allow variation while guarding against road oversupply.
+            if(site==Site.Barneveld&&i==100&&(town.Homes.Count<75||opened.Length<7||
+                opened.Length>20||whole==0||whole*3>=opened.Length||towers>0))
+                throw new InvalidOperationException("Barneveld lost its mix of infill, single streets and whole blocks.");
         }
-        if(town.Homes.Count<100||town.Roads.Count<8||lastHome<=reviews/2||
-            !highland&&!town.Roads.Skip(1).Any(id=>roads.Roads[id].Road.curved))
+        Debug.Log($"City replay {name} checked supply {probes} times, found {low} shortages, opened {earlyRoads} streets ahead of demand, "+
+            $"retried {retries} placements and rejected refits in {refits} reviews.");
+        if(probes==0||town.Homes.Count<(site==Site.Harrell?60:100)||town.Roads.Count<8||lastHome<=reviews/2||
+            site==Site.Barneveld&&!town.Roads.Skip(1).Any(id=>roads.Roads[id].Road.curved))
             throw new InvalidOperationException("The growth replay stalled prematurely in "+name);
     }
 }

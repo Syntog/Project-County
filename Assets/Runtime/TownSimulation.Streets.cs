@@ -68,11 +68,25 @@ namespace ProjectCounty.Foundation
 
         static int Unmet(Town t)=>t.Automatic?Math.Max(0,t.HouseholdTarget-t.HouseholdCount):int.MaxValue;
 
+        // Job-driven settlements have a waiting list. In free-growing cities
+        // measure demand absorbed by duplexes and apartments on city streets.
+        static bool StrongDemand(Town t)=>t.Automatic?Unmet(t)>=18:
+            t.StreetHouseholds-t.homes.Count>=Math.Max(6,t.homes.Count/4);
+
+        static int ReserveTarget(Town t,bool strong)
+        {
+            if(t.policy.awaitingDevelopment||t.LastDecision.action=="Opened street"||
+                t.homes.Count<14||t.homes.Count<t.roads.Count*3||Unmet(t)<4)return 0;
+            // Review numbers advance even through redevelopment and survive
+            // reloads. Let the first few streets fill in before looking ahead.
+            if(t.LastDecision.review%(strong?3:6)!=2)return 0;
+            return strong?3:2;
+        }
+
         // Prefer infill, but do not wait for a strip of development to stretch far
         // out of town before opening a second row. A bounded lead prevents sprawl.
-        bool NeedsStreetReview(Town t,LotSite? vacant)
+        bool NeedsStreetReview(Town t,LotSite vacant)
         {
-            if(!vacant.HasValue)return true;
             if(t.policy.awaitingDevelopment)return false;
             int count=t.homes.Count;
             if(count<6||t.LastDecision.action=="Opened street"||Unmet(t)<4)return false;
@@ -82,7 +96,7 @@ namespace ProjectCounty.Foundation
             // Fill the core of a compact street network. On a long through
             // route, open the second row earlier to avoid ribbon development.
             float infill=map.Roads.Roads.TryGetValue(t.roads[0],out var first)&&first.Length>400?52:90;
-            return surge||t.roads.Count==1||DistanceSquared(vacant.Value.Edge,t.Center)>infill*infill;
+            return surge||t.roads.Count==1||DistanceSquared(vacant.Edge,t.Center)>infill*infill;
         }
 
         // Estimate two rows of lots from the same phase used by the parcel fitter.
@@ -528,7 +542,7 @@ namespace ProjectCounty.Foundation
 
             IEnumerable<byte> Attempt(PlannedStreet line,bool fringe=false)
             {
-                if(DisplacesCorridor(town,line,fringe)||!TryStreet(line.Request,town.Limits,wet,out var p)||
+                if(DisplacesCorridor(town,line,fringe)||!TryStreet(line.Request,town.Limits,wet,out var p,diagnostic:work.Report)||
                     p.Road.startRoadId==0||p.Road.startRoadId==p.Road.endRoadId||
                     !FitsJunctions(p)||LeavesGap(p)||!map.Roads.HasStreetRoom(p,35))
                 {work.Report.rejectedGeometry++;yield break;}

@@ -6,6 +6,78 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class TownSimulation
     {
+        public static void VerifyStreetSupply()
+        {
+            var map=new TerrainMap(manualRoadsOnly:true);
+            var center=map.Jurisdictions.Find("rosewood").Label;
+            map.BeginStroke();map.Dab(center,1350,1,7,BrushMode.Flatten,125);map.EndStroke();
+            using var session=new TerrainSession(map);
+            session.SetRuralEnabled(false);
+            var road=RoadRequest.Between(new MapPoint(center.X-400,center.Z),new MapPoint(center.X+400,center.Z),
+                null,type:RoadType.LocalStreet);
+            Check(session.BuildRoad(road)&&session.PlaceTown(center),"Missing growth fixture.");
+            var sim=map.Towns;
+            var town=sim.Towns[1];
+            double time=session.Clock.Seconds;
+            int before=town.Homes.Count;
+
+            // Simulate water reaching the selected foundation between scoring
+            // and placement. The rest of the street stays available.
+            MapPoint? flooded=null;
+            sim.Advance(time+=5.1,p=>{
+                if(town.Review?.Report.foundFrontage!=true)return false;
+                flooded??=p;
+                return DistanceSquared(flooded.Value,p)<4;
+            });
+            var first=town.LastReview;
+            Check(flooded.HasValue&&town.Homes.Count==before+1&&first.failedPlacements==1&&first.lotRetries==1&&
+                first.lotRejections[0].final&&first.lotRejections[0].roadId==1&&first.action=="Built home"&&
+                !first.streetAttempted,"A rejected foundation did not move to a second driveway.");
+            var reserve=new LotReserve(town.Homes[0],2);
+            reserve.Include(town.Homes[0]);reserve.Include(town.Homes[1]);reserve.Include(town.Homes[1]);
+            Check(reserve.Count==1&&!reserve.Done,"Overlapping sites inflated the lot supply.");
+            reserve.Include(town.Homes[2]);
+            Check(reserve.Count==2&&reserve.Done,"Independent neighbors were missed.");
+
+            // This time every alternative disappears. A failed winning lot
+            // must allow the full road search even below the normal cadence.
+            sim.Advance(time+=5.1,_=>town.Review?.Report.foundFrontage==true);
+            var blocked=town.LastReview;
+            Check(blocked.failedPlacements==1&&blocked.frontageExhausted&&blocked.streetAttempted&&
+                blocked.lotRetries==1&&town.Homes.Count==before+1,"Vanished lots blocked the street search.");
+            sim.Advance(time+=5.1,_=>false);
+            Check(town.Homes.Count==before+2&&town.LastFailedPlacement==blocked&&town.LastStreetAttempt==blocked,
+                "Temporary flooding permanently lost a site or erased the last failed placement.");
+            var json=sim.RoadReportJson();
+            Check(json.Contains("Building center off dry land")&&json.Contains("\"final\": true")&&
+                json.Contains("Selected lots failed final checks"),"Missing failure locations or street decisions.");
+
+            for(int i=0;i<48&&town.LastReview.lotReserveTarget==0;i++)sim.Advance(time+=5.1,_=>false);
+            Check(town.LastReview.lotReserveTarget==2&&town.LastReview.verifiedSpareLots==2&&
+                !town.LastReview.streetAttempted,"An adequately supplied neighborhood opened a speculative street.");
+            town.SetType(0,HousingType.Apartment);
+            town.SetType(1,HousingType.Apartment);
+            Check(StrongDemand(town)&&ReserveTarget(town,true)==0,"Unexpected demand or survey cadence.");
+            for(int i=0;i<24&&town.LastReview.lotReserveTarget!=3;i++)sim.Advance(time+=5.1,_=>false);
+            Check(town.LastReview.lotReserveTarget==3&&town.LastReview.sustainedDemand,
+                "Existing households did not raise the lot reserve.");
+
+            // Leave the winning parcel available but simulate a shortage on
+            // the follow-up survey. The planner may consider a street without
+            // waiting for a specific multiple of the number of buildings.
+            for(int i=0;i<24;i++)
+            {
+                sim.Advance(time+=5.1,_=>town.Review?.Report is {lotReserveTarget:>0,streetAttempted:false});
+                if(town.LastReview.lotReserveTarget>0)break;
+            }
+            var low=town.LastReview;
+            Check(low.lotReserveTarget>0&&low.verifiedSpareLots==0&&low.foundFrontage&&
+                low.streetAttempted&&!low.frontageExhausted&&low==town.LastReserveCheck,
+                "A low reserve did not trigger a street review ahead of demand.");
+            Debug.Log("Street supply passed. Verified independent lots, demand, alternate sites, flooding, recovery and diagnostics.");
+            static void Check(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+        }
+
         public static void VerifyStreetConnections()
         {
             var map=new TerrainMap(manualRoadsOnly:true);
