@@ -89,6 +89,17 @@ public static class FoundationBuild
         Debug.Log("City growth checks passed.");
     }
 
+    // A focused Windows build for municipal updates that leave the world
+    // generator, resources and terrain systems unchanged.
+    public static void BuildCityUpdate()
+    {
+        VerifyCityGrowth();
+        VerifyJurisdictions();
+        VerifySaveGames();
+        VerifyMultiplayer();
+        PackageWindows();
+    }
+
     static void PackageWindows()
     {
         var scene=EditorSceneManager.OpenScene(Scene);

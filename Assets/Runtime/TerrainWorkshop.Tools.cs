@@ -222,6 +222,7 @@ namespace ProjectCounty.Foundation
                 activeTab==3&&townPending?"Waiting for the host to confirm placement…":
                 range>EditDistance&&(editing||roadTool||PlacingCityItem||waterTool)?"Zoom closer to use this tool":
                 ReviewingAnnexation?"Click a parcel on the map or list to change the proposed boundary":
+                DrawingExpansion?"Click to add corners  ·  Backspace undoes a corner  ·  Esc cancels":
                 Measuring?MeasureHelp():
                 cityTool==CityTool.Place?"Click dry ground to start a city  ·  A street is added if needed":
                 cityTool==CityTool.Rural&&session.IsGuest?"Only the host can place rural properties":

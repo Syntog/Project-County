@@ -425,6 +425,7 @@ namespace ProjectCounty.Foundation
                 if(labOpen){DrawLabPlan(Project,Paint,DrawRings);return;}
                 if(annexation)
                 {
+                    if(DrawingExpansion){DrawExpansionOverlay(Project,Paint,DrawRings);return;}
                     for(int i=0;i<annexShapes.Length;i++)
                     {
                         bool included=(annexMask&(1<<i))!=0;

@@ -35,15 +35,23 @@ namespace ProjectCounty.Foundation
         public bool CanManageCity(TownSimulation.Town town)=>town!=null&&(!IsGuest||Ready)&&
             (!town.Claimed||!IsHost&&!IsGuest||town.policy.owner==LocalOwner);
 
-        public bool ManageCity(int townId,MunicipalAction action,int revision,int mask=0)
+        public bool ManageCity(int townId,MunicipalAction action,int revision,int mask=0)=>
+            SubmitCityReview(townId,action,revision,mask,null);
+
+        public bool ExpandCity(int townId,int revision,FarmVertex[] points)=>
+            SubmitCityReview(townId,MunicipalAction.ManualExpansion,revision,0,points);
+
+        bool SubmitCityReview(int townId,MunicipalAction action,int revision,int mask,FarmVertex[] points)
         {
             if(!map.Towns.Towns.TryGetValue(townId,out var town)||!CanManageCity(town))
             {TownStatus?.Invoke("This city is unavailable or claimed by another player.",0);return false;}
             var message=new Message{kind="city-review",requestId=townId,municipalAction=action,
-                revision=revision,parcelMask=mask};
+                revision=revision,parcelMask=mask,expansionPoints=points};
             if(IsGuest)
             {
                 if(town.MunicipalRevision!=revision||host==null)return false;
+                if(action==MunicipalAction.ManualExpansion&&!map.Towns.TryManualExpansion(town,points,out _,out string error))
+                {TownStatus?.Invoke(error,0);return false;}
                 SendEdit(message);
                 return true;
             }
@@ -55,7 +63,7 @@ namespace ProjectCounty.Foundation
         bool ApplyCityReview(Message message,string player,out string status)
         {
             bool result=map.Towns.ManageCity(message.requestId,message.municipalAction,message.revision,
-                message.parcelMask,player,!IsHost&&!IsGuest,WaterCover,out status);
+                message.parcelMask,player,!IsHost&&!IsGuest,WaterCover,out status,message.expansionPoints);
             RecordAction("city."+message.municipalAction,result?"applied":"rejected",objectId:message.requestId);
             return result;
         }

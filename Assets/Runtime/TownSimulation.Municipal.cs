@@ -4,7 +4,7 @@ using Clipper2Lib;
 
 namespace ProjectCounty.Foundation
 {
-    public enum MunicipalAction { Claim, Release, Restrict, Allow, Request, Defer, Reject, Approve }
+    public enum MunicipalAction { Claim, Release, Restrict, Allow, Request, Defer, Reject, Approve, ManualExpansion }
 
     [Serializable] public sealed class AnnexParcel
     {
@@ -330,7 +330,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal bool ManageCity(int id,MunicipalAction action,int revision,int mask,string player,bool offline,
-            Func<MapPoint,bool> wet,out string status)
+            Func<MapPoint,bool> wet,out string status,FarmVertex[] points=null)
         {
             status="Select a developed city.";
             if(!towns.TryGetValue(id,out var town))return false;
@@ -339,7 +339,15 @@ namespace ProjectCounty.Foundation
             var state=town.policy;
             if(state.revision!=revision){status="The city has changed. Review the current boundary.";return false;}
             status="This action is unavailable.";
-            if(action==MunicipalAction.Claim)
+            if(action==MunicipalAction.ManualExpansion)
+            {
+                if(!TryManualExpansion(town,points,out var merged,out status))return false;
+                state.access=null;
+                Expand(town,merged);
+                Clear();
+                status=town.Name+" has expanded.";
+            }
+            else if(action==MunicipalAction.Claim)
             {
                 if(town.Claimed)return false;
                 state.owner=player;
@@ -395,7 +403,7 @@ namespace ProjectCounty.Foundation
                     default:return false;
                 }
             }
-            state.pressure=action is MunicipalAction.Reject or MunicipalAction.Approve?-9:0;
+            state.pressure=action is MunicipalAction.Reject or MunicipalAction.Approve or MunicipalAction.ManualExpansion?-9:0;
             PublishPolicy(town);
             return true;
 

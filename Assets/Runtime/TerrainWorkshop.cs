@@ -502,7 +502,7 @@ namespace ProjectCounty.Foundation
                     else if(overlaysOpen&&overlayCategory>=0)overlayCategory=-1;
                     else if(overlaysOpen||menuOpen||multiplayerOpen||miniExpanded)CloseMenus();
                     else if(governmentOpen)CloseGovernment();
-                    else if(ReviewingAnnexation)EndAnnexationReview();
+                    else if(ReviewingAnnexation||DrawingExpansion){EndAnnexationReview();return;}
                     else if(Measuring&&measureStart.HasValue)ClearMeasurement();
                     else if(activeTab==4&&pinnedFarm!=null)ClearFarmPin();
                     else if(roadTool&&(hasRoadStart||parallelRoad!=0||waitingForRoad))ResetRoadPlacement();
@@ -511,8 +511,15 @@ namespace ProjectCounty.Foundation
                 bool ctrl=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
                 if(!ctrl&&map.IsProcedural&&Input.GetKeyDown(KeyCode.L))ToggleLandSurvey();
                 if(!ctrl&&Input.GetKeyDown(KeyCode.G))ToggleGovernment();
-                if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
-                if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
+                if(DrawingExpansion)
+                {
+                    if(Input.GetKeyDown(KeyCode.Backspace)||ctrl&&Input.GetKeyDown(KeyCode.Z))UndoExpansionPoint();
+                }
+                else
+                {
+                    if(ctrl&&Input.GetKeyDown(KeyCode.Z)){FinishStroke();History(false);}
+                    if(ctrl&&Input.GetKeyDown(KeyCode.Y)){FinishStroke();History(true);}
+                }
             }
             Vector2 pointer=new(Input.mousePosition.x,Screen.height-Input.mousePosition.y);
             pointer/=uiScale;
@@ -572,6 +579,11 @@ namespace ProjectCounty.Foundation
             ring.enabled=false;
             waterView.Marker(default,origin,0,0,false);
             if(labOpen)return;
+            if(DrawingExpansion)
+            {
+                ExpansionPointer(!onInterface&&!orbit&&!pan);
+                return;
+            }
             if(ReviewingAnnexation)
             {
                 if(!onInterface&&!orbit&&!pan&&Input.GetMouseButtonDown(0))
@@ -1076,7 +1088,7 @@ namespace ProjectCounty.Foundation
             if(surveyOpen&&surveyPin.HasValue)DrawSurveyPin(surveyPin.Value);
             if(activeTab==4&&inspector.height>0&&pinnedFarm!=null&&(pinnedField!=null||range>=2500))
                 DrawSurveyPin(pinnedField?.Center??pinnedFarm.Home);
-            DrawBoundaryLabels();
+            if(!DrawingExpansion)DrawBoundaryLabels();
             if(Measuring&&measureStart.HasValue)DrawMeasureReadout();
             if(ReviewingAnnexation)DrawAnnexNumbers();
             DrawDashboard();
@@ -1329,7 +1341,7 @@ namespace ProjectCounty.Foundation
 
         void DrawAreaPanel()
         {
-            if(!ReviewingAnnexation&&boundaries.Selected is { } selection)
+            if(!ReviewingAnnexation&&!DrawingExpansion&&boundaries.Selected is { } selection)
             {
                 var link=new Rect(areaPanel.x,areaPanel.yMax+4,areaPanel.width,32);
                 Frame(link);
@@ -1380,6 +1392,7 @@ namespace ProjectCounty.Foundation
         readonly int[] displayedHousing=new int[4];
         void DrawTownPanel(TownSimulation.Town town)
         {
+            if(DrawingExpansion){DrawExpansionPanel(town);return;}
             if(ReviewingAnnexation){DrawAnnexationReview(town);return;}
             string stage=town.Stage.ToUpperInvariant();
             var site=town.Limits;
@@ -1502,7 +1515,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!streetPlanOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!measureStart.HasValue))return;
+            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!streetPlanOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!DrawingExpansion&&!measureStart.HasValue))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1592,7 +1605,7 @@ namespace ProjectCounty.Foundation
                 }
                 GL.End();
             }
-            if(ReviewingAnnexation)DrawPlanning(annexation:true);
+            if(ReviewingAnnexation||DrawingExpansion)DrawPlanning(annexation:true);
             if(measureStart.HasValue)DrawMeasurement();
             GL.PopMatrix();
 

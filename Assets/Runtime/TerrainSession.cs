@@ -64,6 +64,7 @@ namespace ProjectCounty.Foundation
             public int revision,parcelMask;
             public MunicipalAction municipalAction;
             public MunicipalRecord municipality;
+            public FarmVertex[] expansionPoints;
             public string playerKey;
             public string roadStatus;
             public JurisdictionMap.Definition jurisdictions;
@@ -161,7 +162,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=45; // Street projects can trim or acquire existing properties.
+        const int ProtocolVersion=46; // City reviews can carry a manually drawn expansion.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.

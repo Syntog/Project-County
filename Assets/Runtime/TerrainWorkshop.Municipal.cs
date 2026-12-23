@@ -18,6 +18,7 @@ namespace ProjectCounty.Foundation
 
         void EndAnnexationReview()
         {
+            ClearExpansion();
             annexTown=0;
             annexShapes=null;
             annexLabels=null;
@@ -32,9 +33,10 @@ namespace ProjectCounty.Foundation
 
         int MunicipalPanelHeight(Town town)
         {
+            if(DrawingExpansion)return 338;
             if(ReviewingAnnexation)return 329+annexShapes.Length*32;
             int facts=HasSeatDirectory&&!string.IsNullOrEmpty(town.Limits.CountyId)?52:0;
-            return 388+facts+(town.Claimed&&!town.Restricted?36:0);
+            return 388+facts+(town.Claimed&&session.CanManageCity(town)?36:0);
         }
 
         void DrawMunicipality(Town town,float x,float y,float w)
@@ -89,8 +91,9 @@ namespace ProjectCounty.Foundation
             Fill(controls,Well);
             if(!town.Claimed)
             {
-                if(Segment(controls,"Claim city",true,tip:"Review boundary changes while development continues"))
+                if(Segment(new Rect(x,controls.y,150,29),"Claim city",true,tip:"Review boundary changes while development continues"))
                     session.ManageCity(town.Id,MunicipalAction.Claim,town.MunicipalRevision);
+                else ExpandButton(controls.y,150);
                 return;
             }
             if(Segment(new Rect(x,controls.y,126,29),"Release city",tip:"Return annexation decisions to the city"))
@@ -104,13 +107,22 @@ namespace ProjectCounty.Foundation
                 session.ManageCity(town.Id,town.Restricted?MunicipalAction.Allow:MunicipalAction.Restrict,town.MunicipalRevision);
                 return;
             }
-            if(town.Restricted)return;
-            var request=new Rect(x,controls.y+36,w,29);
+            var request=new Rect(x,controls.y+36,town.Restricted?w:150,29);
             Fill(request,Well);
+            if(ExpandButton(request.y,town.Restricted?0:150)||town.Restricted)return;
             if(!Segment(request,pending?(town.Deferred?"Resume review":"Review annexation"):"Survey new land",
                 pending,"target",pending?"Edit the proposed city limits":"Check for adjacent land without waiting for demand"))return;
             if(!pending&&!session.ManageCity(town.Id,MunicipalAction.Request,town.MunicipalRevision))return;
             if(town.Proposal is {Length:>0})BeginAnnexationReview(town);
+
+            bool ExpandButton(float top,float offset)
+            {
+                var button=new Rect(x+offset,top,w-offset,29);
+                Fill(button,Well);
+                if(!Segment(button,"Expand city",tip:"Draw adjoining land to add to this city"))return false;
+                BeginExpansion(town);
+                return true;
+            }
         }
 
         void BeginAnnexationReview(Town town)

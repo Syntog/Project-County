@@ -333,6 +333,36 @@ namespace ProjectCounty.Foundation
             return blocked;
         }
 
+        // Preview and host approval use the same centimeter grid as automatic
+        // annexation. A drawn shape may extend inside town for easy attachment.
+        internal bool TryManualExpansion(Town town,FarmVertex[] points,out FarmVertex[] outline,out string error)
+        {
+            outline=null;
+            error="Select a developed city.";
+            if(town==null||!towns.TryGetValue(town.Id,out var current)||current!=town)return false;
+            error="Draw a boundary with 3 to 64 corners.";
+            if(points==null||points.Length is <3 or >64)return false;
+            error="Keep the shape on the map, with no crossed edges or repeated corners.";
+            if(!ValidMunicipalPolygon(points,64,map.ExtentMetres))return false;
+            var city=MunicipalShape(town.Limits);
+            var drawn=new Paths64{Land.Path(points)};
+            error="Include land outside the existing city limits.";
+            if(Clipper.Difference(drawn,city,FillRule.NonZero).Count==0)return false;
+
+            var baseline=SplitAtFrontages(city[0],drawn);
+            var merged=Clipper.Union(new Paths64{baseline},drawn,FillRule.NonZero);
+            error="Overlap the city or share an edge, without leaving an enclosed gap.";
+            if(merged.Count!=1||merged[0].Count>4096)return false;
+            var ring=Land.Rings(merged)[0].points;
+            if(!ValidMunicipalPolygon(ring,4096,map.ExtentMetres)||!ContainsPrevious(town.Limits,ring))return false;
+            error="The new boundary would overlap another city.";
+            var neighbors=CompetingCities(town,Land.Bounds(merged));
+            if(neighbors.Count>0&&Clipper.Intersect(merged,neighbors,FillRule.NonZero).Count!=0)return false;
+            outline=ring;
+            error=null;
+            return true;
+        }
+
         internal bool TryAnnexationOutline(Town town,AnnexParcel[] parcels,int mask,
             out FarmVertex[] outline,out string error)
         {

@@ -2460,7 +2460,7 @@ namespace ProjectCounty.Foundation
                     for(int i=0;i<24;i++)yield return null;
                     Bottom(210,59);
                     Check(town.Restricted,"Block requests failed.");
-                    Bottom(210,23);
+                    Bottom(210,59);
                     Check(!town.Restricted,"Allow requests failed.");
                     Bottom(144,23);
                     Check(town.Proposal is {Length:>1}&&Read<int>("annexTown")==town.Id,"The land survey did not open.");
@@ -2495,6 +2495,32 @@ namespace ProjectCounty.Foundation
                     Shot("municipal-directory");
                     Click(Read<Rect>("inspector").position+new Vector2(74,187));
                     Check(Read<int>("selectedTown")==town.Id,"City directory did not reopen municipal details.");
+                    var startArea=town.Limits.SquareMiles;
+                    Bottom(226,23);
+                    Check(Read<TownSimulation.Town>("expansionCity")==town,"Expand city did not open the manual editor.");
+                    double edge=town.Limits.maxX;
+                    var corners=new[]{new MapPoint((center.X+edge)*.5,center.Z-220),new MapPoint(edge+330,center.Z-270),
+                        new MapPoint(edge+250,center.Z+320),new MapPoint((center.X+edge)*.5,center.Z+170)};
+                    foreach(var p in corners)Call("AddExpansionPoint",p);
+                    Bottom(210,70);
+                    Check(Read<List<FarmVertex>>("expansionPoints").Count==3,"Undo did not remove one corner.");
+                    Bottom(70,70);
+                    Check(Read<TownSimulation.Town>("expansionCity")==null&&town.Limits.SquareMiles==startArea,
+                        "Cancel committed a manual expansion.");
+                    Bottom(226,23);
+                    foreach(var p in corners)Call("AddExpansionPoint",p);
+                    double gained=Read<double>("expansionAcres");
+                    Check(gained>0&&town.Limits.SquareMiles==startArea,
+                        "Expected a pending expansion. "+Read<string>("expansionError"));
+                    for(int i=0;i<40;i++)yield return null;
+                    Shot("municipal-expand-preview");
+                    Bottom(144,30);
+                    Check(!town.Claimed&&town.Limits.Contains(new MapPoint(edge+100,center.Z))&&
+                        Math.Abs((town.Limits.SquareMiles-startArea)*640-gained)<.02,
+                        "The applied expansion did not match the preview or changed city control.");
+                    yield return null;
+                    Shot("municipal-expanded");
+                    Debug.Log($"Manual expansion UI passed. Undo, cancel, preview and {gained:F2} new acres in {town.Name}.");
                     yield break;
                 }
                 if(survey)

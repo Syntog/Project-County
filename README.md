@@ -468,6 +468,17 @@ the city can try another side. A county line can run through a city. Each reside
 counts in the county where it stands, including farmhouses. Annexing a farm
 leaves its owner, fields and access intact.
 
+- **Expand city** lets you draw additional land on the map. Start inside
+  the current border and click at least two more corners around the adjoining
+  land. The outline closes automatically. Gold highlights the added area.
+  Use **Backspace** or **Undo corner** to remove the last point, then
+  **Apply expansion** to accept the preview. **Esc** cancels the edit.
+  Up to 64 corners are allowed. The city must stay connected, without
+  enclosing gaps or taking land from another city.
+- You can expand an autonomous city without claiming it. For a claimed
+  city, the controlling player can draw an expansion even with requests
+  blocked. Applying the outline replaces any pending annexation request.
+  Roads, buildings and farm ownership stay in place.
 - **Claim city** puts boundary changes under your control. Local streets,
   homes and upgrades can still develop inside the city.
 - **Survey new land** starts a review immediately. **Review annexation**

@@ -32,6 +32,7 @@ public static class MunicipalCheck
         RetryFrontage();
         CompetingRequests();
         Review();
+        ManualExpansion();
         Debug.Log("System 03 passed. Infill, autonomous and claimed expansion, flood recovery, edited approvals, county totals, farms, saves and multiplayer.");
     }
 
@@ -342,6 +343,90 @@ public static class MunicipalCheck
                 city.ResidentsByCounty["west"]==residents&&city.ResidentsByCounty["east"]==3&&
                 city.ResidentsByCounty.Values.Sum()==city.Residents&&city.Stage==TownSimulation.Classification(city.Residents),
                 "County line moved or the annexed household was counted incorrectly.");
+        }
+    }
+
+    static void ManualExpansion()
+    {
+        var map=Create();
+        using var host=new TerrainSession(map);
+        Require(host.PlaceTown(Center),"Could not establish the manual expansion fixture.");
+        host.SetSimulationSpeed(0);
+        var town=map.Towns.Towns[1];
+        var original=town.Limits;
+        int revision=town.MunicipalRevision;
+        FarmVertex[] Sketch(params (int x,int z)[] points)=>
+            points.Select(p=>new FarmVertex(At(p.x,p.z))).ToArray();
+        void Reject(FarmVertex[] points,string description)
+        {
+            Require(!host.ExpandCity(town.Id,revision,points)&&town.MunicipalRevision==revision&&
+                town.Limits.SquareMiles==original.SquareMiles&&!town.Claimed,
+                "Invalid manual expansion changed the city. "+description);
+        }
+        Reject(Sketch((0,180),(120,340)),"Too few corners.");
+        Reject(Enumerable.Range(0,65).Select(i=>new FarmVertex(At(115*Math.Cos(i*2*Math.PI/65),
+            230+115*Math.Sin(i*2*Math.PI/65)))).ToArray(),"Too many corners.");
+        Reject(Sketch((0,0),(80,20),(60,60)),"No new land.");
+        Reject(Sketch((-50,235),(60,235),(0,400)),"Detached land.");
+        Reject(Sketch((-180,-60),(-350,-60),(-350,60),(-180,60)),"Crossed Ashland.");
+        Reject(Sketch((-140,180),(150,330),(-140,330),(150,180)),"Self-crossing outline.");
+        // The two arms touch the northern limit but enclose an unincorporated island.
+        Reject(Sketch((-140,180),(-80,180),(-80,300),(80,300),(80,180),(140,180),
+            (140,360),(-140,360)),"A hole in the merged city.");
+
+        // A clockwise triangle touches a roadless part of the boundary.
+        var north=Sketch((-120,200),(0,360),(120,200));
+        int homes=town.Homes.Count,roads=map.Roads.Roads.Count;
+        Require(host.ExpandCity(town.Id,revision,north)&&!town.Claimed&&town.MunicipalRevision==revision+1&&
+            map.Jurisdictions.CityAt(At(0,300))?.Id==original.Id&&town.Homes.Count==homes&&
+            map.Roads.Roads.Count==roads&&Math.Abs(Clipper.Area(Shape(town.Limits))-
+                Clipper.Area(Shape(original))-19200*10000)<1,
+            "A shared-edge sketch changed autonomy, streets, homes or the selected area.");
+        var east=Sketch((145,-50),(400,-50),(400,198),(145,198));
+        Require(!host.ExpandCity(town.Id,revision,east),"A stale sketch expanded the city.");
+        Act(host,town,MunicipalAction.Claim);
+        Act(host,town,MunicipalAction.Request);
+        Act(host,town,MunicipalAction.Defer);
+        revision=town.MunicipalRevision;
+        Require(!host.ExpandCity(town.Id,revision,north)&&town.Deferred&&town.Proposal!=null&&
+            town.MunicipalRevision==revision,"An invalid sketch discarded the existing request.");
+        Require(host.ExpandCity(town.Id,revision,east)&&town.Claimed&&!town.Deferred&&town.Proposal==null&&
+            town.Limits.Contains(map.Farms.Farms[1].Home)&&map.Farms.Farms[1].WheatCount==1,
+            "An overlapping sketch lost the claim, kept a stale proposal or disturbed the farm.");
+        Act(host,town,MunicipalAction.Restrict);
+        var remote=new TerrainMap();
+        using var guest=new TerrainSession(remote);
+        host.Host(0);
+        guest.Join("127.0.0.1",host.Port);
+        Wait(()=>guest.Ready);
+        var replica=remote.Towns.Towns[1];
+        var south=Sketch((-100,-350),(100,-350),(100,-150),(-100,-150));
+        Require(!guest.ExpandCity(replica.Id,replica.MunicipalRevision,south)&&
+            host.ExpandCity(town.Id,town.MunicipalRevision,south)&&town.Claimed&&town.Restricted,
+            "Manual expansion ignored ownership or changed the owner's restriction.");
+        Wait(()=>replica.MunicipalRevision==town.MunicipalRevision);
+        Act(host,town,MunicipalAction.Release);
+        Wait(()=>!replica.Claimed);
+        Act(guest,replica,MunicipalAction.Claim);
+        Wait(()=>town.Claimed&&guest.CanManageCity(replica)&&town.MunicipalRevision==replica.MunicipalRevision);
+        var tip=Sketch((-50,-350),(0,-460),(50,-350));
+        Require(guest.ExpandCity(replica.Id,replica.MunicipalRevision,tip),"Guest owner could not submit a sketch.");
+        Wait(()=>town.Limits.Contains(At(0,-400))&&replica.MunicipalRevision==town.MunicipalRevision);
+        foreach(var state in new[]{remote,Restore(path=>map.Save(path))})
+        {
+            var city=state.Towns.Towns[1];
+            Require(city.Claimed&&!city.Restricted&&city.MunicipalRevision==town.MunicipalRevision&&
+                Clipper.Xor(Shape(city.Limits),Shape(town.Limits),FillRule.NonZero).Count==0&&
+                state.Jurisdictions.CityAt(At(0,-400))?.Id==original.Id,
+                "The manual expansion diverged on the guest or after reloading.");
+        }
+        Debug.Log("Manual city expansion passed geometry, pending requests, ownership, multiplayer and reload checks.");
+
+        void Wait(Func<bool> done)
+        {
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(!done()&&watch.ElapsedMilliseconds<8000){host.Pump();guest.Pump();Thread.Sleep(8);}
+            Require(done(),"Manual expansion did not synchronize. "+host.Status+" / "+guest.Status);
         }
     }
 

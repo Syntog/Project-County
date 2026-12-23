@@ -114,12 +114,12 @@ namespace ProjectCounty.Foundation
             else if(ShowBlockDetails||boundaries.Selected!=null||selectedTown!=0)
             {
                 var box=areaPanel;
-                if(!ReviewingAnnexation&&boundaries.Selected!=null)box.height+=36;
+                if(!ReviewingAnnexation&&!DrawingExpansion&&boundaries.Selected!=null)box.height+=36;
                 boundaryReservations.Add(box);
             }
         }
 
-        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!labOpen&&!Measuring&&boundaries.IsLabel(point));
+        bool OnInterface(Vector2 point)=>OnFixedInterface(point)||(!labOpen&&!Measuring&&!DrawingExpansion&&boundaries.IsLabel(point));
         bool OnFixedInterface(Vector2 point)
         {
             foreach(var box in boundaryReservations)if(box.Contains(point))return true;
