@@ -27,6 +27,7 @@ namespace ProjectCounty.Foundation
             new[]{(Good,"Within local acreage range"),(Large,"Oversized"),(Bad,"Undersized"),(new Color(.68f,.79f,.8f),"Outside city limits")},
             new[]{(Large,"First plan"),(Gold,"Replanned in the last game minute"),(new Color(.53f,.90f,.77f),"Older revision")}
         };
+        const float PropertyDetailRange=12000;
         const int PropertyLayers=(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5);
         int planningMask,legendIndex,displayCursor;
         bool legendExpanded=true;
@@ -45,7 +46,8 @@ namespace ProjectCounty.Foundation
         // Include existing roadside properties even when the street has no closed block.
         readonly Dictionary<TownSimulation.Claim,BlockDisplay.Lot> roadside=new();
         readonly Dictionary<(double,double),float> planHeights=new();
-        MapPoint roadsideCenter;
+        FarmBounds roadsideArea;
+        float roadsideRange;
         bool roadsidesDirty=true;
         int roadsideCursor;
         readonly List<TownSimulation.Claim> roadsideQueue=new();
@@ -54,19 +56,23 @@ namespace ProjectCounty.Foundation
         {
             map.Changed+=_=>planHeights.Clear();
             map.Towns.ParcelSurfaceChanged+=bounds=>{
-                if(bounds.Expanded(2700).Contains(roadsideCenter))roadsidesDirty=true;
+                if(roadsideArea.Overlaps(bounds))roadsidesDirty=true;
             };
             map.Reloaded+=()=>{selectedBlockPoint=null;roadside.Clear();roadsidesDirty=true;CancelBlockDisplay();ClearUtilizationMeshes();};
         }
 
         void UpdateRoadsides(long until)
         {
-            if(range>2200||(planningMask&PropertyLayers)==0)return;
-            if(roadsidesDirty||Math.Abs(focus.X-roadsideCenter.X)>300||Math.Abs(focus.Z-roadsideCenter.Z)>300)
+            if(!ShowPropertyDetails||(planningMask&PropertyLayers)==0)return;
+            var center=roadsideArea.Center;
+            double moveThreshold=Math.Max(300,range*.1);
+            if(roadsidesDirty||Math.Abs(range-roadsideRange)>roadsideRange*.08f||
+                Math.Abs(focus.X-center.X)>moveThreshold||Math.Abs(focus.Z-center.Z)>moveThreshold)
             {
-                roadsideCenter=focus;roadsidesDirty=false;
+                roadsideRange=range;roadsidesDirty=false;
                 roadsideCursor=0;roadsideQueue.Clear();
-                var box=new FarmBounds(focus.X-2700,focus.Z-2700,focus.X+2700,focus.Z+2700);
+                double reach=Math.Max(2700,range*1.5+moveThreshold);
+                var box=roadsideArea=new FarmBounds(focus.X-reach,focus.Z-reach,focus.X+reach,focus.Z+reach);
                 var nearbyBlocks=map.Towns.Blocks.FindAll(b=>b.Face.Box.Overlaps(box));
                 var retained=new HashSet<TownSimulation.Claim>();
                 foreach(var claim in map.Towns.ClaimsIn(box))
@@ -310,7 +316,8 @@ namespace ProjectCounty.Foundation
 
         // The screen-space renderer still handles combinations that must blend
         // block identification or history below land utilization in GUI order.
-        bool UseUtilizationMeshes=>PlanningOn(2)&&!PlanningOn(0)&&!PlanningOn(6)&&range<12000;
+        bool UseUtilizationMeshes=>PlanningOn(2)&&!PlanningOn(0)&&!PlanningOn(6)&&ShowPropertyDetails;
+        bool ShowPropertyDetails=>range<PropertyDetailRange;
 
         static Color UtilizationColor(BlockDisplay.Lot lot)=>
             lot.Invalid||!lot.Access?Bad:lot.Proposed?Large:Good;
@@ -417,8 +424,9 @@ namespace ProjectCounty.Foundation
         {
             var sim=map.Towns;
             if(!annexation&&!sim.CurrentBlocks)return;
-            if(!labOpen&&!annexation&&UseUtilizationMeshes&&planningMask==(1<<2)&&range>2200&&!selectedBlockPoint.HasValue)return;
-            bool detail=range<12000;
+            bool detail=ShowPropertyDetails,meshUtilization=UseUtilizationMeshes;
+            bool drawBlocks=!meshUtilization||planningMask!=(1<<2)||selectedBlockPoint.HasValue;
+            if(!labOpen&&!annexation&&!drawBlocks&&roadside.Count==0)return;
             GL.Begin(GL.QUADS);
             try
             {
@@ -436,23 +444,23 @@ namespace ProjectCounty.Foundation
                     return;
                 }
                 var selected=SelectedBlock;
-                foreach(var b in visiblePlanningBlocks)
+                if(drawBlocks)foreach(var b in visiblePlanningBlocks)
                 {
                     if(!VisibleBlock(b)||!displays.TryGetValue(b,out var d)||d.Revision!=b.Revision)continue;
                     var pastel=Pastels[b.Face.Tint];
                     if(PlanningOn(0))Paint(d.Land,pastel,.46f);
                     if(PlanningOn(6))Paint(d.Land,b.History.Count<2?Large:sim.PlanTime-b.History[0].time<60?Gold:Mint,.44f);
-                    if(PlanningOn(2)&&!UseUtilizationMeshes)
+                    if(PlanningOn(2)&&!meshUtilization)
                     {
                         Paint(d.Free,Gold,.52f);Paint(d.Farmed,Good,.55f);
                         foreach(var gap in d.Isolated)Paint(gap,AccessLimited,.58f);
                     }
                     if(detail&&PlanningOn(4))foreach(var gap in d.Isolated)Outline(gap,Gold,false,2);
-                    int drawLayers=UseUtilizationMeshes?PropertyLayers&~(1<<2):PropertyLayers;
-                    if(detail&&(planningMask&drawLayers)!=0)foreach(var lot in d.Lots)DrawLot(lot,!UseUtilizationMeshes);
+                    int drawLayers=meshUtilization?PropertyLayers&~(1<<2):PropertyLayers;
+                    if(detail&&(planningMask&drawLayers)!=0)foreach(var lot in d.Lots)DrawLot(lot,!meshUtilization);
                     if(PlanningOn(0)||b==selected)Outline(d.Land,b==selected?Paper:pastel,false,b==selected?3:1.5f);
                 }
-                if(range<=2200&&(planningMask&PropertyLayers)!=0)
+                if(detail&&(planningMask&PropertyLayers)!=0)
                     foreach(var lot in roadside.Values)DrawLot(lot,true);
                 if(PlanningOn(0)&&detail)
                 {
