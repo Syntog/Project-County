@@ -125,7 +125,7 @@ namespace ProjectCounty.Foundation
                         stateLines=boundaries.StateLines,settlementLines=boundaries.SettlementLines,
                         cityPhases=cityPhases.enabled,showFertility=map.IsProcedural&&showFertility,structureOverlay=structureOverlay,
                         waterDepthOverlay=waterDepthOverlay,shorelineOverlay=shorelineOverlay,
-                        planningMask=planningMask,legendIndex=legendIndex};
+                        planningMask=planningMask,legendIndex=legendIndex,growthMask=growthMask,growthLegend=growthLegend};
                     saveJob=water.WriteSave(saves.PrepareWrite(map,game,name,target,quick));
                     EndSavePreparation();
                     if(quick)Notify("Writing quicksave…");
@@ -192,6 +192,8 @@ namespace ProjectCounty.Foundation
                 shorelineOverlay=game?.shorelineOverlay??false;
                 planningMask=game?.planningMask??0;
                 legendIndex=game?.legendIndex??0;
+                growthMask=game?.growthMask??0;
+                growthLegend=game?.growthLegend??0;
                 CollapseTools();
                 cancelingRoad=false;
                 CloseMenus();

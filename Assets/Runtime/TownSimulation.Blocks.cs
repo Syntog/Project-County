@@ -101,7 +101,7 @@ namespace ProjectCounty.Foundation
                     b=new Block();
                     foreach(var parent in Blocks)
                     {
-                        if(!parent.Face.Box.Overlaps(f.Box)||!Overlaps(parent.Face.Land,f.Land))continue;
+                        if(!parent.Face.Box.Overlaps(f.Box)||!FarmPlotGeometry.Overlaps(parent.Face.Land,f.Land))continue;
                         b.History.AddRange(parent.History);b.Reason="Road split or merge";break;
                     }
                 }
@@ -205,7 +205,7 @@ namespace ProjectCounty.Foundation
                         if(plan!=b.Revision)break;
                     }
                     var lot=b.Lots[i];
-                    if(work.Skipped(lot.site)||!town.Limits.Contains(lot.home.Point))continue;
+                    if(work.Skipped(lot.site)||!town.Limits.Contains(lot.home.Point)||town.InConstruction(lot.home.Point))continue;
                     // A planned block can lie inside the limits yet have no route
                     // to the employer. Rank a local copy, leaving the plan reusable.
                     if(town.Automatic)

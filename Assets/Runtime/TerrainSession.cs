@@ -84,6 +84,9 @@ namespace ProjectCounty.Foundation
             public TownHome townHome;
             public TownGrowthDecision townDecision;
             public PlannedStreet[] streetPlan;
+            public string cityPlan;
+            public int cityOffset,cityLength;
+            public int[] cityRoads;
             public bool townStalled;
             public FarmRecord farm;
             public FarmRecord[] farms;
@@ -95,6 +98,8 @@ namespace ProjectCounty.Foundation
         }
 
         TownRecord incomingTown;
+        StringBuilder incomingPlan;
+        int incomingPlanId,incomingPlanLength;
         int expectedTownHomes;
         readonly List<TownHome> incomingTownHomes=new();
 
@@ -162,7 +167,7 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
-        const int ProtocolVersion=46; // City reviews can carry a manually drawn expansion.
+        const int ProtocolVersion=47; // Separate road and housing progress, plus neighborhood plans.
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -215,6 +220,7 @@ namespace ProjectCounty.Foundation
             map.Roads.FarmAccessBuilt+=PublishFarmAccess;
             map.Towns.Changed+=PublishTown;
             map.Towns.StreetPlanChanged+=PublishStreetPlan;
+            map.Towns.DevelopmentChanged+=PublishDevelopment;
             map.Towns.RuralAdded+=PublishRural;
             map.Towns.MunicipalityChanged+=PublishMunicipality;
             map.Farms.Changed+=PublishFarm;
@@ -339,7 +345,7 @@ namespace ProjectCounty.Foundation
                 if(IsHost&&water!=null)water.PublishFrames=ready.Count>0;
                 if(peer==host)
                 {
-                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
+                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;incomingPlan=null;
                     host=null;Ready=false;
                     FailRoadRequests();
                     ApplySimulationSpeed(localSpeed);
@@ -445,7 +451,7 @@ namespace ProjectCounty.Foundation
                 if(generatedRoads.Busy&&message.kind is ("road-add" or "road-built" or "road-remove" or
                     "farm-founded" or "farm-divided" or "farm-operator" or "road-status" or "road-network-begin" or "road-network-chunk" or "road-network-end"
                     or "ready" or "farms" or "farm-parcels" or "workplaces" or "rural" or "rural-progress"
-                    or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "street-plan" or "city-policy"))
+                    or "town" or "town-batch" or "town-start" or "town-homes" or "town-growth" or "street-plan" or "city-policy" or "city-design"))
                 {
                     if(deferredRoadMessages.Count>=1024)throw new ArgumentException("Too many queued road updates.");
                     deferredRoadMessages.Enqueue(packet);
@@ -462,7 +468,7 @@ namespace ProjectCounty.Foundation
                     worldRevision=message.worldRevision;
                     Clock.Restore(message.simulationSeconds,message.speed);
                     Ready=false;FailRoadRequests();water?.SetAuthority(false);
-                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;
+                    generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;incomingPlan=null;
                     map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized,world,
                         message.simulationSeconds,message.foundingCursor,message.foundingWait,rural);
                     water?.Replace(null);
@@ -533,6 +539,7 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="town-growth")
                     map.Towns.ReceiveGrowth(message.townDecision,message.townHome,message.townStalled);
                 else if(message.kind=="street-plan")map.Towns.ReceiveStreetPlan(message.requestId,message.streetPlan);
+                else if(message.kind=="city-design")ReceiveDevelopment(message);
                 else if(message.kind=="town-start")
                 {
                     if(incomingTown!=null||message.town==null||
@@ -820,6 +827,44 @@ namespace ProjectCounty.Foundation
             if(loadingSave||!IsHost||ready.Count==0)return;
             byte[] packet=Encode(new Message{kind="street-plan",requestId=town.Id,streetPlan=town.plans});
             foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        // Road records precede this message. Keep large master plans separate
+        // from the ordinary growth event, including when a guest joins midway.
+        static IEnumerable<byte[]> DevelopmentPackets(int id,CityDevelopment plan,int[] roads)
+        {
+            string json=JsonUtility.ToJson(plan);
+            const int part=256*1024;
+            for(int offset=0;offset<json.Length;offset+=part)
+            {
+                int size=Math.Min(part,json.Length-offset);
+                var chunk=new Message{kind="city-design",requestId=id,cityOffset=offset,cityLength=json.Length,
+                    cityPlan=json.Substring(offset,size),cityRoads=offset+size==json.Length?roads:null};
+                yield return Encode(chunk);
+            }
+        }
+
+        void PublishDevelopment(TownSimulation.Town town,int[] roads)
+        {
+            if(loadingSave||!IsHost||ready.Count==0)return;
+            foreach(var packet in DevelopmentPackets(town.Id,town.Development,roads))
+                foreach(Peer peer in ready)peer.Send(packet);
+        }
+
+        void ReceiveDevelopment(Message message)
+        {
+            if(message.requestId<=0||message.cityLength is <1 or >134217728||string.IsNullOrEmpty(message.cityPlan)||
+                message.cityOffset!=(incomingPlan?.Length??0)||message.cityPlan.Length>message.cityLength-message.cityOffset||
+                incomingPlan!=null&&(incomingPlanId!=message.requestId||incomingPlanLength!=message.cityLength))
+                throw new ArgumentException("Invalid city plan chunk.");
+            incomingPlanId=message.requestId;
+            incomingPlanLength=message.cityLength;
+            incomingPlan??=new StringBuilder();
+            incomingPlan.Append(message.cityPlan);
+            if(incomingPlan.Length<message.cityLength)return;
+            var plan=JsonUtility.FromJson<CityDevelopment>(incomingPlan.ToString());
+            incomingPlan=null;
+            map.Towns.ReceiveDevelopment(message.requestId,plan,message.cityRoads);
         }
 
         void PublishTown(TownSimulation.Town town)
@@ -1188,6 +1233,8 @@ namespace ProjectCounty.Foundation
             if(packet.Length<=MaxPacket){peer.Send(packet);return;}
             var homes=town.homes;
             town.homes=Array.Empty<TownHome>();
+            var design=town.development;
+            if(design?.revision>0)town.development=new CityDevelopment();
             peer.Send(Encode(new Message{kind="town-start",town=town,townHomeCount=homes.Length}));
             for(int i=0;i<homes.Length;)
             {
@@ -1205,6 +1252,10 @@ namespace ProjectCounty.Foundation
                 peer.Send(chunk);
                 i+=count;
             }
+            if(design?.revision>0)
+                foreach(var piece in DevelopmentPackets(town.id,design,Array.Empty<int>()))peer.Send(piece);
+            town.homes=homes;
+            town.development=design;
         }
 
         public void Pump()
@@ -1249,6 +1300,7 @@ namespace ProjectCounty.Foundation
         public void Stop()
         {
             incomingTown=null;
+            incomingPlan=null;
             if(IsGuest)generatedRoads.Cancel();
             deferredRoadMessages.Clear();
             receivedNetwork=null;
@@ -1289,6 +1341,7 @@ namespace ProjectCounty.Foundation
             map.Roads.FarmAccessBuilt-=PublishFarmAccess;
             map.Towns.Changed-=PublishTown;
             map.Towns.StreetPlanChanged-=PublishStreetPlan;
+            map.Towns.DevelopmentChanged-=PublishDevelopment;
             map.Towns.RuralAdded-=PublishRural;
             map.Towns.MunicipalityChanged-=PublishMunicipality;
             map.Farms.Changed-=PublishFarm;

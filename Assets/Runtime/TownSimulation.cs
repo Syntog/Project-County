@@ -32,6 +32,8 @@ namespace ProjectCounty.Foundation
         public TownGrowthDecision decision;
         public MunicipalRecord municipality;
         public PlannedStreet[] streetPlan;
+        public CityDevelopment development;
+        public bool designDirty;
         public bool planSurveyed;
     }
 
@@ -76,6 +78,7 @@ namespace ProjectCounty.Foundation
             internal Town Town;
             internal IEnumerator<byte> Steps;
             internal bool Grew,Invalidated,Background;
+            internal string Activity="Street survey";
             // Temporary failures (water, an edited reservation) must not
             // permanently remove a driveway from the city's inventory.
             HashSet<(int,float,int)> skipped;
@@ -90,6 +93,7 @@ namespace ProjectCounty.Foundation
                 Cancellation?.Dispose();
             }
         }
+        Town activeRoadPlanner;
         public IReadOnlyDictionary<int,Town> Towns=>towns;
         public event Action<Town> Changed;
         public event Action Reset;
@@ -127,6 +131,8 @@ namespace ProjectCounty.Foundation
                 HalfSize=record.halfSize;
                 LayoutSeed=SiteSeed(Center);
                 plans=record.streetPlan??Array.Empty<PlannedStreet>();
+                Development=record.development??new CityDevelopment();
+                Redesign=record.designDirty;
                 PlanDirty=!record.planSurveyed;
                 roads=new List<int>(record.roads);
                 homes=new List<TownHome>(record.homes.Length);
@@ -158,12 +164,28 @@ namespace ProjectCounty.Foundation
             Changed+=_=>populationRevision++;
             Reset+=()=>{populationRevision++;ruralRevision=default;};
             map.Changed+=InvalidateReview;
+            map.Committed+=samples=>{
+                if(samples.Length==0)return;
+                int west=int.MaxValue,east=int.MinValue,south=int.MaxValue,north=int.MinValue;
+                foreach(var p in samples)
+                {
+                    west=Math.Min(west,p.x);east=Math.Max(east,p.x);
+                    south=Math.Min(south,p.z);north=Math.Max(north,p.z);
+                }
+                var changed=new TerrainMap.SampleArea(west,south,east,north);
+                foreach(var town in schedule)
+                    if(Overlaps(changed,town.Limits.SampleBounds))town.Redesign=true;
+            };
             map.Roads.Reset+=CancelReview;
             map.Roads.Reset+=ResetRuralRoads;
             ResetRuralRoads();
             map.Roads.Changed+=(path,added)=>{
                 TrackRuralRoad(path,added);
-                if(!added)foreach(var town in schedule)town.Frontage.Streets.Remove(path);
+                if(!path.Road.generated||path.Road.type==RoadType.Arterial)
+                    foreach(var town in schedule)
+                        if((town!=activeRoadPlanner||path.Road.stagedArterial)&&
+                            Overlaps(path.Area,town.Limits.SampleBounds))town.Redesign=true;
+                if(!added)foreach(var town in schedule)ForgetStreet(town,path);
             };
         }
 
@@ -393,19 +415,36 @@ namespace ProjectCounty.Foundation
                     work.Steps=Grow(work,wet).GetEnumerator();
                     town.Review=work;
                 }
-                LastFrameEvaluationCount++;
-                work.Report.steps++;
-                if(work.Steps.MoveNext())continue;
+                // A large city's first survey can span hundreds of small
+                // steps. Share the frame in short turns weighted by the
+                // number of buildings, while preserving both frame limits.
+                int steps=background?Math.Min(FrameSteps/8,1+town.homes.Count/20):1;
+                bool more;
+                // A local street finishing its own construction is not an
+                // external map edit. Keep existing neighborhood alignments.
+                activeRoadPlanner=town;
+                try
+                {
+                    do
+                    {
+                        LastFrameEvaluationCount++;
+                        work.Report.steps++;
+                        more=work.Steps.MoveNext();
+                    }while(more&&--steps>0&&!work.Invalidated&&work.Waiting==null&&
+                        LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline);
+                }
+                finally{activeRoadPlanner=null;}
+                if(more)continue;
                 work.End();
                 town.Review=null;
                 // Preserve near-term demand without replaying minutes of overdue ticks.
                 double cadence=town.Cadence(interval);
                 town.Due=Math.Max(town.Due+cadence,simulationTime-3*cadence);
                 bool wasStalled=town.Stalled;
-                town.Stalled=!work.Grew;
+                town.Stalled=!work.Grew&&work.Report.independentStreets==0;
                 town.RecordReview(work.Report,currentTime);
-                if(work.Grew||wasStalled!=town.Stalled)Changed?.Invoke(town);
-                ReviewBoundary(town,work.Grew);
+                if(!town.Stalled||wasStalled!=town.Stalled)Changed?.Invoke(town);
+                ReviewBoundary(town,!town.Stalled);
                 completed++;CompletedReviews++;if(background)serviced++;
             }while(skipped<schedule.Count&&(background||completed<schedule.Count)&&
                 LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline);
@@ -418,9 +457,29 @@ namespace ProjectCounty.Foundation
             return sorted;
         }
 
-        void Decide(Town town,string action,string reason,int road=0,int homeIndex=-1)=>
+        void Decide(Town town,string action,string reason,int road=0,int homeIndex=-1,int[] blockRoads=null)
+        {
             town.LastDecision=new TownGrowthDecision{townId=town.Id,review=town.LastDecision.review+1,
-                action=action,reason=reason,roadId=road,homeIndex=homeIndex};
+                action=action,reason=reason,roadId=road,homeIndex=homeIndex,blockRoads=blockRoads};
+            NoteDevelopment(town);
+        }
+
+        // Track actual sales and construction in the saved plan. Capturing
+        // diagnostics or reloading the session must never change the cadence.
+        void NoteDevelopment(Town town)
+        {
+            var decision=town.LastDecision;
+            if(decision.action=="Built home")town.Development.lastHome=decision.review;
+            if(decision.action=="Opened street")
+            {
+                town.Development.lastRoad=decision.review;
+                var approaches=town.Development.approaches;
+                TrackOpenRoute(town.Development,decision.roadId);
+                if(decision.blockRoads!=null)
+                    foreach(int other in decision.blockRoads)TrackOpenRoute(town.Development,other);
+                if(approaches!=town.Development.approaches)RefreshReservations(town);
+            }
+        }
 
         internal TownGrowthDecision[] GrowthDecisions()
         {
@@ -439,12 +498,27 @@ namespace ProjectCounty.Foundation
             report.streetHouseholds=town.StreetHouseholds;
             report.unmetHouseholds=town.Automatic?Unmet(town):-1;
             report.sustainedDemand=strong;
-            foreach(byte step in ReviewRegionalLink(work,wet))yield return step;
+            // A road edit, a refreshed employment network or a save can
+            // interrupt a frame after publication but before the first sale.
+            // Resume that same housing review without a second road budget.
+            var design=town.Development;
+            if(design.review==town.LastDecision.review+1&&design.openedRoads.Length>0)
+            {
+                report.independentRoadIds=design.openedRoads;
+                report.independentStreets=design.openedRoads.Length;
+                report.arterialsOpened=design.lastArterial==design.review?1:0;
+                foreach(var s in design.subdivisions)if(s.opened==design.review)report.subdivisionsOpened++;
+                report.development="Resumed after streets opened";
+                if(design.lastAccess==design.review)report.accessDecision="Opened access to annexed land";
+                report.streetAttempted=true;
+            }
+            else foreach(byte step in ReviewRegionalLink(work,wet))yield return step;
             if(work.Grew){report.streetDecision="Regional link";yield break;}
             if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)
             {
                 if(town.PlanDirty&&town.plans.Length>0)
                     foreach(var step in SurveyStreets(work,GrowthStreets(town),wet))yield return step;
+                foreach(var step in ReviewDevelopment(work,wet))yield return step;
                 report.streetDecision="Local housing demand met";
                 Decide(town,"Waited","Local housing demand met");
                 yield break;
@@ -458,11 +532,27 @@ namespace ProjectCounty.Foundation
             if(town.roads.Count>0&&!town.policy.awaitingDevelopment&&(town.PlanDirty||town.plans.Length==0&&town.LastDecision.review%6==0||
                 town.LastDecision.review%12==11))
                 foreach(var step in SurveyStreets(work,streets,wet))yield return step;
+            foreach(var step in ReviewDevelopment(work,wet))yield return step;
+            if(report.independentStreets>0)
+            {
+                streets=GrowthStreets(town);
+                streets.RemoveAll(path=>!HasFrontage(path)||path.Area.MinX>bounds.MaxX||path.Area.MaxX<bounds.MinX||
+                    path.Area.MinZ>bounds.MaxZ||path.Area.MaxZ<bounds.MinZ);
+            }
+            bool constructing=town.Development.subdivisions.Exists(s=>s.Committed);
+            // Opening the surveyed approach clears the municipal request.
+            // Protect the first ordinary street lot for the rest of this
+            // review, including a reload between construction and housing.
+            bool newAccess=town.policy.awaitingDevelopment||town.Development.lastAccess==town.LastDecision.review+1;
+            work.Activity="Checking available lots";
+            bool coordinated=constructing||report.independentStreets>0||
+                town.Development.subdivisions.Exists(s=>s.stage==SubdivisionStage.Planned)&&
+                town.LastDecision.review-town.Development.lastRoad<12;
             if(town.Automatic&&town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet,true))
             {report.streetDecision="Scheduled housing near jobs";work.Grew=true;yield break;}
             // A steady supply of short new streets can otherwise keep the normal
             // frontage search in the core forever, even after a large annexation.
-            if(RuralEnabled&&!town.policy.awaitingDevelopment&&town.homes.Count>=6&&town.LastDecision.review%12==9)
+            if(RuralEnabled&&!newAccess&&town.homes.Count>=6&&town.LastDecision.review%12==9)
             {
                 foreach(byte step in ReviewOutskirts(work,streets,wet))yield return step;
                 if(work.Grew){report.streetDecision="Rural frontage";yield break;}
@@ -481,11 +571,12 @@ namespace ProjectCounty.Foundation
 
                 // Sell surveyed blocks as drawn. Only hold back ordinary
                 // roadside lots to open a street ahead of new households.
-                if(attempt==0&&!frontage.Reserved&&town.roads.Count>0)
+                if(attempt==0&&!frontage.Reserved&&town.roads.Count>0&&report.independentStreets==0)
                 {
                     report.streetConsidered=true;
-                    bool open=NeedsStreetReview(town,site);
-                    report.streetDecision=open?"Neighborhood street due":"Fill existing frontage";
+                    bool open=!coordinated&&NeedsStreetReview(town,site);
+                    report.streetDecision=open?"Neighborhood street due":coordinated?
+                        "Fill existing frontage while streets progress":"Fill existing frontage";
                     int target=open?0:ReserveTarget(town,strong);
                     if(target>0)
                     {
@@ -503,16 +594,29 @@ namespace ProjectCounty.Foundation
                     if(open)
                     {
                         report.streetAttempted=true;
-                        foreach(byte step in OpenStreet(work,streets,site,wet))yield return step;
-                        if(work.Grew)yield break;
+                        if(constructing)report.streetDecision="Low supply, complete approved streets first";
+                        else
+                        {
+                            work.Activity="Checking a new street";
+                            // A recent opening can supply the next row of
+                            // lots. Complete through links during infill and
+                            // always act on a verified shortage.
+                            bool linksOnly=!strong&&target==0&&town.Development.available>=5&&
+                                town.LastDecision.review-town.Development.lastRoad<7;
+                            if(linksOnly)report.streetDecision="Check through connections before expanding";
+                            foreach(byte step in OpenStreet(work,streets,site,wet,linksOnly))yield return step;
+                            if(work.Grew)yield break;
+                            work.Activity="Checking available lots";
+                        }
                     }
                 }
-                else if(attempt==0)report.streetDecision=frontage.Reserved?"Use surveyed block lot":"First building";
+                else if(attempt==0)report.streetDecision=frontage.Reserved?"Use surveyed block lot":
+                    coordinated?"Fill existing frontage while streets progress":"First building";
 
                 // Keep the first lot on newly annexed frontage for a street
                 // home. A deep rural property can otherwise close the entire
                 // approach that justified the expansion on the previous turn.
-                if(!frontage.Reserved&&!town.policy.awaitingDevelopment&&
+                if(!frontage.Reserved&&!newAccess&&
                     !(town.LastDecision.action=="Opened street"&&town.LastDecision.roadId==site.Road.Road.id)&&
                     GrowOutskirts(town,site,wet,frontage.Enclosed)){work.Grew=true;yield break;}
                 var home=frontage.Home;
@@ -538,17 +642,25 @@ namespace ProjectCounty.Foundation
             }
 
             report.frontageExhausted=true;
+            if(constructing||report.independentStreets>0)
+            {
+                report.streetDecision="Awaiting subdivision frontage";
+                Decide(town,"Waited",report.independentStreets>0?"New streets opened":"Subdivision construction pending");
+                yield break;
+            }
             if(town.roads.Count>0)
             {
                 // Try the wider search, extensions and short branches that a
                 // speculative review with an available lot skips.
                 report.streetConsidered=report.streetAttempted=true;
                 report.streetDecision=report.foundFrontage?"Selected lots failed final checks":"No usable frontage";
+                work.Activity="Searching for more frontage";
                 foreach(byte step in OpenStreet(work,streets,null,wet))yield return step;
                 if(work.Grew)yield break;
             }
             else report.streetDecision="No street in this settlement";
 
+            work.Activity="Surveying land for expansion";
             foreach(byte step in CheckExpansion(work,wet))yield return step;
             if(work.Grew)yield break;
             if(Upgrade(town,wet)){work.Grew=true;yield break;}
@@ -663,6 +775,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal TownRecord Export(Town town)=>new(){id=town.Id,x=town.Center.X,z=town.Center.Z,homes=town.homes.ToArray(),
+            development=town.Development,designDirty=town.Redesign,
             automatic=town.Automatic,halfSize=town.HalfSize,municipality=town.policy.Copy(),streetPlan=town.plans,planSurveyed=!town.PlanDirty,
             roads=town.roads.ToArray(),stalled=town.Stalled,decision=town.LastDecision,wait=Math.Clamp(town.Due-currentTime,-3600,3600)};
 
@@ -682,7 +795,9 @@ namespace ProjectCounty.Foundation
                 record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality,extent)||
                 (record.automatic?record.halfSize is <60 or >600:record.halfSize!=0)||
                 record.roads==null||record.roads.Length<1)return false;
-            foreach(int road in record.roads)if(road<=0)return false;
+            var ids=new HashSet<int>();
+            foreach(int road in record.roads)if(road<=0||!ids.Add(road))return false;
+            if(!ValidDevelopment(record.development,extent,ids))return false;
             foreach(var home in record.homes)
                 if(!ValidHome(home,extent)||record.automatic&&home.parcel?.boundary is not {Length:>0})return false;
             return true;
@@ -739,6 +854,7 @@ namespace ProjectCounty.Foundation
             }
             town.Stalled=stalled;
             town.LastDecision=decision;
+            NoteDevelopment(town);
             ReviewBoundary(town,!stalled);
             town.Due=currentTime+(TownGrowthRules.Current?.tuning.version_one.growth_interval_seconds??5);
             Changed?.Invoke(town);
@@ -765,6 +881,7 @@ namespace ProjectCounty.Foundation
             }
             else schedule.Add(town);
             towns[town.Id]=town;
+            ApplyDevelopment(town,town.Development);
             foreach(var home in town.Homes)IndexHome(town,home);
             nextId=Math.Max(nextId,town.Id+1);
             economicRevision.towns=-1;
@@ -791,6 +908,7 @@ namespace ProjectCounty.Foundation
             {
                 var town=Read(record);
                 towns.Add(record.id,town);schedule.Add(town);
+                ApplyDevelopment(town,town.Development);
                 foreach(var home in town.Homes)IndexHome(town,home,false);
                 nextId=Math.Max(nextId,record.id+1);
             }

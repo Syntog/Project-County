@@ -142,6 +142,12 @@ namespace ProjectCounty.Foundation
             var root=Path.Combine(Path.GetTempPath(),"CountyScreenshotSmoke-"+Guid.NewGuid().ToString("N"));
             var map=(TerrainMap)workshopType.GetField("map",privateInstance).GetValue(workshop);
             var session=(TerrainSession)workshopType.GetField("session",privateInstance).GetValue(workshop);
+            if(Array.IndexOf(args,"-cityPaceSmoke")>=0)
+            {
+                Directory.CreateDirectory(root);
+                yield return StressCityGrowth(workshop,map,session,root);
+                yield break;
+            }
             if(!map.ManualRoadsOnly||session.GeneratingRoads||map.Roads.Roads.Count!=0||session.StartGeneratedRoads())
             {Fail("A new workshop should open with manual roads only.");yield break;}
             // Exercise the regional generator separately from the manual workshop startup.
@@ -299,6 +305,7 @@ namespace ProjectCounty.Foundation
                 !Text("frames.csv").Contains("city_growth_ms,farm_growth_ms,town_view_ms")||
                 !Text("block-planning.csv").Contains("geometryIssues,missingAccess")||
                 !Text("city-roads.json").Contains("\"cities\"")||
+                !Text("city-development.json").Contains("\"subdivisionStages\"")||
                 !Text("frames.csv").Contains("water_mesh_update_ms")||!Text("map-save.json").Contains("\"samples\"")||
                 !Text("note.txt").Contains("Water shoreline test")||!logs.Contains("Debug capture test warning")||
                 logs.Contains("127.0.0.2"))
@@ -2246,6 +2253,9 @@ namespace ProjectCounty.Foundation
                 if(forestLoad)Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&
                     smokeArgs[codeIndex+1]=="PCW18-MT-886430-50-50-50-50-R","Use the regional Mountains forest loading fixture.");
                 var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
+                bool barneveld=municipal&&Array.IndexOf(smokeArgs,"-barneveldPlan")>=0;
+                if(barneveld)Check(WorldRecipe.TryParse("PCW20-CO-758392-50-50-50-50-R",out captureRecipe),
+                    "The Barneveld capture seed could not be reconstructed.");
                 if(riverFixSmoke)
                     Check(codeIndex>=0&&codeIndex+1<smokeArgs.Length&&smokeArgs[codeIndex+1] is
                         "PCW16-CO-147850-50-50-50-50-R" or "PCW17-CO-147850-50-50-50-50-R",
@@ -2331,6 +2341,54 @@ namespace ProjectCounty.Foundation
                     while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }
+                if(barneveld)
+                {
+                    while(!Ready())yield return null;
+                    var world=Accept();
+                    yield return null;
+                    while(Read<object>("roadPlan")!=null)yield return null;
+                    Check(Read<string>("roadPlanError")==null,"Regional roads failed for the Barneveld seed.");
+                    while(Read<TerrainMap>("map")?.World!=world)yield return null;
+                    var terrain=Read<TerrainMap>("map");
+                    var live=Read<TerrainSession>("session");
+                    live.SetSimulationSpeed(0);
+                    var center=new MapPoint(408819,407640.2);
+                    foreach(var area in world.Counties.Areas)
+                        if(area.IsCity&&area.Name=="Barneveld"&&area.Contains(center)){center=area.Label;break;}
+                    Check(live.PlaceTown(center)||live.PlaceTown(new MapPoint(408802.144,407575.955)),
+                        "No available property on Barneveld's approach.");
+                    var town=terrain.Towns.Towns[1];
+                    Check(town.Name=="Barneveld","The visual reference used the wrong city.");
+                    Call("SelectArea",(object)null);
+                    Write("range",830f);Write("pitch",83f);Write("heading",0f);
+                    Call("SetFocus",town.Center.X,town.Center.Z);
+                    for(int i=0;i<75;i++)yield return null;
+                    double clock=workshop.Clock.Seconds;
+                    double interval=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
+                    for(int i=1;i<=300;i++)
+                    {
+                        clock+=interval;
+                        terrain.Towns.Advance(clock,live.WaterCover);
+                        terrain.Towns.AdvanceRural(clock,live.WaterCover,true);
+                        if(i%5==0)yield return null;
+                        if(i!=50&&i!=100&&i!=200&&i!=300)continue;
+                        float size=420+i*3.5f;
+                        Write("range",size);
+                        for(int j=0;j<45;j++)yield return null;
+                        RenderShot("barneveld-"+i,mapHover:new Vector2(-1,-1));
+                        Call("ToggleOverlays");
+                        ClickOverlay(workshop,target,7,2);
+                        RenderShot("barneveld-projects-"+i,mapHover:new Vector2(-1,-1));
+                        ClickOverlay(workshop,target,7,2);
+                        ClickOverlay(workshop,target,7,0);
+                        RenderShot("barneveld-arterials-"+i,mapHover:new Vector2(-1,-1));
+                        ClickOverlay(workshop,target,7,0);
+                        Call("ToggleOverlays");
+                        Debug.Log($"Barneveld view at {i}, {town.Homes.Count} buildings and {town.Roads.Count} roads.");
+                    }
+                    Debug.Log("Barneveld visual replay passed.");
+                    yield break;
+                }
                 if(municipal)
                 {
                     while(!Ready())yield return null;
@@ -2379,9 +2437,11 @@ namespace ProjectCounty.Foundation
                     {
                         var path=terrain.Roads.Roads[id];
                         if(path.Road.stagedArterial&&path.Profile.LanesPerSide==1&&
-                            path.LandHalfWidth==RoadProfile.For(RoadType.Arterial).HalfWidth)staged=true;
+                            path.LandHalfWidth==RoadProfile.ArterialSetback&&path.LandHalfWidth>path.Profile.HalfWidth)staged=true;
                     }
-                    Check(staged,"The small city failed to protect the full width of its two-lane arterial.");
+                    Check(staged,$"The small city failed to protect the full width of its two-lane arterial. "+
+                        $"{town.Development.approaches.Length} options, {town.Development.arterialDecision}, "+
+                        $"{town.Roads.Count} roads, {town.Development.opened} subdivisions.");
                     Check(town.Proposal==null,"Riverton requested expansion while its center was far from the boundary.");
                     // Frame the full development, accounting for the left inspector.
                     double west=center.X,east=center.X,south=center.Z,north=center.Z;
@@ -2400,9 +2460,14 @@ namespace ProjectCounty.Foundation
                     var debugFiles=(Dictionary<string,byte[]>)Call("CollectDebugReport",Screen.width,Screen.height,
                         "Explore","","",false,Array.Empty<string>());
                     string streets=System.Text.Encoding.UTF8.GetString(debugFiles["city-roads.json"]);
+                    string development=System.Text.Encoding.UTF8.GetString(debugFiles["city-development.json"]);
                     string cityReport=System.Text.Encoding.UTF8.GetString(debugFiles["report.json"]);
                     string blocks=System.Text.Encoding.UTF8.GetString(debugFiles["block-planning.csv"]);
                     Check(!debugFiles.ContainsKey("map-save.json")&&streets.Contains("\"lastStreetSurvey\"")&&
+                        development.Contains("\"queue\"")&&development.Contains("\"peakPlanningStepMs\"")&&
+                        development.Contains("\"rejectedRoutes\"")&&development.Contains("\"districts\"")&&
+                        development.Contains("\"forecastHouseholds\"")&&development.Contains("\"corridors\"")&&
+                        development.Contains("\"futureArterialWidthMetres\"")&&town.Development.districts.Count>0&&
                         streets.Contains("\"schemaVersion\": 2")&&streets.Contains("\"lastStreetAttempt\"")&&
                         streets.Contains("\"lastFailedPlacement\"")&&streets.Contains("\"lotReserveTarget\"")&&
                         streets.Contains("\"verifiedSpareLots\"")&&streets.Contains("\"streetDecision\"")&&
@@ -2456,6 +2521,40 @@ namespace ProjectCounty.Foundation
                         "The street overlay did not identify a planned route and its reason.");
                     Debug.Log($"City street plans passed. {town.PlannedStreets.Count} planned segments. Hovered {streetPick.Value.type} for {town.Name}.");
                     ClickOverlay(workshop,target,0,2);
+                    var layers=new[]{"arterial","neighborhoods","subdivisions","streets","demand","widening"};
+                    for(int i=0;i<layers.Length;i++)
+                    {
+                        ClickOverlay(workshop,target,7,i);
+                        Check(Read<int>("growthMask")==1<<i&&(int)Call("ActiveLayerCount")==planLayers+1,
+                            "City growth layer did not register "+layers[i]);
+                        RenderShot("municipal-"+layers[i],mapHover:new Vector2(-1,-1));
+                        ClickOverlay(workshop,target,7,i);
+                    }
+                    for(int i=0;i<layers.Length;i++)ClickOverlay(workshop,target,7,i);
+                    Check(Read<int>("growthMask")==63&&(int)Call("ActiveLayerCount")==planLayers+6,
+                        "City growth layers cannot be stacked.");
+                    var legendPanel=Read<Rect>("overlayPanel");
+                    PaintHud(workshop,target,new Vector2(legendPanel.xMax-40,legendPanel.y+33+6*30+14)*Read<float>("uiScale"));
+                    Check(Read<int>("growthLegend")==0&&Read<int>("growthMask")==63,
+                        "Cycling the city legend changed the active overlays.");
+                    RenderShot("municipal-combined",mapHover:new Vector2(-1,-1));
+                    var activeFiles=(Dictionary<string,byte[]>)Call("CollectDebugReport",Screen.width,Screen.height,
+                        "Explore","","",false,Array.Empty<string>());
+                    activeFiles["screenshot.png"]=frame.EncodeToPNG();
+                    var archive=BuildCaptureArchive.SaveDebug(Read<WorkshopCapture>("capture").Build,activeFiles,folder);
+                    using(var saved=ZipFile.OpenRead(archive))
+                    using(var reader=new StreamReader(saved.GetEntry("city-development.json").Open()))
+                    {
+                        string snapshot=reader.ReadToEnd();
+                        Check(saved.GetEntry("map-save.json")==null&&snapshot.Contains(town.Name)&&
+                            snapshot.Contains("Neighborhood street plans")&&snapshot.Contains("Future widening")&&
+                            snapshot.Contains("\"committedLots\"")&&snapshot.Contains("\"recentReviews\"")&&
+                            snapshot.Contains("\"changes\"")&&snapshot.Contains("\"expiredEmptyProjects\"")&&
+                            snapshot.Contains("\"independentRoadIds\""),"The active city plan was missing in the F9 archive.");
+                    }
+                    Debug.Log("Populated city capture passed. "+archive);
+                    for(int i=0;i<layers.Length;i++)ClickOverlay(workshop,target,7,i);
+                    Debug.Log("All six city growth overlays passed individually and combined.");
                     Call("ToggleOverlays");
                     Check(!Read<bool>("streetPlanOverlay")&&(int)Call("ActiveLayerCount")==planLayers,
                         "The street plan toggle left other map layers changed.");
@@ -4255,7 +4354,7 @@ namespace ProjectCounty.Foundation
             double setupFrame=Time.unscaledDeltaTime*1000;
             double started=Time.realtimeSinceStartupAsDouble,simStart=workshop.Clock.Seconds;
             long initial=live.Towns.CompletedReviews;
-            double fourth=-1,lastCity=-1;
+            double fourth=-1,lastCity=-1,matureHome=-1;
             int maxOutlineChanges=0;
             while(Time.realtimeSinceStartupAsDouble-started<20)
             {
@@ -4264,6 +4363,7 @@ namespace ProjectCounty.Foundation
                 yield return null;
                 times.Add(Time.unscaledDeltaTime*1000);
                 maxOutlineChanges=Math.Max(maxOutlineChanges,view.LastOutlineParcelsBuilt);
+                if(matureHome<0&&live.Towns.Towns[1].Homes.Count>200)matureHome=elapsed;
                 foreach(var town in live.Towns.Towns.Values)
                     if(town.Id!=1&&town.Homes.Count>=4&&served.Add(town.Id))
                     {
@@ -4276,7 +4376,7 @@ namespace ProjectCounty.Foundation
             Debug.Log($"100-city stress: {served.Count}/99 new cities placed a fourth home; city 2 {fourth:F2}s, last {lastCity:F2}s; "+
                 $"{live.Towns.CompletedReviews-initial} reviews in {wall:F2}s; sim clock {(workshop.Clock.Seconds-simStart)/wall:F2}x; "+
                 $"p99 frame {times[(int)(times.Count*.99)]:F2}ms, maximum {times[^1]:F2}ms; selected outlines {view.OutlineParcelCount}, "+
-                $"max outlines resampled per frame {maxOutlineChanges}; mature city {live.Towns.Towns[1].Homes.Count} homes, review {live.Towns.Towns[1].LastDecision.review}; setup frame {setupFrame:F0}ms.");
+                $"max outlines resampled per frame {maxOutlineChanges}; mature city {live.Towns.Towns[1].Homes.Count} homes, review {live.Towns.Towns[1].LastDecision.review}, first new home {matureHome:F2}s; setup frame {setupFrame:F0}ms.");
             if(served.Count!=99||fourth<0||maxOutlineChanges!=1||view.OutlineParcelCount<200||live.Towns.Towns[1].Homes.Count<=200)
             {Debug.LogError("Concurrent growth fairness or incremental outline regression.");Application.Quit(1);yield break;}
             Application.Quit(0);

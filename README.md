@@ -387,10 +387,62 @@ add `-manual` to check open land without regional roads.
 
 ## System 03 · Municipal growth and annexation
 
+### City roads V1.2
+
+Start a new game for this build. The launcher supplies the updated Windows
+player. The saved game includes the city's long-term plan, construction
+progress and the current overlay selections.
+
 Choose **Cities → Place city** on dry ground with room for three homes.
 The city uses suitable nearby frontage or creates a local starter street.
 Resume the clock to watch the city grow. Settlements founded by factories
 also build streets, stopping when they meet local housing demand.
+
+The **arterial planner** follows existing routes across the city and
+compares approaches suggested by individual neighborhoods. It looks at
+connections to other districts and employers, spacing, grade and the
+length of a proposed link. Long-range directions can extend beyond the
+current border. Only surveyed corridors hold land clear. New city
+arterials open with two lanes. A 100-foot strip centered on the road
+leaves room for a future six-lane section, including the median and
+verges. Homes can have driveways across that strip, with buildings behind
+it. An existing local street can take on a collector role when it connects
+busy neighborhoods. This keeps its geometry and existing driveways.
+
+The **neighborhood planners** follow water, through roads, local city
+phases and household density. An area can expand or split as development
+changes. Neighborhoods share a forecast based on job locations and recent
+growth, with about 20% extra room for upcoming demand. There is no fixed
+number of neighborhoods that can be active at once. A growing area can
+open a subdivision while another sells lots or considers its next streets.
+
+Each subdivision can be a short extension, a complete block or a pair of
+blocks. The city surveys the whole project, approves it, keeps the land
+clear for construction and checks every street again before opening it.
+If any part fails, the whole project is deferred. Homes can fill in once
+all its streets open. Other neighborhoods can keep building in the same
+review. Later changes can redirect the unbuilt portions of a plan.
+
+### Following city growth
+
+Open **Overlays → City growth** and combine any of the six layers.
+Use **Next** to cycle the legends for the visible layers.
+Hover over the map to inspect a route, neighborhood or subdivision.
+
+| Layer | What to look for |
+| --- | --- |
+| Arterial master plan | Red arterials and cyan collectors. Dashes indicate future routes. Endpoint dots distinguish directions, plans, reservations and open roads. |
+| Neighborhoods | Colored planning boundaries with local IDs such as N1. Colors repeat in larger cities. |
+| Subdivisions | Planned, approved, building, open, filled and deferred projects. Hover to compare actual buildings with estimated lot capacity. |
+| Neighborhood street plans | Future local streets and collectors, with the streets of individual projects colored by stage. |
+| Development pressure | The number of forecast households still needing space in each neighborhood after available and committed supply. |
+| Future widening | Blue land reservations with the future edges of planned and two-lane arterial sections. |
+
+Overlay visibility does not affect the simulation. A paused map shows
+the latest survey. Traffic-based widening, construction budgets and
+roundabouts are outside this version.
+
+### How the city chooses a street
 
 Cities usually fill vacant lots first. They can open a side street before
 development stretches too far along a main road. Where space and demand
@@ -405,6 +457,9 @@ three spare lots when many households are waiting for jobs-based housing
 or when a placed city has absorbed substantial growth in existing buildings.
 Overlapping driveway options count only once. A shortfall can bring a
 planned street forward. An incomplete survey alone cannot trigger a road.
+If the last street just opened and its neighborhood still has a good
+supply of lots, the city gives them time to fill. It can still close gaps
+between streets, open approved subdivisions or respond to a shortage.
 
 If a selected lot fails its final checks, the city can try three other
 sites in that review. With no usable lot it searches for streets, including
@@ -438,9 +493,8 @@ Hover over a proposal to see its purpose and any reserved width.
   local streets. **Green** highlights the next candidate. The city can
   change its choice when it checks the route again.
 - **Blue** marks land held clear of new development for collectors and
-  arterials. Local proposals leave the land available. A smaller city can
-  open two lanes on a planned arterial while keeping space for widening.
-  Cities do not yet widen existing roads automatically.
+  arterials. Local proposals leave the land available until a subdivision
+  receives its construction permit.
 
 Hiding the overlay leaves the street plans and reservations in effect.
 After you add a road or reshape the terrain, let the city finish its
@@ -474,8 +528,10 @@ game switches to lighter meshes with the same rooflines and textured walls.
 
 Select a developed city to see its population, area and county breakdown.
 Cities can annex adjoining land after repeated growth reviews find no room
-for additional lots. Automatic expansion checks one compact area for
-usable frontage or a feasible extension. If development fails there,
+for additional lots. An established city can compare up to four adjacent
+areas for usable frontage or a feasible extension before adding one compact
+area. When that expansion depends on a new street, the city checks and
+opens the connection before selling another lot. If development fails there,
 the city can try another side. A county line can run through a city. Each residence
 counts in the county where it stands, including farmhouses. Annexing a farm
 leaves its owner, fields and access intact.
@@ -509,7 +565,8 @@ same local game profile on rejoining. The host can manage the city offline.
 Run **Project County → Verify Municipal Growth and Annexation** in Unity
 for the simulation, save and multiplayer checks. Use `-municipalSmoke`
 in the screenshot test player to exercise the city controls and inspect
-the street plan overlay.
+the street plan and growth overlays. Add `-barneveldPlan` to capture the
+development of Barneveld with regional roads, rural properties and farms.
 
 **Project County → Verify City Growth on Capture Seeds** runs 180 reviews
 in Harrell and 400 each in Barneveld and Highland Park. It starts fresh
@@ -518,9 +575,27 @@ regional farm network. The other two runs use the original surveyed sites.
 In the screenshot test player, `-cityGrowthSmoke` runs Barneveld for 800
 reviews with the normal frame budget. Add `-highland` to run Highland Park,
 `-harrell` for the 180-review regression or `-barneveld` for 300 reviews.
+Add `-growthTrace` for a log of construction, boundary checks, demand
+and failed neighborhood surveys. Run the test player with `-cityPaceSmoke`
+to check that both established and new cities grow at 10× on a 100-city map.
 
 F9 includes the following data even with **Include map** and overlays off.
 
+- `city-development.json` records the citywide plan and its review number,
+  neighborhood outlines and activity, subdivision stages, streets, permits,
+  priorities, rejected routes and demand forecasts. The queue gives deferred
+  projects priority zero. Capacity is an estimate. The planner subtracts
+  occupied sites and stops counting older unsold estimates as available.
+  The file includes stage names, active overlays, recent planning time,
+  the longest individual step and time spent on each planning task.
+  Up to 48 recent changes show how the planning areas evolved and
+  why projects advanced or were deferred. Empty projects are counted
+  separately once their unsold capacity estimate has expired.
+  Planning times exclude the intervals between simulation steps. During
+  a review, compare `planningWorkMs` to `reviewElapsedMs` to see how much
+  of the elapsed time the planner used. The capture includes the current
+  activity, progress in steps and any wait for a parcel survey or restart.
+  Host captures include the local review history.
 - `report.json` includes each city's last 12 reviews in `cityQueues`.
   It distinguishes approved lots from cached frontage fits and failures.
   Each review shows the household load before construction, the street

@@ -113,8 +113,9 @@ namespace ProjectCounty.Foundation
                 if(plan?.Overlaps(property.homes[0].parcel)==true)return false;
                 foreach(var home in property.homes)
                 {
+                    if(town.InConstruction(home.Point))return false;
                     if(town.Automatic&&Appeal(town.Employers,home.Point,road.Road.id)<1)return false;
-                    if(map.IsProcedural&&!map.Suitability.At(home.x,home.z).Buildable)return false;
+                    if(map.IsProcedural&&!map.Suitability.HousingAt(home.x,home.z).Buildable)return false;
                 }
                 AddRural(property,true);
                 Decide(town,"Built rural property",style==RuralLayout.Pair?

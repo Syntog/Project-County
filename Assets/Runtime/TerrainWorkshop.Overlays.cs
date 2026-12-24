@@ -5,11 +5,11 @@ namespace ProjectCounty.Foundation
     public sealed partial class TerrainWorkshop
     {
         // Category order is independent of the layer indices shared with the building tools.
-        const int RoadGroup=0,BoundaryGroup=2,PhaseGroup=3,TerrainGroup=4,PlanningGroup=5,WaterGroup=6;
+        const int RoadGroup=0,BoundaryGroup=2,PhaseGroup=3,TerrainGroup=4,PlanningGroup=5,WaterGroup=6,GrowthGroup=7;
         static readonly (string label,string heading,int layer)[] OverlayGroups={
             ("Roads","ROAD OVERLAYS",1),("Farms","FARM OVERLAYS",2),("Boundaries","BOUNDARIES",0),
             ("City phases","CITY PHASES",3),("Terrain","TERRAIN OVERLAYS",4),
-            ("Planning","BLOCK PLANNING",-1),("Water","WATER OVERLAYS",-1)
+            ("Planning","BLOCK PLANNING",-1),("Water","WATER OVERLAYS",-1),("City growth","CITY GROWTH",-1)
         };
         const int OverlayHeader=33,OverlayRow=30,OverlayFooter=32;
         int overlayCategory=-1;
@@ -31,6 +31,7 @@ namespace ProjectCounty.Foundation
             int count=(SoilVisible?1:0)+(structureOverlay?1:0)+(waterDepthOverlay?1:0)+(shorelineOverlay?1:0);
             if(surveyOpen)count++;
             if(streetPlanOverlay)count++;
+            for(int i=0;i<GrowthLayers.Length;i++)if(GrowthOn(i))count++;
             if(map.World?.States!=null)
             {
                 if(boundaries.StateLines)count++;
@@ -43,6 +44,7 @@ namespace ProjectCounty.Foundation
         void ClearOverlays()
         {
             waterDepthOverlay=shorelineOverlay=structureOverlay=streetPlanOverlay=false;
+            growthMask=0;
             surveyOpen=false;
             tiles.Fertility=showFertility=false;
             if(map.World?.States!=null)
@@ -57,6 +59,7 @@ namespace ProjectCounty.Foundation
         bool CategoryActive(int i)=>i switch {
             BoundaryGroup=>boundaries.Visible||boundaries.StateLines||boundaries.SettlementLines,
             PlanningGroup=>planningMask!=0,
+            GrowthGroup=>growthMask!=0,
             WaterGroup=>waterDepthOverlay||shorelineOverlay,
             RoadGroup=>roadOverlay||structureOverlay||streetPlanOverlay,
             _=>LayerOn(OverlayGroups[i].layer)||(i==TerrainGroup&&(SoilVisible||surveyOpen))
@@ -70,7 +73,7 @@ namespace ProjectCounty.Foundation
 
         void LayoutOverlays(float w,float h)
         {
-            float width=OverlayGroups.Length*121+2;
+            float width=Mathf.Min(w-2*Edge,OverlayGroups.Length*121+2);
             overlayControls=new Rect(w-Edge-width,TopHeight+8,width,36);
             boundaryReservations.Add(overlayControls);
             overlayPanel=default;
@@ -78,6 +81,7 @@ namespace ProjectCounty.Foundation
 
             int rows=overlayCategory switch {
                 PlanningGroup=>PlanningTitles.Length,
+                GrowthGroup=>GrowthLayers.Length,
                 RoadGroup=>3,
                 WaterGroup=>2,
                 BoundaryGroup when map.World?.States!=null=>3,
@@ -86,6 +90,7 @@ namespace ProjectCounty.Foundation
             };
             int legend=overlayCategory switch {
                 PlanningGroup=>planningMask==0||!legendExpanded?40:64+20*Keys[legendIndex].Length,
+                GrowthGroup=>growthMask==0?38:124,
                 TerrainGroup when SoilVisible=>31,
                 PhaseGroup when cityPhases.enabled=>172,
                 BoundaryGroup when map.World?.States!=null=>StateRow*(3+map.World.States.Areas.Count),
@@ -95,7 +100,7 @@ namespace ProjectCounty.Foundation
                 _=>0
             };
             float panelWidth=overlayCategory==BoundaryGroup&&map.World?.States!=null?346:
-                overlayCategory==PlanningGroup?312:overlayCategory==PhaseGroup?286:244;
+                overlayCategory is PlanningGroup or GrowthGroup?312:overlayCategory==PhaseGroup?286:244;
             overlayPanel=new Rect(overlayControls.xMax-panelWidth,overlayControls.yMax+6,
                 panelWidth,OverlayHeader+rows*OverlayRow+legend+OverlayFooter);
             boundaryReservations.Add(overlayPanel);
@@ -109,7 +114,7 @@ namespace ProjectCounty.Foundation
                 var tab=OverlayTabRect(i);
                 var group=OverlayGroups[i];
                 bool active=overlayCategory==i;
-                string icon=i==PlanningGroup?"layers":i==WaterGroup?"water":LayerIcons[group.layer];
+                string icon=i is PlanningGroup or GrowthGroup?"layers":i==WaterGroup?"water":LayerIcons[group.layer];
                 if(Segment(tab,group.label,active,icon,trailing:10))
                 {
                     inspectedState=null;
@@ -138,6 +143,12 @@ namespace ProjectCounty.Foundation
                 for(int i=0;i<PlanningTitles.Length;i++)
                     if(Option(PlanningTitles[i],PlanningOn(i)))TogglePlanning(i);
                 DrawPlanLegend(x,y);
+            }
+            else if(overlayCategory==GrowthGroup)
+            {
+                for(int i=0;i<GrowthLayers.Length;i++)
+                    if(Option(GrowthLayers[i],GrowthOn(i),GrowthColor(i)))ToggleGrowth(i);
+                DrawGrowthLegend(x,y,width);
             }
             else if(overlayCategory==BoundaryGroup&&map.World?.States!=null)
             {

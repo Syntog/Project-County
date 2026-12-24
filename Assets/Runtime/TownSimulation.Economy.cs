@@ -223,12 +223,23 @@ namespace ProjectCounty.Foundation
 
         List<RoadNetwork.Path> GrowthStreets(Town town)
         {
-            if(!town.Automatic)return NearbyStreets(town.Center,town.SearchRadius);
-            var streets=new List<RoadNetwork.Path>();
+            var streets=town.Automatic?new List<RoadNetwork.Path>():NearbyStreets(town.Center,town.SearchRadius);
             var seen=new HashSet<int>();
+            if(!town.Automatic)
+            {
+                foreach(var s in streets)seen.Add(s.Road.id);
+                // New streets near a distant employer can be beyond the
+                // founding center's search radius before the first sale.
+                foreach(int id in town.roads)
+                    if(seen.Add(id)&&map.Roads.Roads.TryGetValue(id,out var path))streets.Add(path);
+            }
             foreach(var source in town.Employers)
+            {
+                if(!town.Automatic&&(source.Households<8||DistanceSquared(source.Point,town.Center)<
+                    Math.Pow(Math.Max(0,town.SearchRadius-source.Reach),2)))continue;
                 foreach(var path in map.Roads.PathsNear(source.Point,source.Reach))
                     if(source.Network.Contains(path.Road.id)&&seen.Add(path.Road.id))streets.Add(path);
+            }
             streets.Sort((a,b)=>a.Road.id.CompareTo(b.Road.id));
             return streets;
         }

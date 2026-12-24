@@ -11,6 +11,9 @@ namespace ProjectCounty.Foundation
     public sealed class RoadProfile
     {
         const float Foot=.3048f;
+        // Ultimate half section: three lanes, half a median, shoulder, walk
+        // and drainage. Only two lanes of pavement go down on opening day.
+        public const float ArterialSetback=(3*11+6+3+5+3)*Foot;
         public readonly string Name;
         public readonly int LanesPerSide,RecommendedGrade,RecommendedTurn;
         public readonly float Lane,Shoulder,InsideShoulder,MedianHalf,TurnHalf,Sidewalk,CurveRadius;
@@ -127,7 +130,8 @@ namespace ProjectCounty.Foundation
             public RoadProfile Profile=>RoadProfile.For(Road.type);
             // A two-lane first stage leaves the future sidewalks outside the
             // developable parcel, even across a save or a late multiplayer join.
-            internal float LandHalfWidth=>Road.stagedArterial?RoadProfile.For(RoadType.Arterial).HalfWidth:Profile.HalfWidth;
+            internal float LandHalfWidth=>Road.stagedArterial?RoadProfile.ArterialSetback:Profile.HalfWidth;
+            internal bool CollectorRoute;
             public readonly Station[] Stations;
             public readonly TerrainMap.SampleArea Area;
             internal readonly List<Junction> Junctions=new();

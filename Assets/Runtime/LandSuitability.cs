@@ -110,18 +110,27 @@ namespace ProjectCounty.Foundation
         // No part of Agriculture depends on the jobs and freight route survey.
         internal int AgricultureAt(double x,double z)=>Survey(x,z,null,false).Agriculture;
 
-        SiteSurvey Survey(double x,double z,SurveyBatch batch,bool includeAccess)
+        // Previews require the physical housing thresholds only. Sale ranking
+        // also needs road and job access, but only for a usable foundation.
+        // Neither housing decision uses the connected agricultural acreage.
+        internal SiteSurvey HousingAt(double x,double z,bool rank=false)=>Survey(x,z,null,rank,true);
+
+        SiteSurvey Survey(double x,double z,SurveyBatch batch,bool includeAccess,bool housing=false)
         {
             var p=new MapPoint(x,z);
             if(!InBounds(p))throw new ArgumentOutOfRangeException(nameof(x),"Site is outside the region.");
-            var access=includeAccess?routes.At(x,z):default;
+            var access=includeAccess&&!housing?routes.At(x,z):default;
             var region=map.World?.Survey;
             int cell=region?.Index(x,z)??0;
-            float soil=map.Fertility(p);
+            float soil=housing?0:map.Fertility(p);
             if(map.WaterKind(x,z)!=0||Flooded(p))
                 return new SiteSurvey(true,0,0,0,0,false,0,0,access);
 
             float h=map.GroundHeight(p),drainage=region?.Drainage(cell)??1;
+            // Every following bank and water test can only lower drainage.
+            // The regional ceiling therefore rules some sites out immediately.
+            if(housing&&drainage<.2f)
+                return new SiteSurvey(false,0,0,0,drainage,false,0,0,default);
             float fresh=region?.Fresh(cell)??0;
             // Resolve a low bank and a high terrace even inside one atlas cell.
             // No interpolation across water, steep drops or the map rim.
@@ -149,6 +158,11 @@ namespace ProjectCounty.Foundation
                 heights[k]=point.height;
             }
             float grade=GradeAt(p,h);
+            if(housing)
+            {
+                if(includeAccess&&grade<25&&drainage>=.2f){access=routes.At(x,z);soil=map.Fertility(p);}
+                return new SiteSurvey(false,grade,Mathf.RoundToInt(soil),fresh,drainage,false,0,0,access);
+            }
             int count=Connected(p,heights,batch);
             float coverage=count/(float)(Side*Side);
             float room=coverage*(.5f+.5f*(region?.Room(cell)??1));

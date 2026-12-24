@@ -206,6 +206,10 @@ namespace ProjectCounty.Foundation
             int revision=policy.revision,roads=map.Roads.Revision;
             int examined=0,next=0;
             var limits=town.Limits;
+            AnnexParcel best=null;
+            FarmVertex[] bestOutline=null;
+            AnnexationAccess accessProof=null;
+            double bestValue=double.NegativeInfinity;
             var served=new HashSet<int>(town.roads);
             foreach(var home in town.homes)if(home.parcel!=null)served.Add(home.parcel.roadId);
             // New land must be within reach of an occupied or city-built street.
@@ -216,6 +220,8 @@ namespace ProjectCounty.Foundation
                 yield return 0;
                 if(ChangedDuringSurvey())yield break;
                 if(option.parcel==null)continue;
+                work.Report.boundaryOptions=++examined;
+                next=option.next;
                 var added=new Paths64{FarmPlotGeometry.Path(option.parcel.points)};
                 var expanded=limits.WithOutline(option.outline);
                 var proof=new AnnexationAccess();
@@ -226,32 +232,49 @@ namespace ProjectCounty.Foundation
                 }
                 if(proof.Served)
                 {
-                    var parcels=new[]{option.parcel};
-                    if(!TryAnnexationOutline(town,parcels,1,out var outline,out _))continue;
-                    policy.pressure=-9;
-                    policy.frontier=0;
-                    var access=proof.Street==null?null:new[]{proof.Street};
-                    if(town.Claimed)
+                    // In a mature city a minimum-sized extension can require
+                    // another annexation after only two sales. Compare real
+                    // fits on up to four fronts, favoring existing pavement
+                    // and smaller additions when the same number fit.
+                    double acres=FarmPlotGeometry.Acres(added);
+                    double value=proof.Lots+(proof.Street==null?.45:0)-acres*.023;
+                    if(value>bestValue)
                     {
-                        work.Report.annexation="Proposed "+option.parcel.name+" for approval";
-                        option.parcel.access=access;
-                        policy.parcels=parcels;policy.capacity=0;policy.deferred=false;
+                        best=option.parcel;bestOutline=option.outline;accessProof=proof;bestValue=value;
+                        work.Report.boundaryLots=proof.Lots;
+                        work.Report.boundaryAcres=acres;
                     }
-                    else
-                    {
-                        Expand(town,outline,duringReview:true);
-                        policy.access=access;
-                        work.Report.annexation="Approved "+option.parcel.name;
-                        Decide(town,"Waited",proof.Street==null?"Expanded along available road frontage":
-                            "Expanded for a surveyed neighborhood street");
-                        work.Grew=true;
-                    }
-                    PublishPolicy(town);
-                    yield break;
+                    if(town.homes.Count<100||proof.Lots>=4)break;
                 }
-                if(++examined>=4){next=option.next;break;}
+                if(examined>=4)break;
             }
-            policy.pressure=-9;
+            if(best!=null)
+            {
+                // Each option already passed TryAnnexationOutline on its own.
+                policy.pressure=-9;
+                policy.frontier=0;
+                var access=accessProof.Street==null?null:new[]{accessProof.Street};
+                if(town.Claimed)
+                {
+                    work.Report.annexation="Proposed "+best.name+" for approval";
+                    best.access=access;
+                    policy.parcels=new[]{best};policy.capacity=0;policy.deferred=false;
+                }
+                else
+                {
+                    Expand(town,bestOutline,duringReview:true);
+                    policy.access=access;
+                    work.Report.annexation="Approved "+best.name;
+                    Decide(town,"Waited",accessProof.Street==null?"Expanded along available road frontage":
+                        "Expanded for a surveyed neighborhood street");
+                    work.Grew=true;
+                }
+                PublishPolicy(town);
+                yield break;
+            }
+            // A built-up city with no stock should rotate to another frontage
+            // sooner. Retain the longer rest for a successful expansion.
+            policy.pressure=town.homes.Count>=100&&town.Development.remaining>=4&&examined>0?-3:-9;
             policy.frontier=next;
             work.Report.annexation=examined==0?"No compact dry land beside a city road":
                 "No usable frontage or extension on "+examined+" surveyed parcels";
@@ -325,9 +348,10 @@ namespace ProjectCounty.Foundation
             CancelFounding();
             BoundaryChanged?.Invoke();
 
-            static bool Overlaps(TerrainMap.SampleArea a,TerrainMap.SampleArea b)=>
-                a.MinX<=b.MaxX&&a.MaxX>=b.MinX&&a.MinZ<=b.MaxZ&&a.MaxZ>=b.MinZ;
         }
+
+        static bool Overlaps(TerrainMap.SampleArea a,TerrainMap.SampleArea b)=>
+            a.MinX<=b.MaxX&&a.MaxX>=b.MinX&&a.MinZ<=b.MaxZ&&a.MaxZ>=b.MinZ;
 
         internal bool ManageCity(int id,MunicipalAction action,int revision,int mask,string player,bool offline,
             Func<MapPoint,bool> wet,out string status,FarmVertex[] points=null)

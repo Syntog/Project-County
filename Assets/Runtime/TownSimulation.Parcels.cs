@@ -173,7 +173,7 @@ namespace ProjectCounty.Foundation
             double cost=site.Score;
             if(map.IsProcedural)
             {
-                var survey=map.Suitability.At(home.x,home.z);
+                var survey=map.Suitability.HousingAt(home.x,home.z,true);
                 if(!survey.Buildable)
                 {report?.RejectLot(site,"selection",UnsuitableSite(survey));return false;}
                 // Automatic sites carry a signed job-access rank (1,000 units per
@@ -378,6 +378,36 @@ namespace ProjectCounty.Foundation
                 unused.ExceptWith(town.roads);
                 foreach(var home in town.Homes)unused.Remove(home.parcel?.roadId??0);
             }
+            HashSet<int> priorityFrontage=null;
+            if(town.Employers.Length>0&&town.LastDecision.review%3==1&&!town.policy.awaitingDevelopment)
+            {
+                var active=town.Development.districts.FindAll(d=>d.jobs>d.households&&d.available>0);
+                if(active.Count>0)
+                {
+                    int selected=active[town.LastDecision.review/3%active.Count].id;
+                    priorityFrontage=new HashSet<int>();
+                    foreach(var project in town.Development.subdivisions)
+                        if(project.district==selected&&project.stage==SubdivisionStage.Open&&
+                            town.LastDecision.review-project.opened<Math.Max(32,project.capacity*3))
+                            foreach(var line in project.streets)priorityFrontage.Add(line.builtId);
+                }
+            }
+            // A central infill opportunity usually wins. Periodically give
+            // a completed but empty project a chance to make its first sale.
+            // Rotate across areas and always fall back to the normal survey.
+            if(priorityFrontage==null&&reserve==null&&!town.policy.awaitingDevelopment&&town.LastDecision.review%6==3)
+            {
+                var projects=town.Development.subdivisions;
+                for(int i=0;i<projects.Count;i++)
+                {
+                    var project=projects[(town.LastDecision.review/6+i)%projects.Count];
+                    if(!project.Built||project.occupied>0||town.LastDecision.review-project.opened is <24 or >64)continue;
+                    priorityFrontage=new HashSet<int>();
+                    foreach(var line in project.streets)priorityFrontage.Add(line.builtId);
+                    work.Report.prioritySubdivision=project.id;
+                    break;
+                }
+            }
             bool Prefer(LotSite candidate,LotSite current)
             {
                 if(unused is {Count:>0})
@@ -385,6 +415,11 @@ namespace ProjectCounty.Foundation
                     bool NewFrontage(LotSite s)=>unused.Contains(s.Road.Road.id)&&DistanceSquared(town.Center,s.Edge)<=250*250;
                     bool first=NewFrontage(candidate);
                     if(first!=NewFrontage(current))return first;
+                }
+                if(priorityFrontage!=null)
+                {
+                    bool priority=priorityFrontage.Contains(candidate.Road.Road.id);
+                    if(priority!=priorityFrontage.Contains(current.Road.Road.id))return priority;
                 }
                 return CompareSites(candidate,current)<0;
             }
@@ -497,6 +532,8 @@ namespace ProjectCounty.Foundation
                         else if(!FitHome(site,town.Limits,wet,null,out home,out preferred,out reason)||
                             !ValidatePrepared(site,home,wet,out reason))
                         {work.Report.RejectLot(site,"selection",reason);continue;}
+                        if(town.InConstruction(home.Point))
+                        {work.Report.RejectLot(site,"selection","Subdivision streets not open");continue;}
                         if(choice.Enclosed?.Overlaps(home.parcel)==true)
                         {work.Report.RejectLot(site,"selection","Overlaps a planned block lot");continue;}
                         if(reserve!=null)
@@ -504,7 +541,7 @@ namespace ProjectCounty.Foundation
                             if(!preferred&&Mathf.Abs(site.Travel-anchor.Travel)>range.x)continue;
                             if(map.IsProcedural)
                             {
-                                var land=map.Suitability.At(home.x,home.z);
+                                var land=map.Suitability.HousingAt(home.x,home.z);
                                 if(!land.Buildable)
                                 {work.Report.RejectLot(site,"reserve",UnsuitableSite(land));continue;}
                             }
@@ -688,7 +725,7 @@ namespace ProjectCounty.Foundation
                 if(!ValidatePrepared(site,home,wet,out string problem,acquisition))
                 {work.Report.RejectLot(site,"street preview",problem);return false;}
                 if(!map.IsProcedural)return true;
-                var land=map.Suitability.At(home.x,home.z);
+                var land=map.Suitability.HousingAt(home.x,home.z);
                 if(land.Buildable)return true;
                 work.Report.RejectLot(site,"street preview",UnsuitableSite(land));
                 return false;
@@ -742,7 +779,13 @@ namespace ProjectCounty.Foundation
                         if(automatic&&pull<1)continue;
                         // Rank actual road frontage by job access, then distance to the settlement core.
                         if(automatic)score=score*.001-pull*1000;
-                        else score/=1+pull*.1;
+                        else if(pull>0)
+                        {
+                            foreach(var employer in employers)
+                                if(employer.Households>=8&&employer.Network.Contains(path.Road.id)&&employer.Influence(edge)>=1)
+                                    score=Math.Min(score,DistanceSquared(employer.Point,edge)+55*55);
+                            score/=1+pull*.1;
+                        }
                         yield return new LotSite(path,travel,side,edge,score,automatic?(float)pull:0);
                     }
                 }
@@ -752,10 +795,11 @@ namespace ProjectCounty.Foundation
         static readonly int[] LotSides={-1,1};
         static float FrontOffset(RoadNetwork.Path path)=>path.LandHalfWidth+(path.Profile.Ditches?2.5f:1)+ParcelClearance;
 
-        // A trial street's own right of way can still be reserved. Only the
-        // part of the driveway outside its curb needs land of its own.
+        // The approach crosses its own future verge on a staged road. Test the
+        // private section against reservations, and the full driveway against
+        // slope and water at the actual paved edge in DryHome and GarageAccess.
         static MapPoint DriveEdge(LotSite site,RoadNetwork.Station entry)=>
-            entry.Offset(site.Side*(site.Road.Profile.HalfWidth+.03f));
+            entry.Offset(site.Side*(site.Road.LandHalfWidth+.03f));
 
         internal bool OwnsPoint(MapPoint edge)
         {

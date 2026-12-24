@@ -75,6 +75,7 @@ public static class FoundationBuild
         TownSimulation.VerifyStreetConnections();
         TownSimulation.VerifyStreetSupply();
         CityRoadCheck.Verify();
+        TownSimulation.VerifyNeighborhoodGrowth();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();
         VerifyThroughRoadGrowth();

@@ -16,6 +16,9 @@ namespace ProjectCounty.Foundation
             if(proposal.Road.turnaround&&proposal.Length<70)return false;
             foreach(var node in proposal.Junctions)
             {
+                // Seek another tie-in instead of adding a fifth approach to
+                // a busy crossing. Existing regional and player roads stand.
+                if(node.Arms.Length>4)return false;
                 float at=node.Roads[proposal];
                 if(at>2&&at<32||proposal.Length-at>2&&proposal.Length-at<(proposal.Road.turnaround?62:32))return false;
                 foreach(var previous in proposal.Junctions)
@@ -311,7 +314,7 @@ namespace ProjectCounty.Foundation
         static RoadRequest Construction(Town town,PlannedStreet line)
         {
             var request=line.Request;
-            if(line.type==RoadType.Arterial&&town.HouseholdCount<80&&town.HouseholdTarget<120)
+            if(line.type==RoadType.Arterial)
             {
                 request.type=RoadType.Collector;
                 request.stagedArterial=true;

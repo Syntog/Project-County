@@ -63,7 +63,7 @@ namespace ProjectCounty.Foundation
     {
         public const int DebugSchemaVersion=1;
         static readonly HashSet<string> DebugEntries=new(StringComparer.Ordinal){
-            "screenshot.png","diagnostic.png","report.json","city-roads.json","recent-events.txt","player-log.txt",
+            "screenshot.png","diagnostic.png","report.json","city-roads.json","city-development.json","recent-events.txt","player-log.txt",
             "frames.csv","block-planning.csv","block-lab.json","map-save.json","note.txt","render-state.json","system.json","network.json"
         };
         static readonly object folderLock=new();

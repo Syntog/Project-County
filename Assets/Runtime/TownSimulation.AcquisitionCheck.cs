@@ -25,8 +25,8 @@ namespace ProjectCounty.Foundation
 
             // The western edge of the first lot lies outside the collector
             // pavement but inside the staged arterial's future reservation.
-            var homes=new[]{Home(20,6.2,44),Home(0,-92,92,true),Home(-142,-160,-125),
-                Home(-94,-120,-70),Home(-37,-60,-15),Home(82,56,100),Home(134,113,155)};
+            var homes=new[]{Home(24,6.2,44),Home(0,-92,92,true),Home(-142,-160,-125),
+                Home(-94,-120,-70),Home(-37,-60,-18),Home(82,56,100),Home(134,113,155)};
             var record=new TownRecord{id=1,x=center.X,z=center.Z,roads=new[]{1,2,3,4},homes=homes};
             sim.Receive(record);
             var town=sim.towns[1];

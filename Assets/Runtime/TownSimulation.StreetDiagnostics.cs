@@ -30,8 +30,15 @@ namespace ProjectCounty.Foundation
             public int roadId,homeIndex,trimmedLots,demolishedLots,buildings,steps;
             public int households,unmetHouseholds,lotReserveTarget,verifiedSpareLots,lotRetries;
             public int streetHouseholds,reserveSitesChecked;
+            public int districtSurveys,planningSteps,permitsIssued,subdivisionsOpened,arterialsOpened,independentStreets;
+            public string development,planningPhase,peakPlanningPhase,accessDecision;
+            public double districtMilliseconds,corridorMilliseconds,subdivisionMilliseconds,accessMilliseconds,constructionMilliseconds;
+            public int arterialOptions,subdivisionOptions,subdivisionCapacityChecks;
+            public int boundaryOptions,boundaryLots,prioritySubdivision;
+            public double boundaryAcres;
             public int rejectedLots,failedPlacements;
-            public double simulatedSeconds,reviewMilliseconds;
+            public double simulatedSeconds,reviewMilliseconds,planningMilliseconds,peakPlanningStepMs;
+            public int[] independentRoadIds;
             public bool checkedFrontage,foundFrontage,widerSearch;
             public bool sustainedDemand,streetConsidered,streetAttempted,frontageExhausted;
             public string action,reason,annexation,streetDecision;
@@ -80,7 +87,7 @@ namespace ProjectCounty.Foundation
             {
                 rejections??=new List<RejectedStreet>();
                 foreach(var sample in rejections)
-                    if(sample.reason==why){sample.count++;return;}
+                    if(sample.reason==why&&sample.role==request.type.ToString()){sample.count++;return;}
                 if(rejections.Count>=20)return;
                 rejections.Add(new RejectedStreet{reason=why,count=1,role=request.type.ToString(),
                     x0=request.x0,z0=request.z0,x1=request.x1,z1=request.z1,
@@ -113,7 +120,7 @@ namespace ProjectCounty.Foundation
                 if(report.lotReserveTarget>0)LastReserveCheck=report;
                 if(report.failedPlacements>0)LastFailedPlacement=report;
                 if(report.alignments>0||report.openTips>0||report.widerSearch)LastSurvey=report;
-                if(report.action=="Opened street")LastStreetReview=report.review;
+                if(report.action=="Opened street"||report.independentStreets>0)LastStreetReview=report.review;
                 if(report.action=="Built home")LastHomeReview=report.review;
                 if(report.annexation!=null)LastExpansion=report;
             }

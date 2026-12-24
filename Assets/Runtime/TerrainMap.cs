@@ -24,12 +24,14 @@ namespace ProjectCounty.Foundation
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
         public bool showFertility,structureOverlay,streetPlanOverlay,waterDepthOverlay,shorelineOverlay;
         public bool stateLines,settlementLines;
-        public int planningMask,legendIndex;
+        public int planningMask,legendIndex,growthMask,growthLegend;
 
         internal bool Valid(double extent)=>seconds>=0&&seconds<=TimeSpan.MaxValue.TotalSeconds&&speed is 0 or 1 or 3 or 5 or 10&&
             resumeSpeed is 1 or 3 or 5 or 10&&
             planningMask is >=0 and <128&&legendIndex is >=0 and <7&&
             (planningMask==0||(planningMask&(1<<legendIndex))!=0)&&
+            growthMask is >=0 and <64&&growthLegend is >=0 and <6&&
+            (growthMask==0||(growthMask&(1<<growthLegend))!=0)&&
             focusX>=0&&focusX<=extent&&focusZ>=0&&focusZ<=extent&&
             range>=28&&range<=extent*128&&float.IsFinite(heading)&&pitch>=18&&pitch<=90;
     }

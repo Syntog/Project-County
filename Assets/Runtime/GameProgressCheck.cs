@@ -103,6 +103,12 @@ namespace ProjectCounty.Foundation
             malformed.game.legendIndex=2;
             Reject(malformed,"inactive planning legend");
             malformed.game.legendIndex=0;
+            malformed.game.growthMask=64;
+            Reject(malformed,"city growth layer");
+            malformed.game.growthMask=17;
+            malformed.game.growthLegend=5;
+            Reject(malformed,"inactive city growth legend");
+            malformed.game.growthLegend=4;
             malformed.foundingCursor=-1;
             Reject(malformed,"settlement founding cursor");
             malformed.foundingCursor=0;

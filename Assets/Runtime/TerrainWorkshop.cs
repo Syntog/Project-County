@@ -1103,6 +1103,7 @@ namespace ProjectCounty.Foundation
             DrawRoadMeasurements();
             DrawHudStatus();
             if(streetPlanOverlay)DrawStreetInspection();
+            if(growthMask!=0)DrawGrowthInspection();
             editingHeightText = editing && brushMode==BrushMode.Flatten && GUI.GetNameOfFocusedControl()=="height";
             string focused=GUI.GetNameOfFocusedControl();
             uiTextFocused=multiplayerOpen&&(focused=="join-address"||focused=="session-port")||
@@ -1515,7 +1516,7 @@ namespace ProjectCounty.Foundation
 
         void DrawRegionalOverlays()
         {
-            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!streetPlanOverlay&&!farmOverlay&&planningMask==0&&!ReviewingAnnexation&&!DrawingExpansion&&!measureStart.HasValue))return;
+            if(Event.current.type!=EventType.Repaint||(!labOpen&&!roadOverlay&&!structureOverlay&&!streetPlanOverlay&&!farmOverlay&&planningMask==0&&growthMask==0&&!ReviewingAnnexation&&!DrawingExpansion&&!measureStart.HasValue))return;
             if(!regionalOverlayMaterial)
             {
                 Shader shader=Shader.Find("Hidden/Internal-Colored");
@@ -1533,6 +1534,11 @@ namespace ProjectCounty.Foundation
                 try{DrawPlanning();}
                 finally{GL.PopMatrix();}
                 return;
+            }
+            if(growthMask!=0)
+            {
+                GeometryUtility.CalculateFrustumPlanes(cameraView,overlayFrustum);
+                DrawPlanning(growth:true);
             }
             if(planningMask!=0)DrawPlanning();
             if(roadOverlay||structureOverlay||streetPlanOverlay)

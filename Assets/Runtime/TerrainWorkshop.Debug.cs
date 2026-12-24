@@ -260,6 +260,8 @@ namespace ProjectCounty.Foundation
             string noteText,bool includeMap,string[] privateValues)
         {
             Vector3 cameraPosition=cameraView.transform.position;
+            var visibleGrowthLayers=new List<string>();
+            for(int i=0;i<GrowthLayers.Length;i++)if(GrowthOn(i))visibleGrowthLayers.Add(GrowthLayers[i]);
             var report=new DebugReport{build=capture.Build,capturedAt=DateTime.UtcNow.ToString("o"),
                 mapId=map.Jurisdictions.MapId,tool=tool,frame=Time.frameCount,simulatedSeconds=Clock.Seconds,
                 simulationSpeed=Clock.Speed,width=width,height=height,focusX=focus.X,focusZ=focus.Z,
@@ -271,6 +273,7 @@ namespace ProjectCounty.Foundation
                 ["player-log.txt"]=Bytes(debugHistory.RecentLogs(privateValues)),
                 ["frames.csv"]=Bytes(debugHistory.RecentFrames()),
                 ["city-roads.json"]=Bytes(map.Towns.RoadReportJson()),
+                ["city-development.json"]=Bytes(map.Towns.DevelopmentReportJson(visibleGrowthLayers.ToArray())),
                 ["block-planning.csv"]=Bytes(BlockReport())
             };
             if(!string.IsNullOrWhiteSpace(noteText))

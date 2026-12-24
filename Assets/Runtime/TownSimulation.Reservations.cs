@@ -63,13 +63,46 @@ namespace ProjectCounty.Foundation
         {
             if(publishing!=null)
             {
-                UpdateReservations(publishing.Id,publishing.plans,publishing);
+                UpdateReservations(publishing.Id,ProtectedStreets(publishing),publishing);
                 return;
             }
             foreach(var id in new List<int>(reservations.Keys))
                 if(!towns.ContainsKey(id))UpdateReservations(id,Array.Empty<PlannedStreet>(),null);
             foreach(var town in towns.Values)
-                UpdateReservations(town.Id,town.plans,null);
+                UpdateReservations(town.Id,ProtectedStreets(town),null);
+        }
+
+        // Only approved work and the near-term major corridors affect new
+        // parcels. A distant line on a master plan has no land rights.
+        static PlannedStreet[] ProtectedStreets(Town town)
+        {
+            List<PlannedStreet> protectedLines=null;
+            if(town.Development.approaches.Length>0)
+            {
+                protectedLines=new List<PlannedStreet>(town.plans);
+                protectedLines.AddRange(town.Development.approaches);
+            }
+            foreach(var project in town.Development.subdivisions)
+            {
+                if(!project.Committed)continue;
+                protectedLines??=new List<PlannedStreet>(town.plans);
+                foreach(var line in project.streets)
+                {
+                    var start=line.Start;
+                    int pieces=line.curved?6:1;
+                    for(int i=1;i<=pieces;i++)
+                    {
+                        double a=(double)i/pieces,b=1-a;
+                        var p=line.curved?new MapPoint(b*b*line.x0+2*a*b*line.bendX+a*a*line.x1,
+                            b*b*line.z0+2*a*b*line.bendZ+a*a*line.z1):line.End;
+                        var strip=LineBetween(start,p,line.type,"Construction");
+                        strip.width=ReservedWidth(line.type)+(line.curved?2:0);
+                        protectedLines.Add(strip);
+                        start=p;
+                    }
+                }
+            }
+            return protectedLines?.ToArray()??town.plans;
         }
 
         void UpdateReservations(int id,PlannedStreet[] plans,Town publishing)

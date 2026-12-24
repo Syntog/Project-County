@@ -16,7 +16,7 @@ namespace ProjectCounty.Foundation
         public const int NameLimit=40;
         // The package and the launcher installation share Unity's build GUID.
         // Even a quicksave from another release stays untouched on disk.
-        internal static readonly string Build=UnityEngine.Application.isEditor?"editor-city-1.1":UnityEngine.Application.buildGUID;
+        internal static readonly string Build=UnityEngine.Application.isEditor?"editor-city-1.2":UnityEngine.Application.buildGUID;
         internal const string Incompatible="Different game build. Start a new game.";
         public string Folder {get;}
         string QuickPath=>Path.Combine(Folder,"Quicksave - "+Build+".county");

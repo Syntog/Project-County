@@ -38,6 +38,12 @@ namespace ProjectCounty.Foundation
             var city=MunicipalShape(town.Limits);
             var edge=city[0];
             bool growth=served!=null;
+            // Once the city is filling entire blocks, look for enough depth
+            // to fit a return street and its two rows of lots in one addition.
+            // The compactness, land and access tests still apply to the result.
+            double widthTarget=growth?300:200;
+            if(growth&&town.homes.Count>=100)
+                widthTarget+=Math.Min(150,Math.Sqrt(town.Development.remaining)*34);
             var fronts=new List<(double score,int order,MapPoint start,double dx,double dz,double width,bool road)>();
             for(int i=0;i<edge.Count;i++)
             {
@@ -47,17 +53,17 @@ namespace ProjectCounty.Foundation
                 double length=Math.Sqrt(dx*dx+dz*dz);
                 if(length<36)continue;
                 dx/=length;dz/=length;
-                int count=Math.Min(64,Math.Max(1,(int)Math.Round(length/(growth?300:200))));
+                int count=Math.Min(64,Math.Max(1,(int)Math.Round(length/widthTarget)));
                 double width=length/count;
                 // Surveyed cities use 32-48 short chords around a gently
                 // rounded perimeter. Their vertices are not property lines.
                 // Carry a neighborhood across shallow bends, stopping at a
                 // real corner. Clip the back of the strip to the old boundary.
                 double left=0,right=0;
-                if(growth&&count==1&&width<300)
+                if(growth&&count==1&&width<widthTarget)
                 {
-                    if(Continues(edge[(i+edge.Count-1)%edge.Count],a))left=(300-width)*.5;
-                    if(Continues(b,edge[(i+2)%edge.Count]))right=(300-width)*.5;
+                    if(Continues(edge[(i+edge.Count-1)%edge.Count],a))left=(widthTarget-width)*.5;
+                    if(Continues(b,edge[(i+2)%edge.Count]))right=(widthTarget-width)*.5;
                 }
                 bool Continues(Point64 from,Point64 to)
                 {
@@ -94,7 +100,7 @@ namespace ProjectCounty.Foundation
                         if(town.Limits.Contains(new MapPoint(probe.X+dx*span,probe.Z+dz*span)))score+=100;
                         if(town.Limits.Contains(new MapPoint(probe.X-dx*span,probe.Z-dz*span)))score+=100;
                     }
-                    fronts.Add((score,fronts.Count,p,dx,dz,Math.Min(growth?360:250,width+left+right),access>65));
+                    fronts.Add((score,fronts.Count,p,dx,dz,Math.Min(growth?widthTarget*1.2:250,width+left+right),access>65));
                 }
             }
             fronts.Sort((a,b)=>a.score==b.score?a.order.CompareTo(b.order):b.score.CompareTo(a.score));
@@ -116,7 +122,7 @@ namespace ProjectCounty.Foundation
                 // Stop short of a lake or ridge. A road or a bridge can still
                 // lead to usable frontage on the far bank.
                 int depth=0;
-                int limit=growth?Math.Min(240,Math.Max(120,(int)f.width)):f.road?320:240;
+                int limit=growth?Math.Min((int)(widthTarget*.8),Math.Max(120,(int)f.width)):f.road?320:240;
                 for(int reach=20;reach<=limit;reach+=40)
                 {
                     if(Usable(At(0,reach))||Usable(At(half*.6,reach))||Usable(At(-half*.6,reach)))
@@ -194,6 +200,9 @@ namespace ProjectCounty.Foundation
             bool Usable(MapPoint p)
             {
                 if(!Dry(p,wet))return false;
+                // Even a level, dry field can be outside the buildable
+                // drainage range. Only apply this to automatic expansion.
+                if(growth&&map.World?.Survey is { } atlas&&atlas.Drainage(atlas.Index(p.X,p.Z))<.2f)return false;
                 float h=map.GroundHeight(p);
                 if(wet==null&&map.WaterAt(p.X,p.Z,out float level)!=0&&h<level)return false;
                 return Math.Abs(map.GroundHeight(new MapPoint(p.X+16,p.Z))-h)<3.2f&&
@@ -216,6 +225,7 @@ namespace ProjectCounty.Foundation
         sealed class AnnexationAccess
         {
             internal bool Served;
+            internal int Lots;
             internal PlannedStreet Street;
         }
 
@@ -261,12 +271,18 @@ namespace ProjectCounty.Foundation
                     if(++attempts>8)yield break;
                     yield return 0;
                     var request=PlannedStreet.Surveyed(at.Point,target,null,type);
+                    if(type==RoadType.Arterial)
+                    {
+                        request.type=RoadType.Collector;
+                        request.stagedArterial=true;
+                    }
                     if(!TryStreet(request,expanded,wet,out var street)||street.Road.startRoadId!=path.Road.id||
                         street.Road.startRoadId==street.Road.endRoadId||!Land.Contains(added,street.Road.End)||
                         street.GradePercent>street.Profile.RecommendedGrade+1||
                         !map.Roads.HasStreetRoom(street,48)||!FitsJunctions(street)||LeavesGap(street)||
-                        Major(type)&&!ReservationFree(street.Road.Start,street.Road.End,street.Profile.HalfWidth*2,true))continue;
+                        Major(type)&&!ReservationFree(street.Road.Start,street.Road.End,ReservedWidth(type),true))continue;
                     var plan=PlannedStreet.From(street,"Extend a city street to surveyed frontage",0);
+                    if(type==RoadType.Arterial){plan.type=type;plan.width=ReservedWidth(type);}
                     if(DisplacesCorridor(town,plan))continue;
                     int minimum=TownGrowthRules.Current.tuning.version_one.minimum_street_sites;
                     foreach(var step in Probe(street,path.Road.id,minimum))yield return step;
@@ -284,7 +300,11 @@ namespace ProjectCounty.Foundation
                 var lots=new List<TownHome>();
                 float previous=-100;
                 int tested=0;
-                foreach(var site in LotSites(road,expanded,center,town.LayoutSeed,Math.Max(box.Width,box.Height)))
+                // SurveyStreet mixes the segment ID into its first driveway
+                // offset. Match the expected opening even on this trial road.
+                uint seed=town.LayoutSeed;
+                if(road.Road.id==0)seed^=(uint)map.Roads.NextId;
+                foreach(var site in LotSites(road,expanded,center,seed,Math.Max(box.Width,box.Height)))
                 {
                     if(!box.Contains(site.Edge)||!Land.Contains(added,site.Edge)||
                         fronts.Covers(road,site.Side,site.Travel)||!Dry(site.Edge,wet))continue;
@@ -295,11 +315,14 @@ namespace ProjectCounty.Foundation
                     yield return 0;
                     if(!FitHome(site,expanded,wet,lots,out var home)||!Land.Contains(added,home.Point)||
                         town.Automatic&&Appeal(town.Employers,home.Point,access)<1||
-                        map.IsProcedural&&!map.Suitability.At(home.x,home.z).Buildable||
+                        map.IsProcedural&&!map.Suitability.HousingAt(home.x,home.z).Buildable||
                         map.IsProcedural&&!ValidatePrepared(site,home,wet)||
                         fronts.Overlaps(home.parcel))continue;
                     lots.Add(home);
-                    if(lots.Count>=required){proof.Served=true;yield break;}
+                    if(lots.Count<required)continue;
+                    proof.Served=true;
+                    proof.Lots=lots.Count;
+                    if(town.homes.Count<100||lots.Count>=5)yield break;
                 }
             }
         }

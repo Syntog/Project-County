@@ -420,17 +420,18 @@ namespace ProjectCounty.Foundation
             preparingDisplay=null;
         }
 
-        void DrawPlanning(bool annexation=false)
+        void DrawPlanning(bool annexation=false,bool growth=false)
         {
             var sim=map.Towns;
-            if(!annexation&&!sim.CurrentBlocks)return;
+            if(!annexation&&!growth&&!sim.CurrentBlocks)return;
             bool detail=ShowPropertyDetails,meshUtilization=UseUtilizationMeshes;
             bool drawBlocks=!meshUtilization||planningMask!=(1<<2)||selectedBlockPoint.HasValue;
-            if(!labOpen&&!annexation&&!drawBlocks&&roadside.Count==0)return;
+            if(!labOpen&&!annexation&&!growth&&!drawBlocks&&roadside.Count==0)return;
             GL.Begin(GL.QUADS);
             try
             {
                 if(labOpen){DrawLabPlan(Project,Paint,DrawRings);return;}
+                if(growth){DrawGrowthOverlay(Project,Paint,DrawRings);return;}
                 if(annexation)
                 {
                     if(DrawingExpansion){DrawExpansionOverlay(Project,Paint,DrawRings);return;}
