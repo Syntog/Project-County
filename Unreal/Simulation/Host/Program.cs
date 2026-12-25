@@ -3,11 +3,13 @@ using System.Text;
 using System.Text.Json;
 using ProjectCounty.Foundation;
 
-if (args.Length!=3 || !int.TryParse(args[1],out int parentId)) return 2;
+bool loopback=args.Length==4&&args[3]=="--loopback-test";
+if ((!loopback&&args.Length!=3) || !int.TryParse(args[1],out int parentId)) return 2;
 var session=Path.GetFullPath(args[0]);
 var root=Path.GetFullPath(args[2]);
 Directory.CreateDirectory(session);
 Directory.CreateDirectory(root);
+if (loopback) UnityEngine.Application.UseLoopbackProfile(Path.Combine(root,"TestProfile"));
 using var parent=Process.GetProcessById(parentId);
 using var controller=new CountyController();
 var json=new JsonSerializerOptions { IncludeFields=true, MaxDepth=4 };
@@ -15,6 +17,17 @@ string request=Path.Combine(session,"order.json");
 string answer=Path.Combine(session,"frame.bin");
 string next=answer+".tmp";
 bool Alive()=>!parent.HasExited && !File.Exists(Path.Combine(session,"stop"));
+
+// A Windows rename can make the file visible shortly before the writer's
+// handle closes. Retry only file operations, never the gameplay action.
+void Transfer(Action operation)
+{
+    for(int attempt=0;;attempt++)
+    {
+        try {operation();return;}
+        catch(IOException e) when((e.HResult&0xffff)==32&&attempt<40){Thread.Sleep(5);}
+    }
+}
 
 void Text(BinaryWriter w,string? s)
 {
@@ -49,7 +62,7 @@ void Send(Snapshot s)
             w.Write(a.width); w.Write(a.depth); w.Write(a.height); w.Write(a.yaw); w.Write(a.color);
         }
     }
-    File.Move(next,answer);
+    Transfer(()=>File.Move(next,answer));
 }
 
 // One outstanding order. Rename after closing each file so neither side sees
@@ -62,8 +75,10 @@ try
         try
         {
             if(new FileInfo(request).Length>65536) throw new InvalidDataException("Oversized command");
-            var order=JsonSerializer.Deserialize<Order>(File.ReadAllText(request),json) ?? throw new InvalidDataException();
-            File.Delete(request);
+            string contents="";
+            Transfer(()=>contents=File.ReadAllText(request));
+            var order=JsonSerializer.Deserialize<Order>(contents,json) ?? throw new InvalidDataException();
+            Transfer(()=>File.Delete(request));
             order.saveRoot=root;
             if(order.grid<3 || order.grid>513 || order.span<1 || order.span>4000000 || !double.IsFinite(order.span)) throw new InvalidDataException("Invalid view");
             var snapshot=controller.Handle(order);
@@ -72,7 +87,7 @@ try
         catch(Exception ex)
         {
             File.AppendAllText(Path.Combine(session,"error.log"),ex+Environment.NewLine);
-            File.Delete(request);
+            Transfer(()=>File.Delete(request));
             Send(new Snapshot { ok=false, status="Action failed. "+ex.Message });
         }
     }

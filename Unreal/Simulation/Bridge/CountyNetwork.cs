@@ -16,7 +16,8 @@ public sealed partial class CountyController
         {
             Require(!Session.IsHost&&offline==null,"Disconnect before opening a new session.");
             Require(o.value==0||o.value is >=1 and <=65535&&o.value==Math.Truncate(o.value),"Choose a valid port.");
-            int port=o.value==0?7777:(int)o.value;
+            bool ephemeral=action=="host"&&UnityEngine.Application.LoopbackProfile!=null;
+            int port=o.value==0&&!ephemeral?7777:(int)o.value;
             if(action=="host")
             {
                 Session.Host(port);

@@ -134,8 +134,14 @@ bool FCountyLink::Receive(FCountyFrame& Result)
         return false;
     }
     TArray<uint8> Bytes;
-    if(Len>64*1024*1024 || !FFileHelper::LoadFileToArray(Bytes,*Path) ||
-        !IFileManager::Get().Delete(*Path) || !Decode(Bytes,Result))
+    if(Len<=64*1024*1024 && (!FFileHelper::LoadFileToArray(Bytes,*Path) || !IFileManager::Get().Delete(*Path)))
+    {
+        // Windows can briefly report the frame name while the rename handle
+        // is still open. Retry this same reply next tick, never replay a command.
+        if(FPlatformTime::Seconds()-SentAt>300.)Issue=TEXT("Unable to read the simulation response. Check access to the game save folder.");
+        return false;
+    }
+    if(Len>64*1024*1024 || !Decode(Bytes,Result))
     {
         Issue=TEXT("Invalid simulation response. Restart the game before continuing.");
         return false;

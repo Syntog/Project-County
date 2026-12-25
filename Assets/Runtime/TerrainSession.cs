@@ -273,7 +273,12 @@ namespace ProjectCounty.Foundation
             Stop();
             try
             {
+#if COUNTY_UNREAL
+                var address=UnityEngine.Application.LoopbackProfile==null?IPAddress.Any:IPAddress.Loopback;
+                listener=new TcpListener(address,port);
+#else
                 listener=new TcpListener(IPAddress.Any,port);
+#endif
                 listener.Start(8);
                 var socket=listener;
                 int run=generation;
@@ -301,6 +306,10 @@ namespace ProjectCounty.Foundation
 
         public void Join(string address,int port)
         {
+#if COUNTY_UNREAL
+            if(UnityEngine.Application.LoopbackProfile!=null&&address!="127.0.0.1")
+                throw new ArgumentException("Use the loopback address for local tests.");
+#endif
             Stop();
             generatedRoads.Cancel();
             int run=generation;
@@ -476,6 +485,13 @@ namespace ProjectCounty.Foundation
                 }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
                 else if(message.kind=="water-reset")water?.Replace(null);
+#if COUNTY_UNREAL
+                // Unreal advances the model by explicit game-time deltas. Speed
+                // alone does not account for a stalled renderer or a long tick.
+                else if(message.kind=="county-clock"&&ValidSpeed(message.speed)&&
+                    double.IsFinite(message.simulationSeconds)&&message.simulationSeconds>=0)
+                    Clock.Restore(message.simulationSeconds,message.speed);
+#endif
                 else if(message.kind=="speed"&&ValidSpeed(message.speed))
                 {
                     ApplySimulationSpeed(message.speed);
@@ -1056,6 +1072,21 @@ namespace ProjectCounty.Foundation
         }
 
         static bool ValidSpeed(int speed)=>speed is 0 or 1 or 3 or 5 or 10;
+
+#if COUNTY_UNREAL
+        // Send at most one correction for each client tick, even for large
+        // catch-up steps. A paused session does not need repeated updates.
+        double lastClockSync=-1;
+        int lastClockRate=-1;
+        internal void PublishSimulationTime(double seconds)
+        {
+            if(!IsHost||ready.Count==0||lastClockSync==seconds&&lastClockRate==SimulationSpeed)return;
+            lastClockSync=seconds;
+            lastClockRate=SimulationSpeed;
+            byte[] packet=Encode(new Message{kind="county-clock",simulationSeconds=seconds,speed=SimulationSpeed});
+            foreach(var peer in ready)peer.Send(packet);
+        }
+#endif
 
         void ApplySimulationSpeed(int speed)=>Clock.SetSpeed(speed);
 

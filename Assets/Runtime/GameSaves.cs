@@ -165,8 +165,16 @@ namespace ProjectCounty.Foundation
 #if COUNTY_UNREAL
             =>ReadValidated(entry,current,false);
 
-        // Only the final Unity release whose source is shared with the Unreal host.
-        internal const string UnityRelease="e3e535d7f92642aa9b5f9e59d8e58f32";
+        // Both Unity releases wrote v10 PCW games with the same archive layout.
+        // Format 2 predates build identifiers. Its import is limited to PCW6 in ParseSave.
+        const string UnityLandmark="e3e535d7f92642aa9b5f9e59d8e58f32";
+        const string UnityCityRoads="94dece19b79a4f33bae5a22f22e67951";
+        static bool SupportsUnity(Header h)=>h.format switch
+        {
+            Format=>h.build is UnityLandmark or UnityCityRoads,
+            2=>h.build==null,
+            _=>false
+        };
         internal TerrainMap.SaveFile ReadUnity(Entry entry,TerrainMap current=null)
             =>ReadValidated(entry,current,true);
 
@@ -185,7 +193,7 @@ namespace ProjectCounty.Foundation
             if(Checksum(data)!=header.sha256)
                 throw new InvalidDataException("This save is damaged. Try its previous copy.");
 #if COUNTY_UNREAL
-            var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current,importingUnity);
+            var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current,importingUnity,header.build);
             if(importingUnity&&(header.roads!=file.roads.Length||header.towns!=file.towns.Length||header.farms!=file.farms.Length))
                 throw new InvalidDataException("Unity save counts do not match the contents.");
 #else
@@ -247,11 +255,14 @@ namespace ProjectCounty.Foundation
         {
             var header=JsonUtility.FromJson<Header>(Encoding.UTF8.GetString(ReadEntry(zip,"info.json",4096)));
 #if COUNTY_UNREAL
-            if(header!=null&&(header.format!=Format||header.build!=(importingUnity?UnityRelease:Build)))
-                throw new InvalidDataException(importingUnity?"This archive is not from the supported Unity release.":Incompatible);
-#else
-            if(header!=null&&(header.format!=Format||header.build!=Build))throw new InvalidDataException(Incompatible);
+            if(importingUnity)
+            {
+                if(header!=null&&!SupportsUnity(header))
+                    throw new InvalidDataException("Unsupported Unity build or save format.");
+            }
+            else
 #endif
+            if(header!=null&&(header.format!=Format||header.build!=Build))throw new InvalidDataException(Incompatible);
             if(header==null||!ValidName(header.name)||header.utcTicks<=0||
                 header.utcTicks>DateTime.MaxValue.Ticks||string.IsNullOrEmpty(header.sha256))
                 throw new InvalidDataException("This save has an invalid or unsupported header.");

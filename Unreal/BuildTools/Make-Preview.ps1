@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Packages a retained, locally tested Win64 Shipping stage as a separate preview.
+  Packages a verified Win64 Shipping stage in a separate Windows folder.
 .DESCRIPTION
   Run Test-CountyDiagnostic.ps1 -KeepStage first. Supply that run's Windows
   directory, not the lab archive. The stage must have a matching smoke pass.
@@ -24,6 +24,15 @@ $sim="$game/Simulation"
 $receipt=Join-Path (Split-Path $stageDir -Parent) 'User\Saved\CountyTests\result.txt'
 if(!(Test-Path -LiteralPath $receipt) -or (Get-Content $receipt -Raw) -notmatch '^PASS grid=') {
     throw 'Select the Windows folder from a successful Test-CountyDiagnostic -KeepStage run.'
+}
+$material=(Get-Content -LiteralPath (Join-Path (Split-Path $receipt -Parent) 'material.txt') -Raw).Trim()
+$native=$material -eq '/Game/CountySurface.CountySurface'
+if($native) {
+    foreach($file in 'ProjectCounty\Content\CountySurface.uasset','ProjectCounty\AssetRegistry.bin'){
+        if(!(Test-Path -LiteralPath "$stageDir\$file" -PathType Leaf)){throw "Missing native content $file"}
+    }
+} elseif($material -ne '/Engine/EditorMaterials/Dataflow/DataflowVertexMaterial.DataflowVertexMaterial') {
+    throw "Unverified surface $material"
 }
 $source=Join-Path $PSScriptRoot 'Preview.cs'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -78,14 +87,15 @@ function Add-PreviewFile([string]$file,[string]$relative) {
     $stats.Raw+=$item.Length
 }
 try {
-    # Use only the diagnostic's loose engine tree and this game's runtime. No
-    # executable, map, registry, editor data or saves from the lab are shipped.
+    # A native stage can contain this game's cooked packages. Preview stages
+    # may contain only the engine content and verified shader archives.
     foreach($folder in 'Engine','ProjectCounty') {
         foreach($f in Get-ChildItem -LiteralPath "$stageDir\$folder" -Recurse -File | Sort-Object FullName) {
             $path=$f.FullName.Substring($stageDir.Length+1).Replace('\','/')
             if($path -match '(^|/)(Saved|Intermediate|DerivedDataCache|Logs)/' -or $path.StartsWith("$sim/runtime/")){continue}
             if($path -match 'CountyPlay|\.(pak|ucas|utoc)$' -or
-              ($path -match '^ProjectCounty/Content/' -and $path -notmatch '^ProjectCounty/Content/ShaderArchive-(Global|ProjectCounty)-PCD3D_SM[56]-PCD3D_SM[56]\.ushaderbytecode$')) {
+              ($path -match '^ProjectCounty/Content/' -and $path -notmatch '^ProjectCounty/Content/ShaderArchive-(Global|ProjectCounty)-PCD3D_SM[56]-PCD3D_SM[56]\.ushaderbytecode$' -and
+               !($native -and $path -match '\.(uasset|uexp|ubulk|uptnl|ufont|umap)$'))) {
                 throw "Unexpected content in preview stage: $path"
             }
             Add-PreviewFile $f.FullName $path
@@ -130,7 +140,7 @@ try {
 } finally { $archive.Dispose() }
 $manifest=[ordered]@{
     format=1;id=$archiveHash.Substring(0,24);sha256=$archiveHash;bytes=$zipBytes;files=$stats.Count
-    installedBytes=$stats.Raw;runtime=$runtime;catalogHash=(Get-PreviewHash $catalogBytes);parts=$parts
+    installedBytes=$stats.Raw;runtime=$runtime;material=$material;catalogHash=(Get-PreviewHash $catalogBytes);parts=$parts
 }
 $hash.Dispose()
 $metadata=Join-Path $payload 'package.json'

@@ -1,2 +1,4 @@
 "Play Windows/**" -text -diff
 ProjectCountyLauncher.exe -text -diff
+Unreal/Content/*.uasset -text -diff
+Unreal/*.cmd text eol=crlf

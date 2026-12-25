@@ -11,6 +11,8 @@
 **/bin/
 **/*.user
 /Content/*.uasset
+!/Content/CountySurface.uasset
+/Build/Windows/FileOpenOrder/
 /Content/*.umap
 /Content/__ExternalActors__/
 /Content/__ExternalObjects__/

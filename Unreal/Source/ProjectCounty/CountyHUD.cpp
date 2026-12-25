@@ -3,6 +3,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "HAL/PlatformApplicationMisc.h"
@@ -238,22 +239,38 @@ void ACountyHUD::Tools()
         if(Button(TEXT("Show county boundaries"),L,496,All,32)) {Overlay=TEXT("county");bView=true;}
         break;
     case 6:
-        Label(TEXT("SAVE NAME"),L,135,12,Gold);
+        if(County.Network.StartsWith(TEXT("Guest")))
+        {
+            Paragraph(TEXT("The host manages shared saves. Disconnect under Network to return to your local county and access its saves."),L,135,All,7);
+            break;
+        }
+        Label(TEXT("SAVE NAME    /    CTRL+A TO CLEAR"),L,135,12,Gold);
         Edit(2,Slot,155);
-        if(Button(TEXT("Save as"),L,194,W,32) && !Slot.TrimStartAndEnd().IsEmpty()){ Editing=0; Action(TEXT("save"),TEXT(""),0,Slot); }
+        if(Button(TEXT("Save as"),L,194,W,32))
+        {
+            Editing=0;
+            Slot.TrimStartAndEndInline();
+            if(Slot.IsEmpty()){Editing=2;Message=TEXT("Enter a name for this county.");}
+            else if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
+                Message=TEXT("Choose a new name for your Unreal copy.");
+            else if(County.Saves.ContainsByPredicate([this](const FString& Name){return Name.Equals(Slot,ESearchCase::IgnoreCase);}))
+                bOverwriteConfirm=bReplaceConfirm=true;
+            else Action(TEXT("save"),TEXT(""),0,Slot);
+        }
         if(Button(TEXT("Quick save"),R,194,W,32))Action(TEXT("save"));
-        Label(TEXT("SAVED COUNTIES"),L,246,12,Gold);
+        Label(TEXT("SAVED COUNTIES"),L,235,12,Gold);
         Page=FMath::Clamp(Page,0,FMath::Max(0,(County.Saves.Num()-1)/5));
         for(int32 I=0;I<5 && I+5*Page<County.Saves.Num();++I)
         {
             const FString& Entry=County.Saves[I+5*Page];
-            if(Button(Entry,L,267+33*I,All,29,Entry==Slot)){Slot=Entry; bReplaceConfirm=true;Editing=0;}
+            if(Button(Entry,L,254+31*I,All,28,Entry==Slot)){Slot=Entry; bReplaceConfirm=true;Editing=0;}
         }
-        if(!County.Saves.Num())Label(TEXT("No Unreal saves yet."),L,276,14,Quiet);
-        if(Button(TEXT("Previous"),L,439,W,30))Page=FMath::Max(0,Page-1);
-        if(Button(TEXT("Next"),R,439,W,30))Page++;
-        if(Button(TEXT("Refresh"),L,479,W,30)) Action(TEXT("refresh"));
-        if(Button(TEXT("Load"),R,479,W,30))bReplaceConfirm=true;
+        if(!County.Saves.Num())Paragraph(TEXT("No Unreal saves yet. Choose Show Unity saves below to open an original county read-only."),L,276,All,5);
+        if(Button(TEXT("Previous"),L,411,W,30))Page=FMath::Max(0,Page-1);
+        if(Button(TEXT("Next"),R,411,W,30))Page++;
+        if(Button(TEXT("Refresh"),L,446,W,30)) Action(TEXT("refresh"));
+        if(Button(TEXT("Load"),R,446,W,30) && !Slot.IsEmpty())bReplaceConfirm=true;
+        if(Button(TEXT("Show / hide Unity saves"),L,481,All,30)){Page=0;Action(TEXT("unitysaves"));}
         if(Button(TEXT("Open Unity import folder"),L,515,All,30))
         {
             const FString Folder=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("Counties/Import"));
@@ -386,6 +403,99 @@ void ACountyHUD::HandleMap()
     else Action(Tool,ToolKind,Tool==TEXT("operator")?OperatorId:ToolKind==TEXT("Approve")?ParcelMask:0);
 }
 
+void ACountyHUD::JumpToMap(double U,double V)
+{
+    // Minimap rows are north first. Clamp the visible tile near world edges.
+    Span=FMath::Min(Span,25000.);
+    const double Radius=Span*.5;
+    Centre=FVector2D(FMath::Clamp(U*County.Extent,Radius,County.Extent-Radius),
+        FMath::Clamp((1.-V)*County.Extent,Radius,County.Extent-Radius));
+    Select(TEXT("inspect"));
+    Message=TEXT("Moved to the selected area.");
+    Tilt=57.; bView=true; bExpandedMap=false;
+}
+
+void ACountyHUD::DrawNavigation()
+{
+    const float Size=bExpandedMap?FMath::Min(560.f,FMath::Min(ScreenH-305,ScreenW-605)):210.f;
+    const float Width=Size+20,Height=Size+124;
+    const float X=bExpandedMap?(ScreenW-Width)*.5f:ScreenW-244;
+    const float Y=ScreenH-93-Height;
+    const float Left=X+10,Top=Y+39,Bottom=Top+Size;
+    bOver|=Hover(X,Y,Width,Height);
+    Box(X,Y,Width,Height,Ink);
+    Label(bExpandedMap?TEXT("WORLD MAP    /    Click to travel"):TEXT("WORLD MAP"),Left,Y+12,13,Gold);
+    if(Button(bExpandedMap?TEXT("Close"):TEXT("Expand"),Left+Size-78,Y+6,78,27))
+    {
+        bExpandedMap=!bExpandedMap;
+        if(bExpandedMap)OverviewRoads=-1;
+    }
+    const bool Hot=Hover(Left,Top,Size,Size);
+    if(MiniMap)
+    {
+        DrawTexture(MiniMap.Get(),Left*Unit,Top*Unit,Size*Unit,Size*Unit,0,0,1,1,FLinearColor::White,BLEND_Opaque);
+        auto Project=[&](double East,double North)
+        {
+            return FVector2D(Left+Size*East/County.Extent,Bottom-Size*North/County.Extent);
+        };
+        const FVector2D Dot=Project(Centre.X,Centre.Y);
+        // Project the four view rays onto the focus plane. A minimum footprint
+        // keeps the cursor visible even when a whole town fits in one pixel.
+        FVector2D Lo=Dot-FVector2D(10,7),Hi=Dot+FVector2D(10,7);
+        const double Plane=GamePosition(Centre).Z;
+        auto* PC=GetOwningPlayerController();
+        for(int I=0;I<4;++I)
+        {
+            FVector Eye,Ray;
+            if(!PC->DeprojectScreenPositionToWorld((I&1)?Canvas->SizeX:0,(I&2)?Canvas->SizeY:0,Eye,Ray))continue;
+            const double MaxRange=County.Extent*150.;
+            const double Distance=Ray.Z<-.0001?FMath::Clamp((Plane-Eye.Z)/Ray.Z,0.,MaxRange):MaxRange;
+            const FVector Ground=Eye+Ray*Distance;
+            const auto Corner=Project(County.CX+Ground.X*.01,County.CY+Ground.Y*.01);
+            Lo.X=FMath::Min(Lo.X,Corner.X); Lo.Y=FMath::Min(Lo.Y,Corner.Y);
+            Hi.X=FMath::Max(Hi.X,Corner.X); Hi.Y=FMath::Max(Hi.Y,Corner.Y);
+        }
+        const float A=FMath::Max(Left+2,float(Lo.X)),B=FMath::Max(Top+2,float(Lo.Y));
+        const float C=FMath::Min(Left+Size-2,float(Hi.X)),D=FMath::Min(Bottom-2,float(Hi.Y));
+        auto Outline=[&](float T,FLinearColor Color)
+        {
+            Box(A-T*.5f,B-T*.5f,C-A+T,T,Color); Box(A-T*.5f,D-T*.5f,C-A+T,T,Color);
+            Box(A-T*.5f,B,T,D-B,Color); Box(C-T*.5f,B,T,D-B,Color);
+        };
+        Outline(3,Ink); Outline(1.25f,Paper);
+        const float MX=FMath::Clamp(float(Dot.X),Left+5,Left+Size-5);
+        const float MY=FMath::Clamp(float(Dot.Y),Top+5,Bottom-5);
+        Box(MX-5,MY-5,10,10,Ink); Box(MX-3,MY-3,6,6,Gold);
+        if(Hot && bClick)
+        {
+            bClick=false;
+            JumpToMap((Mouse.X-Left)/Size,(Mouse.Y-Top)/Size);
+        }
+    }
+    else
+    {
+        Box(Left,Top,Size,Size,Control);
+        Label(TEXT("Mapping the region..."),Left+15,Top+Size*.5f-8,14,Paper);
+    }
+    const float Row=Bottom+7;
+    if(Button(TEXT("Full / End"),Left,Row,Size-131,29))
+    {
+        Zoom(County.Extent/Span); Centre=FVector2D(Span*.5,Span*.5); Tilt=89; Heading=-90;
+        bExpandedMap=false;
+    }
+    if(Button(TEXT("-"),Left+Size-127,Row,30,29))Zoom(1.5);
+    if(Button(TEXT("+"),Left+Size-93,Row,30,29))Zoom(1./1.5);
+    if(Button(TEXT("Home"),Left+Size-59,Row,59,29))
+    {
+        Centre=Origin; Span=InitialSpan; Tilt=54; Heading=-90; bView=true; bExpandedMap=false;
+    }
+    const FString Readout=Hot?TEXT("Click to travel"):
+        FString::Printf(TEXT("View  %.2f km"),Span/1000.);
+    Label(Readout,Left,Bottom+42,13,Gold,Size-66);
+    Label(TEXT("North up"),Left+Size-55,Bottom+42,12,Quiet);
+    Label(County.Seed,Left,Bottom+61,12,Quiet,Size);
+}
+
 void ACountyHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -411,15 +521,18 @@ void ACountyHUD::DrawHUD()
         Box(0,0,W,H,FLinearColor(0,0,0,.6f));
         float X=W*.5f-208,Y=H*.5f-98;
         Box(X,Y,416,196,Ink); Box(X,Y,416,3,Gold);
-        Label(bExitConfirm?TEXT("Exit Mil Caminos?"):Panel==6?TEXT("Load saved county?"):TEXT("Create a new county?"),X+22,Y+23,23,Paper);
-        Paragraph(TEXT("Unsaved changes will be lost. Cancel to return to your county and save it first."),X+22,Y+72,370,3,15);
-        if(Button(TEXT("Cancel"),X+22,Y+137,179,36)){bExitConfirm=bReplaceConfirm=false;}
-        if(Button(bExitConfirm?TEXT("Exit"):TEXT("Continue"),X+213,Y+137,179,36,true))
+        const bool Import=Panel==6 && !bExitConfirm && (Slot.StartsWith(TEXT("Unity: ")) || Slot.StartsWith(TEXT("Classic: ")));
+        Label(bExitConfirm?TEXT("Exit Mil Caminos?"):bOverwriteConfirm?TEXT("Replace this save?"):Import?TEXT("Open Unity county?"):Panel==6?TEXT("Load saved county?"):TEXT("Create a new county?"),X+22,Y+19,22,Paper);
+        if(Panel==6 && !bExitConfirm)Label(Slot,X+22,Y+49,14,Gold,370);
+        Paragraph(bOverwriteConfirm?TEXT("The current county will replace the named Unreal save."):Import?TEXT("Your Unity file will stay unchanged. Unsaved progress in the current county will be lost."):TEXT("Unsaved changes will be lost. Cancel to return to your county and save it first."),X+22,Y+74,370,3,15);
+        if(Button(TEXT("Cancel"),X+22,Y+137,179,36)){bExitConfirm=bReplaceConfirm=bOverwriteConfirm=false;}
+        if(Button(bExitConfirm?TEXT("Exit"):bOverwriteConfirm?TEXT("Replace"):TEXT("Continue"),X+213,Y+137,179,36,true))
         {
             if(bExitConfirm)UKismetSystemLibrary::QuitGame(this,GetOwningPlayerController(),EQuitPreference::Quit,false);
+            else if(bOverwriteConfirm)Action(TEXT("save"),TEXT(""),0,Slot);
             else if(Panel==6)Action(TEXT("load"),TEXT(""),0,Slot);
             else Action(TEXT("new"),RegionIds[Profile]);
-            bExitConfirm=bReplaceConfirm=false;
+            bExitConfirm=bReplaceConfirm=bOverwriteConfirm=false;
         }
         bOver=true;return;
     }
@@ -447,20 +560,20 @@ void ACountyHUD::DrawHUD()
         Label(FText::AsNumber(Values[I]).ToString(),W-112,147+23*I,14,Paper,90);
     }
     bOver|=Hover(W-244,78,230,197);
-    Box(W-244,H-241,230,148,Ink);
-    if(Button(TEXT("Full map   /   End"),W-228,H-232,194,30)){Zoom(County.Extent/Span);Tilt=89;Heading=-90;}
-    Label(TEXT("VIEW   /   ")+FString::Printf(TEXT("%.2f km"),Span/1000.),W-228,H-191,13,Gold);
-    if(Button(TEXT("-"),W-228,H-164,43,30))Zoom(1.5);
-    if(Button(TEXT("+"),W-180,H-164,43,30))Zoom(1./1.5);
-    if(Button(TEXT("Home"),W-132,H-164,98,30)){Centre=Origin;Span=InitialSpan;Tilt=54;Heading=-90;bView=true;}
-    Label(County.Seed,W-227,H-122,12,Quiet,198);
-    bOver|=Hover(W-244,H-241,230,148);
+    DrawNavigation();
     Box(0,H-80,W,80,Ink);
-    const int Rates[]={0,1,3,5,10};
-    for(int I=0;I<5;++I)if(Button(I?FString::FromInt(Rates[I])+TEXT("x"):FString(TEXT("Pause")),18+61*I,H-63,57,33,Speed==Rates[I]))Speed=Rates[I];
+    const bool Guest=County.Network.StartsWith(TEXT("Guest"));
+    if(Guest)Label(TEXT("Host controls simulation speed"),18,H-55,15,Gold);
+    else
+    {
+        const int Rates[]={0,1,3,5,10};
+        for(int I=0;I<5;++I)if(Button(I?FString::FromInt(Rates[I])+TEXT("x"):FString(TEXT("Pause")),18+61*I,H-63,57,33,Speed==Rates[I]))Speed=Rates[I];
+    }
     Label(FString::Printf(TEXT("Simulation   %.0f s"),County.Seconds),18,H-23,12,Quiet);
     FString Line=Link.IsBusy()&&Elapsed-LastRequest>.75?TEXT("Working on ")+Link.Pending+TEXT("..."):Message;
     Label(Line,342,H-64,15,bFail?Alert:Paper,W-365);
-    Label(Editing?TEXT("Enter to finish    /    Ctrl+A clear    /    Ctrl+V paste"):TEXT("WASD move     Wheel zoom     Ctrl+click focus     Middle drag orbit     Space pause     Tab HUD     F5 save     F9 load"),342,H-34,12,Quiet,W-365);
+    const TCHAR* Hints=Guest?TEXT("WASD move     Wheel zoom     Ctrl+click focus     Middle drag orbit     Tab HUD     Network to disconnect"):
+        TEXT("WASD move     Wheel zoom     Ctrl+click focus     Middle drag orbit     Space pause     Tab HUD     F5 save     F9 load");
+    Label(Editing?TEXT("Enter to finish    /    Ctrl+A clear    /    Ctrl+V paste"):Hints,342,H-34,12,Quiet,W-365);
     HandleMap();
 }

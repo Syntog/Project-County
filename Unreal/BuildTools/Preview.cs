@@ -12,6 +12,9 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
+// Set the target before the CLR initializes System.IO's path compatibility switches.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 internal static class Preview
 {
     public sealed class Part
@@ -30,6 +33,7 @@ internal static class Preview
         public int files { get; set; }
         public long installedBytes { get; set; }
         public string catalogHash { get; set; }
+        public string material { get; set; }
         public Part[] parts { get; set; }
     }
 
@@ -40,6 +44,10 @@ internal static class Preview
     [STAThread]
     private static int Main(string[] args)
     {
+        // Framework csc targets legacy MAX_PATH behavior by default. The player
+        // contains nested plugin paths and can be installed below a long user name.
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         bool test = args.Length != 0 && args[0] == "--test";
         try
         {
@@ -70,7 +78,7 @@ internal static class Preview
                 string player = Install(players, manifest);
                 Report("Verified " + manifest.files + " player files.");
                 Launch(Path.Combine(player, Binary), user, test);
-                if (test) CheckResult(Path.Combine(user, "Saved"));
+                if (test) CheckResult(Path.Combine(user, "Saved"), manifest.material);
             }
             return 0;
         }
@@ -130,6 +138,10 @@ internal static class Preview
             && !relative.Contains(":") && !relative.Contains("\\"), "Invalid player filename.");
         string path = Path.GetFullPath(Path.Combine(root, relative));
         Require(path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase), "Invalid player path.");
+        // Add the Windows long-path prefix only after canonicalization and
+        // containment checks, and only for the local files that need it.
+        if (path.Length >= 248 && path[1] == ':' && path[2] == '\\')
+            return @"\\?\" + path;
         return path;
     }
 
@@ -241,9 +253,12 @@ internal static class Preview
         }
     }
 
-    private static void CheckResult(string saved)
+    private static void CheckResult(string saved, string expectedMaterial)
     {
         string tests = Path.Combine(saved, "CountyTests");
+        string material = File.ReadAllText(Path.Combine(tests, "material.txt")).Trim();
+        Require(!string.IsNullOrEmpty(expectedMaterial) && material == expectedMaterial, "The installed surface does not match the verified build.");
+        Report("Loaded " + material);
         string result = File.ReadAllText(Path.Combine(tests, "result.txt")).Trim();
         Require(Regex.IsMatch(result, @"^PASS grid=[1-9]\d+ roads=[1-9]\d* population=[1-9]\d* shapes=[1-9]\d*$"),
             "Unreal did not complete the county test: " + result);

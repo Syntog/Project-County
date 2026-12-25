@@ -35,41 +35,60 @@ Select the parcel colors to accept, then click inside the town. An empty selecti
 approves all parcels. **Blocks** previews lot layouts without changing the road network.
 **Farms** creates and divides fields, assigns operators and toggles automatic growth.
 **Network** supports direct connections on a trusted LAN. Save before joining.
-Guests return to their local county on disconnect. Only the host can save a shared county.
+Guests return to their local county on disconnect. Only the host can save a shared
+county or change simulation speed.
 
-## Saves and installation
+### Navigate the world
 
-- The preview unpacks about 621 MiB under `%LOCALAPPDATA%\Mil Caminos\Players\<package id>`.
-  Keep the original package files with the bootstrap. A missing or changed part can
-  prevent installation. The downloaded package and extracted cache use separate space.
-- Preview saves live under `%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\Counties\SaveGames`.
-  Save games are independent of the versioned player files.
-- To try a Unity save, use **Saves → Open Unity import folder**. Copy a complete
-  `.county` file there, select **Refresh**, and open the entry prefixed with
-  **Unity**. Use **Save as** with a new name. The import path never writes to the source.
-- Only complete, seeded PCW saves from Unity build `e3e535d7f92642aa9b5f9e59d8e58f32`
-  are eligible. The importer checks archive structure, build, terrain generator, map and
-  water integrity. Tests used generated fixtures. Keep original saves and use Unity Classic
-  for unseeded maps, other versions or any county that fails validation.
+Click the minimap to jump to another location, or use **Expand** for a larger
+view. The marker shows the current camera area. The base map comes from the
+generated terrain and coastline. The road overlay refreshes as the network
+changes. Fine brush edits are visible in the game view only.
+
+![Expanded map and regional roads](Docs/Navigation.png)
+
+## Open an existing Unity county
+
+1. Save the current game. Open **Saves** and choose **Show / hide Unity saves**.
+   This opt-in list reads the original save folder for the current Windows user.
+   Select an entry labeled **Classic**. The game asks before replacing the active county.
+2. After loading, the game is paused. Review the county. Use **Saves**, enter a new
+   name, then choose **Save as**. The Unity original stays read-only. Replacing a
+   named Unreal save requires confirmation.
+3. Press Space to resume. Old Unity interface preferences and speed settings do
+   not transfer.
+
+If the Unity file is on another PC, use **Open Unity import folder**, copy the
+complete `.county` there and select **Refresh**. These entries are labeled **Unity**.
+Use Unity Classic for unseeded maps and other unsupported saves. Keep the originals.
+
+| Source | Supported saves |
+| --- | --- |
+| City Roads 1.2.1 and the One World Trade Center build | Complete seeded v10 PCW maps with matching format 3 build IDs |
+| Older format 2 without build identifiers | Complete seeded v10 PCW6 maps |
+
+The compatibility tests compare the map, roads, households, farms, jobs, terrain
+edits and water after import and re-save. Water levels can vary by fractions of a
+millimetre when regenerating the simulation. Unknown releases or damaged saves
+should fail without replacing the active game.
+
+- Unity originals live under `%USERPROFILE%\AppData\LocalLow\Project County\Project County Terrain Workshop\SaveGames`.
+- Unreal saves live under `%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\Counties\SaveGames`.
+- The Windows player extracts about 619 MiB under `%LOCALAPPDATA%\Mil Caminos\Players\<package id>`.
+  Keep the compressed package together with its matching executable.
 
 ## Conversion status
 
-The Win64 Shipping executable, development editor module and simulation compile.
-The packaged preview uses the same UE 5.7 engine content and shared shader data
-already cooked for the playable comparison. Its game code, starting county and
-simulation come from this repository. The package runs independently of the lab.
+The Windows player uses the native ProjectCounty Windows cook and a lit
+`/Game/CountySurface` material. The entry map, shader archives, asset registry,
+simulation and runtime ship together. This build is independent of the comparison lab.
 
-A fresh production cook is **still pending**. The editor commandlet did not produce
-`CountySurface.uasset` in the build environment, and the staging tool could not
-write its configuration below the engine installation. The preview uses the built-in
-material palette. The procedural buildings, vegetation, road structures and lighting
-differ from Unity. Classic terrain noise can also differ. The Unity minimap, detailed
-debug and replay tools, specialist workshop panels and full asset set have no exact
-equivalents in this preview.
-
-The released Unity build remains available until a clean cook, input and visual
-comparison, real player save migration and separate-machine multiplayer checks pass.
-The lab's MassEntity and rendering measurements do not measure this game's performance.
+The following work is still open. Classic terrain noise, procedural buildings,
+vegetation, lighting and road structures differ from Unity. Some specialist workshop,
+replay and debug tools are still missing. Two simulation processes have exchanged
+a complete region, player edits and time updates on one PC. Separate PCs, latency
+and mixed Unity and Unreal sessions have not been validated. Keep Unity Classic
+available while comparing input and visuals and testing larger counties.
 
 ## Architecture
 
@@ -92,47 +111,58 @@ The lab's MassEntity and rendering measurements do not measure this game's perfo
 ## Rebuild and test on Windows
 
 Use Visual Studio C++ tools, the Windows SDK, Unreal 5.7 and the x64 .NET 10 SDK.
-Run the following from the `Unreal` directory in PowerShell. Adjust the engine path
-for the workstation. The normal build needs an editor that can run commandlets
-and write the engine staging configuration.
+These commands run in PowerShell from the `Unreal` directory.
 
 ```powershell
 $UE = 'E:\Unreal Engine\UE_5.7'
 .\Build.ps1 -UE $UE -Step All
 ```
 
-The build compiles both targets, creates the lit vertex material, cooks the
-entry map, publishes the model and stages it beside the game. Native builds
-go to `Artifacts\Shipping\Windows` and expect a local .NET 10 runtime.
-Confirm the generated material loads, test the native player and check the
-packaged dependencies before distributing a production build.
+The build compiles the editor and game, cooks the Windows content, publishes
+the simulation, and stages files under the project using the Shipping receipt.
+It checks for the map, material, registry and shader archives even if the editor
+returns exit code zero. It tests the stage, then extracts and launches the
+versioned package with its bundled .NET runtime. Look for **Verified player**
+under `Artifacts\Shipping\Run-*`. Keep `MilCaminos.exe` and `UnrealPlayer` together.
+The script leaves the installed game and repository's published files untouched.
 
-For the tested preview path, the build machine needs the matching Playable
-lab's existing Windows engine cook. The script checks both build versions.
+For separate steps, run `Build.ps1 -Step Editor` and `Build.ps1 -Step Game`.
+Double-click **Cook Native Content.cmd** in a Windows session where Unreal Editor
+can start normally. To use a different engine folder, set `UE_ROOT` first.
+After a successful cook, `Build.ps1 -Step Stage` takes the newest complete
+`Local\NativeCook\Run-*\Windows` folder, or an explicit `-NativeCook` path.
+It performs both launch tests without writing to the engine installation.
 
-```powershell
-.\Build.ps1 -UE $UE -Step Game
-.\Build.ps1 -UE $UE -Step Simulation
-.\BuildTools\Test-CountyDiagnostic.ps1 -UE $UE -KeepStage
-```
+The optional `Archive` step invokes UAT for a conventional .pak archive. It requires
+a writable engine intermediate directory and a locally installed .NET 10 runtime.
+The optional `Preview` step uses the lab's cooked engine assets for diagnostics.
+Only the native build checks for the game's own material.
 
-Supply the newly printed run folder, ending in `Windows` instead of `User`,
-as `-Stage` to `BuildTools\Make-Preview.ps1`. Use a new directory for
-`-Output`. Copy the resulting executable and its matching `UnrealPlayer`
-directory together. Never mix package versions. Test against a new, empty
-scratch folder before replacing the published package.
+### Verification
 
 ```powershell
 dotnet run --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -c Release -- --landscapes --loopback
+dotnet run --project .\Simulation\Multiplayer -c Release -- .\Local\Simulation\CountyHost.exe --regional
 ..\Launcher\Tests\run.ps1
+```
+
+For a compatibility check, supply one or more complete Unity archive paths to
+`dotnet run --project .\Simulation\Compatibility -c Release --`. Add `--classic`
+after the separator to exercise opt-in discovery for originals in the Unity folder.
+Do not commit player data or local test output.
+
+```powershell
 $scratch = Join-Path $env:TEMP ('CountyCheck-' + [Guid]::NewGuid().ToString('N'))
 $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @('--test', ('"{0}"' -f $scratch)) -WindowStyle Hidden -PassThru -Wait
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
+$player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName
 ```
 
-The package test verifies the installed files, renders Cedar Works offscreen
-using Direct3D 12, places a road, raises terrain, advances the clock, writes
-and restores a county, and checks the capture and save archive. It uses
-`TestCounties` in the scratch directory. The Shipping binary also supports
-`-CountyTour` with a separate `-UserDir` for rendered landscape and regional checks.
+The package test verifies all player files and the loaded material, renders
+Cedar Works with Direct3D 12, edits a road and the terrain, advances time and
+restores a save. The gameplay test captures the regional map and exercises
+click-to-travel. Add `-UnitySave` with a list of .county paths to render each
+import, save and reload it in an isolated game directory, compare counts and
+verify the original files are unchanged.

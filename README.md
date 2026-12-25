@@ -4,7 +4,9 @@
 
 Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
-extracts the player. The game opens in Cedar Works. See the
+extracts the player. The game opens in Cedar Works. Use **Saves** and
+**Show / hide Unity saves** to open a supported county read-only. Give it a
+new name under **Save as** to keep an Unreal copy. See the
 [Unreal guide](Unreal/README.md) for controls, save compatibility, build
 instructions and remaining work. `Play Windows\ProjectCounty.exe` still
 runs Unity Classic with its existing saves.

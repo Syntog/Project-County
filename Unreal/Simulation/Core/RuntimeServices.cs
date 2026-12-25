@@ -10,6 +10,15 @@ namespace UnityEngine
     public static class Application
     {
         public static bool isEditor => false;
+        // Opt in before starting any game session. Automated peers use temporary
+        // identities and cannot host or join beyond this machine.
+        internal static string LoopbackProfile { get; private set; }
+        public static void UseLoopbackProfile(string directory)
+        {
+            if (LoopbackProfile!=null || !Path.IsPathFullyQualified(directory))
+                throw new InvalidOperationException("Choose one absolute test profile directory.");
+            LoopbackProfile=Path.GetFullPath(directory);
+        }
         // Portable saves have a distinct compatibility identifier. Leave the
         // original Unity slots untouched and reject mismatched build headers.
         public static string buildGUID => "county-ue5-01";
@@ -28,7 +37,9 @@ namespace UnityEngine
     }
     public static class PlayerPrefs
     {
-        static readonly string Folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MilCaminos","Unreal");
+        static PlayerPrefs() { } // Initialize only on first use, after the optional test profile is selected.
+        static readonly string Folder=Application.LoopbackProfile ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MilCaminos","Unreal");
         static readonly string Filename=Path.Combine(Folder,"Player.json");
         static readonly Dictionary<string,string> Data=Read();
         static Dictionary<string,string> Read()

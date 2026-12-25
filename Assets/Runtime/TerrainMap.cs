@@ -580,7 +580,7 @@ namespace ProjectCounty.Foundation
         public WaterFrame[] Load(string path)=>LoadSave(ParseSave(File.ReadAllText(path),this));
 
 #if COUNTY_UNREAL
-        internal static SaveFile ParseSave(string json,TerrainMap current=null,bool importingUnity=false)
+        internal static SaveFile ParseSave(string json,TerrainMap current=null,bool importingUnity=false,string archiveBuild=null)
 #else
         internal static SaveFile ParseSave(string json,TerrainMap current=null)
 #endif
@@ -590,8 +590,13 @@ namespace ProjectCounty.Foundation
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
             bool seeded=!string.IsNullOrEmpty(file.worldCode);
 #if COUNTY_UNREAL
-            if(importingUnity&&(!seeded||file.version!=SaveVersion||file.mapOnly||file.game==null))
-                throw new InvalidDataException("Import requires a complete seeded PCW game from the supported Unity build.");
+            if(importingUnity)
+            {
+                if(!seeded||file.version!=SaveVersion||file.mapOnly||file.game==null)
+                    throw new InvalidDataException("Import requires a complete seeded PCW game from a supported Unity build.");
+                if(file.build!=archiveBuild)
+                    throw new InvalidDataException("The Unity map and archive build IDs do not match.");
+            }
 #endif
             if(seeded ? file.generator!=SeededGenerator||file.version<SeededMapVersion : file.generator!=GeneratorVersion)
                 throw new InvalidDataException("This save uses an unsupported world generator.");
@@ -599,6 +604,10 @@ namespace ProjectCounty.Foundation
             WorldRecipe recipe=null;
             if(seeded&&(!WorldRecipe.TryParse(file.worldCode,out recipe)||recipe.Code!=file.worldCode))
                 throw new InvalidDataException("Unsupported world seed.");
+#if COUNTY_UNREAL
+            if(importingUnity&&archiveBuild==null&&recipe?.version!=6)
+                throw new InvalidDataException("Only PCW6 worlds are supported for Unity format 2.");
+#endif
             double extent=recipe?.ExtentMetres??Extent;
             int sampleCount=Samples>>(recipe?.RootLevel??0);
             // Version 7 denotes seeded terrain exports and early Cedar Coast full games.
@@ -616,10 +625,9 @@ namespace ProjectCounty.Foundation
             else
             {
 #if COUNTY_UNREAL
-                if(file.version!=SaveVersion||file.build!=(importingUnity?GameSaves.UnityRelease:GameSaves.Build))
-#else
-                if(file.version!=SaveVersion||file.build!=GameSaves.Build)
+                if(!importingUnity)
 #endif
+                if(file.version!=SaveVersion||file.build!=GameSaves.Build)
                     throw new InvalidDataException(GameSaves.Incompatible);
                 if(file.game==null||!file.game.Valid(extent))
                     throw new InvalidDataException("The save contains an invalid camera or simulation clock.");

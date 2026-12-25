@@ -13,6 +13,9 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Crc.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "ProceduralMeshComponent.h"
 
 namespace CountyLandscape
@@ -21,9 +24,8 @@ using Vec = FVector;
 constexpr double Centimetres = 100.;
 constexpr int32 MaxFeatureVertices = 600000;
 
-// A full cook uses CountySurface and draws a single section per component.
-// Keep a small lit palette for diagnostics or missing generated content. The
-// engine's editor-only vertex colour debug materials are absent in Shipping.
+// The two lit vertex materials use one section per component. Keep the
+// swatches for older cooks where neither material was included.
 constexpr int32 Swatches[] = {
     0x85985b,0x779458,0x979f61,0xb2ac6a,0xcaba93,0x587b4b,0x466f44,0x335937,
     0x285069,0x366e88,0x478b90,0x68a5a0,0x325563,0x76a7b4,0xaec7cc,0x364044,
@@ -798,11 +800,22 @@ void FCountyScene::Initialize(AActor* Owner)
     Scene->AddInstanceComponent(Root);
     Root->RegisterComponent();
     auto* Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CountySurface.CountySurface"),nullptr,LOAD_NoWarn);
+    if(!Surface && !FParse::Param(FCommandLine::Get(),TEXT("CountyPalette")))
+    {
+        Surface=LoadObject<UMaterialInterface>(nullptr,
+            TEXT("/Engine/EditorMaterials/Dataflow/DataflowVertexMaterial.DataflowVertexMaterial"),nullptr,LOAD_NoWarn);
+    }
     const bool Palette=Surface==nullptr;
     if (Palette)
     {
         UE_LOG(LogTemp,Warning,TEXT("CountySurface not loaded. Using engine colour fallback."));
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")))
+    {
+        const FString TestDir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
+        IFileManager::Get().MakeDirectory(*TestDir,true);
+        FFileHelper::SaveStringToFile(Surface?Surface->GetPathName():FString(TEXT("MISSING")),*(TestDir/TEXT("material.txt")));
     }
     auto Create=[&](bool Query,bool Cast)
     {

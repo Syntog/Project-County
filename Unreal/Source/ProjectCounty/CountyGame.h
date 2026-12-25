@@ -7,6 +7,7 @@
 #include "CountyGame.generated.h"
 
 class ACameraActor;
+class UTexture2D;
 
 UCLASS()
 class ACountyMode : public AGameModeBase
@@ -51,6 +52,17 @@ private:
     TArray<FVector2D> Boundary;
     FVector2D Municipality=FVector2D::ZeroVector;
     bool bTownPicked=false;
+    UPROPERTY(Transient)
+    TObjectPtr<UTexture2D> MiniMap;
+    bool bExpandedMap=false;
+    bool bOverwriteConfirm=false;
+    bool bMigrationTest=false;
+    int32 ImportedRoads=0, ImportedFarms=0, ImportedResidents=0;
+    int32 OverviewRoads=-1;
+    double NextOverview=0;
+    bool CacheOverview(const FCountyFrame& Frame);
+    void DrawNavigation();
+    void JumpToMap(double U,double V);
     bool bTour=false;
     double TestWait=0;
     void Action(FString ActionName,FString Kind=TEXT(""),double Value=0,const FString& Name=TEXT(""));

@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/Texture2D.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/CommandLine.h"
@@ -33,7 +34,8 @@ void ACountyHUD::BeginPlay()
     PC->SetViewTarget(Viewer.Get());
     Landscape.Initialize(this);
     bTour=FParse::Param(FCommandLine::Get(),TEXT("CountyTour"));
-    bTest=bTour||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
+    bMigrationTest=FParse::Param(FCommandLine::Get(),TEXT("CountyMigrationTest"));
+    bTest=bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
     if(bTest) Speed=0;
     if(Link.Start(bTest))
     {
@@ -82,13 +84,33 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
 
 void ACountyHUD::Select(FString Id,FString Kind)
 {
-    Tool=Id; ToolKind=Kind; bFirst=false; bBend=false; Editing=0; bReplaceConfirm=false;
+    Tool=Id; ToolKind=Kind; bFirst=false; bBend=false; Editing=0; bReplaceConfirm=false; bOverwriteConfirm=false;
     bTownPicked=false; Boundary.Reset();
     ParcelMask=0;
     if(ToolKind==TEXT("Approve")) { Overlay=TEXT("county"); bView=true; }
     if(Id==TEXT("road") || Id==TEXT("measure")) Message=TEXT("Select the first point, then the end. Right click cancels.");
     else Message=TEXT("Click the map to use ")+Id+TEXT(". Right click returns to survey.");
     bFail=false;
+}
+
+bool ACountyHUD::CacheOverview(const FCountyFrame& Frame)
+{
+    if(!Frame.Ok || Frame.Grid<3 || Frame.Grid*Frame.Grid!=Frame.Colors.Num() ||
+        Frame.Seed!=County.Seed || Frame.Extent!=County.Extent) return false;
+    TArray<FColor> Pixels;
+    Pixels.Reserve(Frame.Colors.Num());
+    for(int32 RGB:Frame.Colors)
+        Pixels.Emplace((RGB>>16)&255,(RGB>>8)&255,RGB&255,255);
+    const TConstArrayView64<uint8> Bytes(reinterpret_cast<const uint8*>(Pixels.GetData()),Pixels.Num()*sizeof(FColor));
+    UTexture2D* Texture=UTexture2D::CreateTransient(Frame.Grid,Frame.Grid,PF_B8G8R8A8,NAME_None,Bytes);
+    if(!Texture)return false;
+    Texture->SRGB=true;
+    Texture->Filter=TF_Bilinear;
+    Texture->AddressX=Texture->AddressY=TA_Clamp;
+    Texture->UpdateResource();
+    MiniMap=Texture;
+    OverviewRoads=Frame.Roads;
+    return true;
 }
 
 void ACountyHUD::Pump(float Dt)
@@ -102,6 +124,16 @@ void ACountyHUD::Pump(float Dt)
     FCountyFrame Incoming;
     if(Link.Receive(Incoming))
     {
+        if(Finished==TEXT("overview"))
+        {
+            // Never apply the minimap as the visible landscape or camera.
+            if(!CacheOverview(Incoming))
+            {
+                Message=TEXT("Unable to prepare the overview. ")+Incoming.Status;
+                if(bTest)TestPhase=-1;
+            }
+            return;
+        }
         bFresh=true;
         if(!Incoming.Ok || !Incoming.Status.IsEmpty() || (Finished!=TEXT("tick") && Finished!=TEXT("view")))
         {
@@ -113,6 +145,11 @@ void ACountyHUD::Pump(float Dt)
             bool Reset=!bReady || (Incoming.Ok && (Finished==TEXT("new")||Finished==TEXT("load")||Finished==TEXT("disconnect"))) ||
                 County.Network.StartsWith(TEXT("Guest"))!=Incoming.Network.StartsWith(TEXT("Guest")) ||
                 (Incoming.Network.StartsWith(TEXT("Guest")) && Incoming.Network.Contains(TEXT("Connected")) && !County.Network.Contains(TEXT("Connected")));
+            if(Reset || Incoming.Seed!=County.Seed || Incoming.Extent!=County.Extent)
+            {
+                MiniMap=nullptr; OverviewRoads=-1; NextOverview=0; bExpandedMap=false;
+            }
+            else if(Incoming.Ok && (Finished==TEXT("road") || Finished==TEXT("demolish"))) OverviewRoads=-1;
             County=MoveTemp(Incoming);
             if(Reset)
             {
@@ -122,11 +159,31 @@ void ACountyHUD::Pump(float Dt)
                 Tilt=Finished==TEXT("load")?FMath::Clamp(County.Pitch,21.,89.):54;
                 bReady=true; bFirst=false; bView=false;
                 if(!bTest) {Panel=0; Select(TEXT("inspect")); Message=County.Status; bFail=!County.Ok;}
+                if(Finished==TEXT("load") && County.Ok)
+                {
+                    // Never carry a read-only import label over to a writable save.
+                    Speed=0; TicksDue=0;
+                    if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
+                    {
+                        Slot.Empty();
+                        Message=TEXT("Imported read-only. Paused. Open Saves and enter a new name for your Unreal copy.");
+                    }
+                }
             }
             Landscape.Apply(County);
             SetView();
         }
         if(bTest && bFail) TestPhase=-1;
+    }
+    // Only request the atlas on a new world or a road change. Keep edits and
+    // navigation responsive by yielding to queued actions and throttling growth.
+    if(bReady && Link.Ready() && !Link.IsBusy() && Queue.IsEmpty() && TestPhase>=0 &&
+        (!MiniMap || (!bTest && OverviewRoads!=County.Roads && !bView)) && Elapsed>=NextOverview)
+    {
+        FCountyOrder Request;
+        Request.Action=TEXT("overview");
+        NextOverview=Elapsed+3.;
+        Link.Dispatch(Request);
     }
     if(bTest)RunTest();
     if(Link.IsBusy() || !Link.Ready())return;
@@ -186,21 +243,25 @@ void ACountyHUD::MoveView(double Dt)
     const auto Held=[PC](FKey K){return PC->IsInputKeyDown(K);};
     if(Press(EKeys::Escape))
     {
-        if(bFirst||Tool!=TEXT("inspect"))Select(TEXT("inspect"));
-        else if(bReplaceConfirm)bReplaceConfirm=false;
+        if(bReplaceConfirm){bReplaceConfirm=false;bOverwriteConfirm=false;}
+        else if(bExpandedMap)bExpandedMap=false;
+        else if(bFirst||Tool!=TEXT("inspect"))Select(TEXT("inspect"));
         else if(bHidden)bHidden=false;
         else bExitConfirm=!bExitConfirm;
     }
-    if(bExitConfirm)return;
+    if(bExitConfirm || bReplaceConfirm)return;
     if(Press(EKeys::RightMouseButton))Select(TEXT("inspect"));
     if(Press(EKeys::Tab))bHidden=!bHidden;
-    if(Press(EKeys::SpaceBar))Speed=Speed?0:1;
-    if(Press(EKeys::F5))Action(TEXT("save"));
-    if(Press(EKeys::F9)){Panel=6; bReplaceConfirm=true; Slot=TEXT("Quicksave");}
-    if(Press(EKeys::One))Speed=1;
-    if(Press(EKeys::Two))Speed=3;
-    if(Press(EKeys::Three))Speed=5;
-    if(Press(EKeys::Four))Speed=10;
+    if(!County.Network.StartsWith(TEXT("Guest")))
+    {
+        if(Press(EKeys::SpaceBar))Speed=Speed?0:1;
+        if(Press(EKeys::F5))Action(TEXT("save"));
+        if(Press(EKeys::F9)){Panel=6; bReplaceConfirm=true; Slot=TEXT("Quicksave");}
+        if(Press(EKeys::One))Speed=1;
+        if(Press(EKeys::Two))Speed=3;
+        if(Press(EKeys::Three))Speed=5;
+        if(Press(EKeys::Four))Speed=10;
+    }
     if(Press(EKeys::Home)){Centre=Origin; Span=InitialSpan; Heading=-90; Tilt=54; bView=true;}
     if(Press(EKeys::End)){Zoom(County.Extent/Span); Tilt=89.; Heading=-90.;}
     if(Press(EKeys::R)){Panel=1; Select(TEXT("road"),TEXT("5"));}
@@ -271,6 +332,34 @@ void ACountyHUD::RunTest()
         return;
     }
     if(!bReady||!bFresh||Link.IsBusy()||Queue.Num()||Elapsed<3||Elapsed<TestWait)return;
+    if(bMigrationTest)
+    {
+        // Read one explicitly supplied test copy. Never browse real player folders.
+        IFileManager::Get().MakeDirectory(*Dir,true);
+        switch(TestPhase++)
+        {
+        case 0: Action(TEXT("load"),TEXT(""),0,TEXT("Unity: Fixture.county")); break;
+        case 1:
+            ImportedRoads=County.Roads; ImportedFarms=County.Farms; ImportedResidents=County.Population;
+            if(!MiniMap || County.Seed.IsEmpty()){TestPhase=-1;Message=TEXT("Missing imported landscape");break;}
+            Panel=6;
+            FScreenshotRequest::RequestScreenshot(Dir/TEXT("Imported.png"),false,false);
+            TestWait=Elapsed+1.; break;
+        case 2: Action(TEXT("save"),TEXT(""),0,TEXT("Converted")); break;
+        case 3: Action(TEXT("new"),TEXT("starter")); break;
+        case 4: Action(TEXT("load"),TEXT(""),0,TEXT("Converted")); break;
+        case 5:
+            if(County.Roads!=ImportedRoads || County.Farms!=ImportedFarms || County.Population!=ImportedResidents)
+            {
+                TestPhase=-1; Message=TEXT("Converted county changed on reload"); break;
+            }
+            Action(TEXT("tick"),TEXT(""),2); break;
+        default:
+            FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d residents=%d"),ImportedRoads,ImportedFarms,ImportedResidents),*(Dir/TEXT("migration.txt")));
+            FPlatformMisc::RequestExit(false);
+        }
+        return;
+    }
     if(bTour)
     {
         auto Capture=[&](const TCHAR* Filename)
@@ -289,9 +378,21 @@ void ACountyHUD::RunTest()
             if(County.Farms<1||County.Roads<1){Message=TEXT("Empty region");TestPhase=-1;break;}
             Panel=4; TestWait=Elapsed+1;break;
         case 6:Capture(TEXT("Regional.png"));break;
-        case 7:Span=County.Extent;Centre=FVector2D(Span*.5,Span*.5);Tilt=89;Overlay=TEXT("county");Panel=0;Action(TEXT("view"),Overlay);break;
-        case 8:TestWait=Elapsed+1;break;
-        case 9:Capture(TEXT("Overview.png"));break;
+        case 7:bExpandedMap=true;TestWait=Elapsed+.5;break;
+        case 8:Capture(TEXT("Navigation.png"));break;
+        case 9:
+            JumpToMap(.625,.25);
+            Action(TEXT("view"),Overlay);
+            break;
+        case 10:
+            if(!MiniMap || OverviewRoads!=County.Roads || FMath::Abs(County.CX/County.Extent-.625)>1.e-6 ||
+                FMath::Abs(County.CY/County.Extent-.75)>1.e-6 || County.Span>25000.)
+            {
+                TestPhase=-1; Message=TEXT("Minimap navigation failed"); break;
+            }
+            Span=County.Extent;Centre=FVector2D(Span*.5,Span*.5);Tilt=89;Overlay=TEXT("county");Panel=0;Action(TEXT("view"),Overlay);break;
+        case 11:TestWait=Elapsed+1;break;
+        case 12:Capture(TEXT("Overview.png"));break;
         default:
             FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("tour.txt")));
             FPlatformMisc::RequestExit(false);

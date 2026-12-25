@@ -8,6 +8,7 @@ using ProjectCounty.Foundation;
 // From Simulation/Bridge run dotnet run -c Release --project Tests/CountyBridgeTests.csproj
 // -- --landscapes includes all generation presets. --loopback explicitly exercises LAN play.
 var root=Directory.CreateTempSubdirectory("CountyBridge-");
+UnityEngine.Application.UseLoopbackProfile(Path.Combine(root.FullName,"TestProfile"));
 try
 {
     using var player=new CountyController();
@@ -30,6 +31,16 @@ try
     double x=starter.cx,y=starter.cy;
     var detail=Send(new(){action="inspect",x=x+100,y=y+30}).detail;
     Require(detail.Contains("Payroll")&&detail.Contains("goods"),"Inspect a working processor");
+    var mini=Send(new(){action="overview",span=98765,cx=55000,cy=55000,yaw=20,pitch=60});
+    var resumed=Send(new(){action="view"});
+    // Several starter street classes may share the same pixel at continental scale.
+    int streetPixel=(mini.grid-1-(int)(y/mini.extent*mini.grid))*mini.grid+(int)(x/mini.extent*mini.grid);
+    Require(mini.span==starter.extent&&mini.seed==starter.seed&&mini.roads==starter.roads&&
+        mini.shapes.Count==0&&mini.colors.Contains(0x205572),"Cedar Coast minimap");
+    Require(mini.colors[streetPixel] is 0xff8b73 or 0xffe292 or 0xffb268 or 0xa1c7ff or 0xddb090 or 0xf1f5fc,
+        $"Expected a road at the starter center, received {mini.colors[streetPixel]:x6}");
+    Require(resumed.cx==x&&resumed.cy==y&&resumed.span==starter.span&&resumed.pitch==starter.pitch&&
+        resumed.yaw==starter.yaw&&resumed.seconds==starter.seconds&&resumed.detail==detail,"Minimap moved the camera or reset inspection");
     foreach(string mode in new[]{"elevation","slope","forest","fertility","water","county"})
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
     var raised=Send(new(){action="raise",x=x,y=y-220,radius=80});
@@ -110,6 +121,32 @@ try
     var migration=Send(new(){action="save",name="Migration"});
     var unity=UnityFixture(root,"Migration","Seeded");
     var bytes=File.ReadAllBytes(unity);
+    // Classic discovery is opt-in, local to this controller, and limited to the
+    // Unity save directory inside the disposable test profile.
+    string originals=Path.Combine(root.FullName,"TestProfile","AppData","LocalLow","Project County",
+        "Project County Terrain Workshop","SaveGames");
+    Send(new(){action="unitysaves"});
+    Require(!Directory.Exists(originals),"The Unity scan created an original save folder.");
+    Send(new(){action="unitysaves"});
+    string originalPath=Path.Combine(originals,"Seeded.county");
+    Directory.CreateDirectory(Path.Combine(originals,"Other"));
+    File.Copy(unity,originalPath);
+    File.Copy(unity,originalPath+".bak");
+    File.Copy(unity,Path.Combine(originals,"Other","Nested.county"));
+    const string classicLabel="Classic: Seeded.county";
+    Require(!Send(new(){action="refresh"}).saves.Contains(classicLabel),"Unity originals visible before opt-in.");
+    Send(new(){action="load",name=classicLabel},false);
+    var shown=Send(new(){action="unitysaves"});
+    Require(shown.saves[0]==classicLabel&&shown.saves.Count(v=>v.StartsWith("Classic: "))==1&&
+        shown.saves.Contains("Unity: Seeded.county"),"Unity originals and imported copies must be distinct.");
+    Send(new(){action="load",name="Classic: Other/Nested.county"},false);
+    Send(new(){action="load",name="Classic: ../Seeded.county"},false);
+    var direct=Send(new(){action="load",name=classicLabel});
+    Require(direct.seed==migration.seed&&direct.heights.SequenceEqual(migration.heights),"Open original read-only.");
+    Send(new(){action="save",name=classicLabel},false);
+    Require(!Send(new(){action="unitysaves"}).saves.Contains(classicLabel),"Hide originals on opt-out.");
+    Send(new(){action="load",name=classicLabel},false);
+    Require(File.ReadAllBytes(originalPath).SequenceEqual(bytes),"Original Unity save changed.");
     UnityFixture(root,"Original","Classic");
     UnityFixture(root,"Migration","Unknown",build:"different release");
     UnityFixture(root,"Migration","Damaged",damaged:true);
@@ -132,6 +169,9 @@ try
     {
         var regional=Send(new(){action="regionalroads"});
         Require(regional.roads>0&&regional.farms>0&&regional.seed.EndsWith("-R"),"Starter network");
+        var atlasView=Send(new(){action="overview"});
+        Require(atlasView.seed==regional.seed&&atlasView.roads==regional.roads&&atlasView.extent==regional.extent&&
+            !atlasView.colors.SequenceEqual(mini.colors),"Regional minimap did not replace the previous world");
         var overview=Send(new(){action="view",span=regional.extent,overlay="county"});
         Require(overview.shapes.Count>0&&overview.span==regional.extent,"Regional view");
         Send(new(){action="save",name="Region"});
@@ -147,9 +187,8 @@ try
         using var guest=new CountyController();
         Snapshot Guest(Order order,bool accepted=true)=>Send(order,accepted,guest);
         var local=Guest(new(){action="new",kind="classic"});
-        int port=Random.Shared.Next(48000,60000);
         var host=Send(new(){action="load",name="Original"});
-        Send(new(){action="host",value=port});
+        int port=int.Parse(Send(new(){action="host"}).network.Split('|')[1]);
         Guest(new(){action="join",name="127.0.0.1",value=port});
         void WaitUntil(Func<Snapshot,Snapshot,bool> condition)
         {

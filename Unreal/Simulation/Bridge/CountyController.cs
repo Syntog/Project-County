@@ -67,6 +67,8 @@ public sealed partial class CountyController : IDisposable
         ObjectDisposedException.ThrowIf(disposed,this);
         ArgumentNullException.ThrowIfNull(o);
         string action=(o.action??"").Trim().ToLowerInvariant();
+        // Minimap reads must not move the player's camera, advance time, or clear a pending lot preview.
+        if(action=="overview")return game==null?new Snapshot{ok=false,status="No county loaded."}:CaptureOverview();
         var result=new Snapshot();
         try
         {
@@ -79,7 +81,7 @@ public sealed partial class CountyController : IDisposable
                 RefreshSaves();
             }
             UnityEngine.Time.frameCount++;
-            if(action is not ("sync" or "tick" or "view" or "save" or "refresh"))ClearPlan();
+            if(action is not ("sync" or "tick" or "view" or "save" or "refresh" or "unitysaves"))ClearPlan();
             if(action is "new" or "load" or "regionalroads")
                 Require(game==null||(!Session.IsHost&&offline==null),"Disconnect before changing worlds.");
             if(action=="new")NewGame(o,result);
@@ -203,7 +205,11 @@ public sealed partial class CountyController : IDisposable
         {
             Session.SetSimulationSpeed(0);
             Session.Clock.Restore(game.Seconds,0);
-            if(Session.IsHost)Session.Pump();
+            if(Session.IsHost)
+            {
+                Session.Pump();
+                Session.PublishSimulationTime(game.Seconds);
+            }
             return;
         }
         int speed=rate is 1 or 3 or 5 or 10?(int)rate:1;
@@ -220,27 +226,61 @@ public sealed partial class CountyController : IDisposable
             Session.Pump();
             game.Water.Update();
         }
+        if(Session.IsHost)Session.PublishSimulationTime(game.Seconds);
     }
 
-    const string UnityPrefix="Unity: ";
+    const string UnityPrefix="Unity: ",ClassicPrefix="Classic: ";
+    bool showClassicSaves;
 
-    // Only inspect filenames in the player-managed import folder. Never treat a UI string
-    // as a path, follow directory junctions, or change a Unity archive in place.
-    IEnumerable<GameSaves.Entry> Imports()
+    // Inspect each component from the root before enumerating. A link anywhere
+    // in the chain must not turn a local import into a scan of another folder.
+    static bool PlainDirectory(DirectoryInfo folder)=>
+        (folder.Parent==null||PlainDirectory(folder.Parent))&&folder.Exists&&
+        (folder.Attributes&FileAttributes.ReparsePoint)==0;
+
+    // A label is a lookup key only, never a path. Enumerate again at load time
+    // so a disappeared file or a replacement link cannot reuse a cached path.
+    IEnumerable<GameSaves.Entry> Imports(bool classic)
     {
-        var folder=Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(saves.Folder),"Import"));
-        if((folder.Attributes&FileAttributes.ReparsePoint)!=0)yield break;
-        foreach(var file in folder.EnumerateFiles("*.county",SearchOption.TopDirectoryOnly))
+        DirectoryInfo folder;
+        if(classic)
         {
-            if((file.Attributes&FileAttributes.ReparsePoint)!=0)continue;
-            yield return new GameSaves.Entry{Name=UnityPrefix+file.Name,Path=file.FullName};
+            if(!showClassicSaves)yield break;
+            string profile=UnityEngine.Application.LoopbackProfile??
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if(!Path.IsPathFullyQualified(profile)||profile.StartsWith(@"\\",StringComparison.Ordinal))yield break;
+            folder=new DirectoryInfo(Path.Combine(profile,"AppData","LocalLow","Project County",
+                "Project County Terrain Workshop","SaveGames"));
+        }
+        else
+        {
+            var root=new DirectoryInfo(Path.GetDirectoryName(saves.Folder));
+            if(!PlainDirectory(root))yield break;
+            folder=root.CreateSubdirectory("Import");
+        }
+        FileInfo[] files;
+        try
+        {
+            if(!PlainDirectory(folder))yield break;
+            files=folder.GetFiles("*.county",new EnumerationOptions
+            {
+                RecurseSubdirectories=false,AttributesToSkip=FileAttributes.ReparsePoint,IgnoreInaccessible=true
+            });
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){yield break;}
+        foreach(var file in files.OrderByDescending(f=>f.LastWriteTimeUtc))
+        {
+            if((file.Attributes&FileAttributes.ReparsePoint)!=0||
+                !file.Extension.Equals(".county",StringComparison.OrdinalIgnoreCase))continue;
+            yield return new GameSaves.Entry{Name=(classic?ClassicPrefix:UnityPrefix)+file.Name,Path=file.FullName};
         }
     }
 
     void RefreshSaves()
     {
-        saveNames=saves.List().Where(v=>!v.Backup&&!v.Unreadable).Select(v=>v.Name)
-            .Concat(Imports().Select(v=>v.Name)).Take(4096).ToArray();
+        saveNames=Imports(true).Select(v=>v.Name)
+            .Concat(saves.List().Where(v=>!v.Backup&&!v.Unreadable).Select(v=>v.Name))
+            .Concat(Imports(false).Select(v=>v.Name)).Take(4096).ToArray();
     }
 
     static bool IsQuick(string name)=>string.IsNullOrWhiteSpace(name)||
@@ -273,12 +313,13 @@ public sealed partial class CountyController : IDisposable
         r.status="Saved "+name;
     }
 
-    static bool IsImport(string name)=>name?.Trim().StartsWith(UnityPrefix,StringComparison.OrdinalIgnoreCase)==true;
+    static bool IsClassic(string name)=>name?.Trim().StartsWith(ClassicPrefix,StringComparison.OrdinalIgnoreCase)==true;
+    static bool IsImport(string name)=>IsClassic(name)||name?.Trim().StartsWith(UnityPrefix,StringComparison.OrdinalIgnoreCase)==true;
 
     void Load(Order o,Snapshot r)
     {
         bool importing=IsImport(o.name);
-        var slot=importing?Imports().FirstOrDefault(v=>v.Name.Equals(o.name,StringComparison.OrdinalIgnoreCase)):Slot(o.name);
+        var slot=importing?Imports(IsClassic(o.name)).FirstOrDefault(v=>v.Name.Equals(o.name,StringComparison.OrdinalIgnoreCase)):Slot(o.name);
         Require(slot!=null,"No matching save found.");
         var file=importing?saves.ReadUnity(slot,game?.Map):saves.Read(slot,game?.Map);
         var next=new County(new TerrainMap(manualRoadsOnly:true),slot.Name);
@@ -304,6 +345,13 @@ public sealed partial class CountyController : IDisposable
             case "view":return;
             case "tick":Advance(o.dt,o.value);return;
             case "save":Save(o,r);return;
+            case "unitysaves":
+                showClassicSaves=!showClassicSaves;
+                RefreshSaves();
+                int count=saveNames.Count(IsClassic);
+                r.status=!showClassicSaves?"Unity Classic originals hidden.":count==0?"No Unity Classic saves found.":
+                    $"Unity Classic | {count} read-only {(count==1?"save":"saves")}. Choose Save as to keep an Unreal copy.";
+                return;
             case "refresh":RefreshSaves();r.status="Saves and imports refreshed";return;
             case "clearblock":ClearPlan();r.status="Preview cleared";return;
             case "undo":case "redo":

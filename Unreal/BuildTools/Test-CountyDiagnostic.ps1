@@ -2,11 +2,10 @@
 .SYNOPSIS
   Runs the Shipping player and simulation on an isolated set of engine assets.
 .DESCRIPTION
-  First build Game (Shipping) and Simulation using Build.ps1. This diagnostic
-  requires the same Unreal installation and a successful local Playable lab
-  cook. It stages loose engine content, never the lab game, maps or launcher.
-  No assets are cooked here. This cannot qualify a production package, test
-  /Game/CountySurface or substitute for testing the complete release.
+  Build Game (Shipping) and Simulation using Build.ps1. Pass -NativeCook with
+  the Windows folder produced by Cook Native Content.cmd for the game cook.
+  Omit it for the comparison preview. Both paths stage inside the project.
+  Only a native run can verify the project's own material and shader library.
 .EXAMPLE
   .\Test-CountyDiagnostic.ps1 -UE $env:UE_ROOT -Lab $env:COUNTY_PLAYABLE_LAB
 #>
@@ -14,30 +13,43 @@
 param(
     [string]$UE=$env:UE_ROOT,
     [string]$Lab=$env:COUNTY_PLAYABLE_LAB,
+    [string]$NativeCook,
+    [switch]$PassThru,
     [ValidateRange(30,1200)][int]$TimeoutSeconds=240,
     [switch]$KeepStage
 )
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if(!$UE) {throw 'Set UE_ROOT or pass -UE with the UE installation folder containing Engine.'}
-if(!$Lab) {$Lab=Join-Path $base '..\..\Unreal Engine Testing Lab\Playable'}
 $engine=(Resolve-Path -LiteralPath (Join-Path $UE 'Engine')).Path
-$Lab=(Resolve-Path -LiteralPath $Lab).Path
-$cook=Join-Path $Lab 'Unreal\Saved\Cooked\Windows'
-$manifest=Get-ChildItem -Path "$Lab\Builds\Unreal-*\Windows\Manifest_UFSFiles_Win64.txt" -File |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if(!$manifest -or !(Test-Path -LiteralPath "$cook\Engine\Content\Maps\Entry.umap")) {
-    throw 'Missing the lab Windows engine cook or staging manifest. Pass -Lab pointing to the Playable lab folder.'
+$native=![string]::IsNullOrWhiteSpace($NativeCook)
+if($PassThru -and !$KeepStage){throw '-PassThru requires -KeepStage.'}
+if($native) {
+    $cook=(Resolve-Path -LiteralPath $NativeCook).Path
+    $contentName='ProjectCounty'
+    $run=Split-Path $cook -Parent
+    if((Get-Content -LiteralPath "$run\success.txt" -Raw).Trim() -ne (Split-Path $run -Leaf)) {
+        throw 'Use a completed Windows cook from Cook Native Content.cmd.'
+    }
+    foreach($required in 'ProjectCounty\AssetRegistry.bin','ProjectCounty\Content\CountySurface.uasset') {
+        if(!(Test-Path -LiteralPath "$cook\$required" -PathType Leaf)){throw "Native cook lacks $required"}
+    }
+} else {
+    if(!$Lab) {$Lab=Join-Path $base '..\..\Unreal Engine Testing Lab\Playable'}
+    $Lab=(Resolve-Path -LiteralPath $Lab).Path
+    $cook=Join-Path $Lab 'Unreal\Saved\Cooked\Windows'
+    $contentName='CountyPlay'
+    $labTarget=Get-Content -Raw -LiteralPath "$Lab\Unreal\Binaries\Win64\CountyPlay.target" | ConvertFrom-Json
 }
+if(!(Test-Path -LiteralPath "$cook\Engine\Content\Maps\Entry.umap")){throw "Missing Windows entry map in $cook"}
 $name='ProjectCounty-Win64-Shipping'
 $target=Get-Content -Raw -LiteralPath "$base\Binaries\Win64\$name.target" | ConvertFrom-Json
-$labTarget=Get-Content -Raw -LiteralPath "$Lab\Unreal\Binaries\Win64\CountyPlay.target" | ConvertFrom-Json
 $version=Get-Content -Raw -LiteralPath "$engine\Build\Build.version" | ConvertFrom-Json
 if($target.TargetName -ne 'ProjectCounty' -or $target.Configuration -ne 'Shipping' -or
-    $target.Platform -ne 'Win64' -or $labTarget.Platform -ne 'Win64') {throw 'Expected Win64 Shipping game and Windows lab receipts.'}
+    $target.Platform -ne 'Win64' -or (!$native -and $labTarget.Platform -ne 'Win64')) {throw 'Expected Win64 Shipping receipts.'}
 foreach($field in 'MajorVersion','MinorVersion','PatchVersion','Changelist') {
-    if($target.Version.$field -ne $version.$field -or $labTarget.Version.$field -ne $version.$field) {
-        throw "Unreal version mismatch in $field. Use one engine installation for the lab and game."
+    if($target.Version.$field -ne $version.$field -or (!$native -and $labTarget.Version.$field -ne $version.$field)) {
+        throw "Unreal version mismatch in $field. Use the same engine to compile and cook."
     }
 }
 $simulation=Join-Path $base 'Local\Simulation'
@@ -70,7 +82,7 @@ $process=$null
 $oldTemp=$env:TEMP
 $oldTmp=$env:TMP
 try {
-    Write-Host "Local diagnostic only. Results in $work"
+    Write-Host "Staging $contentName shaders. Results in $work"
     foreach($item in $target.RuntimeDependencies) {
         if($item.Type -notin 'UFS','NonUFS'){continue}
         $tag,$path=$item.Path.Split('/',2)
@@ -80,23 +92,52 @@ try {
             default {throw "Unexpected dependency $($item.Path)"}
         }
     }
-    foreach($row in [IO.File]::ReadLines($manifest.FullName)) {
-        $path=$row.Split([char]9,2)[0]
-        if(!$path.StartsWith('Engine/')){continue}
-        if([IO.File]::Exists((Join-Path $cook $path))) {
-            Copy-CountyDiagnosticFile $cook $path $path
-        } elseif($path -match '\.(uasset|umap|uexp|ubulk|uptnl)$') {
-            throw "Required cooked engine asset is missing: $path"
-        } else {
-            Copy-CountyDiagnosticFile $engine $path.Substring(7) $path
+    # Use the game's receipt and the stock runtime data. No writable Engine
+    # directory or staging manifest from a different project is required.
+    foreach($ini in 'Base','BaseCompat','BaseDeviceProfiles','BaseEngine','BaseGame','BaseGameUserSettings',
+        'BaseHardware','BaseInput','BaseInstallBundle','BaseMaterialExpressions','BaseRuntimeOptions',
+        'BaseScalability','ConfigRedirects','ConsoleVariables','PluginBase','Layouts/DefaultLayout',
+        'Layouts/UE4ClassicLayout','VulkanPC/DataDrivenPlatformInfo','Windows/BaseWindowsEngine',
+        'Windows/BaseWindowsInput','Windows/DataDrivenPlatformInfo','Windows/WindowsGame','Windows/WindowsInput') {
+        Copy-CountyDiagnosticFile $engine "Config/$ini.ini" "Engine/Config/$ini.ini"
+    }
+    foreach($plugin in $target.RuntimeDependencies | Where-Object {$_.Path -like '*.uplugin'}) {
+        if(!$plugin.Path.StartsWith('$(EngineDir)/')){continue}
+        $pluginDir=Split-Path (Join-Path $engine $plugin.Path.Split('/',2)[1]) -Parent
+        foreach($dir in 'Config','Content\Localization') {
+            if(!(Test-Path -LiteralPath "$pluginDir\$dir")){continue}
+            foreach($f in Get-ChildItem -LiteralPath "$pluginDir\$dir" -File -Recurse) {
+                $path=$f.FullName.Substring($engine.Length+1).Replace('\','/')
+                if($path -notmatch '/Config/(Localization/)?[^/]+\.ini$|/Content/Localization/[^/]+/([^/]+\.locmeta|en/[^/]+\.locres)$'){continue}
+                Copy-CountyDiagnosticFile $engine $path "Engine/$path"
+            }
         }
     }
-    # Engine shaders are split between Global and project-named archives.
-    # Mount only these compiled shaders. Never mount the old game's packages.
-    $shaders=Join-Path $cook 'CountyPlay\Content'
+    foreach($asset in 'Engine.locmeta','en/Engine.locres') {
+        Copy-CountyDiagnosticFile $engine "Content/Localization/Engine/$asset" "Engine/Content/Localization/Engine/$asset"
+    }
+    $icu=Join-Path $engine 'Content\Internationalization\English'
+    foreach($file in Get-ChildItem -LiteralPath "$icu\icudt64l" -Recurse -File) {
+        $path=$file.FullName.Substring($icu.Length+1)
+        Copy-CountyDiagnosticFile $icu $path "Engine/Content/Internationalization/$path"
+    }
+    foreach($file in Get-ChildItem -LiteralPath "$cook\Engine" -File -Recurse) {
+        $path=$file.FullName.Substring($cook.Length+1).Replace('\','/')
+        if($path -match '\.(uasset|umap|uexp|ubulk|uptnl|ufont)$|^Engine/GlobalShaderCache-PCD3D_SM[56]\.bin$') {
+            Copy-CountyDiagnosticFile $cook $path $path
+        }
+    }
+    if($native) {
+        Copy-CountyDiagnosticFile $cook 'ProjectCounty/AssetRegistry.bin' 'ProjectCounty/AssetRegistry.bin'
+        foreach($file in Get-ChildItem -LiteralPath "$cook\ProjectCounty\Content" -File -Recurse) {
+            $path=$file.FullName.Substring($cook.Length+1).Replace('\','/')
+            if($path -match '\.(uasset|umap|uexp|ubulk|uptnl|ufont)$'){Copy-CountyDiagnosticFile $cook $path $path}
+        }
+    }
+    $shaders=Join-Path $cook "$contentName\Content"
     foreach($file in Get-ChildItem -LiteralPath $shaders -File -Filter 'ShaderArchive-*.ushaderbytecode') {
-        if($file.Name -notmatch '^ShaderArchive-(CountyPlay|Global)-PCD3D_SM[56]-PCD3D_SM[56]\.ushaderbytecode$'){continue}
-        Copy-CountyDiagnosticFile $shaders $file.Name ('ProjectCounty/Content/'+$file.Name.Replace('CountyPlay','ProjectCounty'))
+        if($file.Name -notmatch "^ShaderArchive-($contentName|Global)-PCD3D_SM[56]-PCD3D_SM[56]\.ushaderbytecode$"){continue}
+        Copy-CountyDiagnosticFile $shaders $file.Name ('ProjectCounty/Content/'+$file.Name.Replace($contentName,'ProjectCounty'))
     }
     foreach($shader in 'ProjectCounty','Global') {
         if(!(Test-Path -LiteralPath "$project\Content\ShaderArchive-$shader-PCD3D_SM6-PCD3D_SM6.ushaderbytecode")) {
@@ -152,7 +193,13 @@ try {
         if($image.Width -lt 640 -or $image.Height -lt 360 -or $colors.Count -lt 16){throw 'Test screenshot was blank or too small.'}
         Write-Host "$result | $($image.Width)x$($image.Height) | $tests"
     } finally { $image.Dispose() }
-    Write-Host 'The diagnostic uses fallback materials. Verify a native cook separately before release.'
+    $material=(Get-Content -LiteralPath "$tests\material.txt" -Raw).Trim()
+    if($native -and $material -ne '/Game/CountySurface.CountySurface'){throw "Native material missing. Loaded $material"}
+    if(!$native -and $material -ne '/Engine/EditorMaterials/Dataflow/DataflowVertexMaterial.DataflowVertexMaterial'){
+        throw "The preview requires a lit vertex material. Loaded $material"
+    }
+    Write-Host "Verified surface $material"
+    if($PassThru){Write-Output $stage}
 } finally {
     $env:TEMP=$oldTemp
     $env:TMP=$oldTmp
