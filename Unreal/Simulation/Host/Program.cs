@@ -3,6 +3,9 @@ using System.Text;
 using System.Text.Json;
 using ProjectCounty.Foundation;
 
+if(args.Length>0 && args[0] is "--lan-check" or "--lan-test" or "--lan-loopback-guest")
+    return LanCheck.Run(args);
+
 bool loopback=args.Length==4&&args[3]=="--loopback-test";
 if ((!loopback&&args.Length!=3) || !int.TryParse(args[1],out int parentId)) return 2;
 var session=Path.GetFullPath(args[0]);

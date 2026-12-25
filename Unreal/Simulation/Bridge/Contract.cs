@@ -28,5 +28,12 @@ namespace ProjectCounty.Foundation
         public float[] heights=[],water=[];
         public int[] colors=[];
         public List<Shape> shapes=new();
+        internal Snapshot WithStatus(string message,bool success=true)
+        {
+            var copy=(Snapshot)MemberwiseClone();
+            copy.status=message;
+            copy.ok=success;
+            return copy;
+        }
     }
 }

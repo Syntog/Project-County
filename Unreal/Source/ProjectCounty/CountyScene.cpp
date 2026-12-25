@@ -766,13 +766,13 @@ struct FDetails
         for (const auto& S : F.Shapes)
         {
             if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") ||
-                S.Type==TEXT("river") || S.Type==TEXT("tree") || S.Type==TEXT("field")) continue;
+                S.Type==TEXT("river") || S.Type==TEXT("tree") || S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
             Place(S);
         }
         for (const auto& S : F.Shapes)
         {
             if (G.Count()>=MaxFeatureVertices) break;
-            if (S.Type==TEXT("field")) Field(S);
+            if (S.Type==TEXT("field") || S.Type==TEXT("yard")) Field(S);
         }
         for (const auto& S : F.Shapes)
         {
@@ -811,7 +811,8 @@ void FCountyScene::Initialize(AActor* Owner)
         UE_LOG(LogTemp,Warning,TEXT("CountySurface not loaded. Using engine colour fallback."));
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
-    if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")))
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
+        FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")))
     {
         const FString TestDir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
         IFileManager::Get().MakeDirectory(*TestDir,true);
@@ -822,6 +823,8 @@ void FCountyScene::Initialize(AActor* Owner)
         auto* Mesh=NewObject<UProceduralMeshComponent>(Scene);
         Scene->AddInstanceComponent(Mesh);
         Mesh->SetupAttachment(Root);
+        // Simulation Z points north. Unreal +Y is south with the default camera.
+        Mesh->SetRelativeScale3D(FVector(1.,-1.,1.));
         Mesh->SetMobility(EComponentMobility::Movable);
         Mesh->SetCanEverAffectNavigation(false);
         Mesh->SetCastShadow(Cast);

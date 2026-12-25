@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -13,6 +14,24 @@ namespace UnityEngine
         // Opt in before starting any game session. Automated peers use temporary
         // identities and cannot host or join beyond this machine.
         internal static string LoopbackProfile { get; private set; }
+        internal static IPAddress CheckAddress { get; private set; }
+        internal static string CheckBuild { get; private set; }
+        public static bool PrivateAddress(IPAddress ip)
+        {
+            byte[] bytes=ip.GetAddressBytes();
+            return bytes.Length==4&&(bytes[0]==10||bytes[0]==172&&bytes[1]>=16&&bytes[1]<=31||
+                bytes[0]==192&&bytes[1]==168);
+        }
+        // Only the interactive check may select a private address. Its game version
+        // and session profile are distinct from ordinary sessions and unit tests.
+        public static void UseCheckProfile(string directory,IPAddress address,Guid hostModule)
+        {
+            if(!address.Equals(IPAddress.Loopback)&&!PrivateAddress(address))
+                throw new ArgumentException("Choose a private IPv4 address.");
+            UseLoopbackProfile(directory);
+            CheckAddress=address;
+            CheckBuild=hostModule.ToString("N")+typeof(Application).Module.ModuleVersionId.ToString("N");
+        }
         public static void UseLoopbackProfile(string directory)
         {
             if (LoopbackProfile!=null || !Path.IsPathFullyQualified(directory))

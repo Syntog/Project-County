@@ -48,14 +48,16 @@ internal static class Preview
         // contains nested plugin paths and can be installed below a long user name.
         AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
-        bool test = args.Length != 0 && args[0] == "--test";
+        bool localCheck = args.Length != 0 && args[0] == "--lan-test";
+        bool interactiveCheck = args.Length == 1 && args[0] == "--lan-check";
+        bool test = localCheck || (args.Length != 0 && args[0] == "--test");
         try
         {
             string root;
             if (test)
             {
                 Require(args.Length == 2 && Regex.IsMatch(args[1], @"^[a-zA-Z]:[\\/]"),
-                    "Usage: MilCaminos.exe --test <new absolute scratch directory>");
+                    "Usage: MilCaminos.exe " + args[0] + " <new absolute scratch directory>");
                 root = Path.GetFullPath(args[1]);
                 Require(!Directory.Exists(root) || Directory.GetFileSystemEntries(root).Length == 0,
                     "Test directory must be empty.");
@@ -64,7 +66,7 @@ internal static class Preview
             }
             else
             {
-                Require(args.Length == 0, "Run MilCaminos.exe without arguments to play.");
+                Require(args.Length == 0 || interactiveCheck, "Run MilCaminos.exe without arguments to play.");
                 root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mil Caminos");
             }
             string players = Directory.CreateDirectory(Path.Combine(root, "Players")).FullName;
@@ -77,6 +79,7 @@ internal static class Preview
             {
                 string player = Install(players, manifest);
                 Report("Verified " + manifest.files + " player files.");
+                if (localCheck || interactiveCheck) return CheckNetwork(Path.Combine(player, Binary), user, localCheck);
                 Launch(Path.Combine(player, Binary), user, test);
                 if (test) CheckResult(Path.Combine(user, "Saved"), manifest.material);
             }
@@ -219,7 +222,7 @@ internal static class Preview
         Require(files == manifest.files && bytes == manifest.installedBytes, "Incomplete player.");
     }
 
-    private static void Launch(string exe, string user, bool test)
+    private static ProcessStartInfo PlayerProcess(string exe, string user, bool test)
     {
         string bin = Path.GetDirectoryName(exe);
         string runtime = Path.Combine(bin, "Simulation", "runtime");
@@ -232,12 +235,50 @@ internal static class Preview
         info.EnvironmentVariables["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         if (test)
         {
-            info.Arguments += " -CountyTest -RenderOffscreen -d3d12 -unattended -nosound -nosplash -windowed -ResX=1600 -ResY=900 -ForceRes";
             info.CreateNoWindow = true;
             info.WindowStyle = ProcessWindowStyle.Hidden;
             foreach (string key in new[] { "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "DOTNET_CLI_HOME" })
                 info.EnvironmentVariables[key] = Directory.CreateDirectory(Path.Combine(user, key)).FullName;
         }
+        return info;
+    }
+
+    private static int CheckNetwork(string exe, string user, bool local)
+    {
+        var info = PlayerProcess(exe, user, local);
+        info.WorkingDirectory = Path.Combine(info.WorkingDirectory, "Simulation");
+        info.FileName = Path.Combine(info.WorkingDirectory, "runtime", "dotnet.exe");
+        info.Arguments = "CountyHost.dll " + (local ? "--lan-test" : "--lan-check");
+        info.RedirectStandardOutput = info.RedirectStandardError = local;
+        Report("Starting packaged multiplayer check.");
+        using (var process = Process.Start(info))
+        {
+            if (!local)
+            {
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(240000))
+            {
+                process.Kill();
+                process.WaitForExit();
+                throw new TimeoutException("The local multiplayer check exceeded four minutes.");
+            }
+            Report(output.Result.Trim());
+            if (error.Result.Length > 0) Report(error.Result.Trim());
+            Require(process.ExitCode == 0 && output.Result.Contains("PASS   Host checks completed.")
+                && output.Result.Contains("PASS   Guest checks completed."),
+                "Packaged multiplayer check failed.");
+            return 0;
+        }
+    }
+
+    private static void Launch(string exe, string user, bool test)
+    {
+        var info = PlayerProcess(exe, user, test);
+        if (test) info.Arguments += " -CountyTest -RenderOffscreen -d3d12 -unattended -nosound -nosplash -windowed -ResX=1600 -ResY=900 -ForceRes";
         Report("Starting " + exe);
         using (var process = Process.Start(info))
         {

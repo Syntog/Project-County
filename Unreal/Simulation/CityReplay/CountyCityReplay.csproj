@@ -1,0 +1,17 @@
+<Project>
+  <!-- Use the core's exact domain sources, resources and math adapters. The
+       replay needs internal planner state, so compile it in this test assembly
+       without adding historical demand switches to the shipping simulation. -->
+  <PropertyGroup>
+    <CheckCore>true</CheckCore>
+    <EnableBridge>false</EnableBridge>
+    <DefineConstants>COUNTY_CAPTURE_SMOKE</DefineConstants>
+  </PropertyGroup>
+  <Import Project="../Core/CountyCore.csproj" />
+  <ItemGroup>
+    <Compile Remove="CheckCore.cs" />
+    <Compile Include="../Core/*.cs" Exclude="../Core/CheckCore.cs" />
+    <Compile Include="$(Game)/CityGrowthReplay.cs;$(Game)/TownSimulation.DevelopmentCheck.cs;$(Game)/TownSimulation.GroundCheck.cs" />
+    <Compile Include="$(Game)/BlockPlanningCheck.cs" />
+  </ItemGroup>
+</Project>

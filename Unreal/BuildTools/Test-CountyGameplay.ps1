@@ -10,7 +10,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$PlayerRoot,
     [string[]]$UnitySave=@(),
-    [switch]$SkipTour
+    [string]$UnityCapture,
+    [switch]$SkipTour,
+    [switch]$Workshop
 )
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -18,7 +20,8 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count){throw 'Select a tour or a save to check.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop){throw 'Select a tour, the workshop or a save to check.'}
+if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
 function Invoke-CountyScenario([string]$name,[string]$source) {
@@ -28,6 +31,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $mode='-CountyTour'
     $result='tour.txt'
     $captures=@('Starter','Mountains','Regional','Navigation','Overview')
+    if($name -eq 'Workshop'){
+        $mode='-CountyWorkshopTest'
+        $result='workshop.txt'
+        $captures=@('BlockLab','Frontage','Housing','Government','Survey','Replay')
+    }
     if($source) {
         $item=Get-Item -LiteralPath $source
         if($item.Extension -ne '.county' -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Expected a regular .county archive.'}
@@ -46,6 +54,30 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     [IO.Directory]::CreateDirectory($test)|Out-Null
     $options=@($mode,'-unattended','-nosound','-nosplash','-windowed','-ResX=1600','-ResY=900',
         '-ForceRes','-RenderOffscreen','-d3d12',('-UserDir="{0}"' -f $test))
+    if($name -eq 'Import-1' -and $UnityCapture){
+        # Restrict reads to two known entries. Never extract paths supplied by the archive.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $UnityCapture).Path)
+        try {
+            $meta=$zip.GetEntry('report.json')
+            $shot=$zip.GetEntry('screenshot.png')
+            if(!$meta -or !$shot -or $meta.Length -gt 8MB -or $shot.Length -gt 64MB){throw 'Expected a Unity debug capture.'}
+            $reader=[IO.StreamReader]::new($meta.Open())
+            try {$camera=$reader.ReadToEnd() | ConvertFrom-Json} finally {$reader.Dispose()}
+            if($camera.mapId -cnotmatch '^PCW[0-9A-Z-]{8,96}$'){throw 'Invalid map code.'}
+            $options+=@('-CountyReference',"-RefMap=$($camera.mapId)")
+            $coords=@{X=$camera.focusX;Z=$camera.focusZ;Yaw=($camera.heading-90)%360;Pitch=$camera.pitch;Span=$camera.range/.31}
+            foreach($key in $coords.Keys){
+                $n=[double]$coords[$key]
+                if([double]::IsNaN($n) -or [Math]::Abs($n) -gt 4000000){throw 'Invalid camera.'}
+                $options+="-Ref$key="+$n.ToString('F7',[Globalization.CultureInfo]::InvariantCulture)
+            }
+            [IO.Directory]::CreateDirectory($screens)|Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($shot,"$screens\Unity.png")
+            $captures+='Reference'
+            $captures+='Arterials'
+        } finally {$zip.Dispose()}
+    }
     $process=Start-Process -FilePath $player -ArgumentList $options -WindowStyle Hidden -WorkingDirectory $bin -PassThru
     try {
         $null=$process.Handle
@@ -78,6 +110,27 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             if($colors.Count -lt 16){throw "Empty $namePart capture."}
         } finally { $image.Dispose() }
     }
+    if($name -eq 'Workshop'){
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $path=Join-Path $saved 'TestCounties\Reports'
+        $archive=Get-ChildItem -LiteralPath $path -Filter 'CountyReport.zip' -Recurse -File
+        $zip=[IO.Compression.ZipFile]::OpenRead($archive.FullName)
+        try {
+            foreach($part in 'report.json','city-development.json','frames.csv','workshop.txt','Snapshot.county','screenshot.png','diagnostic.png'){
+                if($zip.GetEntry($part).Length -lt 10){throw "Missing or empty report entry $part"}
+            }
+        } finally {$zip.Dispose()}
+        $pair=Get-ChildItem -LiteralPath $path -Filter 'Comparison.png' -Recurse -File
+        $image=[Drawing.Bitmap]::new($pair.FullName)
+        try {
+            if($image.Width -ne 3200 -or $image.Height -ne 900){throw 'Wrong size for paired views.'}
+            $changed=0
+            for($j=10;$j -lt 250;$j+=12){for($i=10;$i -lt 300;$i+=12){
+                if($image.GetPixel($i,$j).ToArgb() -ne $image.GetPixel($i+1600,$j).ToArgb()){$changed++}
+            }}
+            if($changed -lt 100){throw 'Expected the HUD to disappear in the second view.'}
+        } finally {$image.Dispose()}
+    }
     Write-Host "$name $status"
 }
 Add-Type -AssemblyName System.Drawing
@@ -85,6 +138,7 @@ $oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldLocal=$env:LOCALAPPDATA;$oldNet=$env:DOT
 try {
     if(Test-Path -LiteralPath "$bin\Simulation\runtime\dotnet.exe"){$env:DOTNET_ROOT="$bin\Simulation\runtime"}
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
+    if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     $index=0
     foreach($file in $UnitySave){$index++; Invoke-CountyScenario "Import-$index" $file}
 } finally {

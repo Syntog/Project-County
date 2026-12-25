@@ -68,6 +68,7 @@ public sealed partial class CountyController : IDisposable
         ArgumentNullException.ThrowIfNull(o);
         string action=(o.action??"").Trim().ToLowerInvariant();
         // Minimap reads must not move the player's camera, advance time, or clear a pending lot preview.
+        if(reviewIndex>=0 || action=="replay")return Review(o,action);
         if(action=="overview")return game==null?new Snapshot{ok=false,status="No county loaded."}:CaptureOverview();
         var result=new Snapshot();
         try
@@ -81,7 +82,7 @@ public sealed partial class CountyController : IDisposable
                 RefreshSaves();
             }
             UnityEngine.Time.frameCount++;
-            if(action is not ("sync" or "tick" or "view" or "save" or "refresh" or "unitysaves"))ClearPlan();
+            if(action is not ("sync" or "tick" or "view" or "save" or "refresh" or "unitysaves" or "report" or "record" or "stoprecord"))ClearPlan();
             if(action is "new" or "load" or "regionalroads")
                 Require(game==null||(!Session.IsHost&&offline==null),"Disconnect before changing worlds.");
             if(action=="new")NewGame(o,result);
@@ -94,7 +95,7 @@ public sealed partial class CountyController : IDisposable
                 if(double.IsFinite(o.cx)&&double.IsFinite(o.cy)&&(o.cx!=0||o.cy!=0))
                     game.Focus=Bound(new(o.cx,o.cy));
                 ApplyCamera(o,game);
-                if(action is not ("tick" or "view" or "sync"))
+                if(action is not ("tick" or "view" or "sync" or "report" or "record" or "stoprecord"))
                 {
                     lastDetail="";
                     inspection=null;
@@ -114,6 +115,11 @@ public sealed partial class CountyController : IDisposable
         long until=Environment.TickCount64+12;
         while(!game.Water.SaveTerrainReady&&Environment.TickCount64<until)game.Water.Update(saving:true);
         Capture(result,o);
+        if(result.ok)
+        {
+            if(action is "new" or "load" or "regionalroads" or "host" or "join" or "disconnect")ResetRecording();
+            if(recording)RecordFrame(result,action);
+        }
         return result;
     }
 
@@ -296,6 +302,16 @@ public sealed partial class CountyController : IDisposable
     {
         Require(!Session.IsGuest,"Only the host can save a session.");
         Require(!IsImport(o.name),"Choose a new name for your Unreal copy.");
+        bool quick=IsQuick(o.name);
+        var target=quick?null:Slot(o.name);
+        string name=quick?"Quicksave":o.name.Trim();
+        WriteArchive(saves,name,target,quick);
+        RefreshSaves();
+        r.status="Saved "+name;
+    }
+
+    void WriteArchive(GameSaves destination,string name,GameSaves.Entry target=null,bool quick=false)
+    {
         var state=new GameState{seconds=game.Seconds,speed=0,focusX=game.Focus.X,focusZ=game.Focus.Z,
             range=(float)game.Span,heading=(float)game.Yaw,pitch=(float)game.Pitch};
         Session.CloseStroke();
@@ -305,12 +321,7 @@ public sealed partial class CountyController : IDisposable
             game.Water.Update(saving:true);
             Require(Environment.TickCount64<deadline,"The water simulation is busy. Try saving again.");
         }
-        bool quick=IsQuick(o.name);
-        var target=quick?null:Slot(o.name);
-        string name=quick?"Quicksave":o.name.Trim();
-        saves.Write(Map,game.Water.CaptureSave(),state,name,target,quick);
-        RefreshSaves();
-        r.status="Saved "+name;
+        destination.Write(Map,game.Water.CaptureSave(),state,name,target,quick);
     }
 
     static bool IsClassic(string name)=>name?.Trim().StartsWith(ClassicPrefix,StringComparison.OrdinalIgnoreCase)==true;
@@ -329,8 +340,10 @@ public sealed partial class CountyController : IDisposable
             next.Seconds=file.game.seconds;
             next.Session.Clock.Restore(next.Seconds,0);
             next.Focus=new MapPoint(file.game.focusX,file.game.focusZ);
-            next.Span=file.game.range;
-            next.Yaw=file.game.heading;
+            // Unity stores eye-to-focus distance and clockwise degrees from
+            // north. Unreal stores the sampled tile width and yaw from east.
+            next.Span=importing?(float)Math.Clamp(file.game.range/.31,28,next.Map.ExtentMetres):file.game.range;
+            next.Yaw=importing?(file.game.heading-90f)%360f:file.game.heading;
             next.Pitch=file.game.pitch;
         }
         catch {next.Dispose();throw;}
@@ -343,6 +356,13 @@ public sealed partial class CountyController : IDisposable
         switch(action)
         {
             case "view":return;
+            case "record":
+                Require(!Session.IsGuest&&!Session.IsHost,"Recording requires an offline county.");
+                ResetRecording(); recording=true;
+                r.status="Recording recent simulation frames. Select Tools to review.";return;
+            case "stoprecord":
+                recording=false; r.status=$"Recorded {history.Count} frames.";return;
+            case "report":WriteReport(o,r);return;
             case "tick":Advance(o.dt,o.value);return;
             case "save":Save(o,r);return;
             case "unitysaves":
@@ -378,11 +398,18 @@ public sealed partial class CountyController : IDisposable
             case "block":PreviewLots(p,o,r);return;
             case "inspect":
                 lastDetail=Inspect(p);inspection=p;surveyedAt=game.Seconds;r.status="Land survey";return;
+            case "area":
             case "measure":
                 var end=Point(o.x2,o.y2);
-                double distance=Math.Sqrt(Math.Pow(p.X-end.X,2)+Math.Pow(p.Z-end.Z,2));
+                var survey=new MapMeasurements(p,end);
+                if(action=="area")
+                {
+                    lastDetail=$"{survey.Acres:N2} acres | {survey.SquareMiles:N4} sq mi | {survey.WidthFeet:N1} x {survey.HeightFeet:N1} ft | {survey.SquareFeet:N0} sq ft | Perimeter {survey.PerimeterFeet:N1} ft";
+                    r.status="Survey area";return;
+                }
+                double distance=survey.Feet*.3048;
                 double rise=Map.Height(end)-Map.Height(p);
-                lastDetail=$"{distance:N1} m   |   {distance/1609.344:F3} mi   |   Rise {rise:F1} m   |   Grade {(distance>0?100*rise/distance:0):F1}%";
+                lastDetail=$"{distance:N1} m | {survey.Feet:N1} ft | {survey.Miles:F3} mi | {survey.Direction} {survey.Bearing:F1} deg | Rise {rise:F1} m | Grade {(distance>0?100*rise/distance:0):F1}%";
                 r.status="Survey distance";return;
             case "town":
                 Require(Session.PlaceTown(p),game.Message??"Town site unavailable.");
@@ -459,7 +486,7 @@ public sealed partial class CountyController : IDisposable
                     int steps=(int)Math.Ceiling(strength/.16f);
                     for(int i=0;i<steps;i++)
                         Session.Sculpt(new TerrainSession.Dab{x=p.X,z=p.Z,mode=mode,radius=radius,
-                            strength=1,seconds=strength/steps,target=Math.Clamp(target,TerrainMap.MinHeight,TerrainMap.MaxHeight)});
+                            strength=o.x2 is >0 and <=1?(float)o.x2:1,seconds=strength/steps,target=Math.Clamp(target,TerrainMap.MinHeight,TerrainMap.MaxHeight)});
                 }
                 finally {Session.FinishSculpt();}
                 r.status=$"{mode} | {radius:N0} m brush";return;
@@ -519,7 +546,11 @@ public sealed partial class CountyController : IDisposable
         }
         var request=RoadRequest.Between(start,end,bend,type:type);
         request.structure=style;
-        request.lift=style==RoadStructure.Bridge?9:style==RoadStructure.Tunnel?11:0;
+        request.lift=style switch {
+            RoadStructure.Bridge=>o.value>0?(float)Math.Clamp(o.value,3,RoadNetwork.MaxLift):9,
+            RoadStructure.Tunnel=>o.value>0?(float)Math.Clamp(o.value,8,RoadNetwork.MaxLift):11,
+            _=>0
+        };
         return request;
     }
 }

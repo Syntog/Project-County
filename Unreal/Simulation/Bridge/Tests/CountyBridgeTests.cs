@@ -43,6 +43,8 @@ try
         resumed.yaw==starter.yaw&&resumed.seconds==starter.seconds&&resumed.detail==detail,"Minimap moved the camera or reset inspection");
     foreach(string mode in new[]{"elevation","slope","forest","fertility","water","county"})
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
+    SurveyChecks.Run(player, root.FullName, starter);
+    WorkshopChecks.Run(player,root.FullName,starter);
     var raised=Send(new(){action="raise",x=x,y=y-220,radius=80});
     Require(!raised.heights.SequenceEqual(starter.heights),"Sculpt height");
     Require(Send(new(){action="undo"}).heights.SequenceEqual(starter.heights),"Undo terrain stroke");
@@ -85,6 +87,7 @@ try
     Send(new(){action="road",kind="5",x=x+250,y=y-490,x2=x+250,y2=y-300});
     Send(new(){action="road",kind="5",x=x+250,y=y-300,x2=x-250,y2=y-300});
     var rectangle=Send(new(){action="road",kind="5",x=x-250,y=y-300,x2=x-250,y2=y-490});
+    BlockLabTests.Check(player,rectangle,x,y);
     Send(new(){action="block",x=x,y=y-340,kind="custom",name="1,12,200,0,0,0,0"},false);
     foreach(var layout in new[]{"auto","compact","suburban","estate","custom"})
     {
@@ -143,6 +146,8 @@ try
     Send(new(){action="load",name="Classic: ../Seeded.county"},false);
     var direct=Send(new(){action="load",name=classicLabel});
     Require(direct.seed==migration.seed&&direct.heights.SequenceEqual(migration.heights),"Open original read-only.");
+    Require(direct.span==migration.span&&direct.yaw==migration.yaw&&direct.pitch==migration.pitch,
+        "Unity distance and north-relative heading should restore the same sampled view.");
     Send(new(){action="save",name=classicLabel},false);
     Require(!Send(new(){action="unitysaves"}).saves.Contains(classicLabel),"Hide originals on opt-out.");
     Send(new(){action="load",name=classicLabel},false);
@@ -219,8 +224,7 @@ static void Require(bool condition,string message)
     if(!condition)throw new InvalidOperationException(message);
 }
 
-// Build disposable archive fixtures from this test's own saves. The release GUID is
-// the only schema difference between these generated PCW games and the Unity build.
+// Convert the release identifier and camera conventions of disposable test saves.
 static string UnityFixture(DirectoryInfo root,string source,string target,string build="e3e535d7f92642aa9b5f9e59d8e58f32",bool damaged=false)
 {
     string path=Path.Combine(root.FullName,"Import",target+".county");
@@ -240,6 +244,9 @@ static string UnityFixture(DirectoryInfo root,string source,string target,string
     var game=Read("map.json");
     header["build"]=build;
     game["build"]=build;
+    var camera=game["game"];
+    camera["range"]=camera["range"].GetValue<float>()*.31f;
+    camera["heading"]=camera["heading"].GetValue<float>()+90f;
     var map=JsonSerializer.SerializeToUtf8Bytes(game);
     header["sha256"]=Convert.ToBase64String(SHA256.HashData(map));
     if(damaged)map[0]=0;

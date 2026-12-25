@@ -4,6 +4,7 @@ public class ProjectCounty : ModuleRules {
         PCHUsage=PCHUsageMode.UseExplicitOrSharedPCHs;
         bUseUnity=false;
         PublicDependencyModuleNames.AddRange(new[]{"Core","CoreUObject","Engine","InputCore","ApplicationCore","Json","Slate","SlateCore","ProceduralMeshComponent","RHI","RenderCore"});
+        PrivateDependencyModuleNames.Add("ImageCore");
         if(target.bBuildEditor)PrivateDependencyModuleNames.AddRange(new[]{"UnrealEd","AssetRegistry"});
         // Prebuilt UE 5.7 game modules reference STL helpers newer than the
         // installed VS 2022 14.38 import library. Use the installed x64 CRT

@@ -49,7 +49,15 @@ public sealed partial class CountyController
         if(offline==null)
         {
             if(action!="sync")return false;
-            if(Session.IsHost)Advance(0,0);
+            if(Session.IsHost)
+            {
+                // Polling the network is not a request to pause the host.
+                Session.Clock.Restore(game.Seconds,Session.SimulationSpeed);
+                Session.Pump();
+                Session.PublishSimulationTime(game.Seconds);
+                if(UnityEngine.Application.CheckBuild!=null)
+                    Require(Session.Status==lastNetworkStatus,Session.Status);
+            }
             return true;
         }
 
@@ -71,10 +79,14 @@ public sealed partial class CountyController
         if(!string.IsNullOrEmpty(game.Message))result.status=game.Message;
         if(action is "tick" or "view" or "sync")return true;
         Require(Session.Ready,"Waiting for the host's world.");
-        Require(action is not ("farm" or "save" or "undo" or "redo" or "rural" or "autofarms" or "operator" or "divide"),
+        // Guests may inspect the replica or forward a supported order to the host.
+        // A new command stays host-only until its multiplayer behavior is defined.
+        if(action is "inspect" or "measure" or "area" or "block" or "clearblock" or "preview")
+            return false;
+        Require(action is "town" or "road" or "demolish" or "factory" or "plaza" or "grocery" or "tower" or
+            "municipal" or "raise" or "lower" or "flatten" or "smooth" or "water",
             "Only the host can perform this action.");
-        if(action is "town" or "road" or "demolish" or "factory" or "plaza" or "grocery" or "tower" or "municipal")
-            game.Message="Sent to host";
+        game.Message="Sent to host";
         return false;
     }
 

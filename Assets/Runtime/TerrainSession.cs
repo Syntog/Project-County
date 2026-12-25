@@ -50,6 +50,10 @@ namespace ProjectCounty.Foundation
         [Serializable] sealed class Message
         {
             public int version,worldRevision;
+#if COUNTY_UNREAL
+            [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public string checkBuild;
+#endif
             public string kind;
             public Dab dab;
             public TerrainMap.SavedSample[] samples;
@@ -274,7 +278,8 @@ namespace ProjectCounty.Foundation
             try
             {
 #if COUNTY_UNREAL
-                var address=UnityEngine.Application.LoopbackProfile==null?IPAddress.Any:IPAddress.Loopback;
+                var address=UnityEngine.Application.CheckAddress??
+                    (UnityEngine.Application.LoopbackProfile==null?IPAddress.Any:IPAddress.Loopback);
                 listener=new TcpListener(address,port);
 #else
                 listener=new TcpListener(IPAddress.Any,port);
@@ -290,8 +295,17 @@ namespace ProjectCounty.Foundation
                         while(true)
                         {
                             TcpClient client=await socket.AcceptTcpClientAsync();
+#if COUNTY_UNREAL
+                            if(UnityEngine.Application.CheckAddress!=null&&
+                                (client.Client.RemoteEndPoint is not IPEndPoint remote||
+                                !(IPAddress.IsLoopback(remote.Address)||UnityEngine.Application.PrivateAddress(remote.Address))))
+                            {client.Close();continue;}
+#endif
                             incoming.Enqueue(()=>{
                                 if(run!=generation||peers.Count>=7){client.Close();return;}
+#if COUNTY_UNREAL
+                                if(UnityEngine.Application.CheckAddress!=null&&peers.Count>0){client.Close();return;}
+#endif
                                 var peer=new Peer(client,++nextPeerNumber);
                                 peers.Add(peer);
                                 Start(peer,run);
@@ -307,8 +321,9 @@ namespace ProjectCounty.Foundation
         public void Join(string address,int port)
         {
 #if COUNTY_UNREAL
-            if(UnityEngine.Application.LoopbackProfile!=null&&address!="127.0.0.1")
-                throw new ArgumentException("Use the loopback address for local tests.");
+            if(UnityEngine.Application.LoopbackProfile!=null&&
+                address!=(UnityEngine.Application.CheckAddress??IPAddress.Loopback).ToString())
+                throw new ArgumentException("The session address does not match this check.");
 #endif
             Stop();
             generatedRoads.Cancel();
@@ -367,6 +382,14 @@ namespace ProjectCounty.Foundation
         static byte[] Encode(Message message)
         {
             message.version=ProtocolVersion;
+#if COUNTY_UNREAL
+            if(UnityEngine.Application.CheckBuild!=null)
+            {
+                // Reject test peers in the live game before any game action.
+                message.version=-ProtocolVersion;
+                if(message.kind is "hello" or "reset")message.checkBuild=UnityEngine.Application.CheckBuild;
+            }
+#endif
             return Encoding.UTF8.GetBytes(JsonUtility.ToJson(message));
         }
 
@@ -384,9 +407,18 @@ namespace ProjectCounty.Foundation
             try
             {
                 var message=JsonUtility.FromJson<Message>(Encoding.UTF8.GetString(packet));
+#if COUNTY_UNREAL
+                string checkBuild=UnityEngine.Application.CheckBuild;
+                if(message==null||message.version!=(checkBuild==null?ProtocolVersion:-ProtocolVersion)||
+                    (message.kind is "hello" or "reset")&&message.checkBuild!=checkBuild)
+#else
                 if(message==null||message.version!=ProtocolVersion)
+#endif
                 {
                     if(peer==host)Status="Both players need the same game version.";
+#if COUNTY_UNREAL
+                    else if(checkBuild!=null)Status="Use the multiplayer check from the same game build on both PCs.";
+#endif
                     peer.Dispose();return;
                 }
                 if(message.kind is "debug-ping" or "debug-pong")
@@ -1354,6 +1386,9 @@ namespace ProjectCounty.Foundation
             waterOrder.Clear();
             Array.Clear(pendingTerrainEdits,0,pendingTerrainEdits.Length);
             lastSentTerrainEdit=lastAppliedTerrainEdit=nextDebugProbe=0;
+#if COUNTY_UNREAL
+            lastClockSync=lastClockRate=-1;
+#endif
             ApplySimulationSpeed(localSpeed);
             if(water!=null)water.PublishFrames=false;
             water?.SetAuthority(true);

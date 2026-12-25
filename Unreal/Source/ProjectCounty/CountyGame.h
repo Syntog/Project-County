@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "CountyScene.h"
 #include "CountyLink.h"
+#include "CountyLab.h"
 #include "CountyGame.generated.h"
 
 class ACameraActor;
@@ -47,7 +48,26 @@ private:
     bool bBend=false;
     int32 Generation[11]={50,50,50,50,50,50,50,50,50,50,50};
     bool bRegional=true, bUnrestricted=false, bSettings=false;
-    FString Layout=TEXT("7,1,25,2,25,25,20");
+    int32 SurveyPage=0, ResumeSpeed=1, LabSpeed=0;
+    double LastTick=0, BrushStrength=1, BridgeHeight=9, TunnelDepth=11, FlattenLevel=0;
+    bool bLevel=false,bMeasured=false,bLabPaused=false;
+    FVector2D MeasureStart=FVector2D::ZeroVector, MeasureEnd=FVector2D::ZeroVector, PressAt=FVector2D::ZeroVector;
+    FCountyLab Lab;
+    void LabTools();
+    void LabPick();
+    void SurveyTools();
+    void SwitchPanel(int32 Index);
+    void DrawMeasure();
+    void DiagnosticTools();
+    void BeginCapture(bool bPair);
+    void UpdateCapture();
+    void TestTools();
+    int32 CapturePhase=0;
+    bool bToolsTest=false,bIncludeWorld=false,bPairOnly=false,bRecording=false,bReplay=false;
+    FString Note,CaptureFolder,ReportId;
+    double CaptureStart=0;
+    TArray<float> FrameTimes;
+    int32 FrameIndex=0;
     FString Recipe() const;
     TArray<FVector2D> Boundary;
     FVector2D Municipality=FVector2D::ZeroVector;
@@ -58,6 +78,7 @@ private:
     bool bOverwriteConfirm=false;
     bool bMigrationTest=false;
     int32 ImportedRoads=0, ImportedFarms=0, ImportedResidents=0;
+    double ImportedYaw=0,ImportedPitch=0;
     int32 OverviewRoads=-1;
     double NextOverview=0;
     bool CacheOverview(const FCountyFrame& Frame);

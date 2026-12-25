@@ -54,11 +54,15 @@ public sealed partial class CountyController
         }
         output.detail=lastDetail;
         string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
-        Terrain(output,window,(mode??"").ToLowerInvariant());
-        Buildings(output.shapes,window);
+        mode=(mode??"").ToLowerInvariant();
+        Terrain(output,window,mode);
+        bool analysis=SurveyLayer(output,window,mode);
+        Buildings(output.shapes,window,mode=="" && sourceBlock==null && span<=26000);
         Roads(output.shapes,window,span);
-        Farmland(output.shapes,window,span);
-        if(string.Equals(mode,"county",StringComparison.OrdinalIgnoreCase))ShowProposals(window,output.shapes);
+        if(mode is "roadnet" or "structures")RoadDiagnostic(output,window,mode);
+        if(!analysis)Farmland(output.shapes,window,span);
+        if(mode=="county")ShowProposals(window,output.shapes);
+        if(mode=="streets")ShowStreetPlans(window,output.shapes);
         if(sourceBlock!=null)
         {
             if(sourceBlock.Revision!=blockRevision||Map.Roads.Revision!=roadRevision||!Map.Towns.Blocks.Contains(sourceBlock))ClearPlan();
@@ -68,7 +72,7 @@ public sealed partial class CountyController
                 output.detail=planSummary;
             }
         }
-        if(span<=16000)Forest(output.shapes,window,span);
+        if(!analysis&&span<=16000)Forest(output.shapes,window,span);
     }
 
     void Terrain(Snapshot s,Window area,string mode)
@@ -140,12 +144,8 @@ public sealed partial class CountyController
             case "elevation":return height<0?0x367e98:height<500?Blend(0x348271,0xb6b868,height/500):Blend(0xb6b868,0xfaf6eb,(height-500)/1400);
             case "forest":return Blend(0xc6c689,0x155341,Map.Woodland(p.X,p.Z));
             case "water":return Map.WaterKind(p.X,p.Z)!=0?0x3377a6:0xb9bca3;
-            case "county":
-                var area=Map.Jurisdictions.CityAt(p)??Map.Jurisdictions.CountyAt(p);
-                if(area==null)return 0x889991;
-                int hash=17;
-                foreach(char ch in area.Id)hash=unchecked(hash*31+ch);
-                return Blend((int)(Hash(hash,11)&0xffffff),area.IsCity?0xffce70:0xf4edd2,.40);
+            case "county" or "government" or "city" or "rural" or "state" or "nation":
+                return GovernmentColor(p,mode);
         }
         if(height<1.5)return 0xc5b996;
         float cover=Map.Woodland(p.X,p.Z);

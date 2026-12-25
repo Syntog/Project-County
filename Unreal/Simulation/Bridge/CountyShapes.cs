@@ -4,7 +4,10 @@ using System.Collections.Generic;
 namespace ProjectCounty.Foundation;
 public sealed partial class CountyController
 {
-    void Buildings(List<Shape> shapes,Window view)
+    // A changed boundary replaces the ring array. Let the cache follow its lifetime.
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,List<Shape>> yards=new();
+
+    void Buildings(List<Shape> shapes,Window view,bool showLots)
     {
         foreach(var work in Map.Towns.Workplaces)
         {
@@ -57,6 +60,18 @@ public sealed partial class CountyController
         }
         void Add(TownHome h,string type,double width,double depth,double height,int color)
         {
+            if(showLots&&h.parcel?.boundary is {Length:>0}&&shapes.Count<65000)
+            {
+                if(!yards.TryGetValue(h.parcel.boundary,out var triangles))
+                {
+                    triangles=new();
+                    int ground=type is "house" or "building"
+                        ?Blend(0x62844d,0xabb55a,(Hash((int)h.x,(int)h.z)%17)/16.0):0x938e79;
+                    DrawLand(FarmPlotGeometry.Paths(h.parcel.boundary),ground,triangles,"yard");
+                    yards.Add(h.parcel.boundary,triangles);
+                }
+                shapes.AddRange(triangles);
+            }
             shapes.Add(new Shape{type=type,x=h.x,y=h.z,z=Map.Height(h.Point),width=width,
                 depth=depth,height=height,yaw=-h.heading,color=color});
         }

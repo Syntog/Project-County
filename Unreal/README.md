@@ -25,8 +25,10 @@ Cedar Works and Classic are fixed maps.
 | Pan and orbit | WASD or Shift + middle drag to pan. Middle drag to orbit. Q and E rotate. |
 | Change scale | Wheel to zoom, Ctrl + click to focus, End for the full map, Home for the starting view |
 | Build roads | R, then select endpoints. Hold left Shift to continue. Custom bends use three points. |
-| Inspect and measure | Right click to cancel and inspect, M to measure between two points |
-| Shape land | Choose a terrain tool, adjust the radius with [ and ], then hold the left button |
+| Inspect and measure | O opens Survey, L opens land suitability and G opens government. M measures distance. Shift + M measures area. |
+| Shape land | Choose a terrain tool, adjust the radius with [ and ], then hold the left button. Shift reverses raising and lowering. Ctrl + Z and Ctrl + Y undo and redo. |
+| Road structures | Select a bridge or tunnel and adjust height or depth with Page Up and Page Down. |
+| Workshop | F8 toggles Blocks. F7 or Shift + F9 opens Tools. F10 takes a pair of screenshots. |
 | Change time | Space to pause or resume, keys 1–4 for 1×, 3×, 5× and 10× |
 | Manage a game | F5 to quicksave, F9 to confirm quickload, Tab to hide controls, Esc for exit options |
 
@@ -37,6 +39,58 @@ approves all parcels. **Blocks** previews lot layouts without changing the road 
 **Network** supports direct connections on a trusted LAN. Save before joining.
 Guests return to their local county on disconnect. Only the host can save a shared
 county or change simulation speed.
+
+### Survey land and plan streets
+
+Choose **Survey** and mark a point on the map. The **Use** tab compares six
+land uses. **Area** considers the surroundings, **Site** considers the spot, and
+**Blend** combines 65% area with 35% site. The preview interpolates a grid of
+samples. Click the location to get a direct model reading. **Gov** shows the
+responsible authorities and totals. **Growth** shows demand, neighborhoods,
+subdivisions, street plans, arterial routes and future widening. Select one layer
+at a time. The arterial layer uses dashed lines for planned routes.
+
+**Land** includes distance, bearing, grade and rectangular area. Drag across the
+map or select two endpoints. Right-click to clear the measurement. Choose
+**More layers** for roads, structures, farm parcels, city phases, water depth
+and shoreline. Under **Terrain**, choose **Sample flatten height** and click
+the ground once to lock a target elevation. The strength slider affects
+sculpting. Water pours still add 10,000 cubic metres.
+
+### Compare lots
+
+Open **Blocks** and click inside a closed road block. Single-player time pauses
+until you leave. Edit the lot rules, switch off unwanted frontage in **Roads**
+and review access, overlap and shape under **Checks**. **Pin A** retains a
+layout on this block. Edit B and switch between A and B to compare. This tool
+previews lots without transferring ownership or constructing homes.
+
+![Block Lab lot comparison](Docs/BlockLab.png)
+
+**Files** has four starting layouts and eight personal slots. Use **Copy JSON**
+and **Paste JSON** to exchange version 1 settings with Unity Block Lab. Road
+exclusions are specific to the original block and do not transfer. The numbered
+presets live under <code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\BlockLab</code>.
+
+### Replay and capture
+
+In an offline county choose **Tools**, then **Record**. Play normally and return
+to **Tools** to stop or review. The recorder holds the most recent 180 simulation
+views, subject to a 48 MiB estimated memory budget. Use the arrow keys or
+the controls to step through them. Edits are disabled during review. Esc
+returns to the live county, paused. Press Space to resume. Starting a new
+recording, loading or creating a county, connecting or quitting clears history.
+
+**F10** creates a side-by-side image with and without controls. **Capture ZIP**
+includes both views, camera and map metadata, a town summary, frame timings
+and your optional note. A game save is included only if you turn on **Include
+save**. **Open reports folder** opens the local reports under
+<code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\Counties\Reports</code>. Review
+any visible names, notes and save data before sharing a report.
+
+Use <code>Play Windows\Check Multiplayer.cmd</code> to check the installed
+simulation with a second PC or a local guest. See the
+[multiplayer instructions](Simulation/Multiplayer/README.md).
 
 ### Navigate the world
 
@@ -83,12 +137,14 @@ The Windows player uses the native ProjectCounty Windows cook and a lit
 `/Game/CountySurface` material. The entry map, shader archives, asset registry,
 simulation and runtime ship together. This build is independent of the comparison lab.
 
-The following work is still open. Classic terrain noise, procedural buildings,
-vegetation, lighting and road structures differ from Unity. Some specialist workshop,
-replay and debug tools are still missing. Two simulation processes have exchanged
-a complete region, player edits and time updates on one PC. Separate PCs, latency
-and mixed Unity and Unreal sessions have not been validated. Keep Unity Classic
-available while comparing input and visuals and testing larger counties.
+Classic terrain noise, procedural buildings, vegetation, lighting and road structures
+still differ from Unity. Imported Unity camera angles and distance convert to
+Unreal yaw and tile span. Current world generation can produce a different road
+number or frontage at a historical coordinate. The [city replay tests](Simulation/CityReplay/README.md)
+describe the two known differences and preserve the original strict checks.
+Two separate processes have exchanged a complete region, edits and time updates
+on one PC. Two physical PCs, network latency and mixed Unity and Unreal sessions
+remain unverified. Keep Unity Classic available for unsupported saves and comparisons.
 
 ## Architecture
 
@@ -143,6 +199,7 @@ Only the native build checks for the game's own material.
 ```powershell
 dotnet run --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -c Release -- --landscapes --loopback
 dotnet run --project .\Simulation\Multiplayer -c Release -- .\Local\Simulation\CountyHost.exe --regional
+dotnet run --project .\Simulation\CityReplay -c Release -- -all
 ..\Launcher\Tests\run.ps1
 ```
 
@@ -157,7 +214,7 @@ $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
-.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Workshop
 ```
 
 The package test verifies all player files and the loaded material, renders
@@ -165,4 +222,14 @@ Cedar Works with Direct3D 12, edits a road and the terrain, advances time and
 restores a save. The gameplay test captures the regional map and exercises
 click-to-travel. Add `-UnitySave` with a list of .county paths to render each
 import, save and reload it in an isolated game directory, compare counts and
-verify the original files are unchanged.
+verify the original files are unchanged. The workshop check tests lot presets,
+land and government views, area measurements, replay, a ZIP with an optional
+save and the two different sides of the comparison image.
+
+For a camera comparison, pass <code>-UnityCapture</code> with a Unity debug ZIP
+from the world code of the **first** supplied Unity save. The test extracts
+the reference screenshot, reads its camera and captures the corresponding
+Unreal view with and without the arterial overlay. Look under
+<code>Local\Gameplay\Run-*\Import-1\Saved\CountyTests</code> for
+<code>Unity.png</code>, <code>Reference.png</code> and <code>Arterials.png</code>.
+An earlier capture may show less growth than a later save of the same map.
