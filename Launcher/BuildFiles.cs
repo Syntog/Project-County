@@ -75,8 +75,9 @@ namespace ProjectCounty.Launcher
                 bytes += entry.Size.Value;
                 files.Add(entry);
             }
-            if (!Required.All(path => files.Any(e => e.Path == path)))
-                throw new InvalidDataException("The Windows package is missing required Unity files.");
+            if (!Required.All(path => files.Any(e => e.Path == path)) &&
+                !UnrealRequired.All(path => files.Any(e => e.Path == path)))
+                throw new InvalidDataException("The Windows package is missing required player files.");
             return files;
         }
 

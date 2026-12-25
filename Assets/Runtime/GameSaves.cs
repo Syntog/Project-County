@@ -162,13 +162,35 @@ namespace ProjectCounty.Foundation
         }
 
         public TerrainMap.SaveFile Read(Entry entry,TerrainMap current=null)
+#if COUNTY_UNREAL
+            =>ReadValidated(entry,current,false);
+
+        // Only the final Unity release whose source is shared with the Unreal host.
+        internal const string UnityRelease="e3e535d7f92642aa9b5f9e59d8e58f32";
+        internal TerrainMap.SaveFile ReadUnity(Entry entry,TerrainMap current=null)
+            =>ReadValidated(entry,current,true);
+
+        TerrainMap.SaveFile ReadValidated(Entry entry,TerrainMap current,bool importingUnity)
+#endif
         {
             using var zip=ZipFile.OpenRead(entry.Path);
+#if COUNTY_UNREAL
+            if(importingUnity&&(zip.Entries.Count!=3||zip.GetEntry("water.bin") is not {Length:>=4 and <=536870912}))
+                throw new InvalidDataException("Unsupported Unity archive layout or water size.");
+            Header header=ReadHeader(zip,importingUnity);
+#else
             Header header=ReadHeader(zip);
+#endif
             var data=ReadEntry(zip,"map.json",MaxMapBytes);
             if(Checksum(data)!=header.sha256)
                 throw new InvalidDataException("This save is damaged. Try its previous copy.");
+#if COUNTY_UNREAL
+            var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current,importingUnity);
+            if(importingUnity&&(header.roads!=file.roads.Length||header.towns!=file.towns.Length||header.farms!=file.farms.Length))
+                throw new InvalidDataException("Unity save counts do not match the contents.");
+#else
             var file=TerrainMap.ParseSave(Encoding.UTF8.GetString(data),current);
+#endif
             if(file.game==null)throw new InvalidDataException("This save is missing its game state.");
             // The active map may be a different size from the incoming save.
             int tilesPerSide=WaterFlow.TileCount>>(file.validatedWorld?.Recipe.RootLevel??0);
@@ -217,10 +239,19 @@ namespace ProjectCounty.Foundation
         static bool ValidName(string name)=>!string.IsNullOrWhiteSpace(name)&&name.Length<=NameLimit&&
             name.IndexOfAny(new[]{'\r','\n','\t','\0'})<0;
 
+#if COUNTY_UNREAL
+        static Header ReadHeader(ZipArchive zip,bool importingUnity=false)
+#else
         static Header ReadHeader(ZipArchive zip)
+#endif
         {
             var header=JsonUtility.FromJson<Header>(Encoding.UTF8.GetString(ReadEntry(zip,"info.json",4096)));
+#if COUNTY_UNREAL
+            if(header!=null&&(header.format!=Format||header.build!=(importingUnity?UnityRelease:Build)))
+                throw new InvalidDataException(importingUnity?"This archive is not from the supported Unity release.":Incompatible);
+#else
             if(header!=null&&(header.format!=Format||header.build!=Build))throw new InvalidDataException(Incompatible);
+#endif
             if(header==null||!ValidName(header.name)||header.utcTicks<=0||
                 header.utcTicks>DateTime.MaxValue.Ticks||string.IsNullOrEmpty(header.sha256))
                 throw new InvalidDataException("This save has an invalid or unsupported header.");

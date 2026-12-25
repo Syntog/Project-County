@@ -1,0 +1,32 @@
+using System.Collections.Generic;
+
+namespace ProjectCounty.Foundation
+{
+    // The controller works in the map's absolute metre coordinates. The renderer
+    // subtracts the centre before converting to Unreal centimetres.
+    public sealed class Order
+    {
+        public string action="", kind="", name="", seed="", saveRoot="", overlay="";
+        public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw,pitch;
+        public int grid;
+    }
+
+    public sealed class Shape
+    {
+        public string type="";
+        public double x,y,z,x2,y2,z2,width,depth,height,yaw;
+        public int color;
+    }
+
+    public sealed class Snapshot
+    {
+        public bool ok=true,autofarms,rural;
+        public string status="",detail="",seed="",name="",region="",network="";
+        public double cx,cy,span,extent,seconds,yaw,pitch;
+        public int grid,population,jobs,towns,farms,roads;
+        public string[] saves=[];
+        public float[] heights=[],water=[];
+        public int[] colors=[];
+        public List<Shape> shapes=new();
+    }
+}

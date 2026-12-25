@@ -1,0 +1,72 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/GameModeBase.h"
+#include "CountyScene.h"
+#include "CountyLink.h"
+#include "CountyGame.generated.h"
+
+class ACameraActor;
+
+UCLASS()
+class ACountyMode : public AGameModeBase
+{
+    GENERATED_BODY()
+public:
+    ACountyMode();
+};
+
+UCLASS()
+class ACountyHUD : public AHUD
+{
+    GENERATED_BODY()
+public:
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaSeconds) override;
+    virtual void DrawHUD() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+private:
+    FCountyFrame County;
+    FCountyLink Link;
+    FCountyScene Landscape;
+    TWeakObjectPtr<ACameraActor> Viewer;
+    TArray<FCountyOrder> Queue;
+    FString Message, Tool=TEXT("inspect"), ToolKind, Overlay, Code=TEXT("360183"), Slot=TEXT("My county");
+    FVector2D Centre=FVector2D::ZeroVector, Origin=FVector2D::ZeroVector, First=FVector2D::ZeroVector;
+    FVector2D Mouse=FVector2D::ZeroVector, Previous=FVector2D::ZeroVector, Point=FVector2D::ZeroVector;
+    double Span=1450, InitialSpan=1450, Brush=80, Heading=-90, Tilt=54, Elapsed=0, LastRequest=0, TicksDue=0;
+    float Unit=1, ScreenW=0, ScreenH=0;
+    int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0, OperatorId=0, ParcelMask=0;
+    bool bClick=false,bOver=false,bFirst=false,bFresh=false,bReady=false,bFail=false,bTest=false,bHidden=false;
+    bool bExitConfirm=false,bReplaceConfirm=false,bView=false,bMapHit=false;
+    FString Address=TEXT("127.0.0.1"), Port=TEXT("7777");
+    double LastBrush=0;
+    int32 LastSpeed=1;
+    FVector2D Bend=FVector2D::ZeroVector;
+    bool bBend=false;
+    int32 Generation[11]={50,50,50,50,50,50,50,50,50,50,50};
+    bool bRegional=true, bUnrestricted=false, bSettings=false;
+    FString Layout=TEXT("7,1,25,2,25,25,20");
+    FString Recipe() const;
+    TArray<FVector2D> Boundary;
+    FVector2D Municipality=FVector2D::ZeroVector;
+    bool bTownPicked=false;
+    bool bTour=false;
+    double TestWait=0;
+    void Action(FString ActionName,FString Kind=TEXT(""),double Value=0,const FString& Name=TEXT(""));
+    void Select(FString Id,FString Kind=TEXT(""));
+    void MoveView(double Dt);
+    void SetView();
+    void Zoom(double Ratio);
+    void Pump(float Dt);
+    void RunTest();
+    void Tools();
+    void HandleMap();
+    void TextEntry();
+    void Box(float X,float Y,float W,float H,FLinearColor Color);
+    void Label(const FString& Text,float X,float Y,float Size,FLinearColor Color,float Limit=0);
+    void Paragraph(const FString& Text,float X,float Y,float MaxWidth,int32 Lines,float Size=13);
+    bool Button(const FString& Text,float X,float Y,float W,float H,bool Active=false);
+    bool Hover(float X,float Y,float W,float H) const;
+    FVector GamePosition(const FVector2D& P,double Up=0) const;
+};

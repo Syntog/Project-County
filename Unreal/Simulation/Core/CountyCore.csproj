@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <OutputType Condition="'$(CheckCore)' == 'true'">Exe</OutputType>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);COUNTY_UNREAL</DefineConstants>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <GameAssets>../../../Assets</GameAssets>
+    <Game>$(GameAssets)/Runtime</Game>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Clipper2Lib">
+      <HintPath>$(GameAssets)/Plugins/Clipper2/Clipper2Lib.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Compile Include="*.cs" Exclude="CheckCore.cs" />
+    <Compile Include="CheckCore.cs" Condition="'$(CheckCore)' == 'true'" />
+    <Compile Include="../Bridge/**/*.cs" Exclude="../Bridge/**/obj/**;../Bridge/**/bin/**" Condition="'$(EnableBridge)' == 'true'" />
+    <!-- These files remain shared with the last Unity version. Select the domain
+         explicitly to keep Unity UI and rendering outside the host process. -->
+    <Compile Include="$(Game)/AreaInfluence.cs;$(Game)/BlockDisplay.cs;$(Game)/BlockLabSettings.cs;
+                      $(Game)/FarmFieldMask.cs;$(Game)/FarmPlotGeometry.cs;$(Game)/FarmSimulation*.cs;
+                      $(Game)/ForestHabitat.cs;$(Game)/ForestPatch.cs;$(Game)/ForestStream.cs;
+                      $(Game)/GameSaves.cs;$(Game)/Generated*.cs;$(Game)/GovernmentSurvey.cs;
+                      $(Game)/GroundCover.cs;$(Game)/GroundWork.cs;$(Game)/HeadwaterNetwork.cs;
+                      $(Game)/JurisdictionMap.cs;$(Game)/Land*.cs;$(Game)/MapMeasurements.cs;
+                      $(Game)/PlaceNames.cs;$(Game)/PropertyCatalog.cs;$(Game)/PropertyGeometry.cs;
+                      $(Game)/RanchCatalog*.cs;$(Game)/Regional*.cs;$(Game)/River*.cs;
+                      $(Game)/RoadBlocks.cs;$(Game)/RoadJunctions.cs;$(Game)/RoadNetwork*.cs;
+                      $(Game)/ShoreProfile.cs;$(Game)/SimulationClock.cs;$(Game)/StarterEconomy.cs;
+                      $(Game)/StateSurvey.cs;$(Game)/TerrainMap.cs;
+                      $(Game)/TerrainSession*.cs;$(Game)/TerrainSurvey*.cs;$(Game)/TownGrowthRules.cs;
+                      $(Game)/TownSimulation*.cs;$(Game)/WaterFlow.cs;$(Game)/WaterWorld.cs;
+                      $(Game)/World*.cs"
+             Exclude="$(Game)/*Check.cs" Link="Domain/%(Filename)%(Extension)" />
+    <Content Include="$(GameAssets)/Resources/CedarCoast*.json;$(GameAssets)/Resources/Props*.txt" Link="Resources/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(GameAssets)/StreamingAssets/city-growth-ruleset.json" Link="StreamingAssets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

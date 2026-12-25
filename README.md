@@ -1,16 +1,21 @@
-# Project County · Terrain Workshop
+# Mil Caminos · Project County
 
 ## Play on Windows
 
+Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.
+Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
+extracts the player. The game opens in Cedar Works. See the
+[Unreal guide](Unreal/README.md) for controls, save compatibility, build
+instructions and remaining work. `Play Windows\ProjectCounty.exe` still
+runs Unity Classic with its existing saves.
+
 [Download ProjectCountyLauncher.exe](https://raw.githubusercontent.com/Syntog/Project-County/main/ProjectCountyLauncher.exe)
 or extract it from the repository ZIP. Select **Install game** on the first run, then
-use **Play**. The launcher checks GitHub for the newest packaged Windows
+use **Play Unreal** or **Play Unity Classic** when both engines are installed.
+Older builds offer **Play**. The launcher checks GitHub for the newest packaged Windows
 build and updates the per-user installation automatically when the game
 is closed. **Uninstall game** removes that installation and keeps your
 saved games. The launcher can play an installed build while offline.
-
-The `Play Windows` folder is also available for standalone play. Keep its
-files and folders alongside `ProjectCounty.exe`.
 
 If you have an older launcher, replace `ProjectCountyLauncher.exe` once
 using the download above. Keep your existing game installation. On the
@@ -19,7 +24,7 @@ only new, changed or missing files. If a download fails, you can still
 play the previous build.
 
 To rebuild the launcher on Windows, run `Launcher/build.ps1`. To publish a
-game update, rebuild the Unity player and commit the refreshed
+game update, rebuild the relevant player and commit the verified
 `Play Windows` folder to `main`. The launcher uses the latest commit that
 changed that folder as the build version and displays its commit message
 under **What’s new**. It checks each local file against the Git blob hash

@@ -1,0 +1,145 @@
+#include "CountyLink.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/MemoryReader.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+
+namespace
+{
+    // Only accept a fully written response. Validate counts before allocation.
+    bool Decode(TArray<uint8>& Bytes,FCountyFrame& Out)
+    {
+        FMemoryReader R(Bytes);
+        int32 Magic=0;
+        R<<Magic;
+        if (Magic!=0x4D435501) return false;
+        auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
+        auto Str=[&R](FString& Text)
+        {
+            int32 N=0; R<<N;
+            if(R.IsError() || N<0 || N>65536 || N>R.TotalSize()-R.Tell()){ R.SetError(); return; }
+            TArray<ANSICHAR> Utf; Utf.SetNumZeroed(N+1);
+            R.Serialize(Utf.GetData(),N); Text=UTF8_TO_TCHAR(Utf.GetData());
+        };
+        Out.Ok=Flag(); Out.AutoFarms=Flag(); Out.Rural=Flag();
+        Str(Out.Status); Str(Out.Detail); Str(Out.Seed); Str(Out.Name); Str(Out.Region);
+        R<<Out.CX<<Out.CY<<Out.Span<<Out.Extent<<Out.Seconds<<Out.Yaw<<Out.Pitch;
+        Str(Out.Network);
+        R<<Out.Population<<Out.Jobs<<Out.Towns<<Out.Farms<<Out.Roads;
+        int32 Saves=0; R<<Saves;
+        if(R.IsError() || Saves<0 || Saves>4096)return false;
+        for(int32 I=0;I<Saves && !R.IsError();++I) Str(Out.Saves.AddDefaulted_GetRef());
+        R<<Out.Grid;
+        if(R.IsError() || Out.Grid<0 || Out.Grid>513 || (Out.Ok && Out.Grid<3)) return false;
+        const int32 N=Out.Grid*Out.Grid;
+        Out.Heights.SetNumUninitialized(N); Out.Water.SetNumUninitialized(N); Out.Colors.SetNumUninitialized(N);
+        if(N>0)
+        {
+            if(!FMath::IsFinite(Out.CX) || !FMath::IsFinite(Out.CY) || !FMath::IsFinite(Out.Span) ||
+                Out.Span<1 || Out.Span>4000000 || !FMath::IsFinite(Out.Extent) || Out.Extent<1) return false;
+            R.Serialize(Out.Heights.GetData(),N*4);
+            R.Serialize(Out.Water.GetData(),N*4);
+            R.Serialize(Out.Colors.GetData(),N*4);
+        }
+        int32 Count=0; R<<Count;
+        if(R.IsError() || Count<0 || Count>300000 || int64(Count)*88>R.TotalSize()-R.Tell()) return false;
+        Out.Shapes.Reserve(Count);
+        for(int32 I=0;I<Count && !R.IsError();++I)
+        {
+            auto& S=Out.Shapes.AddDefaulted_GetRef();
+            Str(S.Type);
+            R<<S.X<<S.Y<<S.Z<<S.X2<<S.Y2<<S.Z2<<S.Width<<S.Depth<<S.Height<<S.Yaw<<S.Color;
+        }
+        return !R.IsError() && R.AtEnd();
+    }
+}
+
+bool FCountyLink::Start(bool bTesting)
+{
+    FString Base=FPaths::ConvertRelativePathToFull(FPlatformProcess::BaseDir());
+#if WITH_EDITOR
+    FString HostDir=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("Local/Simulation"));
+#else
+    FString HostDir=Base/TEXT("Simulation");
+#endif
+    FString Exe=HostDir/TEXT("CountyHost.exe");
+    if(IFileManager::Get().FileExists(*(HostDir/TEXT("runtime/dotnet.exe"))))
+        Exe=HostDir/TEXT("runtime/dotnet.exe");
+    const FString Data=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir());
+    Directory=Data/TEXT("Sessions")/FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FString Saves=Data/(bTesting?TEXT("TestCounties"):TEXT("Counties"));
+    if(!IFileManager::Get().MakeDirectory(*Directory,true) || !IFileManager::Get().FileExists(*Exe))
+    {
+        Issue=TEXT("Simulation is missing. Build and stage the simulation before starting the game.");
+        return false;
+    }
+    FString Args=FString::Printf(TEXT("\"%s\" %u \"%s\""),*Directory,FPlatformProcess::GetCurrentProcessId(),*Saves);
+    if(Exe.EndsWith(TEXT("dotnet.exe"))) Args=TEXT("\"")+(HostDir/TEXT("CountyHost.dll"))+TEXT("\" ")+Args;
+    Host=FPlatformProcess::CreateProc(*Exe,*Args,false,true,true,nullptr,0,*HostDir,nullptr);
+    if(!Host.IsValid())Issue=TEXT("Could not start the simulation. Check the Windows installation.");
+    return Ready();
+}
+void FCountyLink::Stop()
+{
+    if(Host.IsValid())
+    {
+        FFileHelper::SaveStringToFile(TEXT("stop"),*(Directory/TEXT("stop")));
+        FPlatformProcess::CloseProc(Host);
+        Host.Reset();
+    }
+}
+bool FCountyLink::Dispatch(const FCountyOrder& O)
+{
+    if(!Ready()||IsBusy())return false;
+    auto J=MakeShared<FJsonObject>();
+    J->SetStringField(TEXT("action"),O.Action); J->SetStringField(TEXT("kind"),O.Kind);
+    J->SetStringField(TEXT("name"),O.Name); J->SetStringField(TEXT("seed"),O.Seed);
+    J->SetStringField(TEXT("overlay"),O.Overlay);
+    J->SetNumberField(TEXT("grid"),O.Grid); J->SetNumberField(TEXT("span"),O.Span);
+    J->SetNumberField(TEXT("yaw"),O.Yaw); J->SetNumberField(TEXT("pitch"),O.Pitch);
+    J->SetNumberField(TEXT("cx"),O.CX); J->SetNumberField(TEXT("cy"),O.CY);
+    J->SetNumberField(TEXT("x"),O.X); J->SetNumberField(TEXT("y"),O.Y);
+    J->SetNumberField(TEXT("x2"),O.X2); J->SetNumberField(TEXT("y2"),O.Y2);
+    J->SetNumberField(TEXT("radius"),O.Radius); J->SetNumberField(TEXT("value"),O.Value);
+    J->SetNumberField(TEXT("dt"),O.Dt);
+    FString Content;
+    FJsonSerializer::Serialize(J,TJsonWriterFactory<>::Create(&Content));
+    FString Tmp=Directory/TEXT("order.tmp");
+    if(!FFileHelper::SaveStringToFile(Content,*Tmp,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
+        || !IFileManager::Get().Move(*(Directory/TEXT("order.json")),*Tmp,false))
+    {
+        Issue=TEXT("Could not send the order. Check write access to the game save folder.");
+        return false;
+    }
+    Pending=O.Action;
+    SentAt=FPlatformTime::Seconds();
+    return true;
+}
+bool FCountyLink::Receive(FCountyFrame& Result)
+{
+    if(!Ready()) return false;
+    if(!FPlatformProcess::IsProcRunning(Host))
+    {
+        Issue=TEXT("The simulation stopped. Check the session log and the installed .NET runtime.");
+        return false;
+    }
+    if(!IsBusy())return false;
+    const FString Path=Directory/TEXT("frame.bin");
+    const int64 Len=IFileManager::Get().FileSize(*Path);
+    if(Len<0)
+    {
+        if(FPlatformTime::Seconds()-SentAt>300.)Issue=TEXT("The simulation did not respond within five minutes.");
+        return false;
+    }
+    TArray<uint8> Bytes;
+    if(Len>64*1024*1024 || !FFileHelper::LoadFileToArray(Bytes,*Path) ||
+        !IFileManager::Get().Delete(*Path) || !Decode(Bytes,Result))
+    {
+        Issue=TEXT("Invalid simulation response. Restart the game before continuing.");
+        return false;
+    }
+    Pending.Reset();
+    return true;
+}

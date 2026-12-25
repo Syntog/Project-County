@@ -1,0 +1,88 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using ProjectCounty.Foundation;
+
+if (args.Length!=3 || !int.TryParse(args[1],out int parentId)) return 2;
+var session=Path.GetFullPath(args[0]);
+var root=Path.GetFullPath(args[2]);
+Directory.CreateDirectory(session);
+Directory.CreateDirectory(root);
+using var parent=Process.GetProcessById(parentId);
+using var controller=new CountyController();
+var json=new JsonSerializerOptions { IncludeFields=true, MaxDepth=4 };
+string request=Path.Combine(session,"order.json");
+string answer=Path.Combine(session,"frame.bin");
+string next=answer+".tmp";
+bool Alive()=>!parent.HasExited && !File.Exists(Path.Combine(session,"stop"));
+
+void Text(BinaryWriter w,string? s)
+{
+    byte[] utf8=Encoding.UTF8.GetBytes(s??"");
+    w.Write(utf8.Length);
+    w.Write(utf8);
+}
+void Send(Snapshot s)
+{
+    using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
+    {
+        w.Write(0x4D435501);
+        w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
+        Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
+        w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
+        w.Write(s.yaw); w.Write(s.pitch); Text(w,s.network);
+        w.Write(s.population); w.Write(s.jobs); w.Write(s.towns); w.Write(s.farms); w.Write(s.roads);
+        w.Write(s.saves.Length);
+        foreach(string name in s.saves) Text(w,name);
+        int n=s.grid;
+        if(n<0 || n>513 || s.heights.Length!=n*n || s.water.Length!=n*n || s.colors.Length!=n*n)
+            throw new InvalidDataException("Invalid map dimensions");
+        w.Write(n);
+        foreach(float v in s.heights) w.Write(v);
+        foreach(float v in s.water) w.Write(v);
+        foreach(int v in s.colors) w.Write(v);
+        w.Write(s.shapes.Count);
+        foreach(var a in s.shapes)
+        {
+            Text(w,a.type);
+            w.Write(a.x); w.Write(a.y); w.Write(a.z); w.Write(a.x2); w.Write(a.y2); w.Write(a.z2);
+            w.Write(a.width); w.Write(a.depth); w.Write(a.height); w.Write(a.yaw); w.Write(a.color);
+        }
+    }
+    File.Move(next,answer);
+}
+
+// One outstanding order. Rename after closing each file so neither side sees
+// a partial frame. The host cannot receive requests over the network.
+try
+{
+    while(Alive())
+    {
+        if (!File.Exists(request) || File.Exists(answer)) { Thread.Sleep(8); continue; }
+        try
+        {
+            if(new FileInfo(request).Length>65536) throw new InvalidDataException("Oversized command");
+            var order=JsonSerializer.Deserialize<Order>(File.ReadAllText(request),json) ?? throw new InvalidDataException();
+            File.Delete(request);
+            order.saveRoot=root;
+            if(order.grid<3 || order.grid>513 || order.span<1 || order.span>4000000 || !double.IsFinite(order.span)) throw new InvalidDataException("Invalid view");
+            var snapshot=controller.Handle(order);
+            Send(snapshot);
+        }
+        catch(Exception ex)
+        {
+            File.AppendAllText(Path.Combine(session,"error.log"),ex+Environment.NewLine);
+            File.Delete(request);
+            Send(new Snapshot { ok=false, status="Action failed. "+ex.Message });
+        }
+    }
+}
+finally
+{
+    File.Delete(next);
+    File.Delete(answer);
+    File.Delete(request);
+    File.Delete(Path.Combine(session,"stop"));
+    if(!Directory.EnumerateFileSystemEntries(session).Any()) Directory.Delete(session);
+}
+return 0;

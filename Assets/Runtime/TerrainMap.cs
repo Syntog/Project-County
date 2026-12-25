@@ -579,12 +579,20 @@ namespace ProjectCounty.Foundation
 
         public WaterFrame[] Load(string path)=>LoadSave(ParseSave(File.ReadAllText(path),this));
 
+#if COUNTY_UNREAL
+        internal static SaveFile ParseSave(string json,TerrainMap current=null,bool importingUnity=false)
+#else
         internal static SaveFile ParseSave(string json,TerrainMap current=null)
+#endif
         {
             SaveFile file=JsonUtility.FromJson<SaveFile>(json);
             if(file==null||file.version<1||file.version>SaveVersion||file.samples==null)
                 throw new InvalidDataException("This map save uses an unsupported format or landscape version.");
             bool seeded=!string.IsNullOrEmpty(file.worldCode);
+#if COUNTY_UNREAL
+            if(importingUnity&&(!seeded||file.version!=SaveVersion||file.mapOnly||file.game==null))
+                throw new InvalidDataException("Import requires a complete seeded PCW game from the supported Unity build.");
+#endif
             if(seeded ? file.generator!=SeededGenerator||file.version<SeededMapVersion : file.generator!=GeneratorVersion)
                 throw new InvalidDataException("This save uses an unsupported world generator.");
             // Validate against the incoming recipe, even when switching to a larger map.
@@ -607,7 +615,11 @@ namespace ProjectCounty.Foundation
             }
             else
             {
+#if COUNTY_UNREAL
+                if(file.version!=SaveVersion||file.build!=(importingUnity?GameSaves.UnityRelease:GameSaves.Build))
+#else
                 if(file.version!=SaveVersion||file.build!=GameSaves.Build)
+#endif
                     throw new InvalidDataException(GameSaves.Incompatible);
                 if(file.game==null||!file.game.Valid(extent))
                     throw new InvalidDataException("The save contains an invalid camera or simulation clock.");

@@ -54,7 +54,7 @@ namespace ProjectCounty.Launcher
         static readonly Color Mint = Color.FromArgb(147,225,195);
 
         readonly BuildService service = new BuildService(BuildService.DefaultStore);
-        readonly Button main, check, uninstall;
+        readonly Button main, check, uninstall, classic;
         readonly Label status, version, notes;
         readonly Bitmap brandLogo;
         readonly Icon windowIcon;
@@ -143,6 +143,14 @@ namespace ProjectCounty.Launcher
             crashes.MinimumSize = new Size(158,38);
             crashes.Click += (s,e) => OpenCrashReports();
             support.Controls.Add(crashes);
+            classic = MakeButton("Play Unity Classic",false);
+            classic.AutoSize = true;
+            classic.Dock = DockStyle.None;
+            classic.MinimumSize = new Size(158,38);
+            classic.Visible = false;
+            classic.Click += async (s,e) => await PlayOrInstall(true);
+            support.SetFlowBreak(crashes,true);
+            support.Controls.Add(classic);
             layout.Controls.Add(support,2,2);
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
@@ -206,7 +214,10 @@ namespace ProjectCounty.Launcher
             main.Enabled = !busy && (installed != null || latest != null);
             check.Enabled = !busy;
             uninstall.Enabled = !busy && installed != null;
-            main.Text = installed == null ? "Install game" : "Play";
+            bool unreal = installed != null && service.HasUnreal(installed);
+            classic.Visible = unreal && service.HasClassic(installed);
+            classic.Enabled = !busy && unreal;
+            main.Text = installed == null ? "Install game" : unreal ? "Play Unreal" : "Play";
             version.Text = (installed == null ? "No local installation" : "Installed build " + installed.Substring(0,7)) +
                 (latest == null ? "" : "   |   Latest build " + latest.ShortSha);
             poll.Interval = waitingForGame ? 12000 : 300000;
@@ -268,7 +279,7 @@ namespace ProjectCounty.Launcher
             status.Text = "Build " + latest.ShortSha + " is ready to play.";
         }
 
-        async Task PlayOrInstall()
+        async Task PlayOrInstall(bool useClassic = false)
         {
             if (busy) return;
             if (installed != null)
@@ -276,8 +287,10 @@ namespace ProjectCounty.Launcher
                 try
                 {
                     if (service.IsPlaying()) { status.Text = "Project County is already running."; return; }
-                    service.Play();
-                    status.Text = "Project County launched.";
+                    service.Play(useClassic);
+                    status.Text = !useClassic && service.HasUnreal(installed)
+                        ? "Opening Mil Caminos. First launch prepares the Unreal player."
+                        : "Project County launched.";
                 }
                 catch (Exception error) { status.Text = error.Message; }
                 return;

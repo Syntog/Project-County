@@ -149,6 +149,35 @@ namespace ProjectCounty.Launcher
                 Require(service.InstalledSha() == identical.Release.Sha, "Identical build did not activate.");
                 Require(identical.Downloads.IsEmpty, "Downloaded game files for an identical build.");
             }
+
+            var dual = new GitHub { Release = new GameVersion(new string('f', 40), "Unreal and Unity") };
+            dual.Files.Add("MilCaminos.exe","player");
+            dual.Files.Add("UnrealPlayer/package.json",
+                "{\"format\":1,\"bytes\":6,\"parts\":[{\"name\":\"player-0001.part\",\"bytes\":3},{\"name\":\"player-0002.part\",\"bytes\":3}]}");
+            dual.Files.Add("UnrealPlayer/player-0001.part","abc");
+            using (var service = new BuildService(root, dual))
+            {
+                bool rejected = false;
+                try { service.Install(dual.Release,new Progress<string>()).GetAwaiter().GetResult(); }
+                catch (InvalidDataException) { rejected = true; }
+                Require(rejected && service.InstalledSha() == identical.Release.Sha,
+                    "An incomplete Unreal payload replaced the previous build.");
+                dual.Files.Add("UnrealPlayer/player-0002.part","def");
+                service.Install(dual.Release,new Progress<string>()).GetAwaiter().GetResult();
+                Require(service.HasUnreal(dual.Release.Sha) && service.HasClassic(dual.Release.Sha),
+                    "The dual-engine build did not expose both players.");
+            }
+            var unreal = new GitHub { Release = new GameVersion(new string('1',40), "Only Unreal") };
+            unreal.Files.Clear();
+            foreach (var file in dual.Files.Where(f => f.Key == "MilCaminos.exe" || f.Key.StartsWith("UnrealPlayer/")))
+                unreal.Files.Add(file.Key,file.Value);
+            using (var service = new BuildService(root,unreal))
+            {
+                service.Install(unreal.Release,new Progress<string>()).GetAwaiter().GetResult();
+                Require(service.InstalledSha() == unreal.Release.Sha && service.HasUnreal(unreal.Release.Sha) &&
+                    !service.HasClassic(unreal.Release.Sha), "The Unreal player still requires a Unity installation.");
+                Require(unreal.Downloads.IsEmpty,"Unchanged Unreal package downloaded again.");
+            }
         }
 
         static int Main()

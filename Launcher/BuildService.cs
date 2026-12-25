@@ -42,6 +42,21 @@ namespace ProjectCounty.Launcher
             GameExe, "UnityPlayer.dll", "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll",
             "ProjectCounty_Data/Managed/Assembly-CSharp.dll", "ProjectCounty_Data/globalgamemanagers"
         };
+        static readonly string[] UnrealRequired = {
+            "MilCaminos.exe", "UnrealPlayer/package.json", "UnrealPlayer/player-0001.part"
+        };
+
+        sealed class PackageIndex
+        {
+            public int format { get; set; }
+            public long bytes { get; set; }
+            public PackagePart[] parts { get; set; }
+        }
+        sealed class PackagePart
+        {
+            public string name { get; set; }
+            public long bytes { get; set; }
+        }
 
         readonly HttpClient http;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
@@ -84,9 +99,51 @@ namespace ProjectCounty.Launcher
             return sha;
         }
 
-        static bool IsPlayable(string folder)
+        static bool HasUnityFiles(string folder)
         {
             return Required.All(file => File.Exists(Path.Combine(folder, file)));
+        }
+
+        // Check every numbered part before activation. The bootstrap verifies the
+        // embedded manifest, archive digest and extracted files before launch.
+        static bool HasUnrealFiles(string folder)
+        {
+            if (!UnrealRequired.All(file => File.Exists(Path.Combine(folder,file)))) return false;
+            try
+            {
+                string payload = Path.Combine(folder,"UnrealPlayer");
+                string index = Path.Combine(payload,"package.json");
+                if (new FileInfo(index).Length > 1024 * 1024) return false;
+                PackageIndex info = new JavaScriptSerializer().Deserialize<PackageIndex>(File.ReadAllText(index));
+                if (info == null || info.format != 1 || info.parts == null || info.parts.Length < 1 ||
+                    info.parts.Length > 9999 || info.bytes <= 0 || info.bytes > BuildLimit) return false;
+                long total = 0;
+                for (int i = 0; i < info.parts.Length; i++)
+                {
+                    PackagePart part = info.parts[i];
+                    string name = "player-" + (i + 1).ToString("D4",System.Globalization.CultureInfo.InvariantCulture) + ".part";
+                    if (part == null || part.name != name || part.bytes < 1 || part.bytes > info.bytes - total ||
+                        new FileInfo(Path.Combine(payload,name)).Length != part.bytes) return false;
+                    total += part.bytes;
+                }
+                return total == info.bytes;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        static bool IsPlayable(string folder)
+        {
+            return HasUnityFiles(folder) || HasUnrealFiles(folder);
+        }
+
+        static bool IsComplete(string folder)
+        {
+            bool unreal = File.Exists(Path.Combine(folder,"MilCaminos.exe")) || Directory.Exists(Path.Combine(folder,"UnrealPlayer"));
+            bool classic = File.Exists(Path.Combine(folder,GameExe)) || Directory.Exists(Path.Combine(folder,"ProjectCounty_Data"));
+            return (unreal || classic) && (!unreal || HasUnrealFiles(folder)) && (!classic || HasUnityFiles(folder));
         }
 
         public async Task<GameVersion> Latest()
@@ -104,7 +161,9 @@ namespace ProjectCounty.Launcher
 
         public bool IsPlaying()
         {
-            foreach (Process process in Process.GetProcessesByName("ProjectCounty"))
+            // The Unreal bootstrap waits for its Shipping process, which runs
+            // from a versioned local cache outside the launcher installation.
+            foreach (Process process in Process.GetProcessesByName("ProjectCounty").Concat(Process.GetProcessesByName("MilCaminos")))
             {
                 using (process)
                 {
@@ -120,12 +179,23 @@ namespace ProjectCounty.Launcher
             return false;
         }
 
-        public void Play()
+        public bool HasUnreal(string sha)
+        {
+            return GameVersion.IsValidSha(sha) && HasUnrealFiles(Path.Combine(versions,sha));
+        }
+
+        public bool HasClassic(string sha)
+        {
+            return GameVersion.IsValidSha(sha) && HasUnityFiles(Path.Combine(versions,sha));
+        }
+
+        public void Play(bool classic = false)
         {
             string sha = InstalledSha();
             if (sha == null) throw new InvalidOperationException("Install Project County first.");
+            if (classic && !HasClassic(sha)) throw new InvalidOperationException("Unity Classic is unavailable for this build.");
             string folder = Path.Combine(versions, sha);
-            string executable = Path.Combine(folder, GameExe);
+            string executable = Path.Combine(folder, !classic && HasUnreal(sha) ? "MilCaminos.exe" : GameExe);
             EnsureRegular(executable);
             Process.Start(new ProcessStartInfo(executable) {
                 UseShellExecute = false, WorkingDirectory = folder
@@ -139,7 +209,7 @@ namespace ProjectCounty.Launcher
             string previous = CurrentSha();
             string target = Path.Combine(versions, version.Sha);
             EnsureRegular(target);
-            if (previous == version.Sha && IsPlayable(target))
+            if (previous == version.Sha && IsComplete(target))
             {
                 WriteReleaseInfo(target,version);
                 return;
@@ -151,7 +221,7 @@ namespace ProjectCounty.Launcher
             {
                 string source = previous == null ? null : Path.Combine(versions, previous);
                 await StageFiles(version, source, payload, progress).ConfigureAwait(false);
-                if (!IsPlayable(payload)) throw new InvalidDataException("The downloaded build is missing required Unity files.");
+                if (!IsComplete(payload)) throw new InvalidDataException("The downloaded Windows build is incomplete.");
                 progress.Report("Finishing the installation…");
                 WriteReleaseInfo(payload,version);
                 if (IsPlaying()) throw new InvalidOperationException("Close Project County before updating.");

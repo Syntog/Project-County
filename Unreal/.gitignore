@@ -1,0 +1,16 @@
+/Binaries/
+/Intermediate/
+/Saved/
+/DerivedDataCache/
+/Artifacts/
+/Local/
+/.vs/
+*.sln
+*.suo
+**/obj/
+**/bin/
+**/*.user
+/Content/*.uasset
+/Content/*.umap
+/Content/__ExternalActors__/
+/Content/__ExternalObjects__/

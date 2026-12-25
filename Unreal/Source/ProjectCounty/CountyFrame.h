@@ -1,0 +1,22 @@
+#pragma once
+#include "CoreMinimal.h"
+
+struct FCountyShape
+{
+    FString Type;
+    double X=0,Y=0,Z=0,X2=0,Y2=0,Z2=0,Width=0,Depth=0,Height=0,Yaw=0;
+    int32 Color=0;
+};
+
+struct FCountyFrame
+{
+    bool Ok=true, AutoFarms=false, Rural=false;
+    FString Status, Detail, Seed, Name, Region, Network;
+    double Yaw=-90,Pitch=54;
+    double CX=0,CY=0,Span=0,Extent=0,Seconds=0;
+    int32 Grid=0,Population=0,Jobs=0,Towns=0,Farms=0,Roads=0;
+    TArray<FString> Saves;
+    TArray<float> Heights,Water;
+    TArray<int32> Colors;
+    TArray<FCountyShape> Shapes;
+};

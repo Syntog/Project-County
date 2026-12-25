@@ -1,0 +1,477 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+namespace ProjectCounty.Foundation;
+
+// One instance per game. All domain mutations and snapshot reads run in order on the owner thread.
+// Loading and generating create a separate session until the replacement is known to be usable.
+public sealed partial class CountyController : IDisposable
+{
+    sealed class County : IDisposable
+    {
+        public readonly TerrainMap Map;
+        public readonly TerrainSession Session;
+        public readonly WaterWorld Water;
+        public MapPoint Focus;
+        public double Span=2400, Seconds, Yaw, Pitch=60;
+        public string Name, Message;
+        public int GroundRevision, WaterRevision;
+        public County(TerrainMap map, string name)
+        {
+            Map=map;
+            Name=name;
+            Focus=map.StartingPoint;
+            Water=new WaterWorld(map);
+            Session=new TerrainSession(map,Water);
+            Session.SetSimulationSpeed(0);
+            Session.Clock.Restore(0,0);
+            Session.RoadStatus+=s=>Message=s;
+            Session.TownStatus+=(s,_)=>Message=s;
+            map.Changed+=_=>GroundRevision++;
+            map.Reloaded+=()=>GroundRevision++;
+            map.Towns.BoundaryChanged+=()=>GroundRevision++;
+            Water.Changed+=_=>WaterRevision++;
+            Water.Reset+=()=>WaterRevision++;
+        }
+        public void Dispose()
+        {
+            Session.Dispose();
+            Water.Dispose();
+        }
+    }
+
+    County game;
+    GameSaves saves;
+    string[] saveNames=[];
+    string lastDetail="";
+    MapPoint? inspection;
+    double surveyedAt;
+    bool disposed;
+    TerrainMap Map=>game.Map;
+    TerrainSession Session=>game.Session;
+
+    public void Dispose()
+    {
+        if(disposed)return;
+        game?.Dispose();
+        offline?.Dispose();
+        disposed=true;
+    }
+
+    public Snapshot Handle(Order o)
+    {
+        ObjectDisposedException.ThrowIf(disposed,this);
+        ArgumentNullException.ThrowIfNull(o);
+        string action=(o.action??"").Trim().ToLowerInvariant();
+        var result=new Snapshot();
+        try
+        {
+            if(saves==null)
+            {
+                var root=string.IsNullOrWhiteSpace(o.saveRoot)
+                    ?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MilCaminos","Unreal")
+                    :Path.GetFullPath(o.saveRoot);
+                saves=new GameSaves(root);
+                RefreshSaves();
+            }
+            UnityEngine.Time.frameCount++;
+            if(action is not ("sync" or "tick" or "view" or "save" or "refresh"))ClearPlan();
+            if(action is "new" or "load" or "regionalroads")
+                Require(game==null||(!Session.IsHost&&offline==null),"Disconnect before changing worlds.");
+            if(action=="new")NewGame(o,result);
+            else if(action=="load")Load(o,result);
+            else
+            {
+                if(game==null)NewGame(new Order{kind="starter"},result);
+                game.Message=null;
+                if(o.span>0&&double.IsFinite(o.span))game.Span=Math.Clamp(o.span,28,Map.ExtentMetres);
+                if(double.IsFinite(o.cx)&&double.IsFinite(o.cy)&&(o.cx!=0||o.cy!=0))
+                    game.Focus=Bound(new(o.cx,o.cy));
+                ApplyCamera(o,game);
+                if(action is not ("tick" or "view" or "sync"))
+                {
+                    lastDetail="";
+                    inspection=null;
+                }
+                if(!Network(o,action,result))Execute(o,action,result);
+            }
+        }
+        catch(Exception e) when (e is not OutOfMemoryException)
+        {
+            result.ok=false;
+            result.status=e.GetBaseException().Message;
+        }
+        if(game==null)return result;
+        game.Water.Update();
+        // A Unity workshop frame typically consumes a fraction of a millisecond for water
+        // sampling. The Unreal client requests fewer frames, so service a bounded batch.
+        long until=Environment.TickCount64+12;
+        while(!game.Water.SaveTerrainReady&&Environment.TickCount64<until)game.Water.Update(saving:true);
+        Capture(result,o);
+        return result;
+    }
+
+    static void Require(bool condition,string status)
+    {
+        if(!condition)throw new InvalidOperationException(status);
+    }
+
+    MapPoint Bound(MapPoint p)=>new(Math.Clamp(p.X,0,Map.ExtentMetres),Math.Clamp(p.Z,0,Map.ExtentMetres));
+    MapPoint Point(double x,double y)
+    {
+        Require(x>=0&&x<=Map.ExtentMetres&&y>=0&&y<=Map.ExtentMetres,"Choose a point inside the world.");
+        return new MapPoint(x,y);
+    }
+
+    static WorldRecipe Recipe(Order o)
+    {
+        var code=(o.seed??"").Trim();
+        if(WorldRecipe.TryParse(code,out var parsed))return parsed;
+        int seed=360183;
+        if(code!="")Require(int.TryParse(code,out seed),"Enter a six-digit seed or a valid PCW world code.");
+        var recipe=new WorldRecipe {type=(o.kind??"").Trim().ToUpperInvariant(),seed=seed};
+        Require(recipe.Valid,"Choose an available landscape and a seed between 0 and 999999.");
+        return recipe;
+    }
+
+    void Replace(County next)
+    {
+        var previous=game;
+        game=next;
+        lastDetail="";
+        inspection=null;
+        previous?.Dispose();
+    }
+
+    static void ApplyCamera(Order o,County c)
+    {
+        if(!double.IsFinite(o.yaw)||!double.IsFinite(o.pitch)||o.pitch==0)return;
+        c.Yaw=o.yaw%360;
+        c.Pitch=Math.Clamp(Math.Abs(o.pitch),18,90);
+    }
+
+    void NewGame(Order o,Snapshot r)
+    {
+        string kind=(o.kind??"").Trim().ToLowerInvariant();
+        bool starter=kind is "" or "starter";
+        TerrainMap map;
+        if(starter||kind=="classic")map=new TerrainMap(manualRoadsOnly:true);
+        else
+        {
+            var world=GeneratedWorld.Generate(Recipe(o));
+            map=FarmSimulation.BuildRegion(world,CancellationToken.None,null);
+        }
+        var next=new County(map,starter?"Cedar Works":map.World?.Recipe.TypeName??"Cedar Coast");
+        try
+        {
+            if(o.span>0&&double.IsFinite(o.span))next.Span=Math.Clamp(o.span,28,map.ExtentMetres);
+            ApplyCamera(o,next);
+            if(starter)StartMarket(next);
+            if(!string.IsNullOrWhiteSpace(o.name))next.Name=o.name.Trim();
+        }
+        catch {next.Dispose();throw;}
+        Replace(next);
+        r.status=starter?"Cedar Works | Local processor and grocery connected":game.Name+" ready";
+    }
+
+    // Use the original StarterEconomyCheck fixture. Houses and market demand are produced by
+    // the real simulation, so the starter map is editable, serializable and continues growing.
+    static void StartMarket(County c)
+    {
+        var center=MarketCenter;
+        MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+        var m=c.Map;
+        c.Focus=center;
+        m.BeginStroke();
+        m.Dab(center,950,1,7,BrushMode.Flatten,100);
+        m.EndStroke();
+        Require(c.Session.BuildRoad(RoadRequest.Between(At(-800,0),At(800,0),null,type:RoadType.LocalStreet)),
+            c.Message??"Unable to build starter road.");
+        Require(c.Session.PlaceIndustry(At(-100,30),IndustryKind.Grocery),c.Message??"Unable to open starter grocery.");
+        Require(c.Session.PlaceIndustry(At(100,30),IndustryKind.Factory),c.Message??"Unable to open starter factory.");
+        for(int i=0;i<32;i++)m.Towns.Advance(c.Seconds+=5.1,c.Session.WaterCover);
+        c.Session.Clock.Restore(c.Seconds,0);
+    }
+
+    void Advance(double dt,double rate)
+    {
+        if(!double.IsFinite(dt)||dt<=0)
+        {
+            Session.SetSimulationSpeed(0);
+            Session.Clock.Restore(game.Seconds,0);
+            if(Session.IsHost)Session.Pump();
+            return;
+        }
+        int speed=rate is 1 or 3 or 5 or 10?(int)rate:1;
+        Session.SetSimulationSpeed(speed);
+        dt=Math.Min(dt,3600);
+        // The player supplies the simulation duration for each update. The water worker
+        // and guest sessions also need the host's rate between successive player ticks.
+        while(dt>0)
+        {
+            double step=Math.Min(dt,5);
+            dt-=step;
+            game.Seconds+=step;
+            Session.Clock.Restore(game.Seconds,speed);
+            Session.Pump();
+            game.Water.Update();
+        }
+    }
+
+    const string UnityPrefix="Unity: ";
+
+    // Only inspect filenames in the player-managed import folder. Never treat a UI string
+    // as a path, follow directory junctions, or change a Unity archive in place.
+    IEnumerable<GameSaves.Entry> Imports()
+    {
+        var folder=Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(saves.Folder),"Import"));
+        if((folder.Attributes&FileAttributes.ReparsePoint)!=0)yield break;
+        foreach(var file in folder.EnumerateFiles("*.county",SearchOption.TopDirectoryOnly))
+        {
+            if((file.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+            yield return new GameSaves.Entry{Name=UnityPrefix+file.Name,Path=file.FullName};
+        }
+    }
+
+    void RefreshSaves()
+    {
+        saveNames=saves.List().Where(v=>!v.Backup&&!v.Unreadable).Select(v=>v.Name)
+            .Concat(Imports().Select(v=>v.Name)).Take(4096).ToArray();
+    }
+
+    static bool IsQuick(string name)=>string.IsNullOrWhiteSpace(name)||
+        name.Trim().Equals("Quicksave",StringComparison.OrdinalIgnoreCase);
+
+    GameSaves.Entry Slot(string name)
+    {
+        return saves.List().FirstOrDefault(v=>!v.Backup&&!v.Unreadable&&
+            (IsQuick(name)?v.Quick:!v.Quick&&string.Equals(v.Name,name.Trim(),StringComparison.OrdinalIgnoreCase)));
+    }
+
+    void Save(Order o,Snapshot r)
+    {
+        Require(!Session.IsGuest,"Only the host can save a session.");
+        Require(!IsImport(o.name),"Choose a new name for your Unreal copy.");
+        var state=new GameState{seconds=game.Seconds,speed=0,focusX=game.Focus.X,focusZ=game.Focus.Z,
+            range=(float)game.Span,heading=(float)game.Yaw,pitch=(float)game.Pitch};
+        Session.CloseStroke();
+        var deadline=Environment.TickCount64+15000;
+        while(!game.Water.SaveTerrainReady)
+        {
+            game.Water.Update(saving:true);
+            Require(Environment.TickCount64<deadline,"The water simulation is busy. Try saving again.");
+        }
+        bool quick=IsQuick(o.name);
+        var target=quick?null:Slot(o.name);
+        string name=quick?"Quicksave":o.name.Trim();
+        saves.Write(Map,game.Water.CaptureSave(),state,name,target,quick);
+        RefreshSaves();
+        r.status="Saved "+name;
+    }
+
+    static bool IsImport(string name)=>name?.Trim().StartsWith(UnityPrefix,StringComparison.OrdinalIgnoreCase)==true;
+
+    void Load(Order o,Snapshot r)
+    {
+        bool importing=IsImport(o.name);
+        var slot=importing?Imports().FirstOrDefault(v=>v.Name.Equals(o.name,StringComparison.OrdinalIgnoreCase)):Slot(o.name);
+        Require(slot!=null,"No matching save found.");
+        var file=importing?saves.ReadUnity(slot,game?.Map):saves.Read(slot,game?.Map);
+        var next=new County(new TerrainMap(manualRoadsOnly:true),slot.Name);
+        try
+        {
+            next.Session.LoadSave(file);
+            next.Seconds=file.game.seconds;
+            next.Session.Clock.Restore(next.Seconds,0);
+            next.Focus=new MapPoint(file.game.focusX,file.game.focusZ);
+            next.Span=file.game.range;
+            next.Yaw=file.game.heading;
+            next.Pitch=file.game.pitch;
+        }
+        catch {next.Dispose();throw;}
+        Replace(next);
+        r.status=importing?"Imported read-only. Save under a new name.":"Loaded "+slot.Name;
+    }
+
+    void Execute(Order o,string action,Snapshot r)
+    {
+        switch(action)
+        {
+            case "view":return;
+            case "tick":Advance(o.dt,o.value);return;
+            case "save":Save(o,r);return;
+            case "refresh":RefreshSaves();r.status="Saves and imports refreshed";return;
+            case "clearblock":ClearPlan();r.status="Preview cleared";return;
+            case "undo":case "redo":
+                Require(action=="undo"?Map.Undo():Map.Redo(),"No terrain change to "+action+".");
+                r.status=action=="undo"?"Terrain edit undone":"Terrain edit restored";return;
+            case "rural":
+                Session.SetRuralEnabled(o.value!=0);
+                r.status=Map.Towns.RuralEnabled?"Rural homes enabled":"Rural homes disabled";return;
+            case "autofarms":
+                Session.SetAutomaticFarms(o.value!=0);
+                r.status=Session.AutomaticFarmsEnabled?"Farm growth enabled":"Farm growth disabled";return;
+            case "regionalroads":
+                Require(Map.World!=null&&!Map.StarterRoadsInitialized&&Map.Roads.Roads.Count==0&&
+                    Map.Farms.Farms.Count==0&&Map.Towns.Towns.Count==0&&Map.EditCount==0,
+                    "Regional roads need a new, undeveloped generated world.");
+                var recipe=Map.World.Recipe.Copy();
+                recipe.regionalRoads=true;
+                NewGame(new Order{kind=recipe.type,seed=recipe.Code,span=game.Span},r);return;
+        }
+
+        MapPoint p=Point(o.x,o.y);
+        switch(action)
+        {
+            case "block":PreviewLots(p,o,r);return;
+            case "inspect":
+                lastDetail=Inspect(p);inspection=p;surveyedAt=game.Seconds;r.status="Land survey";return;
+            case "measure":
+                var end=Point(o.x2,o.y2);
+                double distance=Math.Sqrt(Math.Pow(p.X-end.X,2)+Math.Pow(p.Z-end.Z,2));
+                double rise=Map.Height(end)-Map.Height(p);
+                lastDetail=$"{distance:N1} m   |   {distance/1609.344:F3} mi   |   Rise {rise:F1} m   |   Grade {(distance>0?100*rise/distance:0):F1}%";
+                r.status="Survey distance";return;
+            case "town":
+                Require(Session.PlaceTown(p),game.Message??"Town site unavailable.");
+                r.status=game.Message??"Town founded";return;
+            case "factory":case "plaza":case "grocery":case "tower":
+                var kind=action switch {"factory"=>IndustryKind.Factory,"plaza"=>IndustryKind.Plaza,
+                    "grocery"=>IndustryKind.Grocery,_=>IndustryKind.OneWorldTradeCenter};
+                Require(Session.PlaceIndustry(p,kind),game.Message??"Choose land beside a local road.");
+                r.status=game.Message??"Property built";return;
+            case "farm":
+                Require(Map.Farms.TryFoundOffRoad(p,Session.WaterCover),"Choose a dry, open site within reach of a rural road.");
+                r.status="Farm founded";return;
+            case "divide":
+                var parcel=Map.Farms.PlotAt(p);
+                Require(parcel!=null,"Select a farm field to divide.");
+                bool divided=Session.TryDivide(parcel.Owner.Id,parcel.Record.id,out var response);
+                Require(divided,response);r.status=response??"Farm divided";return;
+            case "operator":
+                var owner=Map.Farms.At(p);
+                Require(owner!=null,"Choose an existing farm.");
+                int targetOperator=o.value==0?owner.Id:(int)o.value;
+                bool changed=Session.SetFarmOperator(owner.Id,targetOperator,out string info);
+                Require(changed,info);r.status=info??"Farm operator updated";return;
+            case "municipal":
+                var municipality=Map.Towns.At(p);
+                Require(municipality!=null,"Choose a site inside the town.");
+                Require(Enum.TryParse<MunicipalAction>(o.kind,true,out var decision)&&Enum.IsDefined(decision),
+                    "Choose a municipal action.");
+                if(decision==MunicipalAction.ManualExpansion)
+                {
+                    var vertices=ExpansionBoundary(o.name);
+                    Require(Session.ExpandCity(municipality.Id,municipality.MunicipalRevision,vertices),
+                        game.Message??"City expansion unavailable.");
+                }
+                else
+                {
+                    int mask=0;
+                    if(decision==MunicipalAction.Approve&&municipality.Proposal is {Length:>0} parcels)
+                    {
+                        int all=(1<<parcels.Length)-1;
+                        Require(o.value>=0&&o.value<=all&&Math.Truncate(o.value)==o.value,
+                            $"Select a parcel mask from 1 to {all}, or use 0 for all.");
+                        mask=o.value==0?all:(int)o.value;
+                    }
+                    Require(Session.ManageCity(municipality.Id,decision,municipality.MunicipalRevision,mask),
+                        game.Message??"City policy unavailable.");
+                }
+                lastDetail=MunicipalReport(municipality);
+                r.status=game.Message??"Policy updated";return;
+            case "road":case "preview":
+                var request=Road(o,p,Point(o.x2,o.y2));
+                if(action=="preview")
+                {
+                    var plan=Session.PreviewRoad(request);
+                    Require(plan.CanBuild,plan.Error??"Unsuitable route.");
+                    r.status=plan.Warning??$"{plan.Path.Length:N0} m | {plan.Path.GradePercent:F1}% grade";
+                    return;
+                }
+                Require(Session.BuildRoad(request),game.Message??"Unsuitable road route.");
+                r.status=game.Message??"Road built";return;
+            case "demolish":
+                var path=Map.Roads.Pick(p,(float)Math.Clamp(game.Span*.009,14,62),out _);
+                Require(path!=null,"Select a road segment.");
+                Session.RemoveRoad(path.Road.id);
+                Require(Session.IsGuest||!Map.Roads.Roads.ContainsKey(path.Road.id),game.Message??"Segment in use.");
+                r.status=game.Message??"Removed road";return;
+            case "raise":case "lower":case "flatten":case "smooth":
+                var mode=Enum.Parse<BrushMode>(action,true);
+                float radius=(float)Math.Clamp(o.radius>0?o.radius:85,24,1600);
+                float target=mode==BrushMode.Flatten&&o.kind=="target"?(float)o.value:Map.GroundHeight(p);
+                float strength=mode==BrushMode.Flatten?.7f:mode==BrushMode.Smooth?.4f:.075f;
+                try
+                {
+                    int steps=(int)Math.Ceiling(strength/.16f);
+                    for(int i=0;i<steps;i++)
+                        Session.Sculpt(new TerrainSession.Dab{x=p.X,z=p.Z,mode=mode,radius=radius,
+                            strength=1,seconds=strength/steps,target=Math.Clamp(target,TerrainMap.MinHeight,TerrainMap.MaxHeight)});
+                }
+                finally {Session.FinishSculpt();}
+                r.status=$"{mode} | {radius:N0} m brush";return;
+            case "water":
+                float volume=(float)Math.Clamp(o.value>0?o.value:10000,1,WaterWorld.MaxPourVolume);
+                if(Session.IsGuest)
+                {
+                    Require(Session.SimulationSpeed>0,"Ask the host to resume before adding water.");
+                    Session.Pour(p,volume);
+                }
+                else game.Water.Pour(p.X,p.Z,volume);
+                r.status=$"Released {volume:N0} cubic metres";return;
+            default:throw new ArgumentException("Unknown county action.");
+        }
+    }
+
+    FarmVertex[] ExpansionBoundary(string value)
+    {
+        var vertices=(value??"").Split(';',StringSplitOptions.TrimEntries);
+        Require(vertices.Length is >=3 and <=64,"Draw a boundary with 3 to 64 corners.");
+        var boundary=new FarmVertex[vertices.Length];
+        for(int i=0;i<vertices.Length;i++)
+        {
+            var pair=vertices[i].Split(',',StringSplitOptions.TrimEntries);
+            if(pair.Length!=2||!double.TryParse(pair[0],NumberStyles.Float,CultureInfo.InvariantCulture,out double x)||
+               !double.TryParse(pair[1],NumberStyles.Float,CultureInfo.InvariantCulture,out double z))
+                throw new ArgumentException($"Invalid boundary corner {i+1}.");
+            boundary[i]=new FarmVertex(Point(x,z));
+        }
+        return boundary;
+    }
+
+    RoadRequest Road(Order o,MapPoint start,MapPoint end)
+    {
+        var terms=(o.kind??"").Split('-');
+        if(!Enum.TryParse<RoadType>(terms[0],true,out var type)||!RoadProfile.Valid(type))type=RoadType.LocalStreet;
+        var style=terms.Length>1&&Enum.TryParse<RoadStructure>(terms[1],true,out var parsed)&&Enum.IsDefined(parsed)
+            ?parsed:RoadStructure.Auto;
+        if(terms.Contains("parallel",StringComparer.OrdinalIgnoreCase))
+        {
+            var basis=Map.Roads.Pick(start,(float)Math.Clamp(game.Span*.009,14,62),out _);
+            Require(basis!=null,"Choose a source road for the parallel route.");
+            float side=basis.SideAt(end);
+            float minimum=RoadNetwork.ParallelMinimum(basis.Profile,RoadProfile.For(type));
+            Require(Math.Abs(side)<=RoadNetwork.MaximumSpacing,"Parallel road spacing cannot exceed 220 m.");
+            return new RoadRequest{type=type,parallelTo=basis.Road.id,structure=RoadStructure.Surface,
+                offset=(side<0?-1:1)*Math.Max(minimum,Math.Abs(side))};
+        }
+        MapPoint? bend=null;
+        if(terms.Contains("bend",StringComparer.OrdinalIgnoreCase))bend=Point(o.value,o.radius);
+        else if(terms.Contains("curve",StringComparer.OrdinalIgnoreCase))
+        {
+            double dx=end.X-start.X,dz=end.Z-start.Z,length=Math.Sqrt(dx*dx+dz*dz);
+            Require(length>8,"Choose a longer curve.");
+            double offset=o.value==0?length*.25:o.value;
+            bend=Point((start.X+end.X)*.5-dz*offset/length,(start.Z+end.Z)*.5+dx*offset/length);
+        }
+        var request=RoadRequest.Between(start,end,bend,type:type);
+        request.structure=style;
+        request.lift=style==RoadStructure.Bridge?9:style==RoadStructure.Tunnel?11:0;
+        return request;
+    }
+}
