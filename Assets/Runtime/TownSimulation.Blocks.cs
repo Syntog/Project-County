@@ -216,7 +216,7 @@ namespace ProjectCounty.Foundation
                         lot.site=new LotSite(site.Road,site.Travel,site.Side,site.Edge,
                             DistanceSquared(town.Center,site.Edge)*.001-pull*1000,(float)pull);
                     }
-                    if(choice.Site.HasValue&&choice.Site.Value.Score<=lot.site.Score)continue;
+                    if(choice.Site.HasValue&&choice.Cost<=lot.site.Score-NeighborBonus)continue;
                     if(nearby!=null)
                     {
                         // Retain the highest-ranked viable lots. Keep the expensive
@@ -235,7 +235,7 @@ namespace ProjectCounty.Foundation
                     }
                     if(!ValidatePrepared(lot.site,lot.home,wet,out string issue))
                     {work.Report.RejectLot(lot.site,"block",issue);continue;}
-                    choice.Site=lot.site;choice.Home=lot.home;
+                    ConsiderHousing(choice,lot.site,lot.home,town.Homes.Count,work.Report);
                 }
             }
             if(nearby==null)yield break;

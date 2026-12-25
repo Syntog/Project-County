@@ -82,7 +82,8 @@ namespace ProjectCounty.Foundation
                 var type=local?RoadType.PavedCounty:RoadType.RegionalHighway;
                 var request=RoadRequest.Between(a.Point,b.Point,null,type:type);
                 var plan=map.Roads.Plan(map,request,wet);
-                if(!plan.CanBuild||plan.Warning!=null||!RegionalFit(plan.Path,a,b))continue;
+                if(!plan.CanBuild||plan.Warning!=null||!RegionalFit(plan.Path,a,b)||
+                    !StreetGround(plan.Path,wet,out _)||IntersectsSurvey(FarmPlotGeometry.Road(plan.Path)))continue;
                 // The ordinary road event is authoritative for both towns and
                 // all peers. Neither city annexes the corridor or owns the road.
                 if(!map.Roads.Build(map,request,wet,out _,out int road))continue;

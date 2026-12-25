@@ -203,19 +203,24 @@ public static class SurveyCheck
                 !Street(session,seat.Label,300,out var seatRoad))continue;
             Require(session.BuildRoad(marketRoad)&&session.PlaceTown(neighbor.Label),
                 "could not found the second community on its surveyed street: "+neighbor.Name);
+            Require(RegionalRoadCheck.AddJobs(terrain,session,terrain.Towns.InArea(neighbor.Id)),"no market employer");
             Grow(5);
             Require(session.BuildRoad(seatRoad)&&session.PlaceTown(seat.Label),
                 "could not found the county seat on its surveyed street: "+seat.Name);
             var market=terrain.Towns.InArea(neighbor.Id);
             var capital=terrain.Towns.InArea(seat.Id);
-            Require(market!=null&&capital!=null&&market.Limits==neighbor&&capital.Limits==seat,
+            // A new economic phase field republishes the same perimeter.
+            bool SameLimits(JurisdictionMap.Area a,JurisdictionMap.Area b)=>
+                a.Id==b.Id&&System.Linq.Enumerable.SequenceEqual(a.Perimeter,b.Perimeter);
+            Require(market!=null&&capital!=null&&SameLimits(market.Limits,neighbor)&&SameLimits(capital.Limits,seat),
                 "two settlements in the same county did not retain distinct limits");
             int larger=market.HouseholdCount,smaller=capital.HouseholdCount;
             Require(larger>smaller,"the secondary town did not grow past the county seat");
+            Require(RegionalRoadCheck.AddJobs(terrain,session,capital),"no employer at the seat");
             Grow(4);
             Require(market.HouseholdCount>larger&&capital.HouseholdCount>smaller,
                 "two neighboring cities did not both grow on available frontage");
-            Require(terrain.Jurisdictions.SeatOf(county)==seat&&seat.IsCountySeat&&!neighbor.IsCountySeat,
+            Require(terrain.Jurisdictions.SeatOf(county)?.Id==seat.Id&&seat.IsCountySeat&&!neighbor.IsCountySeat,
                 "the larger settlement took the administrative role");
             Debug.Log($"System 02: {county.Name} kept {seat.Name} as seat. Households grew from {smaller} to "+
                 $"{capital.HouseholdCount} there and from {larger} to {market.HouseholdCount} in {neighbor.Name}.");
@@ -284,10 +289,12 @@ public static class SurveyCheck
         finally {if(File.Exists(path))File.Delete(path);}
         Require(terrain.Towns.Towns.Count==257&&terrain.Towns.Towns[257].Homes[0].parcel.roadId==257,
             "the save loader dropped a town or its property beyond 256");
+        using var session=new TerrainSession(terrain);
+        Require(RegionalRoadCheck.AddJobs(terrain,session,terrain.Towns.Towns[pair])&&
+            RegionalRoadCheck.AddJobs(terrain,session,terrain.Towns.Towns[pair+1]),"missing employers in the restored pair");
         terrain.Towns.Advance(5.1,p=>terrain.WaterKind(p.X,p.Z)!=0);
         Require(terrain.Towns.Towns[pair].Homes.Count>3&&terrain.Towns.Towns[pair+1].Homes.Count>3,
             "the survey spacing prevented a pair of towns 1 km apart from adding homes");
-        using var session=new TerrainSession(terrain);
         Require(session.BuildRoad(seatRoad)&&session.PlaceTown(model.Center)&&
             terrain.Towns.Towns.Count==258&&terrain.Towns.Towns[258].Limits.Id==model.Limits.Id,
             "a restored region prevented founding a new settlement beyond 256");

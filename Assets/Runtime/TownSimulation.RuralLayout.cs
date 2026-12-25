@@ -186,6 +186,9 @@ namespace ProjectCounty.Foundation
             }
             var blockers=new Paths64();
             CollectSiteBlockers(bounds,blockers);
+            // Keep the connected dry side of a country property. A narrow
+            // creek can pass between every sampled building and drive point.
+            RiverBanks(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             foreach(var street in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+40))
                 blockers.AddRange(Land.Road(street));
@@ -198,7 +201,8 @@ namespace ProjectCounty.Foundation
             {
                 if(shape.Count>12||shape.Exists(r=>r.Count>260)||Land.Acres(shape)<minimumArea||
                     !Land.Contains(shape,at.Offset(side*(front+1)))||
-                    Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5)continue;
+                    Intersects(shape,blockers)||OverlapWithClaim(shape,Land.Bounds(shape))||
+                    CutsChannel(shape,Land.Bounds(shape)))continue;
                 var rings=Land.Rings(shape);
                 var candidate=new RuralProperty{id=ruralProperties.Count+1,layout=layout,
                     homes=new TownHome[pair?2:1],lanes=new RuralLane[pair?2:1]};

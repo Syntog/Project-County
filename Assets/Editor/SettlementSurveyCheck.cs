@@ -30,15 +30,16 @@ public static class SettlementSurveyCheck
             if(!SurveyCheck.Street(session,site.Label,300,out var street)||
                 !SurveyCheck.Street(session,seat.Label,225,out var main))continue;
             Require(session.BuildRoad(street)&&session.PlaceTown(site.Label),"could not found "+site.Name);
+            Require(RegionalRoadCheck.AddJobs(map,session,map.Towns.InArea(site.Id)),"no local employer");
             for(int i=1;i<=5;i++)
                 map.Towns.Advance(session.Clock.Seconds+i*5.1,p=>map.WaterKind(p.X,p.Z)!=0);
-            Require(map.Towns.InArea(seat.Id)==null&&map.Jurisdictions.SeatOf(county)==seat,
+            Require(map.Towns.InArea(seat.Id)==null&&map.Jurisdictions.SeatOf(county)?.Id==seat.Id,
                 "the developed neighbor displaced the surveyed seat");
             Require(session.BuildRoad(main)&&session.PlaceTown(seat.Label),"could not found "+seat.Name);
             var larger=map.Towns.InArea(site.Id);
             var capital=map.Towns.InArea(seat.Id);
             Require(larger!=null&&capital!=null&&larger.Residents>capital.Residents&&
-                map.Jurisdictions.SeatOf(county)==seat,"the county needs a larger town and its original seat");
+                map.Jurisdictions.SeatOf(county)?.Id==seat.Id,"the county needs a larger town and its original seat");
             var copy=GameSaveCheck.RestoreSurvey(map,seat);
             WorldGenerationCheck.VerifySurveyReplay(map,copy);
             Require(copy.Jurisdictions.SeatOf(copy.Jurisdictions.Find(county.Id))?.Id==seat.Id&&

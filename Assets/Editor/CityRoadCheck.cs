@@ -96,8 +96,8 @@ public static class CityRoadCheck
         var roads=town.Roads.Skip(1).Select(id=>map.Roads.Roads[id].Road).ToArray();
         var design=town.Development;
         Debug.Log($"Subdivision blocks {design.sideSurveys} sides, {design.blockCandidates} pairs, {design.blockFits} fit, "+
-            $"{design.blocksPlanned} designed. Last route {design.arterialDecision}. "+
-            string.Join(", ",design.districts.Select(d=>$"{d.id} has {d.homes} homes, {d.pressure} needed, {d.status}")));
+            $"{design.blocksPlanned} designed. {design.rejectedLayouts} rejected layouts, {design.surveyedLots} surveyed lots. "+
+            string.Join(", ",design.districts.Select(d=>$"{d.id} has {d.homes} homes, {d.lotAcres:F2} ac from {d.minimumLot:F2}-{d.maximumLot:F2}, {d.pressure} needed, {d.status}")));
         Debug.Log($"City road check at review {town.LastDecision.review}, {town.Homes.Count} homes. "+
             $"Peak plan {maxPlans} lines, {maxReserved} reservations, {maxBlocks} possible blocks. "+
             $"Opened {singles} singles, {blocks} whole blocks, {matched}/{roads.Length} planned segments. "+

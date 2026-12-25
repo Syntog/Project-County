@@ -68,7 +68,8 @@ namespace ProjectCounty.Foundation
             var access=NearbyStreets(box.Center,Math.Max(box.Width,box.Height)*.5+50);
             bool first=city.districts.Count==0;
             bool growth=turn-city.splitReview>=48&&t.homes.Count>0;
-            bool rebuild=first||annexed||redraw||growth;
+            bool rebuild=first||annexed||redraw||growth||jobs||
+                previous.districts.Exists(d=>d.pendingSince>0&&turn-d.pendingSince>=12);
             if(rebuild)
             {
                 city.designReason=first?"First survey":annexed?"Municipal boundary changed":
@@ -102,7 +103,9 @@ namespace ProjectCounty.Foundation
                 }
             }
 
-            AllocateDemand(t,city);
+            if(redraw||turn>=city.nextGroundCheck)
+                foreach(byte step in CheckVacantLand(city,wet))yield return step;
+            AllocateDemand(t,city,access);
             if(rebuild||jobs)
             {
                 if(!rebuild)city.designReason="Jobs changed near a planning area";
@@ -187,7 +190,8 @@ namespace ProjectCounty.Foundation
                 if(s.stage!=SubdivisionStage.Building||s.changed>=turn)continue;
                 yield return 0;
                 if(map.Roads.NextId!=firstId||work.Invalidated){work.Invalidated=true;yield break;}
-                if(!SurveyProject(t,s.streets,wet,ready,report,out var batch,out var error))
+                if(!SurveyProject(t,s.streets,wet,ready,report,out var batch,out var error)||
+                    !RecheckSurvey(s,batch,ready,wet,out error))
                 {
                     SettlePermit(city,s,false);
                     s.stage=SubdivisionStage.Deferred;s.reason=error;s.changed=turn;
@@ -246,7 +250,8 @@ namespace ProjectCounty.Foundation
             if(rebuild)t.Redesign=false;
             city.revision++;
             ApplyDevelopment(t,city);
-            if(due||report.permitsIssued>0||city.approaches!=previous.approaches)RefreshReservations(t);
+            if(due||report.permitsIssued>0||report.districtSurveys>0||city.approaches!=previous.approaches||
+                previous.subdivisions.Exists(s=>s.stage==SubdivisionStage.Planned))RefreshReservations(t);
             DevelopmentChanged?.Invoke(t,ids);
         }
     }

@@ -34,6 +34,8 @@ namespace ProjectCounty.Foundation
             public string development,planningPhase,peakPlanningPhase,accessDecision;
             public double districtMilliseconds,corridorMilliseconds,subdivisionMilliseconds,accessMilliseconds,constructionMilliseconds;
             public int arterialOptions,subdivisionOptions,subdivisionCapacityChecks;
+            public int parcelsTested,rejectedLayouts,riverConflicts,wetStreetEdges,steepCrossSlopes;
+            public string lastRouteFailure;
             public int boundaryOptions,boundaryLots,prioritySubdivision;
             public double boundaryAcres;
             public int rejectedLots,failedPlacements;
@@ -85,6 +87,10 @@ namespace ProjectCounty.Foundation
             // A deep search may visit hundreds of similar property conflicts.
             internal void Reject(RoadRequest request,string why,RoadNetwork.Path path=null)
             {
+                lastRouteFailure=why;
+                if(why==ChannelConflict)riverConflicts++;
+                else if(why==WaterConflict)wetStreetEdges++;
+                else if(why==CrossSlopeConflict)steepCrossSlopes++;
                 rejections??=new List<RejectedStreet>();
                 foreach(var sample in rejections)
                     if(sample.reason==why&&sample.role==request.type.ToString()){sample.count++;return;}
@@ -100,9 +106,14 @@ namespace ProjectCounty.Foundation
             internal StreetReview LastSurvey,LastExpansion,LastReview,LastStreetAttempt,LastFailedPlacement;
             internal StreetReview LastReserveCheck;
             internal int LastStreetReview,LastHomeReview;
+            internal int RiverConflicts,WetStreetEdges,SteepCrossSlopes,LastRiverReview;
             internal void RecordReview(StreetReview report,double now)
             {
                 report.review=LastDecision.review;
+                RiverConflicts+=report.riverConflicts;
+                WetStreetEdges+=report.wetStreetEdges;
+                SteepCrossSlopes+=report.steepCrossSlopes;
+                if(report.riverConflicts>0)LastRiverReview=report.review;
                 report.action=LastDecision.action;
                 report.reason=LastDecision.reason;
                 report.roadId=LastDecision.roadId;

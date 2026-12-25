@@ -592,6 +592,25 @@ namespace ProjectCounty.Foundation
             if(seats!=null)CheckLateJoin(map,session,expected,seats);
         }
 
+        // Procedural cities now need a reachable workplace for actual
+        // growth. Use the real purchase path even in the older survey tests.
+        public static bool AddJobs(TerrainMap map,TerrainSession session,TownSimulation.Town town)
+        {
+            var approach=map.Roads.Roads[town.Roads[0]];
+            foreach(var road in map.Roads.PathsNear(town.Center,480).Where(TownSimulation.HasFrontage)
+                .OrderBy(p=>p==approach?0:p.Road.id))
+            {
+                if(!map.Roads.SameNetwork(approach,road))continue;
+                for(float m=50;m<road.Length-40;m+=30)
+                foreach(float offset in new[]{25f,-25f})
+                {
+                    var point=road.At(m).Offset(offset);
+                    if(town.Limits.Contains(point)&&session.PlaceIndustry(point,IndustryKind.Factory))return true;
+                }
+            }
+            return false;
+        }
+
         static TownRecord[] FoundSeats(TerrainMap map,TerrainSession session,Dictionary<int,int> components)
         {
             int labels=0;
@@ -609,6 +628,7 @@ namespace ProjectCounty.Foundation
             Require(seats.Length>=4,$"only {seats.Length} of {labels} county seats accepted a player city on existing roads");
             var linked=seats.GroupBy(t=>components[t.Roads[0]]).OrderByDescending(g=>g.Count()).First().ToArray();
             Require(linked.Length>=2,"player cities founded on the survey are disconnected");
+            Require(linked.Any(t=>AddJobs(map,session,t)),"no clear frontage for jobs in connected towns");
             double interval=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
             double start=session.Clock.Seconds;
             for(int i=1;i<=3&&!linked.Any(t=>t.Homes.Count>3);i++)

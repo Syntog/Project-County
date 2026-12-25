@@ -75,6 +75,18 @@ namespace ProjectCounty.Foundation
             return paths;
         }
 
+        public static Paths64 OrientedPaths(FarmRing[] rings)
+        {
+            var result=new Paths64(rings.Length);
+            foreach(var ring in rings)
+            {
+                var path=new Path64(ring.points.Length);
+                foreach(var v in ring.points)path.Add(Point(v.x,v.z));
+                result.Add(path);
+            }
+            return result;
+        }
+
         public static FarmRing[] Rings(Paths64 paths)
         {
             var rings=new FarmRing[paths.Count];

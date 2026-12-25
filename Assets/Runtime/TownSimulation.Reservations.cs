@@ -53,6 +53,7 @@ namespace ProjectCounty.Foundation
                     if(box.Overlaps(block.Face.Box)&&Intersects(strip,block.Face.Land))return false;
             var occupied=new Paths64();
             CollectPropertyBlockers(box,occupied);
+            CollectSurveys(box,occupied);
             map.Farms.CollectTownBlockers(box,occupied);
             return !Intersects(strip,occupied);
         }
@@ -72,8 +73,8 @@ namespace ProjectCounty.Foundation
                 UpdateReservations(town.Id,ProtectedStreets(town),null);
         }
 
-        // Only approved work and the near-term major corridors affect new
-        // parcels. A distant line on a master plan has no land rights.
+        // A completed lot survey holds its access during the permit window.
+        // A distant line on a master plan has no land rights.
         static PlannedStreet[] ProtectedStreets(Town town)
         {
             List<PlannedStreet> protectedLines=null;
@@ -84,7 +85,7 @@ namespace ProjectCounty.Foundation
             }
             foreach(var project in town.Development.subdivisions)
             {
-                if(!project.Committed)continue;
+                if(!project.Committed&&project.stage!=SubdivisionStage.Planned)continue;
                 protectedLines??=new List<PlannedStreet>(town.plans);
                 foreach(var line in project.streets)
                 {
@@ -194,10 +195,11 @@ namespace ProjectCounty.Foundation
                     }
         }
 
-        internal void CollectSiteBlockers(FarmBounds area,Paths64 result)
+        internal void CollectSiteBlockers(FarmBounds area,Paths64 result,TownParcel own=null)
         {
             CollectPropertyBlockers(area,result);
             CollectReservations(area,result);
+            CollectSurveys(area,result,own);
         }
 
         internal bool CrossesReservation(Paths64 shape)
@@ -209,7 +211,7 @@ namespace ProjectCounty.Foundation
         }
 
         internal bool FarmLaneReserved(RoadNetwork.Path path)=>
-            reservedLand.Count!=0&&CrossesReservation(Land.Road(path));
+            (reservedLand.Count!=0&&CrossesReservation(Land.Road(path)))||IntersectsSurvey(Land.Road(path));
 
         bool PadReserved(MapPoint center,RoadNetwork.Station entry,float width,float depth)
         {

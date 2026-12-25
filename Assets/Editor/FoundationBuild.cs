@@ -76,8 +76,10 @@ public static class FoundationBuild
         TownSimulation.VerifyStreetSupply();
         CityRoadCheck.Verify();
         TownSimulation.VerifyNeighborhoodGrowth();
+        TownSimulation.VerifyFranklinville();
         VerifyManualRoadGrowth();
         EconomyCheck.Verify();
+        StarterEconomyCheck.Verify();
         VerifyThroughRoadGrowth();
         VerifyTownLimitsAndDensity();
         MunicipalCheck.Verify();

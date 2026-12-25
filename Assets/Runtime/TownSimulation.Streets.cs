@@ -106,14 +106,16 @@ namespace ProjectCounty.Foundation
         {
             internal readonly float Depth,Length,Phase;
             internal readonly bool Industry,Shops,Sweep;
-            internal DistrictSize(Town t,MapPoint point,RoadType via)
+            internal DistrictSize(Town t,MapPoint point,RoadType via,NeighborhoodPlan district=null)
             {
                 Phase=t.Limits.SettlementPhase(point);
                 var range=AcreRange(Phase);
                 uint seed=SiteSeed(new MapPoint(Math.Floor(point.X/260),Math.Floor(point.Z/260)));
                 float variation=FarmPlotGeometry.Roll(seed);
                 float area=Mathf.Lerp(range.x,range.y,.15f+.3f*variation)*4046.86f;
-                float depth=Mathf.Clamp(Mathf.Sqrt(area*1.46f),32,124);
+                bool surveyed=district?.lotAcres>0&&t.homes.Count>=6;
+                float depth=surveyed?Mathf.Sqrt(district.lotAcres*4046.8564f*BlockRatio(district,point,t.LayoutSeed)):
+                    Mathf.Clamp(Mathf.Sqrt(area*1.46f),32,124);
                 Industry=false;
                 foreach(var employer in t.Employers)
                     if(employer.Kind.HasValue&&DistanceSquared(point,employer.Point)<
@@ -122,7 +124,9 @@ namespace ProjectCounty.Foundation
                 if(Industry)depth=Mathf.Max(depth,76);
                 else if(Shops)depth=Mathf.Max(depth,44);
                 Depth=2*depth+12;
-                Length=Mathf.Clamp(Depth*(.84f+FarmPlotGeometry.Roll(seed^32591u)*.73f),74,296);
+                float phaseLength=Mathf.Lerp(94,355,Phase);
+                float nominal=surveyed?Mathf.Lerp(Depth,phaseLength,.57f):Depth;
+                Length=Mathf.Clamp(nominal*(.84f+FarmPlotGeometry.Roll(seed^32591u)*.73f),74,surveyed?485:296);
                 Sweep=!Industry&&Phase>.21f&&variation<Mathf.Lerp(.1f,.62f,Phase);
             }
         }
@@ -143,28 +147,39 @@ namespace ProjectCounty.Foundation
 
         // With a side street, the back and the return to the same frontage close
         // a block. At low demand these are simply future options, not land claims.
-        IEnumerable<PlannedStreet> BlockSides(Town t,Option choice,int project,Func<MapPoint,bool> wet)
+        IEnumerable<PlannedStreet> BlockSides(Town t,Option choice,int project,Func<MapPoint,bool> wet,NeighborhoodPlan district=null)
         {
             var branch=choice.Path;
             if(!choice.Side||branch.Road.turnaround||branch.Road.endRoadId!=0||branch.CurveAngle>30||choice.Base==null)yield break;
             var basis=choice.Base;
             var at=basis.Nearest(branch.Road.Start);
-            var size=new DistrictSize(t,at.Point,basis.Road.type);
-            int sign=at.Distance>basis.Length*.5f?-1:1;
-            float available=sign<0?at.Distance:basis.Length-at.Distance;
-            float distance=Math.Min(available,size.Length);
-            if(distance<Math.Max(54,size.Length*.50f))yield break;
-            if(available-distance<32)distance=available;
-            var foot=basis.At(at.Distance+sign*distance);
-            if(Vector2.Dot(foot.Direction,at.Direction)<.94f)yield break;
-            var far=new MapPoint(foot.Point.X+branch.Road.End.X-at.Point.X,foot.Point.Z+branch.Road.End.Z-at.Point.Z);
-            var back=PlannedStreet.Surveyed(branch.Road.End,far,null,RoadType.LocalStreet);
-            var close=PlannedStreet.Surveyed(far,foot.Point,null,RoadType.LocalStreet);
-            if(!TryStreet(back,t.Limits,wet,out var b)||!TryStreet(close,t.Limits,wet,out var c)||
-                !map.Roads.HasStreetRoom(b,38)||!map.Roads.HasStreetRoom(c,38)||
-                DistanceSquared(b.Road.End,c.Road.Start)>1||c.Road.endRoadId==0)yield break;
-            yield return PlannedStreet.From(b,"Provide a parallel street behind this frontage",project,1);
-            yield return PlannedStreet.From(c,"Return to the existing street to complete the block",project,2);
+            var size=new DistrictSize(t,at.Point,basis.Road.type,district);
+            int preferred=at.Distance>basis.Length*.5f?-1:1;
+            // Try both sides before shortening the block. Align a nearby
+            // crossing with an existing junction instead of leaving a sliver.
+            for(int i=0;i<4;i++)
+            {
+                int sign=i%2==0?preferred:-preferred;
+                float available=sign<0?at.Distance:basis.Length-at.Distance;
+                float distance=Math.Min(available,size.Length*(i<2?1:.72f));
+                if(distance<Math.Max(54,size.Length*.50f))continue;
+                if(available-distance<32)distance=available;
+                foreach(var node in basis.Junctions)
+                    if(node.Roads.TryGetValue(basis,out float position)&&
+                        Math.Abs(position-at.Distance-sign*distance)<26&&Math.Abs(position-at.Distance)>55)
+                        distance=Math.Abs(position-at.Distance);
+                var foot=basis.At(at.Distance+sign*distance);
+                if(Vector2.Dot(foot.Direction,at.Direction)<.94f)continue;
+                var far=new MapPoint(foot.Point.X+branch.Road.End.X-at.Point.X,foot.Point.Z+branch.Road.End.Z-at.Point.Z);
+                var back=PlannedStreet.Surveyed(branch.Road.End,far,null,RoadType.LocalStreet);
+                var close=PlannedStreet.Surveyed(far,foot.Point,null,RoadType.LocalStreet);
+                if(!TryStreet(back,t.Limits,wet,out var b)||!TryStreet(close,t.Limits,wet,out var c)||
+                    !map.Roads.HasStreetRoom(b,38)||!map.Roads.HasStreetRoom(c,38)||
+                    DistanceSquared(b.Road.End,c.Road.Start)>1||c.Road.endRoadId==0)continue;
+                yield return PlannedStreet.From(b,"Provide a parallel street behind this frontage",project,1);
+                yield return PlannedStreet.From(c,"Return to the existing street to complete the block",project,2);
+                yield break;
+            }
         }
 
         IEnumerable<byte> SurveyStreets(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet,bool wider=false,
@@ -275,7 +290,7 @@ namespace ProjectCounty.Foundation
             IEnumerable<byte> Inspect(RoadNetwork.Path path)
             {
                 var center=path.Nearest(focus);
-                var baseSize=new DistrictSize(t,center.Point,path.Road.type);
+                var baseSize=new DistrictSize(t,center.Point,path.Road.type,district);
                 bool trunk=path.Road.id==backbone;
                 // A long through street can have both ends beyond the city.
                 float gap=Mathf.Clamp(baseSize.Length*.62f,46,140);
@@ -306,7 +321,7 @@ namespace ProjectCounty.Foundation
                     bool end=travel==0||travel==path.Length;
                     if(!end&&(travel<34||travel>path.Length-34||
                         path.Junctions.Exists(j=>DistanceSquared(at.Point,j.Point)<42*42)))continue;
-                    var size=new DistrictSize(t,at.Point,path.Road.type);
+                    var size=new DistrictSize(t,at.Point,path.Road.type,district);
                     if(end)
                     {
                         var direction=travel==0?-at.Direction:at.Direction;

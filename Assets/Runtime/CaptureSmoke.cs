@@ -2254,6 +2254,9 @@ namespace ProjectCounty.Foundation
                     smokeArgs[codeIndex+1]=="PCW18-MT-886430-50-50-50-50-R","Use the regional Mountains forest loading fixture.");
                 var captureRecipe=new WorldRecipe{version=settlements||municipal?10:13};
                 bool barneveld=municipal&&Array.IndexOf(smokeArgs,"-barneveldPlan")>=0;
+                bool riverbank=municipal&&Array.IndexOf(smokeArgs,"-franklinvilleBank")>=0;
+                if(riverbank)Check(WorldRecipe.TryParse("PCW20-CO-186952-50-50-50-50-R",out captureRecipe),
+                    "The Franklinville capture seed could not be reconstructed.");
                 if(barneveld)Check(WorldRecipe.TryParse("PCW20-CO-758392-50-50-50-50-R",out captureRecipe),
                     "The Barneveld capture seed could not be reconstructed.");
                 if(riverFixSmoke)
@@ -2341,17 +2344,35 @@ namespace ProjectCounty.Foundation
                     while(sweep.MoveNext())yield return sweep.Current;
                     yield break;
                 }
-                if(barneveld)
+                if(barneveld||riverbank)
                 {
                     while(!Ready())yield return null;
                     var world=Accept();
                     yield return null;
                     while(Read<object>("roadPlan")!=null)yield return null;
-                    Check(Read<string>("roadPlanError")==null,"Regional roads failed for the Barneveld seed.");
+                    Check(Read<string>("roadPlanError")==null,"Regional roads failed for the visual replay.");
                     while(Read<TerrainMap>("map")?.World!=world)yield return null;
                     var terrain=Read<TerrainMap>("map");
                     var live=Read<TerrainSession>("session");
                     live.SetSimulationSpeed(0);
+                    if(riverbank)
+                    {
+                        Call("SelectArea",(object)null);
+                        Write("range",895.55f);Write("pitch",78.35f);Write("heading",-7.92f);
+                        Call("SetFocus",358950.09,441425.43);
+                        for(int j=0;j<80;j++)yield return null;
+                        RenderShot("franklinville-ground",mapHover:new Vector2(-1,-1));
+                        foreach(int _ in terrain.Towns.GrowOnFranklinvilleBank(live))yield return null;
+                        for(int j=0;j<60;j++)yield return null;
+                        RenderShot("franklinville-bank",mapHover:new Vector2(-1,-1));
+                        Call("ToggleOverlays");
+                        ClickOverlay(workshop,target,7,4);
+                        RenderShot("franklinville-pressure",mapHover:new Vector2(-1,-1));
+                        ClickOverlay(workshop,target,7,2);
+                        RenderShot("franklinville-lots",mapHover:new Vector2(-1,-1));
+                        yield break;
+                    }
+                    terrain.Towns.ReplayHistoricDemand=true;
                     var center=new MapPoint(408819,407640.2);
                     foreach(var area in world.Counties.Areas)
                         if(area.IsCity&&area.Name=="Barneveld"&&area.Contains(center)){center=area.Label;break;}
@@ -2379,6 +2400,38 @@ namespace ProjectCounty.Foundation
                         Call("ToggleOverlays");
                         ClickOverlay(workshop,target,7,2);
                         RenderShot("barneveld-projects-"+i,mapHover:new Vector2(-1,-1));
+                        if(i==100)
+                        {
+                            bool inspected=false;
+                            var camera=Read<Camera>("cameraView");
+                            var origin=Read<MapPoint>("origin");
+                            foreach(var s in town.Development.subdivisions)
+                            {
+                                if(!s.Built||inspected)continue;
+                                foreach(var lot in s.lots)
+                                {
+                                    var p=lot.site.Point;
+                                    var pixel=camera.WorldToScreenPoint(p.RelativeTo(origin,terrain.GroundHeight(p)));
+                                    if(pixel.z<0||pixel.x<100||pixel.x>Screen.width*.47f||pixel.y<200||pixel.y>Screen.height-160)continue;
+                                    Write("hoveredPoint",p);Write("hoverOnMap",true);
+                                    RenderShot("barneveld-title",mapHover:new Vector2(pixel.x,Screen.height-pixel.y));
+                                    Write("hoverOnMap",false);
+                                    inspected=true;break;
+                                }
+                            }
+                            Check(inspected,"No visible surveyed lot for the property inspection.");
+                        }
+                        if(i==100||i==300)
+                        {
+                            ClickOverlay(workshop,target,7,1);
+                            ClickOverlay(workshop,target,7,4);
+                            RenderShot("barneveld-pressure-lots-"+i,mapHover:new Vector2(-1,-1));
+                            ClickOverlay(workshop,target,7,1);
+                            ClickOverlay(workshop,target,7,2);
+                            RenderShot("barneveld-pressure-"+i,mapHover:new Vector2(-1,-1));
+                            ClickOverlay(workshop,target,7,4);
+                            ClickOverlay(workshop,target,7,2);
+                        }
                         ClickOverlay(workshop,target,7,2);
                         ClickOverlay(workshop,target,7,0);
                         RenderShot("barneveld-arterials-"+i,mapHover:new Vector2(-1,-1));
@@ -2398,6 +2451,7 @@ namespace ProjectCounty.Foundation
                     var terrain=Read<TerrainMap>("map");
                     var liveSession=Read<TerrainSession>("session");
                     liveSession.SetSimulationSpeed(0);
+                    terrain.Towns.ReplayHistoricDemand=true;
                     Call("ChooseTab",3);
                     PaintHud(workshop,target);
                     void Click(Vector2 point)
@@ -2549,7 +2603,10 @@ namespace ProjectCounty.Foundation
                         Check(saved.GetEntry("map-save.json")==null&&snapshot.Contains(town.Name)&&
                             snapshot.Contains("Neighborhood street plans")&&snapshot.Contains("Future widening")&&
                             snapshot.Contains("\"committedLots\"")&&snapshot.Contains("\"recentReviews\"")&&
-                            snapshot.Contains("\"changes\"")&&snapshot.Contains("\"expiredEmptyProjects\"")&&
+                            snapshot.Contains("\"changes\"")&&snapshot.Contains("\"longVacantProjects\"")&&
+                            snapshot.Contains("\"neighborhoodAreas\"")&&snapshot.Contains("\"lotAcres\"")&&
+                            snapshot.Contains("\"lots\"")&&snapshot.Contains("\"lotId\"")&&
+                            snapshot.Contains("\"riverBankClearanceMetres\"")&&snapshot.Contains("\"riverConflictsThisSession\"")&&
                             snapshot.Contains("\"independentRoadIds\""),"The active city plan was missing in the F9 archive.");
                     }
                     Debug.Log("Populated city capture passed. "+archive);
@@ -3422,16 +3479,24 @@ namespace ProjectCounty.Foundation
                         Event.current=new Event{type=kind,button=0,mousePosition=click??new Vector2(-1,-1)};
                         utility.GetMethod("BeginGUI",flags).Invoke(null,new object[]{0,workshop.GetInstanceID(),0});
                         const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
-                        if(click.HasValue||hover.HasValue)
+                        bool inspectMap=mapHover.HasValue&&mapHover.Value.x>=0;
+                        if(click.HasValue||hover.HasValue||inspectMap)
                         {
                             // Applying GUI.matrix restores the native pointer. Inject at the
                             // same logical coordinates used by the already scaled HUD.
                             bool setup=(bool)typeof(TerrainWorkshop).GetProperty("WorldSetupOpen",instance).GetValue(workshop);
                             if(!setup)typeof(TerrainWorkshop).GetMethod("Layout",instance).Invoke(workshop,null);
+                            if(inspectMap)
+                            {
+                                // Draw the map at screen coordinates, then restore
+                                // the same pointer for the scaled inspection card.
+                                Event.current.mousePosition=mapHover.Value;
+                                typeof(TerrainWorkshop).GetMethod("DrawRegionalOverlays",instance).Invoke(workshop,null);
+                            }
                             float scale=(float)typeof(TerrainWorkshop).GetField("uiScale",instance).GetValue(workshop);
                             var previousMatrix=GUI.matrix;
                             GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
-                            Event.current.mousePosition=(click??hover.Value)/scale;
+                            Event.current.mousePosition=(click??hover??mapHover.Value)/scale;
                             try { typeof(TerrainWorkshop).GetMethod(setup?"DrawWorldSetup":"DrawHud",instance).Invoke(workshop,null); }
                             finally { GUI.matrix=previousMatrix; }
                         }

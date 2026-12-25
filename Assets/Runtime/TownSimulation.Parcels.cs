@@ -13,6 +13,13 @@ namespace ProjectCounty.Foundation
         public string template;
         public FarmRing[] boundary;
         public int roadId,stories;
+        public int subdivisionId,lotId;
+        internal TownParcel Assigned(int street,int project,int number)
+        {
+            var copy=(TownParcel)MemberwiseClone();
+            copy.roadId=street;copy.subdivisionId=project;copy.lotId=number;
+            return copy;
+        }
         public int ranchId; // Zero keeps the procedural building, including older saves.
         public double accessX,accessZ;
         public float frontage,buildingWidth,buildingDepth;
@@ -82,6 +89,7 @@ namespace ProjectCounty.Foundation
             internal TownHome Home;
             internal double Cost=double.PositiveInfinity;
             internal bool Reserved;
+            internal SurveyedLot Surveyed;
             internal BlockFrontages Enclosed;
         }
 
@@ -115,7 +123,7 @@ namespace ProjectCounty.Foundation
         // block can still take ordinary roadside lots if they leave the plan intact.
         sealed class BlockFrontages
         {
-            readonly Dictionary<(RoadNetwork.Path,int),List<RoadBlocks.Edge>> sides=new();
+            readonly Dictionary<(RoadNetwork.Path,int),List<(RoadBlocks.Edge edge,Block block)>> sides=new();
             internal readonly List<Block> Blocks=new();
 
             internal BlockFrontages(TownSimulation sim,Town town)
@@ -132,16 +140,22 @@ namespace ProjectCounty.Foundation
                     {
                         var key=(edge.Street,edge.Side);
                         if(!sides.TryGetValue(key,out var spans))sides.Add(key,spans=new());
-                        spans.Add(edge);
+                        spans.Add((edge,block));
                     }
                 }
             }
 
-            internal bool Covers(RoadNetwork.Path street,int side,float travel)
+            internal bool Covers(RoadNetwork.Path street,int side,float travel,bool infill=false)
             {
                 if(sides.TryGetValue((street,side),out var spans))
-                    foreach(var edge in spans)
+                    foreach(var (edge,block) in spans)
+                    {
+                        // After the last planned lot sells, a corner or a gap
+                        // between existing houses may still fit a street home.
+                        // Keep the block closed to rural estates and extensions.
+                        if(infill&&block.Ready&&block.Lots.Count==0)continue;
                         if(travel>=Math.Min(edge.From,edge.To)&&travel<=Math.Max(edge.From,edge.To))return true;
+                    }
                 return false;
             }
 
@@ -165,6 +179,9 @@ namespace ProjectCounty.Foundation
         // live footprint. The cached geometry on the survey workers stays valid
         // if a distant road opens or demand grows between two reviews.
         const int HousingShortlist=8;
+        // Infill within one compact block can beat a slightly closer,
+        // isolated lot. Jobs and terrain still drive the wider search.
+        const double NeighborBonus=90*90;
         static string UnsuitableSite(SiteSurvey survey)=>survey.Wet?"Wet housing site":
             survey.Grade>=25?"Housing site too steep":"Poor drainage at housing site";
 
@@ -182,6 +199,9 @@ namespace ProjectCounty.Foundation
                 double travel=site.Demand>0?site.Score*(3.0/1000):Math.Sqrt(site.Score);
                 cost=travel+3*(100-survey.HousingPriority(map.ConversionPolicy,demand));
             }
+            if(map.ManualRoadsOnly&&home.parcel.subdivisionId==0&&households>=3&&
+                AdjoinsHome(FarmPlotGeometry.Paths(home.parcel.boundary)))
+                cost-=map.IsProcedural?26:NeighborBonus;
             if(cost<choice.Cost)
             {
                 choice.Cost=cost;choice.Site=site;choice.Home=home;
@@ -272,7 +292,7 @@ namespace ProjectCounty.Foundation
         {
             internal TerrainMap.SampleArea SurveyArea,AdjustmentArea;
             internal TownHome Home;
-            internal bool Preferred;
+            internal bool Preferred,Gap;
             internal string Rejection;
         }
 
@@ -280,6 +300,11 @@ namespace ProjectCounty.Foundation
         // read live farm/road collections, mutable terrain caches, water state or Unity objects.
         sealed class ParcelSurvey
         {
+            internal bool ExactRow;
+            internal void Include(Paths64 paths)
+            {
+                foreach(var ring in paths)blockers.Add((ring,Clipper.GetBounds(ring)));
+            }
             readonly List<(Path64 ring,Rect64 bounds)> blockers=new();
             internal void Collect(FarmBounds area,Paths64 result)
             {
@@ -306,7 +331,7 @@ namespace ProjectCounty.Foundation
                 foreach(var path in sim.map.Roads.PathsNear(site.Edge,reach+35))
                     shapes.AddRange(FarmPlotGeometry.Road(path));
                 if(site.Road.Road.id==0)shapes.AddRange(FarmPlotGeometry.Road(site.Road));
-                foreach(var ring in shapes)blockers.Add((ring,Clipper.GetBounds(ring)));
+                Include(shapes);
                 foreach(var node in site.Road.Junctions)
                     if(node.Roads.TryGetValue(site.Road,out float distance))Junctions.Add(distance);
             }
@@ -336,6 +361,46 @@ namespace ProjectCounty.Foundation
             FrontageChoice choice,LotReserve reserve=null)
         {
             var town=work.Town;
+            bool surveyed=town.Development.available>0&&!town.policy.awaitingDevelopment;
+            if(!surveyed)
+            {
+                foreach(var step in OrdinaryFrontage(work,streets,wet,choice,reserve))yield return step;
+                yield break;
+            }
+            if(reserve!=null)
+            {
+                foreach(var step in FindSurveyedLot(work,choice,wet,reserve))yield return step;
+                if(!reserve.Done)
+                    foreach(var step in OrdinaryFrontage(work,streets,wet,choice,reserve))yield return step;
+                yield break;
+            }
+            // Prefer a contiguous extension on either kind of frontage.
+            // A new street gets a first sale even when infill is abundant.
+            // When the remaining jobs can already be housed on surveyed
+            // streets, offer those titles first. Keep ordinary infill as a
+            // fallback for locations outside the employer's catchment.
+            int open=town.Development.available;
+            bool sell=town.EconomicGrowth&&(open>=6||open*2>=Unmet(town));
+            bool infill=!sell&&open>2&&town.LastDecision.review%2==0;
+            var first=infill?OrdinaryFrontage(work,streets,wet,choice,null):FindSurveyedLot(work,choice,wet,null);
+            foreach(var step in first)yield return step;
+            if(choice.Site.HasValue&&(sell||AdjoinsHome(FarmPlotGeometry.Paths(choice.Home.parcel.boundary))||
+                choice.Surveyed!=null&&town.LastDecision.review%3==1))yield break;
+            var other=new FrontageChoice();
+            var second=infill?FindSurveyedLot(work,other,wet,null):OrdinaryFrontage(work,streets,wet,other,null);
+            foreach(var step in second)yield return step;
+            if(other.Site.HasValue&&(!choice.Site.HasValue||AdjoinsHome(FarmPlotGeometry.Paths(other.Home.parcel.boundary))))
+            {
+                choice.Site=other.Site;choice.Home=other.Home;choice.Enclosed=other.Enclosed;
+                choice.Reserved=other.Reserved;choice.Surveyed=other.Surveyed;
+                choice.Cost=other.Cost;
+            }
+        }
+
+        IEnumerable<byte> OrdinaryFrontage(GrowthReview work,List<RoadNetwork.Path> streets,Func<MapPoint,bool> wet,
+            FrontageChoice choice,LotReserve reserve)
+        {
+            var town=work.Town;
             if(map.ManualRoadsOnly&&reserve==null)
             {
                 foreach(byte step in PlannedFrontage(work,wet,choice))yield return step;
@@ -343,7 +408,15 @@ namespace ProjectCounty.Foundation
                 if(!CurrentBlocks)yield break;
                 choice.Enclosed=new BlockFrontages(this,town);
             }
+            // Exhaust the ordinary street inventory before reopening the
+            // remaining edges of finished blocks under sustained pressure.
+            bool infillGaps=town.policy.pressure>0||StrongDemand(town);
             var inventory=town.Frontage;
+            // A constrained infill trial is separate from a subdivision lot.
+            // Never sell a smaller title on the same surveyed street.
+            var planned=new HashSet<int>();
+            foreach(var project in town.Development.subdivisions)
+                if(project.Built)foreach(var line in project.streets)planned.Add(line.builtId);
             var missing=streets.FindAll(path=>!inventory.Streets.ContainsKey(path));
             if(missing.Count>0)
             {
@@ -378,36 +451,8 @@ namespace ProjectCounty.Foundation
                 unused.ExceptWith(town.roads);
                 foreach(var home in town.Homes)unused.Remove(home.parcel?.roadId??0);
             }
-            HashSet<int> priorityFrontage=null;
-            if(town.Employers.Length>0&&town.LastDecision.review%3==1&&!town.policy.awaitingDevelopment)
-            {
-                var active=town.Development.districts.FindAll(d=>d.jobs>d.households&&d.available>0);
-                if(active.Count>0)
-                {
-                    int selected=active[town.LastDecision.review/3%active.Count].id;
-                    priorityFrontage=new HashSet<int>();
-                    foreach(var project in town.Development.subdivisions)
-                        if(project.district==selected&&project.stage==SubdivisionStage.Open&&
-                            town.LastDecision.review-project.opened<Math.Max(32,project.capacity*3))
-                            foreach(var line in project.streets)priorityFrontage.Add(line.builtId);
-                }
-            }
-            // A central infill opportunity usually wins. Periodically give
-            // a completed but empty project a chance to make its first sale.
-            // Rotate across areas and always fall back to the normal survey.
-            if(priorityFrontage==null&&reserve==null&&!town.policy.awaitingDevelopment&&town.LastDecision.review%6==3)
-            {
-                var projects=town.Development.subdivisions;
-                for(int i=0;i<projects.Count;i++)
-                {
-                    var project=projects[(town.LastDecision.review/6+i)%projects.Count];
-                    if(!project.Built||project.occupied>0||town.LastDecision.review-project.opened is <24 or >64)continue;
-                    priorityFrontage=new HashSet<int>();
-                    foreach(var line in project.streets)priorityFrontage.Add(line.builtId);
-                    work.Report.prioritySubdivision=project.id;
-                    break;
-                }
-            }
+            // Project priority is applied to actual surveyed lots above.
+            // Other frontage on the same street is ordinary infill.
             bool Prefer(LotSite candidate,LotSite current)
             {
                 if(unused is {Count:>0})
@@ -416,24 +461,28 @@ namespace ProjectCounty.Foundation
                     bool first=NewFrontage(candidate);
                     if(first!=NewFrontage(current))return first;
                 }
-                if(priorityFrontage!=null)
-                {
-                    bool priority=priorityFrontage.Contains(candidate.Road.Road.id);
-                    if(priority!=priorityFrontage.Contains(current.Road.Road.id))return priority;
-                }
                 return CompareSites(candidate,current)<0;
             }
             var visited=new HashSet<(int,float,int)>();
             var batch=new List<LotSite>(HousingShortlist);
             float reach=SurveyReach();
             int scanned=0;
+            FrontageChoice detached=null;
+            int lookAhead=0;
             while(true)
             {
                 int best=-1;
                 for(int i=0;i<lists.Count;i++)
                     if(cursors[i]<lists[i].Sites.Length&&(best<0||
                         Prefer(lists[i].Sites[cursors[i]],lists[best].Sites[cursors[best]])))best=i;
-                if(best<0)yield break;
+                if(best<0||detached!=null&&++lookAhead>=HousingShortlist*2)
+                {
+                    if(detached!=null)
+                    {
+                        choice.Site=detached.Site;choice.Home=detached.Home;choice.Cost=detached.Cost;
+                    }
+                    yield break;
+                }
                 var street=lists[best];
                 int index=cursors[best];
                 cursors[best]=street.Open(index+1);
@@ -456,14 +505,26 @@ namespace ProjectCounty.Foundation
                     batch.Add(site);
                     if(batch.Count<HousingShortlist)continue;
                     foreach(byte step in EvaluateBatch())yield return step;
-                    if(choice.Site.HasValue||reserve?.Done==true)yield break;
+                    if(reserve?.Done==true)yield break;
+                    if(choice.Site.HasValue)break;
                 }
                 if(batch.Count>0)
                 {
                     foreach(byte step in EvaluateBatch())yield return step;
-                    if(choice.Site.HasValue||reserve?.Done==true)yield break;
+                    if(reserve?.Done==true)yield break;
                 }
-                if(fallback.Site is LotSite nearby)
+                if(choice.Site.HasValue)
+                {
+                    if(!map.ManualRoadsOnly||AdjoinsHome(FarmPlotGeometry.Paths(choice.Home.parcel.boundary))||
+                        unused?.Contains(choice.Site.Value.Road.Road.id)==true)yield break;
+                    // A new detached row can wait a few more driveway probes
+                    // while a nearby gap in an existing row is considered.
+                    if(detached==null||choice.Cost<detached.Cost)
+                        detached=new FrontageChoice{Site=choice.Site,Home=choice.Home,Cost=choice.Cost};
+                    choice.Site=null;choice.Home=default;choice.Cost=double.PositiveInfinity;
+                    continue;
+                }
+                if(fallback.Site is LotSite nearby&&detached==null)
                 {
                     if(ValidatePrepared(nearby,fallback.Home,wet,out var rejection))
                     {choice.Site=nearby;choice.Home=fallback.Home;yield break;}
@@ -492,10 +553,12 @@ namespace ProjectCounty.Foundation
                                 {
                                     token.ThrowIfCancellationRequested();
                                     var item=missingLots[i];
-                                    FitHome(item.site,town.Limits,null,null,out var home,out bool preferred,out var why,item.survey);
+                                    bool fitted=FitHome(item.site,town.Limits,null,null,out var home,out bool preferred,out var why,item.survey);
+                                    bool gap=!fitted&&map.ManualRoadsOnly&&!planned.Contains(item.site.Road.Road.id)&&
+                                        FitHome(item.site,town.Limits,null,null,out home,out preferred,out _,item.survey,gap:true);
                                     var adjustment=home.parcel==null?default:
                                         FarmPlotGeometry.Bounds(FarmPlotGeometry.Paths(home.parcel.boundary)).Expanded(MaxAdjustment+2).Samples;
-                                    lots[i]=new PreparedLot{Home=home,Preferred=preferred,Rejection=why,
+                                    lots[i]=new PreparedLot{Home=home,Preferred=preferred,Gap=gap,Rejection=why,
                                         SurveyArea=item.survey.Area,AdjustmentArea=adjustment};
                                 }
                                 return lots;
@@ -517,6 +580,8 @@ namespace ProjectCounty.Foundation
                         if(inventory.Ready.TryGetValue(Key(site),out var prepared))
                         {
                             home=prepared.Home;preferred=prepared.Preferred;
+                            if(prepared.Gap&&(!infillGaps||planned.Contains(site.Road.Road.id)||
+                                !AdjoinsHome(FarmPlotGeometry.Paths(home.parcel.boundary))))continue;
                             if(home.parcel==null)
                             {work.Report.RejectLot(site,"survey",prepared.Rejection);continue;}
                             if(!ValidatePrepared(site,home,wet,out reason))
@@ -529,11 +594,19 @@ namespace ProjectCounty.Foundation
                                 {work.Report.RejectLot(site,"refit",reason);continue;}
                             }
                         }
-                        else if(!FitHome(site,town.Limits,wet,null,out home,out preferred,out reason)||
-                            !ValidatePrepared(site,home,wet,out reason))
-                        {work.Report.RejectLot(site,"selection",reason);continue;}
+                        else
+                        {
+                            bool fit=FitHome(site,town.Limits,wet,null,out home,out preferred,out reason);
+                            if(!fit&&map.ManualRoadsOnly&&infillGaps&&!planned.Contains(site.Road.Road.id))
+                                fit=FitHome(site,town.Limits,wet,null,out home,out preferred,out reason,gap:true)&&
+                                    AdjoinsHome(FarmPlotGeometry.Paths(home.parcel.boundary));
+                            if(!fit||!ValidatePrepared(site,home,wet,out reason))
+                            {work.Report.RejectLot(site,"selection",reason);continue;}
+                        }
                         if(town.InConstruction(home.Point))
                         {work.Report.RejectLot(site,"selection","Subdivision streets not open");continue;}
+                        if(choice.Enclosed?.Covers(site.Road,site.Side,site.Travel)==true&&
+                            !AdjoinsHome(FarmPlotGeometry.Paths(home.parcel.boundary)))continue;
                         if(choice.Enclosed?.Overlaps(home.parcel)==true)
                         {work.Report.RejectLot(site,"selection","Overlaps a planned block lot");continue;}
                         if(reserve!=null)
@@ -548,10 +621,10 @@ namespace ProjectCounty.Foundation
                             reserve.Include(home);
                             continue;
                         }
-                        if(preferred)
+                        if(preferred||map.ManualRoadsOnly&&AdjoinsHome(FarmPlotGeometry.Paths(home.parcel.boundary)))
                         {
                             ConsiderHousing(choice,site,home,town.Homes.Count,work.Report);
-                            if(!map.IsProcedural)yield break;
+                            if(!map.ManualRoadsOnly&&!map.IsProcedural)yield break;
                         }
                         else if(Mathf.Abs(site.Travel-anchor.Travel)<=range.x&&(!fallback.Site.HasValue||map.IsProcedural))
                             ConsiderHousing(fallback,site,home,town.Homes.Count,work.Report);
@@ -563,8 +636,8 @@ namespace ProjectCounty.Foundation
             // A submerged access point cannot serve a new dwelling. Do not mark
             // it permanently occupied, since water can recede between reviews.
             bool Unavailable(LotSite site)=>work.Skipped(site)||wet?.Invoke(site.Edge)==true||
-                choice.Enclosed?.Covers(site.Road,site.Side,site.Travel)==true||
-                inventory.Ready.TryGetValue(Key(site),out var lot)&&lot.Home.parcel==null;
+                choice.Enclosed?.Covers(site.Road,site.Side,site.Travel,infillGaps)==true||
+                inventory.Ready.TryGetValue(Key(site),out var lot)&&(lot.Home.parcel==null||lot.Gap&&!infillGaps);
 
             bool BlockedDriveway(LotSite site)
             {
@@ -622,7 +695,7 @@ namespace ProjectCounty.Foundation
             var shape=FarmPlotGeometry.Paths(home.parcel.boundary);
             if(home.parcel.ranchId!=0&&!GarageAccess(site,home.Point,RanchCatalog.Get(home.parcel.ranchId),
                 shape,wet,true)){reason="Garage access blocked";return false;}
-            if(!CheckParcelBoundary(shape,out reason,acquisition))return false;
+            if(!CheckParcelBoundary(shape,out reason,acquisition,home.parcel))return false;
             if(!DryParcel(shape,ground,wet)){reason="Parcel crosses water or excessive grade";return false;}
             return true;
         }
@@ -825,7 +898,7 @@ namespace ProjectCounty.Foundation
         // Report the final size tried. Literal reasons are safe to carry back
         // from a worker with the geometry, without allocating a string per site.
         bool FitHome(LotSite site,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,
-            List<TownHome> pending,out TownHome home,out bool preferred,out string reason,ParcelSurvey survey=null)
+            List<TownHome> pending,out TownHome home,out bool preferred,out string reason,ParcelSurvey survey=null,bool gap=false)
         {
             preferred=false;
             home=default;
@@ -842,6 +915,15 @@ namespace ProjectCounty.Foundation
             // double a lot. The nearest research template supplies the house footprint.
             var baseline=Vector2.Lerp(lower,upper,rank-low);
             int templateIndex=Mathf.RoundToInt(rank);
+            // A remaining gap beside a built property can take the next
+            // smaller standard home, with its full frontage and all setbacks.
+            // This option is offered only once normal lots are in short supply.
+            if(gap)
+            {
+                reason="Too small for an adjacent infill site";
+                int next=templateIndex-1;
+                return next>=1&&TrySize(next,Dimensions(next),.90f,.90f,out home,out reason);
+            }
             // The legacy automatic street planner uses its original template ladder.
             if(!map.ManualRoadsOnly)
             {
@@ -916,12 +998,14 @@ namespace ProjectCounty.Foundation
         {
             var road=site.Road;
             float outward=site.Side*FrontOffset(road);
-            float sideReach=Math.Min(MaxAdjustment,frontage*.30f);
+            // Small urban lots can otherwise leave a strip only a few
+            // metres wide at the junction between two pre-existing rows.
+            float sideReach=Math.Min(MaxAdjustment,Math.Max(6,frontage*.30f));
             float rearReach=Math.Min(MaxAdjustment,depth*.20f);
             var left=Side(start,-1);
             var right=Side(end,1);
             if(right.travel-left.travel<frontage*.80f)return null;
-            int sections=Math.Max(1,(int)Math.Ceiling((right.travel-left.travel)/7));
+            int sections=adjust||road.Road.curved?Math.Max(1,(int)Math.Ceiling((right.travel-left.travel)/7)):1;
             var ring=new FarmVertex[(sections+1)*2];
             var axis=road.At(site.Travel).Direction;
             MapPoint previous=default;
@@ -974,7 +1058,7 @@ namespace ProjectCounty.Foundation
         // Measure continuous usable frontage after clipping, in road travel meters.
         static float FrontageLength(LotSite site,float target,Paths64 piece)
         {
-            float limit=target*.5f+Math.Min(MaxAdjustment,target*.30f);
+            float limit=target*.5f+Math.Min(MaxAdjustment,Math.Max(6,target*.30f));
             float offset=site.Side*(FrontOffset(site.Road)+.32f);
             return Extent(-1)+Extent(1);
 
@@ -1005,7 +1089,7 @@ namespace ProjectCounty.Foundation
             home=default;
             var road=site.Road;
             float start=site.Travel-frontage*.5f,end=site.Travel+frontage*.5f;
-            bool dynamic=map.ManualRoadsOnly;
+            bool dynamic=map.ManualRoadsOnly||survey?.ExactRow==true;
             reason="Too close to street end";
             if(dynamic)
             {
@@ -1063,7 +1147,7 @@ namespace ProjectCounty.Foundation
                 if(road.Road.id==0)blockers.AddRange(FarmPlotGeometry.Road(road));
             }
 
-            var ring=LotOutline(site,start,end,frontage,depth,blockers,dynamic);
+            var ring=LotOutline(site,start,end,frontage,depth,blockers,dynamic&&survey?.ExactRow!=true);
             if(ring==null){reason="Lot edges cross or pinch frontage";return false;}
             var shape=new Paths64{FarmPlotGeometry.Path(ring)};
             // Use only actual intersections for clipping. The wider survey above
@@ -1122,7 +1206,7 @@ namespace ProjectCounty.Foundation
                     if(!dynamic)continue;
                     // Restrict expensive shoreline tracing to otherwise usable lots
                     // that fail live terrain validation. Workers never sample water.
-                    var land=new FarmPlotGeometry.WorkableGround(p=>Dry(p,wet)&&Mathf.Abs(map.GroundHeight(p)-ground)<=20);
+                    var land=new FarmPlotGeometry.WorkableGround(p=>Dry(p,wet)&&!NaturalWater(p)&&Mathf.Abs(map.GroundHeight(p)-ground)<=20);
                     piece=null;
                     foreach(var part in land.Clip(region))
                         if(FarmPlotGeometry.Contains(part,door)){piece=part;break;}
@@ -1198,8 +1282,24 @@ namespace ProjectCounty.Foundation
                     (!map.IsProcedural||DryHome(center,at,road.Profile.HalfWidth,ranch.Width,ranch.Depth,wet));
             }
 
-            bool OverlapsBlocker(Paths64 piece)=>blockers.Count>0&&
-                Math.Abs(Clipper.Area(Clipper.Intersect(piece,blockers,FillRule.NonZero)))>.5;
+            bool OverlapsBlocker(Paths64 piece)
+            {
+                if(blockers.Count==0)return false;
+                if(Intersects(piece,blockers))return true;
+                // Rounding a crossing to centimeters can leave a short wedge
+                // against one angled edge that disappears in the combined
+                // clipping pass. Retry that fit with the normal clearance.
+                if(blockers.Count==1)return Intersects(blockers,piece);
+                if(blockers.Exists(r=>!Clipper.IsPositive(r)))return false;
+                var box=FarmPlotGeometry.Bounds(piece);
+                foreach(var ring in blockers)
+                {
+                    var single=new Paths64{ring};
+                    if(box.Overlaps(FarmPlotGeometry.Bounds(single))&&
+                        (Intersects(piece,single)||Intersects(single,piece)))return true;
+                }
+                return false;
+            }
         }
 
         // Check the entire reservation, not just its four corners. A notch
@@ -1214,17 +1314,18 @@ namespace ProjectCounty.Foundation
         bool DryParcel(Paths64 piece,float ground,Func<MapPoint,bool> wet)
         {
             var bounds=FarmPlotGeometry.Bounds(piece);
+            if(CutsChannel(piece,bounds))return false;
             foreach(var ring in piece)
                 foreach(var vertex in ring)
                 {
                     var point=new MapPoint(vertex.X/FarmPlotGeometry.Units,vertex.Y/FarmPlotGeometry.Units);
-                    if(!Dry(point,wet)||map.ManualRoadsOnly&&Mathf.Abs(map.GroundHeight(point)-ground)>20)return false;
+                    if(!Dry(point,wet)||NaturalWater(point)||map.ManualRoadsOnly&&Mathf.Abs(map.GroundHeight(point)-ground)>20)return false;
                 }
             for(double z=bounds.Bottom+4;z<bounds.Top;z+=14)
             for(double x=bounds.Left+4;x<bounds.Right;x+=14)
             {
                 var p=new MapPoint(x,z);
-                if(FarmPlotGeometry.Contains(piece,p)&&(!Dry(p,wet)||Mathf.Abs(map.GroundHeight(p)-ground)>20))return false;
+                if(FarmPlotGeometry.Contains(piece,p)&&(!Dry(p,wet)||NaturalWater(p)||Mathf.Abs(map.GroundHeight(p)-ground)>20))return false;
             }
             return true;
         }
@@ -1244,24 +1345,38 @@ namespace ProjectCounty.Foundation
             var bounds=FarmPlotGeometry.Bounds(shape);
             var blockers=new Paths64();
             CollectPropertyBlockers(bounds,blockers);
-            if(includeReservations)CollectReservations(bounds,blockers);
+            if(includeReservations){CollectReservations(bounds,blockers);CollectSurveys(bounds,blockers);}
             return blockers.Count>0&&Math.Abs(Clipper.Area(Clipper.Intersect(shape,blockers,FillRule.NonZero)))>.5;
         }
 
         bool ParcelBoundaryClear(Paths64 shape,Acquisition acquisition=null)=>CheckParcelBoundary(shape,out _,acquisition);
 
-        bool CheckParcelBoundary(Paths64 shape,out string reason,Acquisition acquisition=null)
+        bool CheckParcelBoundary(Paths64 shape,out string reason,Acquisition acquisition=null,TownParcel own=null)
         {
             var bounds=FarmPlotGeometry.Bounds(shape);
             var blockers=new Paths64();
-            CollectSiteBlockers(bounds,blockers);
+            CollectSiteBlockers(bounds,blockers,own);
             acquisition?.Project(bounds,blockers);
             map.Farms.CollectTownBlockers(bounds,blockers);
             if(Intersects(shape,blockers)){reason="Parcel overlaps property or a reserved street";return false;}
+            if(OverlapWithClaim(shape,bounds,projected:acquisition==null?null:blockers))
+            {reason="Parcel overlaps an adjacent title";return false;}
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
                 if(Intersects(shape,FarmPlotGeometry.Road(road))){reason="Parcel overlaps pavement";return false;}
             reason=null;
             return true;
+        }
+
+        // Use both operand orders at centimeter precision. A cut that adds
+        // a vertex on a sloped boundary can round into either adjoining lot.
+        bool OverlapWithClaim(Paths64 shape,FarmBounds bounds,Claim ignore=null,Paths64 projected=null)
+        {
+            foreach(var claim in ClaimsIn(bounds))
+            {
+                if(claim==ignore||projected!=null&&!projected.Contains(claim.Shape[0]))continue;
+                if(Intersects(shape,claim.Shape)||Intersects(claim.Shape,shape))return true;
+            }
+            return false;
         }
 
         internal void CollectPropertyBlockers(FarmBounds area,Paths64 result)
@@ -1332,6 +1447,7 @@ namespace ProjectCounty.Foundation
 
         static bool ValidParcel(TownParcel parcel,double extent=TerrainMap.Extent)
         {
+            if(parcel!=null&&(parcel.subdivisionId<0||parcel.lotId<0||(parcel.subdivisionId==0)!=(parcel.lotId==0)))return false;
             if(parcel?.boundary==null||parcel.boundary.Length==0)return parcel==null||
                 parcel.ranchId==0&&parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
             if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||parcel.stories is <1 or >4||

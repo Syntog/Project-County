@@ -185,7 +185,8 @@ namespace ProjectCounty.Foundation
                     foreach(var town in schedule)
                         if((town!=activeRoadPlanner||path.Road.stagedArterial)&&
                             Overlaps(path.Area,town.Limits.SampleBounds))town.Redesign=true;
-                if(!added)foreach(var town in schedule)ForgetStreet(town,path);
+                if(added)CutVacantTitles(path);
+                else foreach(var town in schedule)ForgetStreet(town,path);
             };
         }
 
@@ -469,7 +470,11 @@ namespace ProjectCounty.Foundation
         void NoteDevelopment(Town town)
         {
             var decision=town.LastDecision;
-            if(decision.action=="Built home")town.Development.lastHome=decision.review;
+            if(decision.action=="Built home")
+            {
+                town.Development.lastHome=decision.review;
+                RecordLotSale(town,town.homes[decision.homeIndex]);
+            }
             if(decision.action=="Opened street")
             {
                 town.Development.lastRoad=decision.review;
@@ -571,10 +576,10 @@ namespace ProjectCounty.Foundation
 
                 // Sell surveyed blocks as drawn. Only hold back ordinary
                 // roadside lots to open a street ahead of new households.
-                if(attempt==0&&!frontage.Reserved&&town.roads.Count>0&&report.independentStreets==0)
+                if(attempt==0&&(!frontage.Reserved||frontage.Surveyed!=null)&&town.roads.Count>0&&report.independentStreets==0)
                 {
                     report.streetConsidered=true;
-                    bool open=!coordinated&&NeedsStreetReview(town,site);
+                    bool open=!frontage.Reserved&&!coordinated&&NeedsStreetReview(town,site);
                     report.streetDecision=open?"Neighborhood street due":coordinated?
                         "Fill existing frontage while streets progress":"Fill existing frontage";
                     int target=open?0:ReserveTarget(town,strong);
@@ -610,7 +615,8 @@ namespace ProjectCounty.Foundation
                         }
                     }
                 }
-                else if(attempt==0)report.streetDecision=frontage.Reserved?"Use surveyed block lot":
+                else if(attempt==0)report.streetDecision=frontage.Surveyed!=null?"Use surveyed subdivision lot":
+                    frontage.Reserved?"Use surveyed block lot":
                     coordinated?"Fill existing frontage while streets progress":"First building";
 
                 // Keep the first lot on newly annexed frontage for a street
@@ -623,7 +629,7 @@ namespace ProjectCounty.Foundation
                 // Comparing sites can span frames. Recheck water and ownership
                 // before publishing the winner in case the surroundings changed.
                 bool valid=ValidatePrepared(site,home,wet,out string why);
-                if(valid&&frontage.Reserved&&!StillReserved(home))
+                if(valid&&frontage.Reserved&&frontage.Surveyed==null&&!StillReserved(home))
                 {valid=false;why="Block reservation changed";}
                 if(valid&&!frontage.Reserved&&frontage.Enclosed?.Overlaps(home.parcel)==true)
                 {valid=false;why="Overlaps a planned block lot";}
@@ -631,7 +637,9 @@ namespace ProjectCounty.Foundation
                 {
                     town.Add(home);
                     IndexHome(town,home);
-                    Decide(town,"Built home",town.EconomicGrowth?"Housing near local jobs":"Filled available street frontage",
+                    report.prioritySubdivision=home.parcel.subdivisionId;
+                    Decide(town,"Built home",frontage.Surveyed!=null?"Occupied a surveyed subdivision lot":
+                        town.EconomicGrowth?"Housing near local jobs":"Filled available street frontage",
                         home.parcel.roadId,town.Homes.Count-1);
                     work.Grew=true;
                     yield break;
@@ -718,6 +726,8 @@ namespace ProjectCounty.Foundation
             bool Reject(string reason){diagnostic?.Reject(request,reason,preview.Path);return false;}
             if(!preview.CanBuild)return Reject(preview.Error??"Road plan rejected");
             if(path.GradePercent>11)return Reject("Excess grade");
+            if(!StreetGround(path,wet,out var ground))return Reject(ground);
+            if(IntersectsSurvey(FarmPlotGeometry.Road(path)))return Reject("Crosses a surveyed subdivision lot");
             if(!inspectProperty&&BlocksRoad(path))return Reject("Occupied property");
             if(map.Farms.BlocksRoad(path)||map.Farms.PlanCuts(path).Length>0)return Reject("Farm property");
             if(path.Road.turnaround)
@@ -800,7 +810,7 @@ namespace ProjectCounty.Foundation
             if(!ValidDevelopment(record.development,extent,ids))return false;
             foreach(var home in record.homes)
                 if(!ValidHome(home,extent)||record.automatic&&home.parcel?.boundary is not {Length:>0})return false;
-            return true;
+            return ValidSales(record.development,record.homes);
         }
 
         static bool ValidHome(TownHome home,double extent)=>ValidPoint(home.Point,extent)&&float.IsFinite(home.heading)&&

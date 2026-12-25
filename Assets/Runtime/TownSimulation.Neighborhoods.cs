@@ -26,7 +26,8 @@ namespace ProjectCounty.Foundation
         static (float min,float max) SpanAlong(Paths64 shape,MapPoint origin,Vector2 axis)
         {
             float min=float.PositiveInfinity,max=float.NegativeInfinity;
-            foreach(var vertex in shape[0])
+            foreach(var ring in shape)
+            foreach(var vertex in ring)
             {
                 float u=Along(origin,WorldPoint(vertex),axis);
                 min=Math.Min(min,u);max=Math.Max(max,u);
@@ -59,6 +60,7 @@ namespace ProjectCounty.Foundation
             var land=MunicipalShape(t.Limits);
             var bounds=Land.Bounds(land);
             var barriers=new Paths64();
+            RiverBanks(bounds,barriers);
             int across=Math.Clamp((int)Math.Ceiling(bounds.Width/44),4,100);
             int high=Math.Clamp((int)Math.Ceiling(bounds.Height/44),4,100);
             double dx=bounds.Width/across,dz=bounds.Height/high;
@@ -70,7 +72,7 @@ namespace ProjectCounty.Foundation
                 {
                     double x=bounds.Left+i*dx;
                     var p=new MapPoint(x+dx*.5,z+dz*.5);
-                    bool barrier=i<across&&t.Limits.Contains(p)&&(!Dry(p,wet)||
+                    bool barrier=i<across&&t.Limits.Contains(p)&&(!Dry(p,wet)||NaturalWater(p)||
                         Math.Abs(map.GroundHeight(new MapPoint(x,z))-map.GroundHeight(p))>.28*(dx+dz));
                     if(barrier&&begin<0)begin=i;
                     if(!barrier&&begin>=0)
@@ -152,7 +154,9 @@ namespace ProjectCounty.Foundation
                     if(box.Contains(h.Point)&&Land.Contains(piece,h.Point))people+=Town.Units(h.type);
                 float phase=Mathf.Clamp01(t.Limits.SettlementPhase(point));
                 var target=NeighborhoodAcres(phase,people,acres);
-                if(acres>target*1.16&&acres>=80&&TryDivide(piece,box,point,acres))
+                var band=SurveyBand(t,piece,access,wet);
+                yield return 0;
+                if((acres>target*1.16||band.Mixed)&&acres>=80&&TryDivide(piece,box,point,acres))
                     continue;
                 NeighborhoodPlan inherited=null;
                 foreach(var old in previous)
@@ -165,6 +169,11 @@ namespace ProjectCounty.Foundation
                 if(inherited!=null)
                 {
                     d.streets=inherited.streets;
+                    d.lotAcres=inherited.lotAcres;d.depthRatio=inherited.depthRatio;
+                    d.minimumLot=inherited.minimumLot;d.maximumLot=inherited.maximumLot;
+                    d.standardReview=inherited.standardReview;d.pendingLot=inherited.pendingLot;
+                    d.pendingSince=inherited.pendingSince;
+                    d.jobs=inherited.jobs;d.forecast=inherited.forecast;d.available=inherited.available;
                     if(Math.Abs(inherited.acres-acres)<.05&&Math.Abs(inherited.phase-phase)<.09)
                     {
                         d.designed=inherited.designed;
@@ -174,6 +183,12 @@ namespace ProjectCounty.Foundation
                         d.stalls=inherited.stalls;
                     }
                 }
+                if(inherited==null||city.employmentLayout!=t.Development.employmentLayout)
+                {
+                    d.jobs=0;
+                    foreach(var job in t.Employers)if(d.Contains(job.Point))d.jobs+=job.Households;
+                }
+                SelectLotStandard(t,city,d,band);
                 fresh.Add(d);
                 used.Add(d.id);
             }
@@ -183,8 +198,18 @@ namespace ProjectCounty.Foundation
             city.splitReview=city.review;
             foreach(var s in city.subdivisions)
             {
-                var home=DistrictAt(city,Land.Interior(s.Shape),true);
-                s.district=home.id;
+                // A split can leave the old focus on the opposite side of a
+                // real barrier. Keep the survey intact under the district
+                // containing the largest number of its actual house sites.
+                int best=0,owner=s.district;
+                foreach(var candidate in fresh)
+                {
+                    if(!candidate.Bounds.Overlaps(s.Bounds))continue;
+                    int count=0;
+                    foreach(var lot in s.lots)if(candidate.Contains(lot.site.Point))count++;
+                    if(count>best||count==best&&candidate.id==s.district){best=count;owner=candidate.id;}
+                }
+                s.district=used.Contains(owner)?owner:DistrictAt(city,s.lots[0].site.Point,true).id;
             }
 
             bool TryDivide(Paths64 piece,FarmBounds box,MapPoint point,double acres)
@@ -280,7 +305,7 @@ namespace ProjectCounty.Foundation
                 if(line.type!=RoadType.Collector)continue;
                 var mid=Middle(line.Start,line.End);
                 if(!d.Contains(mid)||!t.Limits.ContainsSegment(line.Start,line.End)||
-                    !ReservationFree(line.Start,line.End,line.width)||map.WaterKind(mid.X,mid.Z)!=0)continue;
+                    CrossesBank(line.Start,line.End,line.width)||!ReservationFree(line.Start,line.End,line.width))continue;
                 if(access.Exists(p=>Alongside(line.Start,line.End,p.Road.Start,p.Road.End,32)))continue;
                 output.Add(line);
             }
@@ -292,7 +317,7 @@ namespace ProjectCounty.Foundation
                 var limits=SpanAlong(shape,focus,lateral);
                 float u=Along(focus,at.Point,lateral);
                 float near=Mathf.Clamp(u,limits.min-30,limits.max+30);
-                var size=new DistrictSize(t,focus,basis.Road.type);
+                var size=new DistrictSize(t,focus,basis.Road.type,d);
                 float interval=family==0?size.Depth:size.Length;
                 // Match the nearest street or a neighboring district's crossing.
                 if(family==1)
@@ -330,7 +355,7 @@ namespace ProjectCounty.Foundation
                         if(k>0)
                         {
                             var from=Move(focus,lateral,u0);
-                            var local=new DistrictSize(t,from,basis.Road.type);
+                            var local=new DistrictSize(t,from,basis.Road.type,d);
                             u0+=side*Math.Max(60,family==0?local.Depth:local.Length);
                         }
                         if(side<0&&u0<limits.min||side>0&&u0>limits.max)break;
@@ -374,7 +399,8 @@ namespace ProjectCounty.Foundation
                                 var center=Middle(first,last);
                                 if(!t.Limits.ContainsSegment(first,last)||map.WaterKind(center.X,center.Z)!=0||
                                     Math.Abs(map.GroundHeight(first)-map.GroundHeight(last))>length/n*.11)continue;
-                                if(!ReservationFree(first,last,ReservedWidth(type)))continue;
+                                float width=ReservedWidth(type);
+                                if(CrossesBank(first,last,width)||!ReservationFree(first,last,width))continue;
                                 bool retained=false;
                                 for(int slot=0;slot<inherited;slot++)
                                     if(Alongside(first,last,output[slot].Start,output[slot].End,40)){retained=true;break;}
@@ -383,7 +409,8 @@ namespace ProjectCounty.Foundation
                                 if(!trunk&&d.phase>.28f&&Land.Roll(SiteSeed(center)^t.LayoutSeed)<.24f)
                                 {
                                     var bend=Move(center,lateral,(SiteSeed(center)%2==0?-1:1)*Math.Min(23,length/n*.12f));
-                                    if(d.Contains(bend)){line.curved=true;line.bendX=bend.X;line.bendZ=bend.Z;}
+                                    if(d.Contains(bend)&&!CrossesBank(first,bend,width)&&!CrossesBank(bend,last,width))
+                                    {line.curved=true;line.bendX=bend.X;line.bendZ=bend.Z;}
                                 }
                                 output.Add(line);
                             }

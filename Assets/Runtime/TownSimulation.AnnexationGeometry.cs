@@ -252,10 +252,15 @@ namespace ProjectCounty.Foundation
             foreach(var path in streets)
             {
                 var at=path.Nearest(center);
-                if(!town.Limits.Contains(at.Point)||!Dry(at.Point,wet)||
-                    town.EconomicGrowth&&Appeal(town.Employers,at.Point,path.Road.id)<1||
-                    path.Road.turnaround&&at.Distance>path.Length-2*RoadNetwork.TurnaroundRadius)continue;
                 bool end=at.Distance<1||at.Distance>path.Length-1;
+                // A served street can run just past the current boundary.
+                // Its open end can anchor an extension if this proposal
+                // includes it. TryStreet checks the entire new road against
+                // the expanded limits, riverbanks and existing properties.
+                if(!town.Limits.Contains(at.Point)&&
+                    !(end&&OpenTip(path,at.Distance)&&Land.Contains(added,at.Point)))continue;
+                if(!Dry(at.Point,wet)||town.EconomicGrowth&&Appeal(town.Employers,at.Point,path.Road.id)<1||
+                    path.Road.turnaround&&at.Distance>path.Length-2*RoadNetwork.TurnaroundRadius)continue;
                 var toward=Axis(at.Point,center);
                 var along=at.Distance<1?-at.Direction:at.Direction;
                 bool forward=end&&Vector2.Dot(along,toward)>.72f;

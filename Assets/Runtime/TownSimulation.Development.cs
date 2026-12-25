@@ -23,9 +23,11 @@ namespace ProjectCounty.Foundation
     [Serializable] public sealed class NeighborhoodPlan
     {
         public int id,formed,designed,homes,households,jobs,forecast,available,committed,pressure;
-        public int nextSurvey,turn,stalls,ruralHomes;
+        public int nextSurvey,turn,stalls,ruralHomes,redirectedIn,redirectedOut;
         public double acres,targetAcres;
         public float phase;
+        public float minimumLot,maximumLot,lotAcres,depthRatio,pendingLot;
+        public int phaseSamples,standardReview,pendingSince;
         public FarmVertex focus;
         public FarmRing[] boundary;
         public string origin,status;
@@ -34,25 +36,86 @@ namespace ProjectCounty.Foundation
         [NonSerialized] Paths64 shape;
         internal Paths64 Shape=>shape??=Land.Paths(boundary);
         [NonSerialized] FarmBounds? bounds;
-        internal bool Contains(MapPoint p)=>(bounds??=Land.Bounds(Shape)).Contains(p)&&Land.Contains(Shape,p);
+        internal FarmBounds Bounds=>bounds??=Land.Bounds(Shape);
+        internal bool Contains(MapPoint p)=>Bounds.Contains(p)&&Land.Contains(Shape,p);
         internal NeighborhoodPlan Copy()=>(NeighborhoodPlan)MemberwiseClone();
+    }
+
+    // Lot numbers survive road renumbering at construction, save/load,
+    // redevelopment, and gaps left by a later player edit.
+    [Serializable] public sealed class SurveyedLot
+    {
+        public int leg,side;
+        public float travel,depthRatio;
+        public double acres;
+        public bool occupied;
+        public string exception,unavailable;
+        public TownHome site;
+        [NonSerialized] Paths64 shape;
+        internal Paths64 Shape=>shape??=Land.Paths(site.parcel.boundary);
+        internal SurveyedLot With(TownHome home,bool sold)
+        {
+            var lot=(SurveyedLot)MemberwiseClone();
+            if(home.parcel.boundary!=site.parcel.boundary)
+            {
+                lot.shape=Land.Paths(home.parcel.boundary);
+                lot.acres=Land.Acres(lot.shape);
+            }
+            lot.site=home;lot.occupied=sold;
+            return lot;
+        }
     }
 
     [Serializable] public sealed class SubdivisionPlan
     {
-        public int id,district,created,changed,opened,capacity,occupied;
+        public int id,district,created,changed,opened,capacity,occupied,blocked;
+        internal int Vacant=>capacity-occupied-blocked;
         public double acres;
+        public float lotAcres,minimumLot,maximumLot;
+        public SurveyedLot[] lots;
         public SubdivisionStage stage;
         public FarmRing[] boundary;
         public PlannedStreet[] streets;
         public string reason;
         [NonSerialized] Paths64 shape;
-        internal Paths64 Shape=>shape??=Land.Paths(boundary);
+        // Multiple rows on opposite sides of a road are separate islands.
+        // Preserve the winding of every ring, including interior holes.
+        internal Paths64 Shape=>shape??=Land.OrientedPaths(boundary);
         [NonSerialized] FarmBounds? bounds;
-        internal bool Contains(MapPoint p)=>(bounds??=Land.Bounds(Shape)).Contains(p)&&Land.Contains(Shape,p);
+        internal FarmBounds Bounds=>bounds??=Land.Bounds(Shape);
+        internal bool Contains(MapPoint p)=>Bounds.Contains(p)&&Land.Contains(Shape,p);
+        internal void SetLots(SurveyedLot[] surveyed)
+        {
+            lots=surveyed;capacity=lots.Length;occupied=blocked=0;acres=0;
+            var titles=new Paths64();
+            foreach(var lot in surveyed)
+            {
+                if(lot.occupied)occupied++;
+                if(!string.IsNullOrEmpty(lot.unavailable))blocked++;
+                acres+=lot.acres;
+                titles.AddRange(lot.Shape);
+            }
+            shape=Clipper.Union(titles,FillRule.NonZero);
+            boundary=Land.Rings(shape);
+            bounds=null;
+        }
         internal bool Committed=>stage==SubdivisionStage.Approved||stage==SubdivisionStage.Building;
         internal bool Built=>stage==SubdivisionStage.Open||stage==SubdivisionStage.Filled;
-        internal bool Expired(int review)=>review-opened>Math.Max(32,capacity*3);
+        internal bool Aged(int review)=>review-opened>Math.Max(32,capacity*3);
+        [NonSerialized] Paths64 pavement;
+        internal Paths64 Pavement
+        {
+            get
+            {
+                if(pavement!=null)return pavement;
+                pavement=new Paths64();
+                foreach(var l in streets)
+                    pavement.AddRange(Land.Road(new RoadNetwork.Path(new RoadRecord{
+                        x0=l.x0,z0=l.z0,x1=l.x1,z1=l.z1,bendX=l.bendX,bendZ=l.bendZ,
+                        type=l.type,curved=l.curved,turnaround=l.turnaround})));
+                return pavement;
+            }
+        }
         internal SubdivisionPlan Copy()=>(SubdivisionPlan)MemberwiseClone();
     }
 
@@ -65,6 +128,7 @@ namespace ProjectCounty.Foundation
         public int available,committed,remaining,permits,opened,newStreets,majorBuilt,lastRoad,lastHome;
         public int attempts,rejected,volume,lastArterial;
         public int retiredByEdit,accessBuilt,lastAccess;
+        public int surveyedLots,retiredLots,relocations,rejectedLayouts,nextGroundCheck;
         public int[] openedRoads=Array.Empty<int>();
         public int sideSurveys,blockCandidates,blockFits,blocksPlanned;
         public PlannedStreet[] approaches=Array.Empty<PlannedStreet>();
@@ -129,14 +193,7 @@ namespace ProjectCounty.Foundation
             {
                 var s=next.subdivisions[i];
                 if(!s.Built||!Array.Exists(s.streets,l=>l.builtId==id))continue;
-                int unsold=s.Expired(next.review)?0:Math.Max(0,s.capacity-s.occupied);
-                var d=next.districts.Find(area=>area.id==s.district);
-                d.available-=unsold;
-                d.pressure=Math.Max(0,d.forecast-d.committed-d.available);
-                next.available-=unsold;
-                next.remaining=Math.Max(0,next.forecast-next.committed-next.available);
-                next.subdivisions.RemoveAt(i);
-                next.retiredByEdit++;
+                RetireLeg(next,s,id);
             }
             next.nextDesign=next.nextSurvey=0;
             t.Redesign=t.PlanDirty=true;
@@ -164,6 +221,7 @@ namespace ProjectCounty.Foundation
                 if(d==null||d.id<1||d.id>=plan.nextDistrict||!districts.Add(d.id)||!ValidPoint(d.focus.Point,extent)||
                     !double.IsFinite(d.acres)||d.acres<=0||!double.IsFinite(d.targetAcres)||d.targetAcres<=0||
                     !float.IsFinite(d.phase)||d.phase<0||d.phase>1||d.status?.Length>160||d.origin?.Length>100||
+                    !ValidBand(d.minimumLot,d.lotAcres,d.maximumLot)||!(d.depthRatio>=1&&d.depthRatio<=1.75f)||
                     !Outline(d.boundary)||!Lines(d.streets,false))return false;
             foreach(var s in plan.subdivisions)
             {
@@ -172,7 +230,8 @@ namespace ProjectCounty.Foundation
                     s.created<1||s.changed<s.created||s.changed>plan.review||
                     (s.Built?s.opened<s.created||s.opened>s.changed:s.opened!=0)||
                     (uint)s.stage>(uint)SubdivisionStage.Deferred||!Outline(s.boundary)||
-                    s.streets==null||s.streets.Length is not (1 or 3 or 5)||!Lines(s.streets,s.Built))return false;
+                    s.streets==null||s.streets.Length is <1 or >5||!s.Built&&s.streets.Length%2==0||!Lines(s.streets,s.Built)||
+                    !ValidBand(s.minimumLot,s.lotAcres,s.maximumLot)||!ValidSurvey(s,extent))return false;
                 if(s.Built)foreach(var line in s.streets)
                     if(!segments.Add(line.builtId)||owned!=null&&!owned.Contains(line.builtId))return false;
             }
@@ -181,6 +240,9 @@ namespace ProjectCounty.Foundation
                     !Line(c.line,c.stage==CorridorStage.Established)||!Major(c.line.type))return false;
             if(!Owned(plan.promoted)||!Owned(plan.openedRoads))return false;
             return true;
+
+            static bool ValidBand(float low,float target,float high)=>
+                low>=.19f&&target>=low&&target<=high&&high<=12.01f;
 
             bool Owned(int[] values)
             {

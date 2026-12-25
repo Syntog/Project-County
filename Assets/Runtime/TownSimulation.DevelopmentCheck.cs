@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Clipper2Lib;
+using Land=ProjectCounty.Foundation.FarmPlotGeometry;
 using System.Threading;
 using UnityEngine;
 using Stopwatch=System.Diagnostics.Stopwatch;
@@ -10,10 +12,79 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class TownSimulation
     {
+        internal void CheckSurveyOwnership(Town t)
+        {
+            var plan=t.Development;
+            var areas=NeighborhoodAreas(t);
+            var lots=new List<SurveyedLot>();
+            // Compare original titles separately from the dissolved map.
+            foreach(var a in t.Claims)
+            foreach(var b in ClaimsIn(a.Bounds))
+            {
+                if(a==b||!Intersects(a.Shape,b.Shape))continue;
+                var overlap=Clipper.Intersect(a.Shape,b.Shape,FillRule.NonZero);
+                Fail($"Claims on roads {a.Home.parcel?.roadId} ({a.Home.parcel?.template}) and "+
+                    $"{b.Home.parcel?.roadId} ({b.Home.parcel?.template}, rural {b.Rural!=null}) overlap by "+
+                    $"{Math.Abs(Clipper.Area(overlap))/10000:F6} m² near {a.Home.x:F2}, {a.Home.z:F2}");
+            }
+            foreach(var a in areas)
+            {
+                if(!a.Contains(a.label.Point)||a.developedAcres<=0)Fail($"N{a.neighborhood} label outside its titles");
+                foreach(var b in areas)
+                    if(b.neighborhood>a.neighborhood&&b.Bounds.Overlaps(a.Bounds)&&Intersects(a.Shape,b.Shape))
+                    {
+                        var shared=Clipper.Intersect(a.Shape,b.Shape,FillRule.NonZero);
+                        var box=Land.Bounds(shared);
+                        var where=box.Center;
+                        string detail=string.Join(", ",ClaimsIn(box).Where(c=>c.Bounds.Overlaps(box)).Select(c=>
+                            $"road {c.Home.parcel?.roadId} S{c.Home.parcel?.subdivisionId} lot {c.Home.parcel?.lotId}"));
+                        Fail($"N{a.neighborhood} overlaps N{b.neighborhood} by {Math.Abs(Clipper.Area(shared))/10000:F6} m² "+
+                            $"at {where.X:F2}, {where.Z:F2} ({box.Width:F2} x {box.Height:F2} m). {detail}");
+                    }
+            }
+            foreach(var s in plan.subdivisions.Where(s=>s.stage!=SubdivisionStage.Deferred))
+            {
+                var area=areas.Single(a=>a.neighborhood==s.district);
+                foreach(var lot in s.lots)
+                {
+                    var h=lot.site;
+                    var shape=lot.Shape;
+                    var bounds=Land.Bounds(shape);
+                    if(!area.Contains(h.Point)||CutsChannel(shape,bounds))Fail($"S{s.id} misplaced or crossing water");
+                    if(lots.Any(other=>bounds.Overlaps(Land.Bounds(other.Shape))&&Intersects(shape,other.Shape)))
+                        Fail($"S{s.id} has overlapping titles");
+                    lots.Add(lot);
+                    int matched=0;
+                    foreach(var claim in ClaimsIn(bounds))
+                    {
+                        var home=claim.Home;
+                        if(!bounds.Overlaps(claim.Bounds)||!Intersects(shape,claim.Shape))continue;
+                        if(home.parcel==null||home.parcel.subdivisionId!=s.id||home.parcel.lotId!=h.parcel.lotId||
+                            DistanceSquared(h.Point,home.Point)>.01||Math.Abs(Land.Acres(claim.Shape)-lot.acres)>.0001)
+                            Fail($"S{s.id} includes someone else's property or an outdated boundary");
+                        matched++;
+                    }
+                    if(matched!=(lot.occupied?1:0))Fail($"S{s.id} wrong occupancy");
+                    if(s.Built&&(!map.Roads.Roads.TryGetValue(h.parcel.roadId,out var road)||
+                        !ClearLotDrive(SurveySite(lot,road),h,shape)))Fail($"S{s.id} has no driveway");
+                }
+            }
+            if(areas.Sum(a=>a.vacant)!=plan.available||areas.Sum(a=>a.queued)!=plan.committed)
+                Fail("Supply disagrees with neighborhood outlines");
+            void Fail(string why)=>throw new InvalidOperationException($"{t.Name} review {plan.review}. {why}.");
+        }
+
         // Exercise live construction and the actual network protocol. A dry
         // test city is served by two factories on opposite ends of the avenue.
         public static void VerifyNeighborhoodGrowth()
         {
+            foreach(int length in new[]{118,160,265,415,650})
+            {
+                var row=FitRow(length,6,1.25f);
+                if(row.count==0||row.width*row.count>length+.01||row.depth<row.width||row.depth>row.width*1.7501f||
+                    Math.Abs(row.width*row.depth/(6*SquareMetresPerAcre)-1)>.10)
+                    throw new InvalidOperationException("A six-acre row exceeded the normal lot tolerance.");
+            }
             var map=new TerrainMap(manualRoadsOnly:true);
             var center=map.Jurisdictions.Find("rosewood").Label;
             MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
@@ -58,10 +129,15 @@ namespace ProjectCounty.Foundation
             int permits=0,joint=0,maximum=0,simultaneous=0;
             var stages=new Dictionary<int,SubdivisionStage>();
             int flooded=0;
-            string interrupted=null;
+            string interrupted=null,unsoldStreet=null;
             int[] opening=null;
             sim.DevelopmentChanged+=(owner,ids)=>{
-                if(owner!=town||ids.Length==0||opening!=null)return;
+                if(owner!=town||ids.Length==0)return;
+                // Take the removal fixture before exact, reserved titles sell.
+                if(unsoldStreet==null&&owner.Development.subdivisions.Exists(s=>s.Built&&
+                    s.streets.Any(l=>ids.Contains(l.builtId)&&!sim.RequiresRoad(l.builtId))))
+                    unsoldStreet=map.CreateSave(null);
+                if(opening!=null)return;
                 // Save between street publication and housing. The next
                 // frame can also restart the review after an employer update.
                 opening=ids;
@@ -95,6 +171,7 @@ namespace ProjectCounty.Foundation
                         "Housing restart duplicated or forgot a street opening.");
                     interrupted=null;
                 }
+                sim.CheckSurveyOwnership(town);
                 Check(ValidDevelopment(design,map.ExtentMetres)&&design.revision>=prior.revision,
                     "Invalid development snapshot.");
                 if(turn==1)
@@ -166,6 +243,11 @@ namespace ProjectCounty.Foundation
                 report.recentReviews.Length==12&&report.plan.subdivisions.Count==town.Development.subdivisions.Count&&
                 report.queue.Select(r=>r.priority).Where(p=>p>0).SequenceEqual(Enumerable.Range(1,report.queue.Count(r=>r.priority>0))),
                 "Planning capture lost a project, queue order or change history.");
+            var claimed=restored.homes.First(h=>h.parcel?.subdivisionId>0).parcel;
+            int number=claimed.lotId;
+            claimed.lotId=int.MaxValue;
+            Check(!Valid(restored,map.ExtentMetres),"An occupied house had no matching surveyed lot.");
+            claimed.lotId=number;
             var invalid=restored.development;
             var part=invalid.subdivisions.First(s=>s.Built).streets[0];
             int segment=part.builtId;
@@ -174,16 +256,49 @@ namespace ProjectCounty.Foundation
             part.builtId=segment;
             invalid.districts[0].id=invalid.districts[1].id;
             Check(!ValidDevelopment(invalid,map.ExtentMetres),"Duplicate districts were accepted.");
-            int unused=town.Development.subdivisions.Where(s=>s.Built).SelectMany(s=>s.streets)
-                .Select(p=>p.builtId).First(id=>!sim.RequiresRoad(id));
-            host.RemoveRoad(unused);
-            Wait(()=>!joined.Roads.Roads.ContainsKey(unused),"Guest missed a street removal.");
-            foreach(var world in new[]{map,joined})
+            guest.Stop();
+            host.Stop();
+            Check(unsoldStreet!=null,"No new street was available to test removal.");
+            var editing=new TerrainMap(manualRoadsOnly:true);
+            editing.LoadSave(TerrainMap.ParseSave(unsoldStreet,editing));
+            var owner=editing.Towns.Towns[1];
+            var open=owner.Development.subdivisions.First(s=>s.Built&&s.Vacant>0);
+            var bare=open.lots.First(l=>!l.occupied);
+            foreach(bool floodedLot in new[]{true,false})
+            {
+                var draft=owner.Development.Draft();
+                var wetAt=bare.site.Point;
+                foreach(var step in editing.Towns.CheckVacantLand(draft,p=>floodedLot&&DistanceSquared(wetAt,p)<1)){}
+                var probe=draft.subdivisions.First(s=>s.id==open.id);
+                Check(probe.Vacant==open.Vacant-(floodedLot?1:0)&&probe.occupied==open.occupied&&
+                    probe.lots.All(l=>!l.occupied||string.IsNullOrEmpty(l.unavailable)),
+                    "Flooded lots were counted as ready, or failed to recover.");
+                editing.Towns.AllocateDemand(owner,draft,editing.Towns.GrowthStreets(owner));
+                editing.Towns.ApplyDevelopment(owner,draft);
+                editing.Towns.CheckSurveyOwnership(owner);
+            }
+            var mirror=new TerrainMap(manualRoadsOnly:true);
+            using var editor=new TerrainSession(editing);
+            using var viewer=new TerrainSession(mirror);
+            editor.Host(0);editor.SetSimulationSpeed(0);
+            viewer.Join("127.0.0.1",editor.Port);
+            int unused=editing.Towns.Towns[1].Development.subdivisions.Where(s=>s.Built).SelectMany(s=>s.streets)
+                .Select(p=>p.builtId).First(id=>!editing.Towns.RequiresRoad(id));
+            void SyncEdit(Func<bool> done,string failure)
+            {
+                var timer=Stopwatch.StartNew();
+                while(!done()&&timer.ElapsedMilliseconds<6000){editor.Pump();viewer.Pump();Thread.Sleep(3);}
+                Check(done(),failure);
+            }
+            SyncEdit(()=>viewer.Ready&&mirror.Roads.Roads.ContainsKey(unused),"Guest missed the empty street.");
+            editor.RemoveRoad(unused);
+            SyncEdit(()=>!mirror.Roads.Roads.ContainsKey(unused),"Guest missed a street removal.");
+            foreach(var world in new[]{editing,mirror})
             {
                 var current=world.Towns.Towns[1];
                 var forecast=current.Development;
-                Check(forecast.available==forecast.subdivisions.Where(s=>s.Built&&!s.Expired(forecast.review))
-                    .Sum(s=>Math.Max(0,s.capacity-s.occupied))&&forecast.available==forecast.districts.Sum(d=>d.available)&&
+                Check(forecast.available==forecast.subdivisions.Where(s=>s.Built)
+                    .Sum(s=>s.Vacant)&&forecast.available==forecast.districts.Sum(d=>d.available)&&
                     forecast.remaining==Math.Max(0,forecast.forecast-forecast.available-forecast.committed),
                     "A retired project still supplied vacant lots.");
                 Check(!current.roads.Contains(unused)&&!current.Development.subdivisions.Exists(s=>

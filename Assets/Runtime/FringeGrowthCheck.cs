@@ -20,6 +20,8 @@ namespace ProjectCounty.Foundation
         {
             session.SetSimulationSpeed(0);
             session.SetAutomaticFarms(false);
+            // Historic Coastal layout fixture has no workplaces.
+            map.Towns.ReplayHistoricDemand=true;
             MapPoint At(double along,double side=0)=>new(Focus.X+.7071*(along+side),Focus.Z+.7071*(side-along));
             Check(session.BuildRoad(RoadRequest.Between(At(-600),At(830),null,type:RoadType.LocalStreet)),
                 "The Coastal road failed to build.");
@@ -99,6 +101,7 @@ namespace ProjectCounty.Foundation
             using var host=new TerrainSession(map);
             SetUp(map,host);
             var remote=new TerrainMap(manualRoadsOnly:true,world:world);
+            remote.Towns.ReplayHistoricDemand=true;
             using var guest=new TerrainSession(remote);
             host.Host(0);
             guest.Join("127.0.0.1",host.Port);

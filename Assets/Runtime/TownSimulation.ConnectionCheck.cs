@@ -54,7 +54,8 @@ namespace ProjectCounty.Foundation
 
             for(int i=0;i<48&&town.LastReview.lotReserveTarget==0;i++)sim.Advance(time+=5.1,_=>false);
             Check(town.LastReview.lotReserveTarget==2&&town.LastReview.verifiedSpareLots==2&&
-                !town.LastReview.streetAttempted,"An adequately supplied neighborhood opened a speculative street.");
+                !town.LastReview.streetAttempted,$"Reserve survey at review {town.LastDecision.review} checked "+
+                $"{town.LastReview.verifiedSpareLots}/{town.LastReview.lotReserveTarget} spares. {town.LastReview.streetDecision}.");
             town.SetType(0,HousingType.Apartment);
             town.SetType(1,HousingType.Apartment);
             Check(StrongDemand(town)&&ReserveTarget(town,true)==0,"Unexpected demand or survey cadence.");

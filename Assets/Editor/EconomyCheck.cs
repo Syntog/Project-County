@@ -153,18 +153,22 @@ public static class EconomyCheck
         void Run(int steps,bool flooded=false)
         {
             for(int i=0;i<steps;i++)map.Towns.Advance(time+=5.1,p=>flooded&&
-                (Math.Abs(p.X-center.X)>86||Math.Abs(p.Z-center.Z)>41&&Math.Abs(p.Z-center.Z-135)>34));
+                (Math.Abs(p.X-center.X)>48||Math.Abs(p.Z-center.Z)>41&&Math.Abs(p.Z-center.Z-135)>34));
         }
         // With open ground, the town now supplies its own streets. Isolate the
         // disconnected frontage behind flooding until the water recedes.
+        // Under the food-market economy a single processor can fit its
+        // workforce on the full road. Limit the dry strip so that even
+        // infill and duplex upgrades leave demand for a new street.
         Run(32,true);
         var town=map.Towns.Towns[1];
         int constrained=town.HouseholdCount;
-        Require(town.Stalled&&constrained<town.HouseholdTarget,"Growth ignored a lack of connected frontage.");
+        Require(town.Stalled&&constrained<town.HouseholdTarget&&town.Roads.Count==1,
+            $"Growth ignored flooded frontage. {constrained}/{town.HouseholdTarget} households, {town.Roads.Count} streets.");
         foreach(var home in town.Homes)Require(home.parcel.roadId==1,"Housing jumped to a disconnected road.");
         Run(45);
         Require(town.HouseholdCount>constrained&&town.Roads.Count>1,
-            "The town did not build its own streets and restart growth as the water receded.");
+            $"Expected a new street and resumed growth as water receded. {constrained} to {town.HouseholdCount} households, {town.Roads.Count} streets.");
         int original=town.HouseholdTarget;
         var before=map.Towns.EconomyAt(center);
         if(!session.PlaceIndustry(At(-248,155),IndustryKind.Factory))

@@ -107,7 +107,8 @@ namespace ProjectCounty.Foundation
             // Intersections with an angled common fence can round a centimeter
             // outside the original title. Retry those cuts with a small inset.
             bool Outside(Paths64 part)=>
-                Math.Abs(Clipper.Area(Clipper.Difference(part,claim.Shape,FillRule.NonZero)))>.5;
+                Math.Abs(Clipper.Area(Clipper.Difference(part,claim.Shape,FillRule.NonZero)))>.5||
+                OverlapWithClaim(part,Land.Bounds(part),claim);
             if(pieces.Exists(Outside))
             {
                 var inner=Clipper.InflatePaths(claim.Shape,-3,JoinType.Miter,EndType.Polygon);
@@ -176,6 +177,7 @@ namespace ProjectCounty.Foundation
                 town.Claims[index]=replacement;
             }
             if(acquisition.Removal>=0)town.RemoveBuilding(acquisition.Removal);
+            UpdateAcquiredTitles(town,acquisition);
             // An old driveway can become vacant. Its street's occupied-slot
             // skip list is immutable until we drop that frontage survey.
             var samples=area.Samples;

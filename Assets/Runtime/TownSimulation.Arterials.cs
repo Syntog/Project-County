@@ -136,7 +136,7 @@ namespace ProjectCounty.Foundation
                             foreach(var end in new[]{a,b})
                             {
                                 var far=Move(end,heading,end.Equals(a)?-300:300);
-                                if(ValidPoint(far)&&!t.Limits.Contains(far))
+                                if(ValidPoint(far)&&!t.Limits.Contains(far)&&!CrossesBank(end,far,ReservedWidth(RoadType.Arterial)))
                                     Add(LineBetween(end,far,RoadType.Arterial,"Future direction"),
                                         CorridorStage.Direction,"Beyond city limits");
                             }
@@ -173,6 +173,7 @@ namespace ProjectCounty.Foundation
             void Suggest(MapPoint a,MapPoint b,string purpose)
             {
                 if(DistanceSquared(a,b)<60*60||!ValidPoint(a)||!ValidPoint(b))return;
+                if(CrossesBank(a,b,ReservedWidth(RoadType.Arterial)))return;
                 foreach(var candidate in intent)
                 {
                     if(candidate.line.type!=RoadType.Arterial||candidate.stage==CorridorStage.Established)continue;

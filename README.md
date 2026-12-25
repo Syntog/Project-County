@@ -387,7 +387,7 @@ add `-manual` to check open land without regional roads.
 
 ## System 03 · Municipal growth and annexation
 
-### City roads V1.2
+### City roads V1.2.1
 
 Start a new game for this build. The launcher supplies the updated Windows
 player. The saved game includes the city's long-term plan, construction
@@ -395,8 +395,9 @@ progress and the current overlay selections.
 
 Choose **Cities → Place city** on dry ground with room for three homes.
 The city uses suitable nearby frontage or creates a local starter street.
-Resume the clock to watch the city grow. Settlements founded by factories
-also build streets, stopping when they meet local housing demand.
+On generated maps, nearby jobs support growth beyond the starter homes.
+Connect a food processor or processing hub to the local roads and resume
+the clock. The city stops expanding when it meets housing demand.
 
 The **arterial planner** follows existing routes across the city and
 compares approaches suggested by individual neighborhoods. It looks at
@@ -416,12 +417,37 @@ growth, with about 20% extra room for upcoming demand. There is no fixed
 number of neighborhoods that can be active at once. A growing area can
 open a subdivision while another sells lots or considers its next streets.
 
-Each subdivision can be a short extension, a complete block or a pair of
-blocks. The city surveys the whole project, approves it, keeps the land
-clear for construction and checks every street again before opening it.
-If any part fails, the whole project is deferred. Homes can fill in once
-all its streets open. Other neighborhoods can keep building in the same
-review. Later changes can redirect the unbuilt portions of a plan.
+Each neighborhood chooses a target lot size by sampling the **City phases**
+overlay on developable land. Nearby homes and demand for housing influence
+the choice. A sustained change in the area can change the standard for the
+next project. Existing subdivisions keep their original target.
+
+The planner fits entire rows to a short extension, a complete block or a
+pair of blocks. It divides remaining space between neighbors. Normal lots
+stay within 10% of the target. For example, a six-acre neighborhood normally
+has lots between 5.4 and 6.6 acres. Bends and constrained row ends can have
+exceptions. A later road acquisition may also reduce an existing property.
+
+The city reserves the exact lots and streets together, then checks every
+driveway and property again before opening all streets in a project. If a
+layout overlaps other properties, leaves fragmented rows or crosses a river,
+the planner tries another location. Surface streets and lots must clear
+the mapped channel and bank even where a road or low water hides the river.
+Existing bridges remain available for travel. City limits can include water.
+The street and property checks apply on both sides of a municipal line.
+
+When there is sustained demand, the city can revisit unused frontage in
+a finished block. On ordinary streets it can try the next smaller house
+template beside an existing property. Surveyed streets keep their lot
+standards, even when demand is high.
+
+Once all its streets open, a project can sell lots. A sale only counts
+against the assigned lot. Another building on the same road has no effect
+on that count. Flooded lots remain unavailable until a new survey clears
+them. When the player removes an unused street, only lots that depend on
+the removed street lose their reservation. A neighborhood that repeatedly
+runs out of frontage can share demand with another area connected to the
+same jobs.
 
 ### Following city growth
 
@@ -432,10 +458,10 @@ Hover over the map to inspect a route, neighborhood or subdivision.
 | Layer | What to look for |
 | --- | --- |
 | Arterial master plan | Red arterials and cyan collectors. Dashes indicate future routes. Endpoint dots distinguish directions, plans, reservations and open roads. |
-| Neighborhoods | Colored planning boundaries with local IDs such as N1. Colors repeat in larger cities. |
-| Subdivisions | Planned, approved, building, open, filled and deferred projects. Hover to compare actual buildings with estimated lot capacity. |
+| Neighborhoods | Actual property and subdivision boundaries. Each label sits on a lot in its neighborhood. Colors repeat in larger cities. |
+| Subdivisions | Planned, approved and building projects, then vacant, occupied and unavailable lots. Zoom in and hover for the target, average and individual acreage. |
 | Neighborhood street plans | Future local streets and collectors, with the streets of individual projects colored by stage. |
-| Development pressure | The number of forecast households still needing space in each neighborhood after available and committed supply. |
+| Development pressure | The same properties colored by forecast need after usable vacancies and approved construction. Unclaimed countryside stays clear. |
 | Future widening | Blue land reservations with the future edges of planned and two-lane arterial sections. |
 
 Overlay visibility does not affect the simulation. A paused map shows
@@ -567,11 +593,23 @@ for the simulation, save and multiplayer checks. Use `-municipalSmoke`
 in the screenshot test player to exercise the city controls and inspect
 the street plan and growth overlays. Add `-barneveldPlan` to capture the
 development of Barneveld with regional roads, rural properties and farms.
+Use `-municipalSmoke -franklinvilleBank` for views of fresh development
+beside the river at the original camera position.
 
 **Project County → Verify City Growth on Capture Seeds** runs 180 reviews
 in Harrell and 400 each in Barneveld and Highland Park. It starts fresh
 games using the original world codes. Harrell uses the captured center and
 regional farm network. The other two runs use the original surveyed sites.
+These comparisons use sustained demand from the earlier captures in the
+test player. For the current economic rules run the test player with
+`-cityGrowthSmoke -groveton` or `-cityGrowthSmoke -franklinville`. Both
+reconstruct the terrain and introduce jobs on the connected road network.
+The Franklinville check in **Verify City Growth** also reconstructs all
+four street alignments from the river capture and grows a settlement
+on the curved street beside the river. Four employers put pressure on
+the same bank. The test checks that an existing street can extend from
+an open end included in an annexation and the river stays clear.
+
 In the screenshot test player, `-cityGrowthSmoke` runs Barneveld for 800
 reviews with the normal frame budget. Add `-highland` to run Highland Park,
 `-harrell` for the 180-review regression or `-barneveld` for 300 reviews.
@@ -584,13 +622,18 @@ F9 includes the following data even with **Include map** and overlays off.
 - `city-development.json` records the citywide plan and its review number,
   neighborhood outlines and activity, subdivision stages, streets, permits,
   priorities, rejected routes and demand forecasts. The queue gives deferred
-  projects priority zero. Capacity is an estimate. The planner subtracts
-  occupied sites and stops counting older unsold estimates as available.
+  projects priority zero. Each project records its size target, surveyed
+  lot boundaries, access street, occupancy, exceptions and blocked sites.
+  `neighborhoodAreas` contains the properties shown on both overlays.
+  `districts` includes the wider land searched for future streets. The
+  forecast tracks demand redirected between connected neighborhoods.
+  The ground checks report the river setback and counts of rejected
+  routes near channels, wet road edges and steep cross slopes this session.
   The file includes stage names, active overlays, recent planning time,
   the longest individual step and time spent on each planning task.
   Up to 48 recent changes show how the planning areas evolved and
-  why projects advanced or were deferred. Empty projects are counted
-  separately once their unsold capacity estimate has expired.
+  why projects advanced or were deferred. Long-vacant projects are flagged
+  separately so useful empty lots stay in the supply count.
   Planning times exclude the intervals between simulation steps. During
   a review, compare `planningWorkMs` to `reviewElapsedMs` to see how much
   of the elapsed time the planner used. The capture includes the current

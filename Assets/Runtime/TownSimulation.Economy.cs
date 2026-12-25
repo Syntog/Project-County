@@ -41,13 +41,23 @@ namespace ProjectCounty.Foundation
             }
         }
 
+#if UNITY_EDITOR || COUNTY_CAPTURE_SMOKE
+        // For comparing layouts with the original pre-economy growth captures.
+        // Excluded from the Windows release and disabled in all normal tests.
+        internal bool ReplayHistoricDemand;
+#endif
+
         public sealed partial class Town
         {
             public bool Automatic {get;}
             internal int HalfSize {get;}
             internal Employer[] Employers=Array.Empty<Employer>();
             public int HouseholdTarget {get;internal set;}
+#if UNITY_EDITOR || COUNTY_CAPTURE_SMOKE
+            public bool EconomicGrowth=>Automatic||region.IsProcedural&&!region.Towns.ReplayHistoricDemand;
+#else
             public bool EconomicGrowth=>Automatic||region.IsProcedural;
+#endif
             internal int StreetHouseholds {get;private set;}
             public int HouseholdCount=>StreetHouseholds+RuralHouseholds;
             public string Stage=>Classification(Residents);

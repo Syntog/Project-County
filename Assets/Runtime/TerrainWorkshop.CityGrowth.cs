@@ -72,11 +72,12 @@ namespace ProjectCounty.Foundation
                     break;
                 case Neighborhoods:
                     for(int i=0;i<6;i++)Key("N"+(i+1),DistrictColors[i]);
-                    hint="Colors repeat. Hover for local demand.";
+                    hint="Existing and surveyed properties.";
                     break;
                 case Subdivisions:
-                    for(int i=0;i<6;i++)Key(ProgressNames[i],ProgressColors[i]);
-                    hint="Houses can fill in once streets open.";
+                    for(int i=0;i<3;i++)Key(ProgressNames[i],ProgressColors[i]);
+                    Key("Vacant",ProgressColors[3]);Key("Occupied",ProgressColors[4]);Key("Unavailable",ProgressColors[5]);
+                    hint="Zoom in for lot lines and acreage.";
                     break;
                 case LocalPlans:
                     Key("Future street",Gold);Key("Collector",CollectorInk);
@@ -87,7 +88,7 @@ namespace ProjectCounty.Foundation
                     Key("Covered",PressureColors[0]);Key("1–3",PressureColors[1]);
                     Key("4–8",PressureColors[2]);Key("9 or more",PressureColors[3]);
                     Key("Queued",ProgressColors[1]);
-                    hint="Forecast homes still needing a lot.";
+                    hint="Homes needed on each developed area.";
                     break;
                 default:
                     Key("Protected",ReservedStreet);Key("Two lanes",Paper);
@@ -120,21 +121,34 @@ namespace ProjectCounty.Foundation
                 var limits=town.Limits;
                 if(!Visible(new MapPoint(limits.minX,limits.minZ),new MapPoint(limits.maxX,limits.maxZ),600))continue;
                 if(GrowthOn(Neighborhoods)||GrowthOn(Pressure))
-                foreach(var d in city.districts)
+                foreach(var a in map.Towns.NeighborhoodAreas(town))
                 {
+                    var d=city.districts.Find(district=>district.id==a.neighborhood);
                     var color=DistrictColors[(d.id-1)%DistrictColors.Length];
                     var tint=GrowthOn(Pressure)?PressureInk(d.pressure):color;
                     var border=GrowthOn(Neighborhoods)?color:d.committed>0?ProgressColors[1]:tint;
-                    Area(d.boundary,d.Shape,tint,border,GrowthOn(Pressure)?.34f:.19f,false,2.1f);
-                    var p=project(d.focus.Point);
+                    Area(a.boundary,a.Shape,tint,border,GrowthOn(Pressure)?.40f:.24f,false,1.8f);
+                    var p=project(a.label.Point);
                     if(p.z>0&&range<7500&&p.x>20&&p.x<Screen.width-20&&p.y>20&&p.y<Screen.height-20)
                         growthLabels.Add((p,d.id,d.pressure,border));
                 }
                 if(GrowthOn(Subdivisions))
                 foreach(var s in city.subdivisions)
                 {
+                    if(s.stage==SubdivisionStage.Deferred)continue;
                     var color=ProgressColors[(int)s.stage];
-                    Area(s.boundary,s.Shape,color,color,s.Built?.25f:.37f,!s.Built,2.4f);
+                    bool lines=range<Mathf.Clamp(3200*Mathf.Sqrt(s.lotAcres),1550,5400);
+                    if(lines)
+                    {
+                        foreach(var lot in s.lots)
+                        {
+                            var tint=s.Built?ProgressColors[lot.occupied?4:string.IsNullOrEmpty(lot.unavailable)?3:5]:color;
+                            var edge=lot.site.parcel.boundary;
+                            Area(edge,lot.Shape,tint,new Color(.93f,1,.97f,.9f),
+                                GrowthOn(Pressure)?.10f:s.Built?.28f:.35f,false,1.05f);
+                        }
+                    }
+                    Area(s.boundary,s.Shape,color,color,lines?0:s.Built?.25f:.37f,!s.Built,2.35f);
                 }
                 if(GrowthOn(LocalPlans))
                 {
@@ -178,7 +192,7 @@ namespace ProjectCounty.Foundation
                 if(!Visible(new MapPoint(box.Left,box.Bottom),new MapPoint(box.Right,box.Top),2))return;
                 if(!growthShapes.TryGetValue(key,out var shape))
                 {shape=new Shape(outline);growthShapes.Add(key,shape);}
-                paint(shape,color,alpha);
+                if(alpha>0)paint(shape,color,alpha);
                 rings(outline,new Color(0,0,0,.54f),dash,(width+1.8f)*uiScale);
                 rings(outline,border,dash,width*uiScale);
             }
@@ -252,7 +266,7 @@ namespace ProjectCounty.Foundation
             var mouse=Event.current.mousePosition;
             if(!hoverOnMap||OnInterface(mouse)||measureStart.HasValue||DrawingExpansion||
                 streetPlanOverlay&&streetPick.HasValue)return;
-            string title,row,detail;
+            string title,row,detail,lotInfo=null,standard=null;
             if(growthPick.HasValue)
             {
                 var (c,city)=growthPick.Value;
@@ -267,25 +281,37 @@ namespace ProjectCounty.Foundation
                 var town=map.Towns.At(hoveredPoint);
                 if(town==null)return;
                 var city=town.Development;
-                var d=city.districts.Find(a=>a.Contains(hoveredPoint));
-                if(d==null)return;
                 var s=GrowthOn(Subdivisions)||GrowthOn(LocalPlans)?
-                    city.subdivisions.Find(a=>a.Contains(hoveredPoint)):null;
+                    city.subdivisions.Find(a=>a.stage!=SubdivisionStage.Deferred&&a.Contains(hoveredPoint)):null;
                 if(s!=null)
                 {
                     title=$"N{s.district}  ·  Subdivision {s.id}  ·  {s.stage}";
-                    string streets=s.streets.Length==1?"1 street":s.streets.Length+" streets";
-                    row=$"{s.acres:N1} acres  ·  {streets}  ·  ~{s.capacity} lots";
-                    detail=s.Built?$"{s.occupied} occupied  ·  Open since review {s.opened}":s.reason;
+                    row=$"{s.capacity} lots  ·  {s.acres:N2} ac  ·  {s.occupied} occupied";
+                    standard=$"Phase range {s.minimumLot:0.##}–{s.maximumLot:0.##} ac at survey";
+                    detail=$"Target {s.lotAcres:0.##} ac  ·  Average {s.acres/s.capacity:0.##} ac";
+                    var lot=Array.Find(s.lots,l=>FarmPlotGeometry.Contains(l.Shape,hoveredPoint));
+                    if(lot!=null)
+                    {
+                        string status=s.Built?(lot.occupied?"Occupied":string.IsNullOrEmpty(lot.unavailable)?"Vacant":"Unavailable"):s.stage.ToString();
+                        lotInfo=$"Lot {lot.site.parcel.lotId}  ·  {lot.acres:0.##} ac  ·  {status}";
+                        if(!string.IsNullOrEmpty(lot.unavailable))detail=lot.unavailable;
+                        else if(!string.IsNullOrEmpty(lot.exception))lotInfo+="  ·  "+lot.exception;
+                    }
                 }
                 else
                 {
-                    title=$"{town.Name}  ·  N{d.id}  ·  {d.acres:N0} acres";
+                    var a=Array.Find(map.Towns.NeighborhoodAreas(town),area=>area.Contains(hoveredPoint));
+                    if(a==null)return;
+                    var d=city.districts.Find(area=>area.id==a.neighborhood);
+                    title=$"{town.Name}  ·  N{d.id}  ·  {a.developedAcres:N1} acres";
                     row=$"{d.homes+d.ruralHomes} buildings  ·  {d.jobs} job-supported homes";
                     detail=$"{d.forecast} forecast  ·  {d.committed} queued  ·  {d.pressure} needed";
+                    standard=$"Phase range {d.minimumLot:0.##}–{d.maximumLot:0.##} ac  ·  Target {d.lotAcres:0.##} ac";
+                    lotInfo=$"{a.vacant} vacant  ·  {a.planned} planned  ·  {a.blocked} unavailable";
                 }
             }
-            const float w=330,h=82;
+            const float w=360;
+            float h=82+(lotInfo==null?0:23)+(standard==null?0:23);
             float x=mouse.x+18,y=mouse.y+18;
             if(x+w>Screen.width/uiScale-Edge||overlaysOpen&&overlayPanel.Overlaps(new Rect(x,y,w,h)))x=mouse.x-w-16;
             if(y+h>Screen.height/uiScale-Edge)y=mouse.y-h-16;
@@ -294,6 +320,8 @@ namespace ProjectCounty.Foundation
             Text(new Rect(x+12,y+5,w-24,24),title,13,Accent,bold:true);
             Text(new Rect(x+12,y+29,w-24,21),row,12,Paper);
             Text(new Rect(x+12,y+50,w-24,24),detail,12,Muted);
+            if(standard!=null)Text(new Rect(x+12,y+73,w-24,24),standard,12,Muted);
+            if(lotInfo!=null)Text(new Rect(x+12,y+(standard==null?73:96),w-24,24),lotInfo,12,Accent);
         }
     }
 }

@@ -32,7 +32,11 @@ namespace ProjectCounty.Foundation
                 var line=lines[i];
                 var request=Construction(t,line);
                 error="Terrain, water, occupied property or road conflict";
-                if(!TryStreet(request,t.Limits,wet,out var p,graph,diagnostic:report))return false;
+                if(!TryStreet(request,t.Limits,wet,out var p,graph,diagnostic:report))
+                {
+                    if(report.lastRouteFailure!=null)error=report.lastRouteFailure;
+                    return false;
+                }
                 var r=p.Road;
                 error="Connection or intersection changed";
                 if(r.startRoadId<=0||r.startRoadId==r.endRoadId||DistanceSquared(line.Start,r.Start)>4||
@@ -102,7 +106,7 @@ namespace ProjectCounty.Foundation
                     foreach(var node in s.Junctions)
                         if(DistanceSquared(start,node.Point)<32*32){start=node.Point;break;}
                     var heading=atU<length*.5f?axis:-axis;
-                    var size=new DistrictSize(t,start,line.type);
+                    var size=new DistrictSize(t,start,line.type,d);
                     float reach=Math.Min(Math.Max(atU,length-atU),size.Depth*(line.type==RoadType.Collector?1.16f:1));
                     if(reach<58)continue;
                     var end=Move(start,heading,reach);
@@ -142,46 +146,48 @@ namespace ProjectCounty.Foundation
             return false;
         }
 
-        // Store the actual service polygon, not a bounding rectangle. A closed
-        // project owns its block. A short extension serves the two strips along
-        // its centerline. Neighboring projects never claim the same ground.
-        static Paths64 ServiceLand(NeighborhoodPlan d,CityDevelopment city,PlannedStreet[] streets,float depth)
+
+
+        // Sample viable breaks in existing frontage in both directions.
+        // A leading cross street needs two lot depths plus the two verges.
+        // A failed return here does not justify building an isolated stub.
+        IEnumerable<PlannedStreet> BlockLeads(Town town,NeighborhoodPlan d,List<Street> access)
         {
-            var line=streets[0];
-            Paths64 footprint;
-            if(streets.Length>=3)
+            var bases=access.FindAll(p=>HasFrontage(p)&&p.Length>=110);
+            var focus=d.focus.Point;
+            bases.Sort((a,b)=>{
+                int rank=DistanceSquared(a.Nearest(focus).Point,focus).CompareTo(DistanceSquared(b.Nearest(focus).Point,focus));
+                return rank==0?a.Road.id.CompareTo(b.Road.id):rank;
+            });
+            int checkedRoads=0;
+            foreach(var road in bases)
             {
-                var ring=new List<FarmVertex>{new(line.Start),new(line.End),new(streets[1].End)};
-                if(streets.Length>3){ring.Add(new FarmVertex(streets[3].End));ring.Add(new FarmVertex(streets[4].End));}
-                ring.Add(new FarmVertex(streets[2].End));
-                footprint=new Paths64{Land.Path(ring)};
-            }
-            else
-            {
-                float width=Mathf.Clamp(depth*.65f,48,150);
-                if(!line.curved)footprint=new Paths64{StripOutline(line.Start,line.End,width,false)};
-                else
+                if(++checkedRoads>10)yield break;
+                var center=road.Nearest(focus);
+                var size=new DistrictSize(town,center.Point,road.Road.type,d);
+                float period=Math.Max(66,size.Length);
+                var stations=new List<float>{center.Distance,0,road.Length};
+                foreach(var node in road.Junctions)
+                    if(node.Roads.TryGetValue(road,out float at)&&Math.Abs(at-center.Distance)<2*period)
+                        stations.Add(at);
+                for(int i=1;i<=3;i++)
                 {
-                    var mid=Middle(Middle(line.Start,line.Control),Middle(line.Control,line.End));
-                    footprint=Clipper.Union(new Paths64{StripOutline(line.Start,mid,width,false),
-                        StripOutline(mid,line.End,width,false)},FillRule.NonZero);
+                    stations.Add(center.Distance+i*period*.62f);
+                    stations.Add(center.Distance-i*period*.62f);
+                }
+                foreach(float station in stations)
+                {
+                    if(station<0||station>road.Length)continue;
+                    var foot=road.At(station);
+                    if(!town.Limits.Contains(foot.Point))continue;
+                    foreach(int hand in LotSides)
+                    {
+                        var end=foot.Offset(hand*size.Depth);
+                        if(!d.Contains(Middle(foot.Point,end))||!town.Limits.Contains(end))continue;
+                        yield return LineBetween(foot.Point,end,RoadType.LocalStreet,"Complete two rows behind existing frontage");
+                    }
                 }
             }
-            var pieces=Land.Parts(ClipType.Intersection,d.Shape,footprint);
-            if(pieces.Count==0)return null;
-            var shape=pieces[0];
-            var bounds=Land.Bounds(shape);
-            double area=Land.Acres(shape);
-            foreach(var other in city.subdivisions)
-            {
-                if(other.stage==SubdivisionStage.Deferred||!bounds.Overlaps(Land.Bounds(other.Shape)))continue;
-                if(!Intersects(shape,other.Shape))continue;
-                pieces=Land.Parts(ClipType.Difference,shape,other.Shape);
-                if(pieces.Count==0||Land.Acres(pieces[0])<area*.60)return null;
-                shape=pieces[0];
-            }
-            if(Land.Acres(shape)<1||!Land.HasWorkingWidth(shape,7))return null;
-            return shape;
         }
 
         IEnumerable<byte> PlanSubdivision(GrowthReview work,CityDevelopment city,NeighborhoodPlan d,
@@ -197,7 +203,7 @@ namespace ProjectCounty.Foundation
             // Where demand warrants a block, try a surveyed return before
             // consuming its frontage with a shorter independent spur.
             bool blockDue=d.pressure>=4&&city.review>=14&&
-                !city.subdivisions.Exists(s=>s.streets.Length>=3&&city.review-s.created<21);
+                !city.subdivisions.Exists(s=>s.stage!=SubdivisionStage.Deferred&&s.streets.Length>=3&&city.review-s.created<21);
             if(blockDue)
             {
                 int ahead=0;
@@ -208,6 +214,13 @@ namespace ProjectCounty.Foundation
                     choices.RemoveAt(i);choices.Insert(ahead++,lead);
                 }
             }
+            int blockLeads=0;
+            if(blockDue)
+                foreach(var candidate in BlockLeads(town,d,access))
+                {
+                    choices.Insert(blockLeads++,candidate);
+                    if(blockLeads>=10)break;
+                }
             if(d.turn%2==0)choices.AddRange(MasterLeads(town,d,access));
             bool surveyed=false;
             int tries=0;
@@ -224,7 +237,7 @@ namespace ProjectCounty.Foundation
                     if(k==choices.Count)break;
                 }
                 var lead=choices[k];
-                if(++tries>14)break;
+                if(++tries>14+blockLeads)break;
                 work.Report.subdivisionOptions++;
                 yield return 0;
                 if(ConflictsWithPlan(town,lead)||!TryStreet(lead.Request,town.Limits,wet,out var path,diagnostic:work.Report)||
@@ -234,22 +247,19 @@ namespace ProjectCounty.Foundation
                 if(town.EconomicGrowth&&Appeal(town.Employers,path.Road.Start,path.Road.startRoadId)<1)continue;
                 if(lead.type==RoadType.Collector&&
                     !ReservationFree(path.Road.Start,path.Road.End,lead.width))continue;
-                var lots=new List<TownHome>();
-                work.Report.subdivisionCapacityChecks++;
-                foreach(byte step in PreviewStreetLots(work,path,wet,5,lots))yield return step;
-                if(lots.Count<(path.Road.turnaround?3:2))continue;
+
                 var first=PlannedStreet.From(path,lead.reason,1);
                 var foot=from.Nearest(first.Start);
-                var size=new DistrictSize(town,first.Start,lead.type);
+                var size=new DistrictSize(town,first.Start,lead.type,d);
                 var chosen=new List<PlannedStreet>{first};
                 bool side=Math.Abs(Vector2.Dot(foot.Direction,Axis(first.Start,first.End)))<.35f;
                 if(side&&(blockDue||d.pressure>=9))
                 {
                     city.sideSurveys++;
                     var option=new Option{Base=from,Path=path,Side=true};
-                    var sides=new List<PlannedStreet>(BlockSides(town,option,1,wet));
+                    var sides=new List<PlannedStreet>(BlockSides(town,option,1,wet,d));
                     if(sides.Count==2)city.blockCandidates++;
-                    if(sides.Count==2&&d.Contains(Middle(sides[0].Start,sides[0].End))&&
+                    if(sides.Count==2&&
                         !sides.Exists(s=>ConflictsWithPlan(town,s)))
                     {
                         city.blockFits++;
@@ -273,22 +283,25 @@ namespace ProjectCounty.Foundation
                         }
                     }
                 }
-                while(chosen.Count>0)
+                while(chosen.Count>(k<blockLeads?1:0))
                 {
                     yield return 0;
                     var lines=chosen.ToArray();
-                    var region=ServiceLand(d,city,lines,size.Depth);
-                    if(region!=null&&SurveyProject(town,lines,wet,new List<RoadRecord>(),work.Report,out _,out _))
+                    if(SurveyProject(town,lines,wet,new List<RoadRecord>(),work.Report,out var batch,out _))
                     {
-                        int capacity=Math.Min(lots.Count+1,6)+(chosen.Count-1)*2;
-                        if(capacity<=Math.Max(6,2*d.pressure+(blockDue?2:0)))
+                        var lots=new List<SurveyedLot>();
+                        foreach(var step in LayOutLots(work,city,d,batch,wet,lots))yield return step;
+                        if(lots.Count>0)
                         {
                             var s=new SubdivisionPlan{id=city.nextSubdivision++,district=d.id,created=city.review,
-                                changed=city.review,boundary=Land.Rings(region),acres=Land.Acres(region),capacity=capacity,
+                                changed=city.review,lotAcres=d.lotAcres,minimumLot=d.minimumLot,maximumLot=d.maximumLot,
                                 streets=lines,stage=SubdivisionStage.Planned,reason=lead.reason};
+                            s.SetLots(lots.ToArray());
                             city.subdivisions.Add(s);
+                            if(tries>1)city.relocations++;
+                            city.surveyedLots+=lots.Count;
                             city.blocksPlanned+=lines.Length/2;
-                            d.status="Subdivision planned";d.turn++;d.stalls=0;d.nextSurvey=city.review+5;
+                            d.status="Subdivision surveyed";d.turn++;d.stalls=0;d.nextSurvey=city.review+5;
                             yield break;
                         }
                     }

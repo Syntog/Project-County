@@ -8,21 +8,24 @@ namespace ProjectCounty.Foundation
     {
         [Serializable] sealed class DevelopmentReport
         {
-            public int schemaVersion=1;
-            public string version="City roads V1.2",worldCode;
+            public int schemaVersion=2;
+            public string version="City roads V1.2.1",worldCode;
             public string[] visibleLayers,subdivisionStages=Enum.GetNames(typeof(SubdivisionStage)),
                 corridorStages=Enum.GetNames(typeof(CorridorStage)),roadTypes=Enum.GetNames(typeof(RoadType));
-            public string lotSource="Survey estimates, reduced by occupied frontage and expired capacity";
+            public string lotSource="Individual surveyed lots, assigned by subdivision and lot number";
             public string jobsSource="Households supported by local workplaces";
             public float futureArterialWidthMetres=RoadProfile.ArterialSetback*2;
+            public double riverBankClearanceMetres=BankClearance;
             public List<PlanningSnapshot> cities=new();
         }
 
         [Serializable] sealed class PlanningSnapshot
         {
             public int cityId,review,households,streetBuildings,neighborhoods,subdivisions;
-            public int surveyHouseholds,ruralHomes,emptyProjects,expiredEmptyProjects;
-            public int plannedLots,committedLots,estimatedAvailableLots,occupiedLots;
+            public int surveyHouseholds,ruralHomes,emptyProjects,longVacantProjects;
+            public int riverConflictsThisSession,wetStreetEdgesThisSession,steepCrossSlopesThisSession,lastRiverReview;
+            public int plannedLots,committedLots,availableLots,occupiedLots,exceptionLots,normalLots,unavailableLots;
+            public NeighborhoodArea[] neighborhoodAreas;
             public int approved,building,open,filled,deferred,activeNeighborhoods,forecastHouseholds;
             public double recentPlanningCpuMs,peakPlanningStepMs;
             public string name,stalledReason,arterialDecision;
@@ -68,7 +71,7 @@ namespace ProjectCounty.Foundation
                     if(!stages.TryGetValue(s.id,out var stage)||s.stage!=stage)
                         Record(new PlanningChange{neighborhood=s.district,subdivision=s.id,acres=s.acres,
                             streets=s.streets.Length,lots=s.capacity,action=s.stage.ToString(),
-                            reason=s.stage==SubdivisionStage.Filled?"Estimated capacity reached":s.reason});
+                            reason=s.stage==SubdivisionStage.Filled?"All surveyed lots occupied":s.reason});
                 if(next.lastArterial>before.lastArterial)
                     Record(new PlanningChange{action="Arterial opened",streets=1,reason=next.arterialDecision});
                 if(next.accessBuilt>before.accessBuilt)
@@ -87,7 +90,7 @@ namespace ProjectCounty.Foundation
 
         [Serializable] sealed class PlanningItem
         {
-            public int priority,neighborhood,subdivision,streets,estimatedLots,pressure,ageInReviews;
+            public int priority,neighborhood,subdivision,streets,surveyedLots,pressure,ageInReviews;
             public string stage,reason;
         }
 
@@ -99,7 +102,10 @@ namespace ProjectCounty.Foundation
                 var city=t.Development;
                 var item=new PlanningSnapshot{cityId=t.Id,name=t.Name,plan=city,review=t.LastDecision.review,
                     households=t.HouseholdCount,streetBuildings=t.homes.Count,forecastHouseholds=city.forecast,
-                    estimatedAvailableLots=city.available,committedLots=city.committed,projectedUnserved=city.remaining,
+                    availableLots=city.available,committedLots=city.committed,projectedUnserved=city.remaining,
+                    neighborhoodAreas=NeighborhoodAreas(t),
+                    riverConflictsThisSession=t.RiverConflicts,lastRiverReview=t.LastRiverReview,
+                    wetStreetEdgesThisSession=t.WetStreetEdges,steepCrossSlopesThisSession=t.SteepCrossSlopes,
                     neighborhoods=city.districts.Count,subdivisions=city.subdivisions.Count,
                     independentStreets=city.newStreets,arterialDecision=city.arterialDecision,
                     recentReviews=t.Recent.ToArray(),changes=t.PlanningChanges.ToArray(),stalledReason=t.Stalled?t.LastDecision.reason:
@@ -133,6 +139,8 @@ namespace ProjectCounty.Foundation
                 }
                 foreach(var s in city.subdivisions)
                 {
+                    if(s.stage!=SubdivisionStage.Deferred)foreach(var lot in s.lots)
+                        if(string.IsNullOrEmpty(lot.exception))item.normalLots++;else item.exceptionLots++;
                     switch(s.stage)
                     {
                         case SubdivisionStage.Planned:item.plannedLots+=s.capacity;break;
@@ -144,18 +152,18 @@ namespace ProjectCounty.Foundation
                     }
                     if(s.Built)
                     {
-                        item.occupiedLots+=s.occupied;
+                        item.occupiedLots+=s.occupied;item.unavailableLots+=s.blocked;
                         if(s.occupied==0)
                         {
                             item.emptyProjects++;
-                            if(s.Expired(city.review))item.expiredEmptyProjects++;
+                            if(s.Aged(city.review))item.longVacantProjects++;
                         }
                         continue;
                     }
                     if(s.Committed)item.queuedStreets+=s.streets.Length;
                     var district=city.districts.Find(d=>d.id==s.district);
                     item.queue.Add(new PlanningItem{neighborhood=s.district,subdivision=s.id,
-                        pressure=district?.pressure??0,streets=s.streets.Length,estimatedLots=s.capacity,
+                        pressure=district?.pressure??0,streets=s.streets.Length,surveyedLots=s.capacity,
                         ageInReviews=item.review-s.created,stage=s.stage.ToString(),reason=s.reason,
                         priority=s.stage==SubdivisionStage.Building?0:s.stage==SubdivisionStage.Approved?1:
                             s.stage==SubdivisionStage.Planned?2:3});
