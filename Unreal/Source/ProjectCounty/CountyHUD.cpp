@@ -184,11 +184,16 @@ void ACountyHUD::Tools()
         Paragraph(TEXT("Place industry beside connected streets. Processing jobs attract households. A grocery needs customers to sustain jobs. A landmark adds no jobs."),L,390,All,7);
         break;
     case 3:
+        if(bViewSettings){TerrainSettings();break;}
         ToolButton(TEXT("Raise"),TEXT("raise"),L,140);
         ToolButton(TEXT("Lower"),TEXT("lower"),R,140);
         ToolButton(TEXT("Flatten"),TEXT("flatten"),L,180);
         ToolButton(TEXT("Smooth"),TEXT("smooth"),R,180);
-        ToolButton(TEXT("Pour water"),TEXT("water"),L,220,All);
+        ToolButton(TEXT("Pour water"),TEXT("water"),L,220);
+        if(Button(TEXT("View & light"),R,220,W,32))
+        {
+            bViewSettings=true; Select(TEXT("inspect")); Overlay.Reset(); bView=true;
+        }
         Label(FString::Printf(TEXT("BRUSH RADIUS   /   %.0f m"),Brush),L,282,13,Gold);
         if(Button(TEXT("Smaller   ["),L,309,W,32)) Brush=FMath::Max(24.,Brush*.8);
         if(Button(TEXT("Larger   ]"),R,309,W,32)) Brush=FMath::Min(1600.,Brush*1.25);
@@ -311,7 +316,8 @@ void ACountyHUD::Tools()
         if(Button(TEXT("Road network"),L,423,W,30,bRegional))bRegional=!bRegional;
         if(Button(TEXT("Free growth"),R,423,W,30,bUnrestricted))bUnrestricted=!bUnrestricted;
         Label(Profile<2?TEXT("Fixed map. Seed settings ignored."):Code.StartsWith(TEXT("PCW"))?TEXT("Full code overrides all settings."):TEXT("PCW20   /   500 x 500 miles"),L,462,12,Quiet,All);
-        if(Button(TEXT("Create county"),L,488,All,34)){Editing=0;bReplaceConfirm=true;}
+        if(Button(TEXT("Create county"),L,488,W,34)){Editing=0;bAlpine=false;bReplaceConfirm=true;}
+        if(Button(TEXT("Alpine pass"),R,488,W,34)){Editing=0;bAlpine=true;bReplaceConfirm=true;}
         break;
     case 8:
         Label(TEXT("DIRECT CONNECTION"),L,140,12,Gold);
@@ -529,6 +535,7 @@ void ACountyHUD::DrawHUD()
         const bool Import=Panel==6 && !bExitConfirm && (Slot.StartsWith(TEXT("Unity: ")) || Slot.StartsWith(TEXT("Classic: ")));
         Label(bExitConfirm?TEXT("Exit Mil Caminos?"):bOverwriteConfirm?TEXT("Replace this save?"):Import?TEXT("Open Unity county?"):Panel==6?TEXT("Load saved county?"):TEXT("Create a new county?"),X+22,Y+19,22,Paper);
         if(Panel==6 && !bExitConfirm)Label(Slot,X+22,Y+49,14,Gold,370);
+        if(Panel==7 && bAlpine && !bExitConfirm)Label(TEXT("Alpine pass  /  Preset map and mountain view"),X+22,Y+49,14,Gold,370);
         Paragraph(bOverwriteConfirm?TEXT("The current county will replace the named Unreal save."):Import?TEXT("Your Unity file will stay unchanged. Unsaved progress in the current county will be lost."):TEXT("Unsaved changes will be lost. Cancel to return to your county and save it first."),X+22,Y+74,370,3,15);
         if(Button(TEXT("Cancel"),X+22,Y+137,179,36)){bExitConfirm=bReplaceConfirm=bOverwriteConfirm=false;}
         if(Button(bExitConfirm?TEXT("Exit"):bOverwriteConfirm?TEXT("Replace"):TEXT("Continue"),X+213,Y+137,179,36,true))
@@ -536,6 +543,7 @@ void ACountyHUD::DrawHUD()
             if(bExitConfirm)UKismetSystemLibrary::QuitGame(this,GetOwningPlayerController(),EQuitPreference::Quit,false);
             else if(bOverwriteConfirm)Action(TEXT("save"),TEXT(""),0,Slot);
             else if(Panel==6)Action(TEXT("load"),TEXT(""),0,Slot);
+            else if(Panel==7 && bAlpine)Action(TEXT("new"),TEXT("alpine"));
             else Action(TEXT("new"),RegionIds[Profile]);
             bExitConfirm=bReplaceConfirm=bOverwriteConfirm=false;
         }

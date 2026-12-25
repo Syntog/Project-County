@@ -42,7 +42,7 @@ void Send(Snapshot s)
 {
     using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
     {
-        w.Write(0x4D435501);
+        w.Write(0x4D435502);
         w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
         Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
         w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
@@ -64,6 +64,17 @@ void Send(Snapshot s)
             w.Write(a.x); w.Write(a.y); w.Write(a.z); w.Write(a.x2); w.Write(a.y2); w.Write(a.z2);
             w.Write(a.width); w.Write(a.depth); w.Write(a.height); w.Write(a.yaw); w.Write(a.color);
         }
+        int count=s.horizonHeights.Length;
+        if(count is not (0 or 6144)||s.horizonWater.Length!=count||s.horizonColors.Length!=count)
+            throw new InvalidDataException("Invalid horizon dimensions");
+        w.Write(s.naturalView); w.Write(s.horizonScale); w.Write(count);
+        foreach(float v in s.horizonHeights)w.Write(v);
+        foreach(float v in s.horizonWater)w.Write(v);
+        foreach(int v in s.horizonColors)w.Write(v);
+        int groves=s.horizonGroves.Length;
+        if(groves>12000||groves%2!=0)throw new InvalidDataException("Invalid distant canopy");
+        w.Write(groves);
+        foreach(float v in s.horizonGroves)w.Write(v);
     }
     Transfer(()=>File.Move(next,answer));
 }

@@ -36,7 +36,8 @@ void ACountyHUD::BeginPlay()
     bTour=FParse::Param(FCommandLine::Get(),TEXT("CountyTour"));
     bMigrationTest=FParse::Param(FCommandLine::Get(),TEXT("CountyMigrationTest"));
     bToolsTest=FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest"));
-    bTest=bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
+    bTerrainTest=FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest"));
+    bTest=bTerrainTest||bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
     if(bTest) Speed=0;
     if(Link.Start(bTest))
     {
@@ -75,11 +76,14 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
         }
     }
     O.Yaw=Heading; O.Pitch=Tilt;
+    O.Grid=DetailPreset==2?257:129;
     if(ActionName==TEXT("tick")) { O.Dt=Value; O.Value=Speed; }
     if(ActionName==TEXT("new")||ActionName==TEXT("load"))
     {
         if(ActionName==TEXT("new") && Kind!=TEXT("starter") && Kind!=TEXT("classic")) O.Seed=Recipe();
         if(Link.IsBusy() && (Link.Pending==TEXT("new") || Link.Pending==TEXT("load"))) return;
+        bOpeningAlpine=ActionName==TEXT("new") && Kind==TEXT("alpine");
+        if(bOpeningAlpine){ O.Kind=TEXT("MT");O.Seed=AlpineRecipe(); }
         O.Span=Kind==TEXT("starter")?1000:5600;
         O.Overlay.Empty(); Overlay.Empty(); bFirst=false; bBend=false; bView=false; TicksDue=0; Editing=0;
         bTownPicked=false; Boundary.Reset();
@@ -106,6 +110,7 @@ void ACountyHUD::SwitchPanel(int32 Index)
         bLabPaused=true; LabSpeed=Speed; Speed=0;
     }
     Panel=Index;
+    bViewSettings=false;
     bHidden=false;
     if(Index==9)Select(TEXT("block"),TEXT("custom"));
     else Select(TEXT("inspect"));
@@ -200,6 +205,12 @@ void ACountyHUD::Pump(float Dt)
                 Tilt=Finished==TEXT("load")?FMath::Clamp(County.Pitch,21.,89.):54;
                 bReady=true; bFirst=false; bView=false;
                 if(!bTest) {Panel=0; Select(TEXT("inspect")); Message=County.Status; bFail=!County.Ok;}
+                if(Finished==TEXT("new") && bOpeningAlpine && County.Seed==AlpineRecipe())
+                {
+                    bOpeningAlpine=false;
+                    LightPreset=1;Landscape.SetSun(1);
+                    AlpineVista(0);
+                }
                 if(Finished==TEXT("load") && County.Ok)
                 {
                     // Never carry a read-only import label over to a writable save.
@@ -415,6 +426,7 @@ void ACountyHUD::RunTest()
     }
     if(!bReady||!bFresh||Link.IsBusy()||Queue.Num()||Elapsed<3||Elapsed<TestWait)return;
     if(bToolsTest){if(!CapturePhase)TestTools();return;}
+    if(bTerrainTest){TestTerrain();return;}
     if(bMigrationTest)
     {
         // Read one explicitly supplied test copy. Never browse real player folders.

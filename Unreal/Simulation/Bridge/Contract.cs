@@ -9,6 +9,7 @@ namespace ProjectCounty.Foundation
         public string action="", kind="", name="", seed="", saveRoot="", overlay="";
         public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw,pitch;
         public int grid;
+        public bool horizon;
     }
 
     public sealed class Shape
@@ -27,6 +28,10 @@ namespace ProjectCounty.Foundation
         public string[] saves=[];
         public float[] heights=[],water=[];
         public int[] colors=[];
+        public bool naturalView;
+        public double horizonScale;
+        public float[] horizonHeights=[],horizonWater=[],horizonGroves=[];
+        public int[] horizonColors=[];
         public List<Shape> shapes=new();
         internal Snapshot WithStatus(string message,bool success=true)
         {

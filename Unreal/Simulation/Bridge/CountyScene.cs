@@ -56,6 +56,8 @@ public sealed partial class CountyController
         string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
         mode=(mode??"").ToLowerInvariant();
         Terrain(output,window,mode);
+        output.naturalView=mode.Length==0;
+        if(o.horizon)Horizon(output);
         bool analysis=SurveyLayer(output,window,mode);
         Buildings(output.shapes,window,mode=="" && sourceBlock==null && span<=26000);
         Roads(output.shapes,window,span);

@@ -85,6 +85,14 @@ private:
     void DrawNavigation();
     void JumpToMap(double U,double V);
     bool bTour=false;
+    bool bTerrainTest=false,bViewSettings=false;
+    int32 LightPreset=0, DetailPreset=1;
+    void TerrainSettings();
+    static const TCHAR* AlpineRecipe();
+    void AlpineVista(int32 Index);
+    int32 VistaIndex=0;
+    bool bAlpine=false,bOpeningAlpine=false;
+    void TestTerrain();
     double TestWait=0;
     void Action(FString ActionName,FString Kind=TEXT(""),double Value=0,const FString& Name=TEXT(""));
     void Select(FString Id,FString Kind=TEXT(""));

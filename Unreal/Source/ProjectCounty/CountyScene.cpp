@@ -10,6 +10,9 @@
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
+#include "Async/ParallelFor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/Crc.h"
@@ -159,7 +162,7 @@ struct FGeometry
             return;
         }
         Section.bEnableCollision = Collision;
-        if (Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0))) UploadPalette(Mesh,Section);
+        if (Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) && Mesh->GetMaterial(1)) UploadPalette(Mesh,Section);
         else Mesh->SetProcMeshSection(0,Section);
     }
 };
@@ -371,6 +374,8 @@ struct FSite
     }
 };
 
+#include "CountyGround.inl"
+
 void BuildRelief(const FCountyFrame& F, FGeometry& Land)
 {
     const int32 N=F.Grid;
@@ -393,6 +398,8 @@ void BuildRelief(const FCountyFrame& F, FGeometry& Land)
             const double Value=.98+.062*FMath::Sin(.073*U+.023*V)+.072*FMath::Sin(.0038*U-.0063*V)
                 +.032*FMath::Sin(.095*U-.089*V);
             Land.Add(A,Vec(-GX,-GY,1.).GetSafeNormal(),Paint(HasColors ? F.Colors[I] : 0x7d9559,Value));
+            Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5+GroundDetail::Interior*(double(X)/(N-1)-.5),
+                .5+GroundDetail::Interior*(double(Y)/(N-1)-.5));
             if (Y>0 && X>0)
             {
                 Land.Index(I-N-1,I-N,I);
@@ -401,29 +408,10 @@ void BuildRelief(const FCountyFrame& F, FGeometry& Land)
         }
     }
 
-    // Extrude only the outermost ring past the playable view, so a shallow
-    // camera angle sees the terrain fade into the sky rather than a hard cut.
-    auto Edge=[&](int32 Start,int32 Stride)
-    {
-        int32 Prev=0;
-        for (int32 I=0; I<N; ++I)
-        {
-            const int32 K=Start+I*Stride;
-            const FProcMeshVertex& V=Land.Section.ProcVertexBuffer[K];
-            Vec Far=V.Position/Centimetres;
-            Far.X*=4.; Far.Y*=4.;
-            const int32 Rim=Land.Add(Far,Vec::UpVector,V.Color);
-            if (I>0)
-            {
-                Land.Index(K-Stride,Prev,Rim);
-                Land.Index(K-Stride,Rim,K);
-            }
-            Prev=Rim;
-        }
-    };
-    Edge(0,1); Edge(N-1,N); Edge(N*N-1,-1); Edge((N-1)*N,-N);
 
 }
+
+#include "CountyHorizon.inl"
 
 void BuildWater(const FCountyFrame& F,FGeometry& Sea)
 {
@@ -469,6 +457,8 @@ void BuildWater(const FCountyFrame& F,FGeometry& Sea)
         }
     }
 }
+
+#include "CountyTrees.inl"
 
 struct FDetails
 {
@@ -524,108 +514,7 @@ struct FDetails
         }
     }
 
-    void Highway(const FCountyShape& S)
-    {
-        const bool Bridge=S.Type==TEXT("bridge"), Tunnel=S.Type==TEXT("tunnel");
-        const bool River=S.Type==TEXT("river");
-        const int32 Kind=FMath::RoundToInt(S.Depth);
-        const bool Gravel=Kind==4;
-        const int32 Color=Tunnel ? 0x9c8570 : River ? 0x438a93 : Gravel ? 0xb3a185 : 0x364044;
-        const Vec Start(S.X-F.CX,S.Y-F.CY,S.Z),End(S.X2-F.CX,S.Y2-F.CY,S.Z2);
-        const double Len=(End-Start).Size2D();
-        if (Len<.02 || S.Width<=0.) return;
-        const Vec Forward=(End-Start).GetSafeNormal2D();
-        const Vec Across(-Forward.Y,Forward.X,0);
-        const double W=.5*FMath::Max(S.Width,F.Span*.00125);
-        const double Raise=FMath::Clamp(F.Span*.00004,.075,6.);
-        const double Extra=FMath::Min(W*.30,Len*.055);
-        const bool Detail=F.Span<5200. && G.Count()<320000;
-        auto Point=[&](double Along,double Offset,double Lift)
-        {
-            Vec P=FMath::Lerp(Start,End,FMath::Clamp(Along/Len,0.,1.))+Across*Offset;
-            P+=Forward*(Along-FMath::Clamp(Along,0.,Len));
-            if (!Bridge && !River) P.Z=GroundAt(P);
-            P.Z+=Raise+Lift;
-            return P;
-        };
-        const int32 Parts=FMath::Clamp(FMath::CeilToInt(Len/FMath::Max(2.,Step*.7)),1,160);
-        for (int32 I=0;I<Parts;++I)
-        {
-            const double L=Len*I/Parts, R=Len*(I+1)/Parts;
-            auto Strip=[&](double A,double B,double Low,double High,double H,int32 Tint)
-            {
-                G.Quad(Point(A,Low,H),Point(B,Low,H),Point(B,High,H),Point(A,High,H),Paint(Tint));
-            };
-            const double From=I==0?-Extra:L, To=I==Parts-1?Len+Extra:R;
-            if (Tunnel)
-            {
-                if ((I&1)==0)
-                    Strip(From,To,-W*.42,W*.42,.05,Color);
-                continue;
-            }
-            if (Detail && !River)
-            {
-                const int32 Shoulder=Gravel ? 0xac946e : Kind==5?0xb2afa3:0x757573;
-                const double Verge=Kind==5?1.32:.65;
-                Strip(From,To,-W-Verge,W+Verge,-.034,Shoulder);
-            }
-            // A centre seam prevents a crowned roadway from swallowing its lane markings.
-            if (Detail)
-            {
-                Strip(From,To,-W,0.,0.,Color);
-                Strip(From,To,0.,W,0.,Color);
-            }
-            else Strip(From,To,-W,W,0.,Color);
-
-            if (Bridge)
-            {
-                for (const double Sign : {-1.,1.})
-                {
-                    const double Offset=W*Sign;
-                    G.Quad(Point(From,Offset,-1.35),Point(To,Offset,-1.35),
-                           Point(To,Offset,.58),Point(From,Offset,.58),Paint(0x999892));
-                    if (Detail) Strip(From,To,Offset-.20,Offset+.20,.60,0xc6c6bb);
-                }
-                if (I==Parts/2)
-                {
-                    const Vec Mid=Point((L+R)*.5,0.,0.);
-                    const double Bottom=GroundAt(Mid)-.7;
-                    if (Mid.Z>Bottom+1.)
-                    {
-                        FSite Pier(G,Vec(Mid.X,Mid.Y,Bottom),FMath::RadiansToDegrees(FMath::Atan2(Forward.Y,Forward.X)));
-                        Pier.Box(0,0,0,1.7,W*1.35,Mid.Z-Bottom-.1,0x988f80);
-                    }
-                }
-            }
-
-            if (Detail && !Gravel && !River && Kind==5 && W>=2.6)
-            {
-                Strip(L,R,-W+.21,-W+.45,.04,0xd4cfc1);
-                Strip(L,R,W-.45,W-.21,.04,0xd4cfc1);
-                // Keep dashed lines aligned where the model splits one road into stations.
-                const Vec Mid=Start+Forward*((L+R)*.5);
-                const double Station=FMath::Abs(Forward.X)>FMath::Abs(Forward.Y)?Mid.X+F.CX:Mid.Y+F.CY;
-                if ((FMath::FloorToInt(Station/5.)&1)==0) Strip(L,R,-.12,.12,.047,0xe4c788);
-            }
-            if (Detail && !Gravel && !River && Kind!=6 && Kind!=5 && W>=2.6)
-            {
-                const bool Divided=Kind==0 || Kind==8;
-                const double Median=Divided ? W*.095 : .092;
-                Strip(L,R,-Median,Median,.052,Divided ? 0x869161 : 0xe6bb68);
-                if (F.Span<2800.)
-                {
-                    Strip(L,R,-W+.22,-W+.35,.05,0xe3dfcf);
-                    Strip(L,R,W-.35,W-.22,.05,0xe3dfcf);
-                    if (Divided)
-                    {
-                        Strip(L,(L+R)*.5,-W*.55-.08,-W*.55+.08,.06,0xe3dfcf);
-                        Strip(L,(L+R)*.5,W*.55-.08,W*.55+.08,.06,0xe3dfcf);
-                    }
-                }
-            }
-            if (G.Count()>=MaxFeatureVertices) break;
-        }
-    }
+#include "CountyRoads.inl"
 
     // Intersect each crop triangle with the two ground triangles beneath each
     // grid cell. Interpolating just its three heights made distant fields float.
@@ -693,26 +582,9 @@ struct FDetails
         FSite Lot(G,P,S.Yaw+(Tree?0.:180.));
         if (Tree)
         {
-            const int32 Tint=S.Color ? S.Color : 0x486f47;
-            const double Radius=W*.5;
-            if (Close)
-            {
-                Lot.Drum(0,0,-.5,Radius*.115,Radius*.063,H*.58,0x69503c,5);
-                if (Seed%3==0)
-                {
-                    Lot.Drum(0,0,H*.23,Radius,0,H*.59,Tint,6);
-                    Lot.Drum(0,0,H*.47,Radius*.73,0,H*.53,Tint,6);
-                }
-                else
-                {
-                    Lot.Drum(0,0,H*.26,Radius*.53,Radius,H*.37,Tint,6);
-                    Lot.Drum(0,0,H*.63,Radius,Radius*.37,H*.37,Tint,6);
-                }
-            }
-            else Lot.Drum(0,0,.02,Radius,0,H,Tint,5);
+            BuildCountyTree(Lot,S,Seed,F.Span,G.Count());
             return;
         }
-
         if (F.Span>18000. && !Tower)
         {
             Lot.Box(0,0,-.5,W,D,H+.5,S.Color ? S.Color : 0x97887a);
@@ -774,11 +646,6 @@ struct FDetails
             if (G.Count()>=MaxFeatureVertices) break;
             if (S.Type==TEXT("field") || S.Type==TEXT("yard")) Field(S);
         }
-        for (const auto& S : F.Shapes)
-        {
-            if (G.Count()>=MaxFeatureVertices) break;
-            if (S.Type==TEXT("tree")) Place(S);
-        }
     }
 };
 
@@ -812,7 +679,7 @@ void FCountyScene::Initialize(AActor* Owner)
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
-        FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")))
+        FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")))
     {
         const FString TestDir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
         IFileManager::Get().MakeDirectory(*TestDir,true);
@@ -848,18 +715,32 @@ void FCountyScene::Initialize(AActor* Owner)
         return Mesh;
     };
     Ground=Create(true,true);
+    Horizon=Create(false,false);
+    Forest=Create(false,true);
+    FarForest=Create(false,false);
+    if(!Palette)
+    {
+        SurfaceMaterial=Surface;
+        TerrainBase=CountyLandscape::GroundMaterial();
+        CountyLandscape::PaintForest(TerrainBase.Get(),Forest.Get());
+    }
     Water=Create(false,false);
     Features=Create(false,true);
 
     if (auto* Sun=World->SpawnActor<ADirectionalLight>())
     {
         auto* Light=Sun->FindComponentByClass<UDirectionalLightComponent>();
+        SunKey=Light;
         Light->SetMobility(EComponentMobility::Movable);
         Sun->SetActorRotation(FRotator(-51.,-48.,0.));
         Light->SetIntensity(3.80f);
         Light->SetLightColor(FLinearColor(1.f,.973f,.91f));
         Light->SetAtmosphereSunLight(true);
         Light->SetDynamicShadowDistanceMovableLight(185000.f);
+        Light->DynamicShadowCascades=4;
+        Light->CascadeDistributionExponent=2.4f;
+        Light->SetShadowBias(.38f);
+        Light->ContactShadowLength=.018f;
         Light->SetLightSourceAngle(1.3f);
         Light->SetCastShadows(true);
     }
@@ -873,6 +754,7 @@ void FCountyScene::Initialize(AActor* Owner)
     if (auto* Fill=World->SpawnActor<ADirectionalLight>())
     {
         auto* Light=Fill->FindComponentByClass<UDirectionalLightComponent>();
+        SkyFill=Light;
         Light->SetMobility(EComponentMobility::Movable);
         Fill->SetActorRotation(FRotator(-43.,135.,0.));
         Light->SetIntensity(1.42f);
@@ -883,6 +765,7 @@ void FCountyScene::Initialize(AActor* Owner)
     if (auto* Sky=World->SpawnActor<ASkyLight>())
     {
         auto* Light=Sky->GetLightComponent();
+        SkyLight=Light;
         Light->SetMobility(EComponentMobility::Movable);
         Light->SetIntensity(.13f);
         Light->SetLowerHemisphereColor(FLinearColor(.08f,.095f,.11f));
@@ -897,13 +780,19 @@ void FCountyScene::Initialize(AActor* Owner)
         S.bOverride_AutoExposureApplyPhysicalCameraExposure=true;
         S.AutoExposureApplyPhysicalCameraExposure=false;
         S.bOverride_AutoExposureBias=true;
-        S.AutoExposureBias=.24f;
+        S.AutoExposureBias=.08f;
+        S.bOverride_AmbientOcclusionIntensity=true;
+        S.AmbientOcclusionIntensity=.88f;
+        S.bOverride_AmbientOcclusionRadius=true;
+        S.AmbientOcclusionRadius=180.f;
+        S.bOverride_AmbientOcclusionRadiusInWS=true;
+        S.AmbientOcclusionRadiusInWS=true;
         S.bOverride_BloomIntensity=true;
         S.BloomIntensity=0.f;
         S.bOverride_ColorContrast=true;
-        S.ColorContrast=FVector4(1.,1.,1.,.97);
+        S.ColorContrast=FVector4(1.,1.,1.,1.045);
         S.bOverride_ColorSaturation=true;
-        S.ColorSaturation=FVector4(1.,1.,1.,1.025);
+        S.ColorSaturation=FVector4(1.,1.,1.,.96);
     }
     if (auto* Haze=World->SpawnActor<AExponentialHeightFog>())
     {
@@ -913,6 +802,32 @@ void FCountyScene::Initialize(AActor* Owner)
         Fog->SetFogHeightFalloff(.001f);
         Fog->SetFogMaxOpacity(.86f);
     }
+    SetSun(0);
+}
+
+void FCountyScene::SetSun(int32 Preset)
+{
+    if(!SunKey.IsValid()||!SkyFill.IsValid())return;
+    const bool Morning=Preset==1, Late=Preset==2;
+    SunKey->GetOwner()->SetActorRotation(Morning?FRotator(-20.,151.,0.):Late?FRotator(-14.,-12.,0.):FRotator(-42.,-50.,0.));
+    SunKey->SetIntensity(Morning?4.3f:Late?4.65f:4.15f);
+    SunKey->SetLightColor(Morning?FLinearColor(1.f,.78f,.52f):Late?FLinearColor(1.f,.585f,.29f):FLinearColor(1.f,.94f,.81f));
+    SkyFill->SetLightColor(Morning?FLinearColor(.63f,.81f,1.f):Late?FLinearColor(.60f,.64f,1.f):FLinearColor(.68f,.80f,1.f));
+    SkyFill->SetIntensity(Morning?1.28f:Late?.94f:1.04f);
+    if(Fog.IsValid())
+    {
+        Fog->SetFogInscatteringColor(Morning?FLinearColor(.51f,.67f,.79f):Late?FLinearColor(.85f,.53f,.39f):FLinearColor(.46f,.625f,.765f));
+        Fog->SetFogMaxOpacity(Late?.89f:.83f);
+    }
+    if(SkyLight.IsValid())SkyLight->RecaptureSky();
+}
+
+void FCountyScene::SetDetail(int32 Size,const FCountyFrame& Frame)
+{
+    if(Size==Resolution)return;
+    Resolution=Size;
+    GroundKey=0;
+    Apply(Frame);
 }
 
 double FCountyScene::Height(double X,double Y) const
@@ -933,10 +848,13 @@ void FCountyScene::Apply(const FCountyFrame& F)
     using namespace CountyLandscape;
     if (!Ground.IsValid() || F.Grid<2 || F.Grid>2049 || F.Heights.Num()!=F.Grid*F.Grid || F.Span<=0.) return;
     const bool Moved=F.Grid!=Side || F.Span!=Span || F.CX!=CentreX || F.CY!=CentreY;
-    const uint32 SurfaceHash=HashBuffer(F.Heights,0);
-    const uint32 LandHash=HashBuffer(F.Colors,SurfaceHash);
-    const uint32 WaterHash=HashBuffer(F.Water,SurfaceHash);
+    const uint32 SurfaceHash=HashBuffer(F.HorizonHeights,HashBuffer(F.Heights,GetTypeHash(F.HorizonScale)));
+    const uint32 LandHash=HashBuffer(F.HorizonGroves,HashBuffer(F.HorizonColors,HashBuffer(F.Colors,HashCombineFast(SurfaceHash,F.NaturalView?1u:0u))));
+    const uint32 WaterHash=HashBuffer(F.HorizonWater,HashBuffer(F.Water,SurfaceHash));
     const bool Rebuild=Moved || LandHash!=GroundKey;
+    const bool RefreshWater=Moved || WaterHash!=WaterKey;
+    CountyLandscape::FGeometry FarLand,Sea,Groves;
+    if(RefreshWater)BuildWater(F,Sea);
     if (Rebuild)
     {
         CentreX=F.CX;
@@ -947,35 +865,76 @@ void FCountyScene::Apply(const FCountyFrame& F)
         GroundKey=LandHash;
         CountyLandscape::FGeometry Land;
         BuildRelief(F,Land);
+        if(F.HorizonHeights.Num())
+        {
+            FarLand.Section.ProcVertexBuffer=Land.Section.ProcVertexBuffer;
+            FarLand.Section.SectionLocalBox=Land.Section.SectionLocalBox;
+        }
+        BuildHorizon(F,FarLand,Sea,Groves,true,RefreshWater);
+        bTextured=false;
+        if(SurfaceMaterial.IsValid())
+        {
+            if(F.NaturalView && F.Span<=65000 && Resolution>0)
+            {
+                if(!TerrainBase.IsValid())TerrainBase=GroundMaterial();
+                if(TerrainBase.IsValid())
+                {
+                    UMaterialInstanceDynamic* Mat=Cast<UMaterialInstanceDynamic>(Ground->GetMaterial(0));
+                    if(!Mat)Mat=UMaterialInstanceDynamic::Create(TerrainBase.Get(),Ground.Get());
+                    bTextured=GroundDetail::PaintTile(Mat,F,Land,FarLand,Resolution,TileDiffuse,TileRelief);
+                    if(bTextured)Ground->SetMaterial(0,Mat);
+                }
+            }
+            if(!bTextured)Ground->SetMaterial(0,SurfaceMaterial.Get());
+            Horizon->SetMaterial(0,Ground->GetMaterial(0));
+        }
         Land.Upload(Ground.Get(),true);
         if (Fog.IsValid())
         {
-            Fog->SetStartDistance(float(Span*66.));
-            Fog->SetFogDensity(float(FMath::Clamp(8./Span,.000005,.04)));
+            Fog->SetStartDistance(float(Span*52.));
+            Fog->SetFogDensity(float(FMath::Clamp(5.2/Span,.000001,.032)));
         }
+        if(SunKey.IsValid())SunKey->SetDynamicShadowDistanceMovableLight(float(FMath::Clamp(Span*80.,22000.,440000.)));
     }
     // A change to water levels alone should not restart ground collision cooking.
-    if (Moved || WaterHash!=WaterKey)
+    if(Rebuild)
+    {
+        FarLand.Upload(Horizon.Get());
+        Groves.Upload(FarForest.Get());
+    }
+    else if(RefreshWater)BuildHorizon(F,FarLand,Sea,Groves,false,true);
+    if (RefreshWater)
     {
         WaterKey=WaterHash;
-        CountyLandscape::FGeometry Sea;
-        BuildWater(F,Sea);
         Sea.Upload(Water.Get());
     }
-    uint32 Hash=0;
+    uint32 DetailHash=0,TreeHash=0;
     for (const auto& S : F.Shapes)
     {
+        uint32& Hash=S.Type==TEXT("tree")?TreeHash:DetailHash;
         const double ShapeValues[]={S.X,S.Y,S.Z,S.X2,S.Y2,S.Z2,S.Width,S.Depth,S.Height,S.Yaw};
         Hash=FCrc::MemCrc32(ShapeValues,sizeof(ShapeValues),Hash);
         Hash=FCrc::MemCrc32(&S.Color,sizeof(S.Color),Hash);
         Hash=FCrc::MemCrc32(*S.Type,S.Type.Len()*sizeof(TCHAR),Hash);
     }
-    if (Rebuild || Hash!=FeatureKey)
+    if (Rebuild || DetailHash!=FeatureKey)
     {
-        FeatureKey=Hash;
+        FeatureKey=DetailHash;
         CountyLandscape::FGeometry Lots;
         FDetails Details{F,*this,Lots,Span/(Side-1),{}};
         Details.Build();
         Lots.Upload(Features.Get());
+    }
+    if(Rebuild || TreeHash!=ForestKey)
+    {
+        ForestKey=TreeHash;
+        CountyLandscape::FGeometry Woods;
+        FDetails Trees{F,*this,Woods,Span/(Side-1),{}};
+        for(const auto& S:F.Shapes)
+        {
+            if(Woods.Count()>=MaxFeatureVertices)break;
+            if(S.Type==TEXT("tree"))Trees.Place(S);
+        }
+        Woods.Upload(Forest.Get());
     }
 }

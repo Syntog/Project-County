@@ -5,6 +5,10 @@
 class AActor;
 class UProceduralMeshComponent;
 class UExponentialHeightFogComponent;
+class UDirectionalLightComponent;
+class USkyLightComponent;
+class UMaterialInterface;
+class UTexture2D;
 struct FCountyFrame;
 
 // World space in the simulation is absolute (metres). Each snapshot moves the
@@ -15,9 +19,23 @@ public:
     void Initialize(AActor* Owner);
     void Apply(const FCountyFrame& Frame);
     double Height(double X, double Y) const;
+    void SetSun(int32 Preset);
+    void SetDetail(int32 Size,const FCountyFrame& Frame);
+    bool HasGroundMaps() const { return bTextured; }
+    int32 DetailSize() const { return Resolution; }
 
 private:
     TWeakObjectPtr<UProceduralMeshComponent> Ground;
+    TWeakObjectPtr<UProceduralMeshComponent> Horizon;
+    TWeakObjectPtr<UProceduralMeshComponent> Forest;
+    TWeakObjectPtr<UProceduralMeshComponent> FarForest;
+    TWeakObjectPtr<UMaterialInterface> SurfaceMaterial;
+    TWeakObjectPtr<UMaterialInterface> TerrainBase;
+    TWeakObjectPtr<UTexture2D> TileDiffuse,TileRelief;
+    TWeakObjectPtr<UDirectionalLightComponent> SunKey, SkyFill;
+    TWeakObjectPtr<USkyLightComponent> SkyLight;
+    int32 Resolution=2048;
+    bool bTextured=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
     TWeakObjectPtr<UProceduralMeshComponent> Features;
     TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
@@ -29,4 +47,5 @@ private:
     uint32 GroundKey = 0;
     uint32 WaterKey = 0;
     uint32 FeatureKey = 0;
+    uint32 ForestKey = 0;
 };

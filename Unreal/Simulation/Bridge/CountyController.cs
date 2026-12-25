@@ -363,6 +363,7 @@ public sealed partial class CountyController : IDisposable
             case "stoprecord":
                 recording=false; r.status=$"Recorded {history.Count} frames.";return;
             case "report":WriteReport(o,r);return;
+            case "heightmap":ExportLandscape(r);return;
             case "tick":Advance(o.dt,o.value);return;
             case "save":Save(o,r);return;
             case "unitysaves":

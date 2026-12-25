@@ -45,6 +45,8 @@ try
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
     SurveyChecks.Run(player, root.FullName, starter);
     WorkshopChecks.Run(player,root.FullName,starter);
+    HorizonChecks.Run(player,starter);
+    LandscapeChecks.Run(player,root.FullName,starter);
     var raised=Send(new(){action="raise",x=x,y=y-220,radius=80});
     Require(!raised.heights.SequenceEqual(starter.heights),"Sculpt height");
     Require(Send(new(){action="undo"}).heights.SequenceEqual(starter.heights),"Undo terrain stroke");
@@ -209,6 +211,10 @@ try
         }
         WaitUntil((h,g)=>g.network.Contains("Connected to host")&&g.roads==host.roads&&g.jobs==host.jobs);
         Guest(new(){action="save"},false);
+        Send(new(){action="heightmap"},false);
+        Guest(new(){action="heightmap"},false);
+        Require(Directory.GetDirectories(Path.Combine(root.FullName,"Landscapes")).Length==3,
+            "Online session created a landscape export");
         Guest(new(){action="road",kind="5",x=x-300,y=y+160,x2=x+300,y2=y+160});
         WaitUntil((h,g)=>h.roads==host.roads+1&&g.roads==h.roads);
         var left=Guest(new(){action="disconnect"});

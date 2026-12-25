@@ -82,11 +82,30 @@ public sealed partial class CountyController
         // Keep curves and both banks of engineered spans. At county scale consecutive
         // stations closer than a fraction of a pixel can share a single segment.
         const double u=TerrainMap.Spacing;
+        // Road shapes use height for metres along the alignment and yaw for the
+        // piece flags in CountyRoads.inl. Keep curb and paint out of real junctions.
+        const int junction=1,entry=2,exit=4,bulb=8;
+        bool detail=span<5200;
+        var cuts=new List<(float from,float to,bool crossing)>();
         foreach(var path in Map.Roads.Roads.Values)
         {
             var b=path.Area;
             if(b.MaxX*u<view.West||b.MaxZ*u<view.South||b.MinX*u>view.East||b.MinZ*u>view.North)continue;
             int id=(int)path.Road.type;
+            cuts.Clear();
+            if(detail)
+            {
+                foreach(var node in path.Junctions)
+                {
+                    if(!node.Paved)continue;
+                    var (from,to)=node.Cut(path);
+                    cuts.Add((from,to,node.Arms.Length>2));
+                }
+                if(path.Road.turnaround)
+                    cuts.Add((path.Length-RoadNetwork.TurnaroundRadius,path.Length,false));
+                cuts.Sort(static (x,y)=>x.from.CompareTo(y.from));
+            }
+            int cut=0;
             var a=path.Stations[0];
             for(int i=1;i<path.Stations.Length;i++)
             {
@@ -94,11 +113,37 @@ public sealed partial class CountyController
                 if(i<path.Stations.Length-1&&end.Distance-a.Distance<span/1100&&path.OnSpan(a.Distance)==path.OnSpan(end.Distance))continue;
                 if(view.Crosses(a.Point,end.Point))
                 {
-                    string type=path.OnSpan((a.Distance+end.Distance)*.5f)
-                        ?path.Road.structure==RoadStructure.Bridge?"bridge":"tunnel":"road";
-                    shapes.Add(new Shape{type=type,x=a.Point.X,y=a.Point.Z,z=a.Height,
-                        x2=end.Point.X,y2=end.Point.Z,z2=end.Height,width=path.Profile.HalfWidth*2,
-                        depth=id,color=path.Profile.Gravel?0xb3a185:0x505357});
+                    var left=a;
+                    while(left.Distance<end.Distance)
+                    {
+                        // A generated station can be 96 metres long. Trim the
+                        // markings at the exact portal, even within a station.
+                        while(cut<cuts.Count&&cuts[cut].to<=left.Distance)cut++;
+                        int flags=0;
+                        var right=end;
+                        if(cut<cuts.Count)
+                        {
+                            var (from,to,crossing)=cuts[cut];
+                            if(left.Distance<from)
+                            {
+                                if(from<end.Distance)right=path.At(from);
+                            }
+                            else
+                            {
+                                flags=junction;
+                                if(to<end.Distance)right=path.At(to);
+                                if(crossing&&left.Distance==from&&from>3)flags|=entry;
+                                if(crossing&&right.Distance==to&&to<path.Length-3)flags|=exit;
+                                if(path.Road.turnaround&&right.Distance==path.Length)flags|=bulb;
+                            }
+                        }
+                        string type=path.OnSpan((left.Distance+right.Distance)*.5f)
+                            ?path.Road.structure==RoadStructure.Bridge?"bridge":"tunnel":"road";
+                        shapes.Add(new Shape{type=type,x=left.Point.X,y=left.Point.Z,z=left.Height,
+                            x2=right.Point.X,y2=right.Point.Z,z2=right.Height,width=path.Profile.HalfWidth*2,
+                            height=left.Distance,yaw=flags,depth=id,color=path.Profile.Gravel?0xb3a185:0x505357});
+                        left=right;
+                    }
                 }
                 a=end;
             }
@@ -128,39 +173,65 @@ public sealed partial class CountyController
         density=0;
         var sites=Map.Towns.Workplaces;
         double x=p.X-MarketCenter.X,y=p.Z-MarketCenter.Z;
-        if(Map.IsProcedural||x*x+y*y>775*775||Math.Abs(height-100)>1.3||sites.Count<2||
+        if(Map.IsProcedural||x*x+y*y>950*950||Math.Abs(height-100)>1.3||sites.Count<2||
             sites[0].kind!=IndustryKind.Grocery||sites[1].kind!=IndustryKind.Factory||
             Math.Abs(sites[0].site.x-MarketCenter.X+100)>5||Math.Abs(sites[1].site.x-MarketCenter.X-100)>5)
             return false;
-        double canopy=Math.Sin(x/65+Math.Cos(y/41))*Math.Cos(y/74)+.5*Math.Cos((x+y)/81)+.42*Math.Sin((2*x-y)/40);
-        density=(float)Math.Clamp(.37+.50*canopy,.055,.98);
+        // Break up the graded clearing with fingers of woodland and a lighter
+        // verge alongside the main street. The original terrain stays editable.
+        double edge=Math.Clamp((Math.Abs(y)-34)/116,0,1);
+        double canopy=Math.Sin(x/82+Math.Cos(y/67))*Math.Cos(y/106)+
+            .54*Math.Cos((x+y)/69)+.27*Math.Sin((2*x-y)/37)+.19*Math.Sin((x+3*y)/45);
+        density=(float)Math.Clamp(.28+edge*.21+(.34+.21*edge)*canopy,.045,.98);
         return true;
     }
 
     void Forest(List<Shape> shapes,Window view,double span)
     {
-        // Tree identity depends on the world grid, not frame count or the camera position.
-        double pitch=14;
-        while(span/pitch>115)pitch*=2;
-        int endX=(int)(view.East/pitch),endY=(int)(view.North/pitch);
-        for(int j=(int)(view.South/pitch);j<=endY;j++)
-        for(int i=(int)(view.West/pitch);i<=endX;i++)
+        // Use the same tree from each group of four when zooming out. Thin
+        // the other three gradually instead of reseeding an entire forest.
+        const double spacing=8.5;
+        int stride=1;
+        while(span/(spacing*stride)>204)stride*=2;
+        int Parent(int x,int y,int scale)=>(int)(Hash(x/scale,y/scale)&3);
+        double keep=Math.Clamp((204-span/(spacing*stride))/57,0,1);
+        double spread=Math.Clamp(Math.Pow(span/1480,.66),1,2.35);
+        int endX=(int)(view.East/(spacing*stride)),endY=(int)(view.North/(spacing*stride));
+        for(int row=(int)(view.South/(spacing*stride));row<=endY;row++)
+        for(int col=(int)(view.West/(spacing*stride));col<=endX;col++)
         {
-            uint hash=Hash(i,j);
-            var p=new MapPoint((i+((hash>>8)&255)/256d)*pitch,(j+((hash>>16)&255)/256d)*pitch);
+            if(keep<1&&Parent(col,row,2)!=((col&1)|((row&1)<<1))&&(Hash(col+803,row-391)&65535)>=keep*65536)continue;
+            int i=col*stride,j=row*stride;
+            for(int size=stride;size>1;size/=2)
+            {
+                int choice=Parent(i,j,size);
+                i+=(choice&1)*(size/2);
+                j+=(choice>>1)*(size/2);
+            }
+            uint hash=Hash(i+397,j-587);
+            var p=new MapPoint((i+.09+((hash>>8)&255)*(.82/256))*spacing,
+                (j+.09+((hash>>16)&255)*(.82/256))*spacing);
             if(!view.Contains(p))continue;
             float density;
-            if(Map.IsProcedural||!MarketGroves(p,Map.Height(p),out density))
+            float ground=Map.IsProcedural?0:Map.Height(p);
+            if(Map.IsProcedural||!MarketGroves(p,ground,out density))
             {
                 if(Map.ForestCleared(p))continue;
-                density=Map.Woodland(p.X,p.Z);
+                density=Map.World?.ForestCover(p.X,p.Z)??Map.Woodland(p.X,p.Z);
             }
-            if(density*155<=(hash&255)||Map.Roads.ClearsTrees(p)||Map.Towns.ClearsTrees(p)||Session.WaterCover(p))continue;
+            if(density<=0)continue;
+            // Small gaps, stands and glades sit inside the larger biome mask.
+            double stand=.50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
+            double cover=Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
+            if(cover*256<=(hash&255)||Map.Roads.ClearsTrees(p)||Map.Towns.ClearsTrees(p)||Session.WaterCover(p))continue;
             var farm=Map.Farms.At(p);
             if(farm!=null&&Map.Farms.PlotAt(p)?.Wooded!=true)continue;
-            double height=7+(hash>>24)/24d;
-            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=Map.Height(p),height=height,width=height*.43,
-                depth=height*.43,yaw=hash%360,color=Blend(0x264e38,0x638444,(hash>>24)/255d)});
+            uint traits=Hash(i-233,j+71);
+            double height=7+(hash>>24)/22d+stand*4;
+            double width=height*(.51+.26*(traits&255)/255)*spread;
+            double tint=.63*((traits>>8)&255)/255+.37*stand;
+            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=Map.IsProcedural?Map.Height(p):ground,
+                height=height,width=width,depth=width,yaw=(traits>>16)%360,color=Blend(0x30583b,0x849845,tint)});
         }
     }
 }

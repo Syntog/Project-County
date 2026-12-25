@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435501) return false;
+        if (Magic!=0x4D435502) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R](FString& Text)
         {
@@ -51,6 +51,34 @@ namespace
             auto& S=Out.Shapes.AddDefaulted_GetRef();
             Str(S.Type);
             R<<S.X<<S.Y<<S.Z<<S.X2<<S.Y2<<S.Z2<<S.Width<<S.Depth<<S.Height<<S.Yaw<<S.Color;
+        }
+        Out.NaturalView=Flag();
+        int32 Samples=0;
+        R<<Out.HorizonScale<<Samples;
+        if(R.IsError() || (Samples!=0 && Samples!=FCountyFrame::HorizonSamples) ||
+            R.TotalSize()-R.Tell()<int64(Samples)*12+4 || !FMath::IsFinite(Out.HorizonScale))return false;
+        if(Samples)
+        {
+            if(Out.HorizonScale<=1. || Out.HorizonScale>16.)return false;
+            Out.HorizonHeights.SetNumUninitialized(Samples);
+            Out.HorizonWater.SetNumUninitialized(Samples);
+            Out.HorizonColors.SetNumUninitialized(Samples);
+            R.Serialize(Out.HorizonHeights.GetData(),Samples*4);
+            R.Serialize(Out.HorizonWater.GetData(),Samples*4);
+            R.Serialize(Out.HorizonColors.GetData(),Samples*4);
+            for(int32 I=0;I<Samples;++I)
+                if(!FMath::IsFinite(Out.HorizonHeights[I]) || !FMath::IsFinite(Out.HorizonWater[I]))return false;
+        }
+        int32 Groves=0;
+        R<<Groves;
+        if(R.IsError() || Groves<0 || Groves>12000 || Groves%2!=0 || (!Samples && Groves) ||
+            R.TotalSize()-R.Tell()!=int64(Groves)*4)return false;
+        if(Groves)
+        {
+            Out.HorizonGroves.SetNumUninitialized(Groves);
+            R.Serialize(Out.HorizonGroves.GetData(),Groves*4);
+            for(float V:Out.HorizonGroves)
+                if(!FMath::IsFinite(V) || V<0 || V>Out.Extent)return false;
         }
         return !R.IsError() && R.AtEnd();
     }
@@ -97,6 +125,7 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     J->SetStringField(TEXT("action"),O.Action); J->SetStringField(TEXT("kind"),O.Kind);
     J->SetStringField(TEXT("name"),O.Name); J->SetStringField(TEXT("seed"),O.Seed);
     J->SetStringField(TEXT("overlay"),O.Overlay);
+    J->SetBoolField(TEXT("horizon"),O.Action!=TEXT("overview"));
     J->SetNumberField(TEXT("grid"),O.Grid); J->SetNumberField(TEXT("span"),O.Span);
     J->SetNumberField(TEXT("yaw"),O.Yaw); J->SetNumberField(TEXT("pitch"),O.Pitch);
     J->SetNumberField(TEXT("cx"),O.CX); J->SetNumberField(TEXT("cy"),O.CY);

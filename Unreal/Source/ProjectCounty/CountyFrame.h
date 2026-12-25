@@ -19,4 +19,10 @@ struct FCountyFrame
     TArray<float> Heights,Water;
     TArray<int32> Colors;
     TArray<FCountyShape> Shapes;
+    bool NaturalView=false;
+    double HorizonScale=0.;
+    static constexpr int32 HorizonSides=48,HorizonRings=32;
+    static constexpr int32 HorizonSamples=4*HorizonSides*HorizonRings;
+    TArray<float> HorizonHeights,HorizonWater,HorizonGroves;
+    TArray<int32> HorizonColors;
 };

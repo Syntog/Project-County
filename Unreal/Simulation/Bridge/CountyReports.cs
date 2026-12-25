@@ -27,7 +27,8 @@ public sealed partial class CountyController
     void RecordFrame(Snapshot frame,string action)
     {
         const long budget=48L<<20;
-        long bytes=2048L+frame.grid*frame.grid*12L+frame.shapes.Count*144L;
+        long bytes=2048L+(frame.grid*frame.grid+frame.horizonHeights.Length)*12L+
+            frame.horizonGroves.Length*4L+frame.shapes.Count*144L;
         if(bytes>budget)return;
         while(history.Count>=180||historyBytes+bytes>budget)
         {

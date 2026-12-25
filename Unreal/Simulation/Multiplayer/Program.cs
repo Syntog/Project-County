@@ -156,7 +156,7 @@ sealed class Player:IDisposable
     public Frame Send(string action,string kind="",string name="",string seed="",double x=0,double y=0,
         double x2=0,double y2=0,double value=0,double dt=0,double cx=0,double cy=0,double radius=0,bool? ok=true)
     {
-        var command=new{action,kind,name,seed,x,y,x2,y2,value,dt,cx,cy,radius,span=1000,grid=33};
+        var command=new{action,kind,name,seed,x,y,x2,y2,value,dt,cx,cy,radius,span=1000,grid=33,horizon=action=="new"};
         string request=Path.Combine(session,"order.json"),answer=Path.Combine(session,"frame.bin");
         File.WriteAllText(request+".tmp",JsonSerializer.Serialize(command));
         File.Move(request+".tmp",request);
@@ -185,7 +185,7 @@ sealed class Player:IDisposable
                 if(count<0||count>65536)throw new InvalidDataException("Invalid string in host frame.");
                 return Encoding.UTF8.GetString(r.ReadBytes(count));
             }
-            if(r.ReadInt32()!=0x4D435501)throw new InvalidDataException("Unexpected host protocol.");
+            if(r.ReadInt32()!=0x4D435502)throw new InvalidDataException("Unexpected host protocol.");
             bool accepted=r.ReadBoolean();
             r.ReadBoolean();r.ReadBoolean();
             string status=ReadText();ReadText();
@@ -200,6 +200,21 @@ sealed class Player:IDisposable
             if(n!=command.grid)throw new InvalidDataException($"{role} got an empty view for {action}: {status}");
             float[] heights=new float[n*n];
             for(int i=0;i<heights.Length;i++)heights[i]=r.ReadSingle();
+            r.BaseStream.Seek(8*n*n,SeekOrigin.Current);
+            int shapes=r.ReadInt32();
+            for(int i=0;i<shapes;i++){ReadText();r.BaseStream.Seek(84,SeekOrigin.Current);}
+            bool natural=r.ReadBoolean();
+            double horizon=r.ReadDouble();
+            int samples=r.ReadInt32();
+            if(samples!=(command.horizon?6144:0) || r.BaseStream.Length-r.BaseStream.Position<12L*samples+4 ||
+               (command.horizon&&(!natural || !(horizon is >1 and <=16))))
+                throw new InvalidDataException("Unexpected horizon payload.");
+            for(int i=0;i<samples*2;i++)
+                if(!float.IsFinite(r.ReadSingle()))throw new InvalidDataException("Invalid horizon sample.");
+            r.BaseStream.Seek(4*samples,SeekOrigin.Current);
+            int groves=r.ReadInt32();
+            if(groves is <0 or >12000||groves%2!=0||r.BaseStream.Length-r.BaseStream.Position!=4L*groves)
+                throw new InvalidDataException("Invalid distant canopy payload.");
             result=new Frame(accepted,status,code,title,focusX,focusY,time,network,population,jobs,towns,farms,roads,heights);
         }
         File.Delete(answer);

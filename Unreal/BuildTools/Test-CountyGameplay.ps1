@@ -12,7 +12,8 @@ param(
     [string[]]$UnitySave=@(),
     [string]$UnityCapture,
     [switch]$SkipTour,
-    [switch]$Workshop
+    [switch]$Workshop,
+    [switch]$Terrain
 )
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -20,7 +21,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop){throw 'Select a tour, the workshop or a save to check.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain){throw 'Select a tour, the terrain test, the workshop or a save to check.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -31,6 +32,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $mode='-CountyTour'
     $result='tour.txt'
     $captures=@('Starter','Mountains','Regional','Navigation','Overview')
+    if($name -eq 'Terrain'){
+        $mode='-CountyTerrainTest'
+        $result='terrain.txt'
+        $captures=@('CedarVista','Morning','Dusk','Street','Highlands','Valley','Lake','Bend','ViewSettings')
+    }
     if($name -eq 'Workshop'){
         $mode='-CountyWorkshopTest'
         $result='workshop.txt'
@@ -131,6 +137,23 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             if($changed -lt 100){throw 'Expected the HUD to disappear in the second view.'}
         } finally {$image.Dispose()}
     }
+    if($name -eq 'Terrain'){
+        $raw=Get-ChildItem -LiteralPath "$saved\TestCounties\Landscapes" -Filter 'Terrain.r16' -File -Recurse
+        if(@($raw).Count -ne 1 -or $raw.Length -ne 505*505*2){throw 'Incorrect Landscape dimensions.'}
+        $meta=Get-Content -LiteralPath "$($raw.DirectoryName)\Terrain.json" -Raw|ConvertFrom-Json
+        if($meta.width -ne 505 -or $meta.height -ne 505 -or $meta.zScale -le 0 -or
+            $meta.centerEast -ne 132000 -or $meta.centerNorth -ne 232000 -or $meta.maxMetres-$meta.minMetres -lt 2000 -or
+            [Math]::Abs($meta.xyScale*504-1000000) -gt .01){throw 'Incorrect Landscape scale.'}
+        $samples=[UInt16[]]::new(505*505)
+        [Buffer]::BlockCopy([IO.File]::ReadAllBytes($raw.FullName),0,$samples,0,$raw.Length)
+        $min=65535;$max=0
+        foreach($v in $samples){if($v -lt $min){$min=$v};if($v -gt $max){$max=$v}}
+        $unit=$meta.zScale/12800
+        if($min -eq $max -or [Math]::Abs(($min-32768)*$unit+$meta.zOffset/100-$meta.minMetres) -gt $unit -or
+            [Math]::Abs(($max-32768)*$unit+$meta.zOffset/100-$meta.maxMetres) -gt $unit){throw 'Landscape elevation mismatch.'}
+        if((Get-FileHash "$screens\Morning.png").Hash -eq (Get-FileHash "$screens\Dusk.png").Hash){throw 'Lighting did not change.'}
+        Write-Host "Landscape validated at $($raw.DirectoryName)"
+    }
     Write-Host "$name $status"
 }
 Add-Type -AssemblyName System.Drawing
@@ -139,6 +162,7 @@ try {
     if(Test-Path -LiteralPath "$bin\Simulation\runtime\dotnet.exe"){$env:DOTNET_ROOT="$bin\Simulation\runtime"}
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
+    if($Terrain){Invoke-CountyScenario 'Terrain' ''}
     $index=0
     foreach($file in $UnitySave){$index++; Invoke-CountyScenario "Import-$index" $file}
 } finally {
