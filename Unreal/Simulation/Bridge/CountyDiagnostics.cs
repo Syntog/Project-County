@@ -32,20 +32,22 @@ public sealed partial class CountyController
         return pixels;
     }
 
+    string PhaseAt(MapPoint point)
+    {
+        var city=Map.Jurisdictions.CityAt(point);
+        if(city==null)return "Outside a municipal boundary. Point to a town to see its local development phase.";
+        float phase=city.SettlementPhase(point);
+        var lots=TownSimulation.AcreRange(phase);
+        var town=Map.Towns.InArea(city.Id);
+        return $"{city.Name} | Local phase {phase:P0} | Target lot {lots.x:N2} to {lots.y:N2} ac | "+
+            (town==null?"Surveyed, unincorporated":$"{town.Stage} | {town.Residents:N0} residents");
+    }
+
     string DiagnosticReport(Snapshot s,Window view,MapPoint point,string mode)
     {
         switch(mode)
         {
-            case "phases":
-            {
-                var city=Map.Jurisdictions.CityAt(point);
-                if(city==null)return "Outside a municipal boundary. Select a town to see its local development phase.";
-                float phase=city.SettlementPhase(point);
-                var lots=TownSimulation.AcreRange(phase);
-                var town=Map.Towns.InArea(city.Id);
-                return $"{city.Name} | Local phase {phase:P0} | Target lot {lots.x:N2} to {lots.y:N2} ac | "+
-                    (town==null?"Surveyed, unincorporated":$"{town.Stage} | {town.Residents:N0} residents");
-            }
+            case "phases":return PhaseAt(point);
             case "depth" or "shoreline":
             {
                 float level=TerrainSession.SurfaceAt(Map,game.Water.Surfaces,point,true);

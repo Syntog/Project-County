@@ -60,16 +60,22 @@ void ACountyHUD::DrawMeasure()
     else Segment(A,B);
     FVector2D End;
     if(!PC->ProjectWorldLocationToScreen(GamePosition(B,2.),End))return;
-    const float X=FMath::Clamp(float(End.X/Unit)+11.f,295.f,ScreenW-492.f);
-    const float Y=FMath::Clamp(float(End.Y/Unit)+11.f,68.f,ScreenH-124.f);
+    const float X=FMath::Clamp(float(End.X/Unit)+11.f,bInspector?295.f:10.f,ScreenW-540.f);
+    const float Y=FMath::Clamp(float(End.Y/Unit)+11.f,84.f,ScreenH-180.f);
     const auto Delta=B-A;
     const double Run=Delta.Size();
     const double Rise=Landscape.Height(B.X,B.Y)-Landscape.Height(A.X,A.Y);
-    FString Readout=Area?
-        FString::Printf(TEXT("%.2f ac    %.0f x %.0f ft"),FMath::Abs(Delta.X*Delta.Y)/4046.8564224,FMath::Abs(Delta.X)/.3048,FMath::Abs(Delta.Y)/.3048):
-        FString::Printf(TEXT("%.0f ft    %.3f mi    %+.1f%%"),Run/.3048,Run/1609.344,Run>0?100.*Rise/Run:0.);
-    Box(X,Y,238,30,FLinearColor(.008f,.026f,.037f,.94f));
-    Label(Readout,X+9,Y+7,14,Accent,220);
+    const double Feet=FMath::Abs(Delta.X)/.3048,Depth=FMath::Abs(Delta.Y)/.3048;
+    const double Acres=Feet*Depth/43560.;
+    const double Bearing=FMath::Fmod(360.+FMath::RadiansToDegrees(FMath::Atan2(Delta.X,Delta.Y)),360.);
+    FString Readout=Area?FString::Printf(TEXT("%.2f ac     %.0f x %.0f ft"),Acres,Feet,Depth):
+        FString::Printf(TEXT("%.0f ft     %.3f mi     %.1f deg"),Run/.3048,Run/1609.344,Bearing);
+    FString Secondary=Area?FString::Printf(TEXT("%.0f sq ft    Perimeter %.0f ft"),Feet*Depth,2.*(Feet+Depth)):
+        FString::Printf(TEXT("Elevation %+.1f ft     Grade %+.1f%%"),Rise/.3048,Run>0?100.*Rise/Run:0.);
+    if(Area && Acres>=640.)Readout+=FString::Printf(TEXT("    %.2f sq mi"),Acres/640.);
+    Box(X,Y,318,56,FLinearColor::FromSRGBColor(FColor(28,31,36,250)));
+    Label(Readout,X+10,Y+8,14,Accent,298);
+    Label(Secondary,X+10,Y+31,13,FLinearColor::White,298);
 }
 
 void ACountyHUD::DiagnosticTools()

@@ -1,0 +1,32 @@
+#pragma once
+#include "CoreMinimal.h"
+
+struct FCountyFrame;
+struct FCountyDraftAtlas;
+
+struct FCountyDraft
+{
+    int32 Preset=2;
+    FString Seed=TEXT("360183"),Legacy;
+    int32 Factors[11]={50,50,50,50,50,50,50,50,50,50,50};
+    bool Roads=true,Unrestricted=false;
+    FString Code() const;
+    bool Read(const FString& Text);
+    bool Coastal() const { return Preset==2 || Preset==8 || Preset==9; }
+};
+
+struct FCountyWorldSetup
+{
+    bool bOpen=false,bCreating=false,bFromMenu=false,bConfirm=false;
+    bool bAdvanced=false,bSoil=false,bStates=true,bCounties=true,bCities=true,bStart=false;
+    int32 Entry=0,Drag=0,Match=0,Slider=-1;
+    uint32 Serial=0;
+    double Zoom=1,Split=.5,Due=0,NoticeUntil=0;
+    FVector2D Center=FVector2D(.5,.5),Start=FVector2D::ZeroVector,Pointer=FVector2D::ZeroVector;
+    FString Text,Search,Pending,Error,Notice,StartLabel;
+    FCountyDraft Draft;
+    TSharedPtr<FCountyDraftAtlas> Current,Pinned;
+    void Open(bool bFreshStart=false);
+    void Close();
+    void Receive(const FCountyFrame& Frame);
+};

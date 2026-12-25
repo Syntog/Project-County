@@ -7,6 +7,10 @@ struct FCountyOrder
     double X=0,Y=0,X2=0,Y2=0,Radius=85,Value=0,Dt=0,CX=0,CY=0,Span=2100;
     int32 Grid=129;
     bool Partition=false;
+    bool Dragging=false;
+    FString Layers;
+    double Lift=0,Spacing=0;
+    int32 Continuation=0;
     double Yaw=-90,Pitch=54;
 };
 

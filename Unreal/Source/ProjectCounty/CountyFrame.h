@@ -17,6 +17,10 @@ struct FCountyFrame
     double CameraX=0,CameraY=0,CameraSpan=0;
     int32 Grid=0,Population=0,Jobs=0,Towns=0,Farms=0,Roads=0;
     TArray<FString> Saves;
+    TArray<FString> SaveDetails;
+    FString Location,Layers;
+    int32 RoadId=0;
+    double RoadX=0,RoadY=0;
     TArray<float> Heights,Water;
     TArray<int32> Colors;
     TArray<FCountyShape> Shapes;

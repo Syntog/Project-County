@@ -38,7 +38,7 @@ void ACountyHUD::TestTools()
         {Fail(TEXT("Invalid preset validation or export."));break;}
         Lab.Tab=1;Capture(TEXT("Frontage.png"));break;
     case 8:
-        SwitchPanel(0);Centre=Origin;Span=InitialSpan;Tilt=54;Overlay=TEXT("housing");SurveyPage=1;Point=Centre;Action(TEXT("inspect"));break;
+        SwitchPanel(0);bInspector=true;Centre=Origin;Span=InitialSpan;Tilt=54;Overlay=TEXT("housing");SurveyPage=1;Point=Centre;Action(TEXT("inspect"));break;
     case 9: Capture(TEXT("Housing.png"));break;
     case 10: Overlay=TEXT("government");SurveyPage=2;Action(TEXT("inspect"));break;
     case 11: Capture(TEXT("Government.png"));break;

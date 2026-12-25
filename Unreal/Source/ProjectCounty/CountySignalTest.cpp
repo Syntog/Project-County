@@ -1,0 +1,87 @@
+#include "CountyGame.h"
+#include "Engine/GameViewportClient.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+void ACountyHUD::TestSignal()
+{
+    const FString Dir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
+    auto Fail=[this](FString Reason){TestPhase=-1;Message=Reason;};
+    auto Shot=[&](const TCHAR* Name)
+    {
+        FScreenshotRequest::RequestScreenshot(Dir/Name,false,false);
+        TestWait=Elapsed+.55;
+    };
+    switch(TestPhase)
+    {
+    case 0:
+        IFileManager::Get().MakeDirectory(*Dir,true);
+        for(auto Key:{TEXT("CedarCoastSkyline"),TEXT("ProjectCountyLogo"),TEXT("crest"),TEXT("surface6"),TEXT("layers")})
+            if(!Art.Contains(Key)){Fail(FString(TEXT("No artwork for "))+Key);return;}
+        if(!Art.Contains(TEXT("CountyWordmark"))){Fail(TEXT("Missing title."));return;}
+        bTitle=true;Shot(TEXT("Title.png"));break;
+    case 1:
+        bTitle=false;ChooseTray(-1);Shot(TEXT("Dashboard.png"));break;
+    case 2:ChooseTray(1);Shot(TEXT("Roads.png"));break;
+    case 3:
+        First=Centre+FVector2D(-300,160);Point=Centre+FVector2D(300,160);bFirst=true;
+        Action(TEXT("roadguide"),RouteKind(),0,FString::FromInt(++GuideSequence));break;
+    case 4:
+        if(!Guide.Ok || Guide.Shapes.Num()<2 || Guide.Detail.IsEmpty()){Fail(TEXT("No road blueprint. ")+Guide.Status);return;}
+        ChooseTray(0);Select(TEXT("flatten"));Shot(TEXT("TerrainTray.png"));break;
+    case 5:ChooseTray(2);Shot(TEXT("Water.png"));break;
+    case 6:ChooseTray(3);Select(TEXT("countryhome"),TEXT("Deep"));Shot(TEXT("Cities.png"));break;
+    case 7:ChooseTray(4);Shot(TEXT("Farms.png"));break;
+    case 8:ChooseTray(5);Shot(TEXT("Measure.png"));break;
+    case 9:ChooseTray(-1);Layers.Decode(TEXT("arterials,widening"));Layers.Category=7;Layers.bOpen=true;
+        Action(TEXT("view"));break;
+    case 10:
+        if(Layers.Count()!=2 || County.NaturalView){Fail(TEXT("Overlays were lost."));return;}
+        Shot(TEXT("Overlays.png"));break;
+    case 11:
+        Layers.bOpen=false;Action(TEXT("save"),TEXT(""),0,TEXT("Signal County"));break;
+    case 12:
+        if(County.Saves.IsEmpty()||County.SaveDetails.Num()!=County.Saves.Num()){Fail(TEXT("Save metadata missing."));return;}
+        OpenSaves(false);break;
+    case 13:Shot(TEXT("Saves.png"));break;
+    case 14:
+        CloseModal();Layers.Reset();Action(TEXT("load"),TEXT(""),0,TEXT("Signal County"));break;
+    case 15:
+        if(Layers.Count()!=2){Fail(TEXT("Saved overlay selection lost."));return;}
+        Layers.Reset();Action(TEXT("view"));OpenDirectory(TEXT("cities"));TestWait=Elapsed+.4;break;
+    case 16:
+        if(Directory.bDirty||Directory.bPending)return;
+        if(!Directory.Error.IsEmpty() || Directory.Rows.IsEmpty()){Fail(TEXT("No city directory. ")+Directory.Error);return;}
+        Shot(TEXT("Directory.png"));break;
+    case 17:
+        Directory.bOpen=false;SignalClick=FVector2D(ScreenW-24,18);TestWait=Elapsed+.2;break;
+    case 18:
+        if(!bMenu){Fail(TEXT("Menu button did not open."));return;}
+        Shot(TEXT("Menu.png"));break;
+    case 19:
+        SignalClick=FVector2D(ScreenW-120,102);TestWait=Elapsed+.65;break;
+    case 20:
+        if(!Setup.bOpen){Fail(TEXT("New world button did not open."));return;}
+        if(!Setup.Error.IsEmpty()){Fail(Setup.Error);return;}
+        if(!Setup.Current.IsValid())return;
+        Shot(TEXT("Setup.png"));break;
+    case 21:
+        Setup.Close();CloseModal();ChooseTray(-1);
+        SignalClick=FVector2D(ScreenW*.5-255,ScreenH-34);TestWait=Elapsed+.18;break;
+    case 22:case 23:case 24:case 25:case 26:case 27:
+    {
+        int32 Index=TestPhase-22;
+        if(!bTray || Tray!=Index){Fail(FString::Printf(TEXT("Toolbar click %d failed."),Index));return;}
+        SignalClick=FVector2D(ScreenW*.5-255+102*FMath::Min(Index+1,5),ScreenH-34);
+        TestWait=Elapsed+.18;break;
+    }
+    case 28:
+        if(bTray || Tool!=TEXT("inspect")){Fail(TEXT("Re-click did not release measurement."));return;}
+        break;
+    default:
+        FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
+            County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("signal.txt")));
+        FPlatformMisc::RequestExit(false);return;
+    }
+    ++TestPhase;
+}

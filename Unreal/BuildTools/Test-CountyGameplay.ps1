@@ -13,6 +13,7 @@ param(
     [string]$UnityCapture,
     [switch]$SkipTour,
     [switch]$Workshop,
+    [switch]$Signal,
     [switch]$Partition,
     [switch]$Terrain
 )
@@ -22,7 +23,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition){throw 'Select a tour, partition, terrain, workshop or a save to check.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -33,6 +34,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $mode='-CountyTour'
     $result='tour.txt'
     $captures=@('Starter','Mountains','Regional','Navigation','Overview')
+    if($name -eq 'Signal'){
+        $mode='-CountySignalTest'
+        $result='signal.txt'
+        $captures=@('Title','Dashboard','Roads','TerrainTray','Water','Cities','Farms','Measure','Overlays','Saves','Directory','Menu','Setup')
+    }
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'
         $result='partition.txt'
@@ -120,6 +126,14 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             $colors=[Collections.Generic.HashSet[int]]::new()
             for($j=0;$j -lt 900;$j+=30){for($i=0;$i -lt 1600;$i+=32){$null=$colors.Add($image.GetPixel($i,$j).ToArgb())}}
             if($colors.Count -lt 16){throw "Empty $namePart capture."}
+            if($namePart -eq 'Title'){
+                $letters=0
+                for($j=690;$j -lt 790;$j+=2){for($i=206;$i -lt 750;$i+=2){
+                    $pixel=$image.GetPixel($i,$j)
+                    if($pixel.R -gt 216 -and $pixel.G -gt 216 -and $pixel.B -gt 216){$letters++}
+                }}
+                if($letters -lt 400){throw 'Missing Project County title in the Windows player.'}
+            }
         } finally { $image.Dispose() }
     }
     if($name -eq 'Workshop'){
@@ -185,6 +199,7 @@ $oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldLocal=$env:LOCALAPPDATA;$oldNet=$env:DOT
 try {
     if(Test-Path -LiteralPath "$bin\Simulation\runtime\dotnet.exe"){$env:DOTNET_ROOT="$bin\Simulation\runtime"}
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
+    if($Signal){Invoke-CountyScenario 'Signal' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}
     if($Partition){Invoke-CountyScenario 'Partition' ''}

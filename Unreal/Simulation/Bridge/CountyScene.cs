@@ -52,7 +52,8 @@ public sealed partial class CountyController
     {
         string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
         mode=(mode??"").ToLowerInvariant();
-        var (cx,cy,span,grid)=DisplayWindow(o,mode);
+        bool layered=!string.IsNullOrEmpty(o.layers);
+        var (cx,cy,span,grid)=DisplayWindow(o,layered?"layers":mode);
         double radius=span*.5;
         var window=new Window(cx-radius,cy-radius,cx+radius,cy+radius);
         output.cx=cx;output.cy=cy;output.span=span;output.extent=Map.ExtentMetres;
@@ -72,6 +73,8 @@ public sealed partial class CountyController
         output.region=Map.Jurisdictions.CityAt(game.Focus)?.Name??Map.Jurisdictions.CountyAt(game.Focus)?.Name??"Open territory";
         output.name=game.Name;
         output.saves=saveNames;
+        output.saveDetails=saveDetails;
+        output.location=LocationNames(game.Focus);
         output.rural=Map.Towns.RuralEnabled;
         output.autofarms=Session.AutomaticFarmsEnabled;
         // Each household counts once even when an outlying property has been incorporated.
@@ -85,15 +88,16 @@ public sealed partial class CountyController
         }
         output.detail=lastDetail;
         Terrain(output,window,mode);
-        output.naturalView=mode.Length==0;
+        output.naturalView=!layered&&mode.Length==0;
         if(o.horizon)Horizon(output);
         bool analysis=SurveyLayer(output,window,mode);
-        Buildings(output.shapes,window,mode=="" && sourceBlock==null && span<=26000);
+        Buildings(output.shapes,window,!layered && mode=="" && sourceBlock==null && span<=26000);
         Roads(output.shapes,window,span);
         if(mode is "roadnet" or "structures")RoadDiagnostic(output,window,mode);
-        if(!analysis)Farmland(output.shapes,window,span);
+        if(!layered&&!analysis)Farmland(output.shapes,window,span);
         if(mode=="county")ShowProposals(window,output.shapes);
         if(mode=="streets")ShowStreetPlans(window,output.shapes);
+        if(layered)ApplyOverlays(output,window,o.layers,mode);
         if(sourceBlock!=null)
         {
             if(sourceBlock.Revision!=blockRevision||Map.Roads.Revision!=roadRevision||!Map.Towns.Blocks.Contains(sourceBlock))ClearPlan();
@@ -103,7 +107,7 @@ public sealed partial class CountyController
                 output.detail=planSummary;
             }
         }
-        if(!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
+        if(!layered&&!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
     }
 
     void Terrain(Snapshot s,Window area,string mode)

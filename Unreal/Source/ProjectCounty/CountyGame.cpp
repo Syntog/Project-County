@@ -1,4 +1,5 @@
 #include "CountyGame.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -41,7 +42,12 @@ void ACountyHUD::BeginPlay()
     bPartitionTest=FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest"));
     bPartitionAvailable=PartitionReady();
     bTest=bPartitionTest||bTerrainTest||bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
-    if(bTest) Speed=0;
+    bSignalTest=FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest"));
+    bTest|=bSignalTest;bTitle=!bTest;Speed=0;
+    LoadArt();
+    int32 Quality=1;
+    if(!bTest && GConfig->GetInt(TEXT("County"),TEXT("Quality"),Quality,GGameUserSettingsIni))
+        DetailPreset=FMath::Clamp(Quality,0,2);
     if(Link.Start(bTest))
     {
         Action(TEXT("new"),TEXT("starter"));
@@ -61,12 +67,18 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     O.Overlay=Overlay; O.Radius=Brush; O.Span=Span; O.CX=Centre.X; O.CY=Centre.Y;
     O.X=bFirst?First.X:Point.X; O.Y=bFirst?First.Y:Point.Y;
     O.X2=Point.X; O.Y2=Point.Y;
-    if(ActionName==TEXT("road") && Kind.EndsWith(TEXT("-bend"))){ O.Value=Bend.X; O.Radius=Bend.Y; }
-    if(ActionName==TEXT("road") && Kind.EndsWith(TEXT("-bridge")))O.Value=BridgeHeight;
-    if(ActionName==TEXT("road") && Kind.EndsWith(TEXT("-tunnel")))O.Value=TunnelDepth;
+    if(ActionName==TEXT("inspect"))SurveyPin=Point;
+    O.Layers=Layers.Encode();
+    if(ActionName==TEXT("directory")||ActionName==TEXT("phasehover")){O.X=Point.X;O.Y=Point.Y;}
+    if(ActionName==TEXT("road")||ActionName==TEXT("roadguide"))
+    {
+        if(Kind.EndsWith(TEXT("-bend"))){O.Value=Bend.X;O.Radius=Bend.Y;}
+        O.Lift=StructMode==2?BridgeHeight:StructMode==3?TunnelDepth:0;
+        O.Spacing=RoadSpacing;O.Continuation=FromRoad;
+    }
     if(ActionName==TEXT("raise")||ActionName==TEXT("lower")||ActionName==TEXT("smooth")||ActionName==TEXT("flatten"))
     {
-        O.X2=BrushStrength;
+        O.X2=BrushStrength;O.Dragging=bStroke;
         if(ActionName==TEXT("flatten") && bLevel){O.Kind=TEXT("target");O.Value=FlattenLevel;}
     }
     if(ActionName==TEXT("municipal") && Kind==TEXT("ManualExpansion"))
@@ -91,13 +103,13 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
         if(Link.IsBusy() && (Link.Pending==TEXT("new") || Link.Pending==TEXT("load"))) return;
         bOpeningAlpine=ActionName==TEXT("new") && Kind==TEXT("alpine");
         if(bOpeningAlpine){ O.Kind=TEXT("MT");O.Seed=AlpineRecipe(); }
-        O.Span=Kind==TEXT("starter")?1000:5600;
+        O.Layers.Empty();O.Span=Kind==TEXT("starter")?1000:5600;
         O.Overlay.Empty(); Overlay.Empty(); bFirst=false; bBend=false; bView=false; TicksDue=0; Editing=0;
         bTownPicked=false; Boundary.Reset();
         // Keep prior saves in the queue when the user immediately opens a county.
         Queue.RemoveAll([](const FCountyOrder& PreviousOrder){return PreviousOrder.Action==TEXT("tick") || PreviousOrder.Action==TEXT("view");});
     }
-    if(ActionName!=TEXT("view") && ActionName!=TEXT("tick")) bFresh=false;
+    if(ActionName!=TEXT("view") && ActionName!=TEXT("tick") && ActionName!=TEXT("roadguide") && ActionName!=TEXT("phasehover")) bFresh=false;
     Queue.Add(MoveTemp(O));
 }
 
@@ -125,14 +137,16 @@ void ACountyHUD::SwitchPanel(int32 Index)
 
 void ACountyHUD::Select(FString Id,FString Kind)
 {
+    Guide=FCountyFrame();++GuideSequence;FromRoad=0;bAwaitRoad=false;
     Tool=Id; ToolKind=Kind; bFirst=false; bBend=false; Editing=0; bReplaceConfirm=false; bOverwriteConfirm=false;
+    FarmReview.Reset();
     bTownPicked=false; Boundary.Reset();
     ParcelMask=0;
     if(ToolKind==TEXT("Approve")) { Overlay=TEXT("county"); bView=true; }
     bMeasured=false;
     if(Id==TEXT("measure") || Id==TEXT("area")){SurveyPage=0; Overlay.Empty(); bView=true;}
-    if(Id==TEXT("road") || Id==TEXT("measure") || Id==TEXT("area")) Message=TEXT("Select the first point, then the end. Right click cancels.");
-    else Message=TEXT("Click the map to use ")+Id+TEXT(". Right click returns to survey.");
+    if(Id==TEXT("road") || Id==TEXT("measure") || Id==TEXT("area")) Message=TEXT("Select the first point, then the end. Esc cancels.");
+    else Message=TEXT("Click the map to use the selected tool. Esc returns to survey.");
     bFail=false;
 }
 
@@ -168,6 +182,29 @@ void ACountyHUD::Pump(float Dt)
     FCountyFrame Incoming;
     if(Link.Receive(Incoming))
     {
+        if(Finished==TEXT("worldpreview")){Setup.Receive(Incoming);bFresh=true;return;}
+        if(Finished==TEXT("directory")){Directory.Receive(Incoming);bFresh=true;return;}
+        if(Finished==TEXT("phasehover")){PhaseReading=Incoming.Detail;return;}
+        if(Finished==TEXT("roadguide"))
+        {
+            if(Incoming.Name==FString::FromInt(GuideSequence))Guide=MoveTemp(Incoming);
+            return;
+        }
+        if(Finished==TEXT("road") && bAwaitRoad)
+        {
+            bAwaitRoad=false;
+            if(Incoming.Ok && Incoming.RoadId>0 && bFirst && Tool==TEXT("road"))
+            {
+                First=FVector2D(Incoming.RoadX,Incoming.RoadY);FromRoad=Incoming.RoadId;
+            }
+            else FromRoad=0;
+        }
+        if(Finished==TEXT("wake") && Incoming.Ok)
+        {
+            Centre=WakePoint=FVector2D(Incoming.RoadX,Incoming.RoadY);
+            WakeStart=Elapsed;Span=720;Tilt=42;Heading=-90;bView=true;
+        }
+        if(Finished==TEXT("save")&&Incoming.Ok && bSaveWindow)CloseModal();
         if(Finished==TEXT("overview"))
         {
             // Never apply the minimap as the visible landscape or camera.
@@ -188,7 +225,7 @@ void ACountyHUD::Pump(float Dt)
         }
         if(!Incoming.Ok || !Incoming.Status.IsEmpty() || (Finished!=TEXT("tick") && Finished!=TEXT("view")))
         {
-            Message=Incoming.Status;
+            Message=Incoming.Status;ShowUntil=Elapsed+4;
             bFail=!Incoming.Ok;
         }
         if(Incoming.Grid>=3)
@@ -205,6 +242,12 @@ void ACountyHUD::Pump(float Dt)
             County=MoveTemp(Incoming);
             if(Reset)
             {
+                Layers.Reset();
+                if(Finished==TEXT("load"))Layers.Decode(County.Layers);
+                if(bSaveWindow){bBackToTitle=false;CloseModal();bTitle=false;}
+                bInspector=bTray=bMenu=Directory.bOpen=false;WakeStart=-100;
+                SurveyPin.Reset();
+                PhaseReading.Reset();
                 Lab.ResetSelection(); bLevel=false; SurveyPage=0; bLabPaused=false;
                 bPartitionCounty=bPartitionAvailable;
                 bNativeEnabled=true;
@@ -229,7 +272,7 @@ void ACountyHUD::Pump(float Dt)
                     if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
                     {
                         Slot.Empty();
-                        Message=TEXT("Imported read-only. Paused. Open Saves and enter a new name for your Unreal copy.");
+                        Message=TEXT("Imported read-only. Paused. Press Ctrl+S and name your Unreal copy.");
                     }
                 }
             }
@@ -311,6 +354,15 @@ void ACountyHUD::Zoom(double Ratio)
     Span=FMath::Clamp(Span*Ratio,64.,County.Extent);
     bView=true;
 }
+bool ACountyHUD::ChangingWorld() const
+{
+    if(Link.Pending==TEXT("new")||Link.Pending==TEXT("load"))return true;
+    return Queue.ContainsByPredicate([](const FCountyOrder& Order)
+    {
+        return Order.Action==TEXT("new")||Order.Action==TEXT("load");
+    });
+}
+
 void ACountyHUD::MoveView(double Dt)
 {
     APlayerController* PC=GetOwningPlayerController();
@@ -319,10 +371,15 @@ void ACountyHUD::MoveView(double Dt)
     if(!PC->GetMousePosition(X,Y)) { bMapHit=false; return; }
     Previous=Mouse;
     Mouse=FVector2D(X,Y)/Unit;
+    if(Setup.bOpen || Directory.bOpen || ChangingWorld())return;
+    if(bSaveWindow && (Link.Pending==TEXT("save") ||
+        Queue.ContainsByPredicate([](const FCountyOrder& O){return O.Action==TEXT("save");})))return;
     if(Editing!=0){TextEntry();return;}
     const auto Press=[PC](FKey K){return PC->WasInputKeyJustPressed(K);};
     const auto Held=[PC](FKey K){return PC->IsInputKeyDown(K);};
     const bool Shift=Held(EKeys::LeftShift)||Held(EKeys::RightShift);
+    const bool Ctrl=Held(EKeys::LeftControl)||Held(EKeys::RightControl);
+    if(bStroke && !Held(EKeys::LeftMouseButton)){bStroke=false;Action(TEXT("finishbrush"));}
     if(bReplay)
     {
         if(Press(EKeys::Escape))Action(TEXT("live"));
@@ -333,27 +390,38 @@ void ACountyHUD::MoveView(double Dt)
     if(Press(EKeys::Escape))
     {
         if(bReplaceConfirm){bReplaceConfirm=false;bOverwriteConfirm=false;}
+        else if(bExitConfirm)bExitConfirm=false;
+        else if(bSaveWindow)CloseModal();
+        else if(bQuality||bDebug){bQuality=bDebug=false;}
+        else if(bMenu)bMenu=false;
+        else if(Layers.bOpen)Layers.bOpen=false;
         else if(bExpandedMap)bExpandedMap=false;
-        else if(Panel==9)SwitchPanel(0);
-        else if(bFirst||Tool!=TEXT("inspect"))Select(TEXT("inspect"));
+        else if(bFirst || FarmReview.IsSet())Select(Tool,ToolKind);
+        else if(bTray||bInspector||Panel!=0)ChooseTray(-1);
         else if(bHidden)bHidden=false;
-        else bExitConfirm=!bExitConfirm;
+        else if(bTitle)bExitConfirm=true;
+        else bMenu=true;
+        return;
     }
-    if(bExitConfirm || bReplaceConfirm)return;
-    if(Press(EKeys::RightMouseButton)){if(Panel==9)SwitchPanel(0);else Select(TEXT("inspect"));}
+    if(bExitConfirm || bReplaceConfirm || bTitle || bSaveWindow)return;
+    if(Ctrl&&(Press(EKeys::S)||Press(EKeys::L))){OpenSaves(Press(EKeys::S));return;}
     if(Press(EKeys::Tab))bHidden=!bHidden;
     if(Press(EKeys::F10)){BeginCapture(true);return;}
-    if(Press(EKeys::F7)||(Shift && Press(EKeys::F9)))SwitchPanel(10);
-    if(Press(EKeys::F8))SwitchPanel(Panel==9?0:9);
+    if(Press(EKeys::F7)||(Shift && Press(EKeys::F9))){ChooseTray(-1);SwitchPanel(10);return;}
+    if(Press(EKeys::F9)){BeginCapture(false);return;}
+    if(Press(EKeys::F8)){const bool Open=Panel!=9;ChooseTray(-1);if(Open)SwitchPanel(9);return;}
     if(Press(EKeys::G)||Press(EKeys::L)||Press(EKeys::O))
     {
-        SwitchPanel(0); SurveyPage=Press(EKeys::G)?2:Press(EKeys::L)?1:0;
-        Overlay=SurveyPage==2?TEXT("government"):SurveyPage==1?TEXT("housing"):TEXT(""); bView=true;
+        bHidden=false;bMenu=false;
+        if(Press(EKeys::O)){Layers.bOpen=!Layers.bOpen;bExpandedMap=false;}
+        else if(Press(EKeys::G))OpenDirectory(TEXT("government"));
+        else if(bInspector && SurveyPage==1)ChooseTray(-1);
+        else {ChooseTray(-1);bInspector=true;SurveyPage=1;Overlay=TEXT("housing");bView=true;}
+        return;
     }
     if(!County.Network.StartsWith(TEXT("Guest")))
     {
         if(Press(EKeys::F5))Action(TEXT("save"));
-        if(!Shift && Press(EKeys::F9)){SwitchPanel(6); bReplaceConfirm=true; Slot=TEXT("Quicksave");}
         if(!bLabPaused)
         {
             if(Press(EKeys::SpaceBar))Speed=Speed?0:ResumeSpeed;
@@ -368,14 +436,13 @@ void ACountyHUD::MoveView(double Dt)
             }
         }
     }
-    if(Press(EKeys::Home)){Centre=Origin; Span=InitialSpan; Heading=-90; Tilt=54; bView=true;}
-    if(Press(EKeys::End)){Zoom(County.Extent/Span); Tilt=89.; Heading=-90.;}
-    if(Press(EKeys::R)){SwitchPanel(1); Select(TEXT("road"),TEXT("5"));}
-    if(Press(EKeys::M)){SwitchPanel(0); Select(Shift?TEXT("area"):TEXT("measure"));}
-    if(Panel==1 && (RoadStyle==2 || RoadStyle==3))
+    if(Press(EKeys::Home)||Press(EKeys::End))FitMap();
+    if(Press(EKeys::R)){ChooseTray(1);Select(TEXT("road"),TEXT("5"));}
+    if(Press(EKeys::M)){ChooseTray(5);Select(Shift?TEXT("area"):TEXT("measure"));}
+    if(Panel==1 && (StructMode==2 || StructMode==3))
     {
-        auto& Lift=RoadStyle==2?BridgeHeight:TunnelDepth;
-        Lift=FMath::Clamp(Lift+int(Press(EKeys::PageUp))-int(Press(EKeys::PageDown)),RoadStyle==2?3.:8.,60.);
+        auto& Lift=StructMode==2?BridgeHeight:TunnelDepth;
+        Lift=FMath::Clamp(Lift+int(Press(EKeys::PageUp))-int(Press(EKeys::PageDown)),StructMode==2?3.:8.,60.);
     }
     if(Press(EKeys::LeftBracket))Brush=FMath::Max(24.,Brush*.8);
     if(Press(EKeys::RightBracket))Brush=FMath::Min(1600.,Brush*1.25);
@@ -385,7 +452,7 @@ void ACountyHUD::MoveView(double Dt)
         if(Press(EKeys::MouseScrollDown))Zoom(1./.78);
     }
     const FVector2D D=Mouse-Previous;
-    if(Held(EKeys::MiddleMouseButton) && !Shift)
+    if(Held(EKeys::RightMouseButton))
     {
         Heading+=D.X*.32;
         Tilt=FMath::Clamp(Tilt+D.Y*.34,21.,89.);
@@ -395,7 +462,7 @@ void ACountyHUD::MoveView(double Dt)
     const FVector2D Forward(FMath::Cos(A),-FMath::Sin(A)),Right(Forward.Y,-Forward.X);
     const double Rate=FMath::Min(.1,Dt)*Span*(Shift?.58:.16);
     Centre+=Rate*((int(Held(EKeys::W))-int(Held(EKeys::S)))*Forward+(int(Held(EKeys::D))-int(Held(EKeys::A)))*Right);
-    if(Held(EKeys::MiddleMouseButton)&&Shift) Centre+=(Forward*D.Y-Right*D.X)*Span*.00034;
+    if(Held(EKeys::MiddleMouseButton)) Centre+=(Forward*D.Y-Right*D.X)*Span*.00034;
     const double R=.5*Span;
     Centre.X=FMath::Clamp(Centre.X,R,County.Extent-R);
     Centre.Y=FMath::Clamp(Centre.Y,R,County.Extent-R);
@@ -446,6 +513,7 @@ void ACountyHUD::RunTest()
         return;
     }
     if(!bReady||!bFresh||Link.IsBusy()||Queue.Num()||Elapsed<3||Elapsed<TestWait)return;
+    if(bSignalTest){TestSignal();return;}
     if(bToolsTest){if(!CapturePhase)TestTools();return;}
     if(bPartitionTest){TestPartition();return;}
     if(bTerrainTest){TestTerrain();return;}

@@ -11,6 +11,10 @@ namespace ProjectCounty.Foundation
         public int grid;
         public bool horizon;
         public bool partition;
+        public string layers="";
+        public double lift,spacing;
+        public int continuation;
+        public bool dragging;
     }
 
     public sealed class Shape
@@ -29,6 +33,10 @@ namespace ProjectCounty.Foundation
         public double cameraX,cameraY,cameraSpan;
         public int grid,population,jobs,towns,farms,roads;
         public string[] saves=[];
+        public string[] saveDetails=[];
+        public string location="",layers="";
+        public double roadX,roadY;
+        public int roadId;
         public float[] heights=[],water=[];
         public int[] colors=[];
         public bool naturalView;

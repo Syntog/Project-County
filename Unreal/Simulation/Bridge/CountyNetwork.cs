@@ -81,7 +81,7 @@ public sealed partial class CountyController
         Require(Session.Ready,"Waiting for the host's world.");
         // Guests may inspect the replica or forward a supported order to the host.
         // A new command stays host-only until its multiplayer behavior is defined.
-        if(action is "inspect" or "measure" or "area" or "block" or "clearblock" or "preview")
+        if(action is "inspect" or "measure" or "area" or "block" or "clearblock" or "preview" or "finishbrush")
             return false;
         Require(action is "town" or "road" or "demolish" or "factory" or "plaza" or "grocery" or "tower" or
             "municipal" or "raise" or "lower" or "flatten" or "smooth" or "water",

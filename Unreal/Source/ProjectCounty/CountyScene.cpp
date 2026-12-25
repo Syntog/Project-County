@@ -551,7 +551,7 @@ struct FDetails
             N=Clip(Q,N,P,V,W);
             N=Clip(P,N,Q,W,U);
             if (N<3) return;
-            for (int32 I=0; I<N; ++I) Q[I].Z=GroundAt(Q[I])+FMath::Max(.029,F.Span*.000012);
+            for (int32 I=0; I<N; ++I) Q[I].Z=GroundAt(Q[I])+FMath::Max(.029,F.Span*.000012)*(1.+S.Yaw);
             const auto Tint=Paint(S.Color ? S.Color : 0xb4a85a,Shade);
             for (int32 I=1; I<N-1; ++I) G.Tri(Q[0],Q[I],Q[I+1],Tint);
         };
@@ -680,7 +680,7 @@ void FCountyScene::Initialize(AActor* Owner)
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
         FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")) ||
-        FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest")))
+        FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest")))
     {
         const FString TestDir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
         IFileManager::Get().MakeDirectory(*TestDir,true);

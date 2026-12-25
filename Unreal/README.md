@@ -5,20 +5,46 @@ Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPl
 folder holds the package and its manifest. The preview includes its own .NET runtime.
 It does not launch Unity, the benchmark program or either engine editor.
 
-![Cedar Works in the Windows player](Docs/CedarWorks.png)
+## Phase 3 · Signal interface
 
-## First county
+Choose **Cedar Works** on the Project County title screen for a town with housing,
+a processor and a grocery on connected roads. Click a business to inspect its
+activity. Open **Roads**, select a street type and mark the endpoints. Advance
+time to watch household demand change. Click the selected tab again to put
+the tool away. Save with **Ctrl + S** before replacing a county.
 
-Cedar Works opens with housing, a processor and a grocery on connected roads. Select
-**Survey** and click a business to inspect its activity. Extend a street in **Roads**,
-place a processor near connected frontage in **Cities**, and advance time to watch
-household demand change. Use **Saves → Save as** before replacing the county.
+![Road building in Cedar Works](Docs/Roads.png)
 
-For a larger test choose **New map → Coastal**. Enter seed `360183`, enable
-**Road network** and select **Create county**. Wait for generation to finish.
-The eight generated landscapes cover 500 × 500 miles. **Land settings** adjusts
-eleven features. A complete PCW world code overrides the individual controls.
-Cedar Works and Classic are fixed maps.
+| Where to look | What you can do |
+| --- | --- |
+| Top bar | Open government and settlement records, pause or change speed. Hover over the population for jobs, towns, farms and roads. |
+| Overlays | Combine boundary, road, farm, water and planning layers. Leave City phases open and point at a town for local lot sizes. Local saves store the selected layers. |
+| People button | Host a game, join by address or disconnect. |
+| Upper-right menu | Create a world, save, load, copy a generated world code, change the view or graphics, open debug tools and quit. |
+| Bottom tabs | Select Terrain, Roads, Water, Cities, Farms or Measure. Controls above the tabs change with the current tool. |
+| Minimap | Click to travel, expand the map, use + and − to zoom or use the target to return to the starting view. |
+
+![City growth layers and legend](Docs/Overlays.png)
+
+### Choose a starting location
+
+Open **New world**, choose **Coastal**, enter seed `360183` and click **Apply**.
+Select **Regional** roads for the network. The eight generated landscapes cover
+500 × 500 miles. The Landscape and Advanced panels adjust eleven features.
+You can also paste a complete PCW code. Cedar Works and Classic are fixed maps.
+
+Use the wheel to zoom and right drag to pan. Turn on county lines and sites,
+search for a county or seat and click the map to choose a start. **Locate start**
+returns to your selection. **Pin current map** keeps a reference while you adjust
+the settings. Drag the divider to compare. **Create world** starts the selected
+map. From a running game, **Replace world** confirms the change.
+
+![Preview and starting location controls](Docs/Setup.png)
+
+**G** opens the directory. Search by name or identifier, open a row to inspect
+its details, then follow a link to related places. **Show on map** moves the
+camera. **Close** returns to your original view. From a survey reading, use
+**Government directory** to look up the pinned site.
 
 ## Phase 2 terrain and streaming
 
@@ -29,13 +55,13 @@ crowns and branches gain detail as the camera moves closer.
 
 ![Cedar Works at a 2.7 km span](Docs/CedarVista.png)
 
-Save your current game first. Choose **New map → Alpine pass → Continue** for
+Save your current game first. Choose **New world → Alpine Pass → Create world** for
 a playable mountain county in morning light. It opens above a river between
 two ridges. The starting 10 km square ranges from about 1,552 to 4,420 m.
 Use **Terrain → View & light → Next overlook** to visit a river valley,
 high lakes and a bend in the river. The next click returns to the pass.
-Each stop moves the camera within the same world. **Home** takes you to the
-original starting valley. **Tab** hides the interface.
+Each stop moves the camera within the same world. **Home** fits the entire
+region. The minimap target returns to the start. **Tab** hides the interface.
 
 ![Morning in Alpine Pass](Docs/Highlands.png)
 
@@ -85,27 +111,29 @@ Changes made in Unreal Editor do not write back to saves.
 
 | Action | Input |
 | --- | --- |
-| Pan and orbit | WASD or Shift + middle drag to pan. Middle drag to orbit. Q and E rotate. |
-| Change scale | Wheel to zoom, Ctrl + click to focus, End for the full map, Home for the starting view |
+| Pan and orbit | WASD or middle drag to pan. Right drag to orbit. Q and E rotate. Shift speeds up movement. |
+| Change scale | Wheel to zoom, Ctrl + click to focus, Home or End for the full map |
 | Build roads | R, then select endpoints. Hold left Shift to continue. Custom bends use three points. |
-| Inspect and measure | O opens Survey, L opens land suitability and G opens government. M measures distance. Shift + M measures area. |
+| Inspect and measure | O opens Overlays, L opens land suitability and G opens the directory. M measures distance. Shift + M measures area. |
 | Shape land | Choose a terrain tool, adjust the radius with [ and ], then hold the left button. Shift reverses raising and lowering. Ctrl + Z and Ctrl + Y undo and redo. |
 | Road structures | Select a bridge or tunnel and adjust height or depth with Page Up and Page Down. |
-| Workshop | F8 toggles Blocks. F7 or Shift + F9 opens Tools. F10 takes a pair of screenshots. |
+| Workshop | F8 toggles Blocks. F7 or Shift + F9 opens report options. F9 captures a report. F10 takes a pair of screenshots. |
 | Change time | Space to pause or resume, keys 1–4 for 1×, 3×, 5× and 10× |
-| Manage a game | F5 to quicksave, F9 to confirm quickload, Tab to hide controls, Esc for exit options |
+| Manage a game | F5 to quicksave, Ctrl + S to save, Ctrl + L to load, Tab to hide controls, Esc to cancel or open the menu |
 
 **Council** manages expansion and annexation. Approve switches to the county overlay.
 Select the parcel colors to accept, then click inside the town. An empty selection
 approves all parcels. **Blocks** previews lot layouts without changing the road network.
-**Farms** creates and divides fields, assigns operators and toggles automatic growth.
-**Network** supports direct connections on a trusted LAN. Save before joining.
+**Farms** creates farms and toggles automatic growth. **Manage together** takes
+two farm selections followed by confirmation. **Separate** returns a farm to
+independent operation. Select a field with **Divide field** to review a split.
+The **people** button supports direct connections on a trusted LAN. Save before joining.
 Guests return to their local county on disconnect. Only the host can save a shared
 county or change simulation speed.
 
 ### Survey land and plan streets
 
-Choose **Survey** and mark a point on the map. The **Use** tab compares six
+Close any active tool and click a point on the map. The **Use** tab compares six
 land uses. **Area** considers the surroundings, **Site** considers the spot, and
 **Blend** combines 65% area with 35% site. The preview interpolates a grid of
 samples. Click the location to get a direct model reading. **Gov** shows the
@@ -114,15 +142,16 @@ subdivisions, street plans, arterial routes and future widening. Select one laye
 at a time. The arterial layer uses dashed lines for planned routes.
 
 **Land** includes distance, bearing, grade and rectangular area. Drag across the
-map or select two endpoints. Right-click to clear the measurement. Choose
+map or select two endpoints. Use **Measure → Clear** to clear the reading. Choose
 **More layers** for roads, structures, farm parcels, city phases, water depth
-and shoreline. Under **Terrain**, choose **Sample flatten height** and click
-the ground once to lock a target elevation. The strength slider affects
-sculpting. Water pours still add 10,000 cubic metres.
+and shoreline. Under **Terrain → Flatten**, choose **Sample** and click the
+ground to lock a target elevation, or enter a height. The strength slider
+affects sculpting. **Water → Add water** pours at the chosen flow rate while
+you hold the mouse button and the simulation is running.
 
 ### Compare lots
 
-Open **Blocks** and click inside a closed road block. Single-player time pauses
+Press **F8** and click inside a closed road block. Single-player time pauses
 until you leave. Edit the lot rules, switch off unwanted frontage in **Roads**
 and review access, overlap and shape under **Checks**. **Pin A** retains a
 layout on this block. Edit B and switch between A and B to compare. This tool
@@ -137,8 +166,8 @@ presets live under <code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\BlockLab</code>
 
 ### Replay and capture
 
-In an offline county choose **Tools**, then **Record**. Play normally and return
-to **Tools** to stop or review. The recorder holds the most recent 180 simulation
+In an offline county press **Shift + F9**, then **Record**. Play normally and return
+to report options to stop or review. The recorder holds the most recent 180 simulation
 views, subject to a 48 MiB estimated memory budget. Use the arrow keys or
 the controls to step through them. Edits are disabled during review. Esc
 returns to the live county, paused. Press Space to resume. Starting a new
@@ -166,16 +195,16 @@ changes. Fine brush edits are visible in the game view only.
 
 ## Open an existing Unity county
 
-1. Save the current game. Open **Saves** and choose **Show / hide Unity saves**.
+1. Save the current game. Open **Load game** and choose **Show Unity originals**.
    This opt-in list reads the original save folder for the current Windows user.
    Select an entry labeled **Classic**. The game asks before replacing the active county.
-2. After loading, the game is paused. Review the county. Use **Saves**, enter a new
-   name, then choose **Save as**. The Unity original stays read-only. Replacing a
+2. After loading, the game is paused. Review the county. Press **Ctrl + S**, enter a new
+   name, then choose **New save**. The Unity original stays read-only. Replacing a
    named Unreal save requires confirmation.
 3. Press Space to resume. Old Unity interface preferences and speed settings do
    not transfer.
 
-If the Unity file is on another PC, use **Open Unity import folder**, copy the
+If the Unity file is on another PC, use **Open import folder**, copy the
 complete `.county` there and select **Refresh**. These entries are labeled **Unity**.
 Use Unity Classic for unseeded maps and other unsupported saves. Keep the originals.
 
@@ -191,7 +220,7 @@ should fail without replacing the active game.
 
 - Unity originals live under `%USERPROFILE%\AppData\LocalLow\Project County\Project County Terrain Workshop\SaveGames`.
 - Unreal saves live under `%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\Counties\SaveGames`.
-- The Windows player extracts about 619 MiB under `%LOCALAPPDATA%\Mil Caminos\Players\<package id>`.
+- The Windows player extracts about 623 MiB under `%LOCALAPPDATA%\Mil Caminos\Players\<package id>`.
   Keep the compressed package together with its matching executable.
 
 ## Conversion status
@@ -290,7 +319,7 @@ $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
-.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Workshop -Terrain -Partition
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Signal -Workshop -Terrain -Partition
 ```
 
 The package test verifies all player files and the loaded material, renders
@@ -301,6 +330,12 @@ import, save and reload it in an isolated game directory, compare counts and
 verify the original files are unchanged. The workshop check tests lot presets,
 land and government views, area measurements, replay, a ZIP with an optional
 save and the two different sides of the comparison image.
+
+The Signal check renders the title, dashboard, all six trays, overlays, saves,
+directory, menu and setup. It checks the packaged artwork, visible title text,
+road preview, save metadata, reloaded overlay selection and initial map preview.
+It also sends clicks to the workshop menu, New world and all six tabs, then
+checks that a second click on Measure releases the tool.
 
 The terrain check runs in a separate scratch county. It checks all three
 detail levels, captures the light presets and four mountain views, exports

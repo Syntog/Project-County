@@ -185,7 +185,7 @@ sealed class Player:IDisposable
                 if(count<0||count>65536)throw new InvalidDataException("Invalid string in host frame.");
                 return Encoding.UTF8.GetString(r.ReadBytes(count));
             }
-            if(r.ReadInt32()!=0x4D435503)throw new InvalidDataException("Unexpected host protocol.");
+            if(r.ReadInt32()!=0x4D435504)throw new InvalidDataException("Unexpected host protocol.");
             bool accepted=r.ReadBoolean();
             r.ReadBoolean();r.ReadBoolean();
             string status=ReadText();ReadText();
@@ -197,6 +197,9 @@ sealed class Player:IDisposable
             int population=r.ReadInt32(),jobs=r.ReadInt32(),towns=r.ReadInt32(),farms=r.ReadInt32(),roads=r.ReadInt32();
             int saves=r.ReadInt32();
             for(int i=0;i<saves;i++)ReadText();
+            ReadText();ReadText();r.ReadInt32();r.ReadDouble();r.ReadDouble();
+            int details=r.ReadInt32();
+            for(int i=0;i<details;i++)ReadText();
             int n=r.ReadInt32();
             if(n!=command.grid)throw new InvalidDataException($"{role} got an empty view for {action}: {status}");
             float[] heights=new float[n*n];

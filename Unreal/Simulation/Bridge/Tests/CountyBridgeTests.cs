@@ -115,10 +115,13 @@ try
     Require(reopened.farms==field.farms&&reopened.jobs==expanded.jobs,"Expanded economy persisted");
     Console.WriteLine("Gameplay, camera, terrain, economy, placements and save checks passed.");
 
+    var signal=new SignalChecks((order,accepted)=>Send(order,accepted));
+    signal.DirectoryAndLayers(reopened);
     var presets=args.Contains("--landscapes")?new[]{"PL","RH","RV","GL","MT","AR","MX","CO"}:new[]{"CO"};
     foreach(var kind in presets)
     {
-        var created=Send(new(){action="new",kind=kind,seed="360183",span=5600});
+        // Reuse the existing coastal generation for the preview-to-play test.
+        var created=kind=="CO"?signal.LaunchPreview():Send(new(){action="new",kind=kind,seed="360183",span=5600});
         Require(created.seed.StartsWith("PCW20-"+kind+"-360183")&&created.extent==804672,"Generated "+kind);
         Console.WriteLine($"{kind}: {created.seed}, elevations {created.heights.Min():N1} to {created.heights.Max():N1} m");
         if(!args.Contains("--landscapes"))continue;

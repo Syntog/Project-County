@@ -67,6 +67,18 @@ public sealed partial class CountyController : IDisposable
         ObjectDisposedException.ThrowIf(disposed,this);
         ArgumentNullException.ThrowIfNull(o);
         string action=(o.action??"").Trim().ToLowerInvariant();
+        if(action=="worldpreview")return WorldPreview(o);
+        if(game!=null && action=="directory")return DirectoryQuery(o);
+        if(game!=null && action=="roadguide")return RoadGuide(o);
+        // The phase legend follows the pointer without moving a pinned survey.
+        if(game!=null && action=="phasehover")
+        {
+            var hover=new Snapshot{grid=3,span=1,extent=Map.ExtentMetres,heights=new float[9],
+                water=new float[9],colors=new int[9]};
+            hover.ok=o.x>=0&&o.x<=hover.extent&&o.y>=0&&o.y<=hover.extent;
+            if(hover.ok)hover.detail=PhaseAt(new MapPoint(o.x,o.y));
+            return hover;
+        }
         // Minimap reads must not move the player's camera, advance time, or clear a pending lot preview.
         if(reviewIndex>=0 || action=="replay")return Review(o,action);
         if(action=="overview")return game==null?new Snapshot{ok=false,status="No county loaded."}:CaptureOverview();
@@ -170,7 +182,7 @@ public sealed partial class CountyController : IDisposable
         if(starter||kind=="classic")map=new TerrainMap(manualRoadsOnly:true);
         else
         {
-            var world=GeneratedWorld.Generate(Recipe(o));
+            var world=WorldForCreation(Recipe(o));
             map=FarmSimulation.BuildRegion(world,CancellationToken.None,null);
         }
         var next=new County(map,starter?"Cedar Works":map.World?.Recipe.TypeName??"Cedar Coast");
@@ -179,6 +191,7 @@ public sealed partial class CountyController : IDisposable
             if(o.span>0&&double.IsFinite(o.span))next.Span=Math.Clamp(o.span,28,map.ExtentMetres);
             ApplyCamera(o,next);
             if(starter)StartMarket(next);
+            else if(o.value==1)next.Focus=new MapPoint(Math.Clamp(o.x,0,map.ExtentMetres),Math.Clamp(o.y,0,map.ExtentMetres));
             if(!string.IsNullOrWhiteSpace(o.name))next.Name=o.name.Trim();
         }
         catch {next.Dispose();throw;}
@@ -278,15 +291,18 @@ public sealed partial class CountyController : IDisposable
         {
             if((file.Attributes&FileAttributes.ReparsePoint)!=0||
                 !file.Extension.Equals(".county",StringComparison.OrdinalIgnoreCase))continue;
-            yield return new GameSaves.Entry{Name=(classic?ClassicPrefix:UnityPrefix)+file.Name,Path=file.FullName};
+            yield return new GameSaves.Entry{Name=(classic?ClassicPrefix:UnityPrefix)+file.Name,Path=file.FullName,
+                Saved=file.LastWriteTimeUtc,Details="Unity import  /  Read only"};
         }
     }
 
+    string[] saveDetails=[];
+    const string PreviousPrefix="Previous: ", DamagedPrefix="Unreadable: ";
     void RefreshSaves()
     {
-        saveNames=Imports(true).Select(v=>v.Name)
-            .Concat(saves.List().Where(v=>!v.Backup&&!v.Unreadable).Select(v=>v.Name))
-            .Concat(Imports(false).Select(v=>v.Name)).Take(4096).ToArray();
+        var items=Imports(true).Concat(saves.List()).Concat(Imports(false)).Take(4096).ToArray();
+        saveNames=items.Select(v=>(v.Unreadable?DamagedPrefix:v.Backup?PreviousPrefix:"")+v.Name).ToArray();
+        saveDetails=items.Select(v=>v.Unreadable?v.Details:$"{v.Saved.ToLocalTime():MMM d, yyyy   HH:mm}   /   {v.Details}").ToArray();
     }
 
     static bool IsQuick(string name)=>string.IsNullOrWhiteSpace(name)||
@@ -301,19 +317,21 @@ public sealed partial class CountyController : IDisposable
     void Save(Order o,Snapshot r)
     {
         Require(!Session.IsGuest,"Only the host can save a session.");
-        Require(!IsImport(o.name),"Choose a new name for your Unreal copy.");
+        Require(!IsImport(o.name)&&!o.name.StartsWith(PreviousPrefix)&&!o.name.StartsWith(DamagedPrefix),
+            "Choose a new name for your copy.");
         bool quick=IsQuick(o.name);
         var target=quick?null:Slot(o.name);
         string name=quick?"Quicksave":o.name.Trim();
-        WriteArchive(saves,name,target,quick);
+        WriteArchive(saves,name,target,quick,o.layers);
         RefreshSaves();
         r.status="Saved "+name;
     }
 
-    void WriteArchive(GameSaves destination,string name,GameSaves.Entry target=null,bool quick=false)
+    void WriteArchive(GameSaves destination,string name,GameSaves.Entry target=null,bool quick=false,string layers="")
     {
         var state=new GameState{seconds=game.Seconds,speed=0,focusX=game.Focus.X,focusZ=game.Focus.Z,
             range=(float)game.Span,heading=(float)game.Yaw,pitch=(float)game.Pitch};
+        SaveLayers(state,layers);
         Session.CloseStroke();
         var deadline=Environment.TickCount64+15000;
         while(!game.Water.SaveTerrainReady)
@@ -330,13 +348,15 @@ public sealed partial class CountyController : IDisposable
     void Load(Order o,Snapshot r)
     {
         bool importing=IsImport(o.name);
-        var slot=importing?Imports(IsClassic(o.name)).FirstOrDefault(v=>v.Name.Equals(o.name,StringComparison.OrdinalIgnoreCase)):Slot(o.name);
+        var slot=importing?Imports(IsClassic(o.name)).FirstOrDefault(v=>v.Name.Equals(o.name,StringComparison.OrdinalIgnoreCase)):
+            o.name.StartsWith(PreviousPrefix)?saves.List().FirstOrDefault(v=>v.Backup&&!v.Unreadable&&PreviousPrefix+v.Name==o.name):Slot(o.name);
         Require(slot!=null,"No matching save found.");
         var file=importing?saves.ReadUnity(slot,game?.Map):saves.Read(slot,game?.Map);
         var next=new County(new TerrainMap(manualRoadsOnly:true),slot.Name);
         try
         {
             next.Session.LoadSave(file);
+            r.layers=o.layers=LoadLayers(file.game);
             next.Seconds=file.game.seconds;
             next.Session.Clock.Restore(next.Seconds,0);
             next.Focus=new MapPoint(file.game.focusX,file.game.focusZ);
@@ -356,6 +376,7 @@ public sealed partial class CountyController : IDisposable
         switch(action)
         {
             case "view":return;
+            case "finishbrush":Session.FinishSculpt();return;
             case "record":
                 Require(!Session.IsGuest&&!Session.IsHost,"Recording requires an offline county.");
                 ResetRecording(); recording=true;
@@ -371,7 +392,7 @@ public sealed partial class CountyController : IDisposable
                 RefreshSaves();
                 int count=saveNames.Count(IsClassic);
                 r.status=!showClassicSaves?"Unity Classic originals hidden.":count==0?"No Unity Classic saves found.":
-                    $"Unity Classic | {count} read-only {(count==1?"save":"saves")}. Choose Save as to keep an Unreal copy.";
+                    $"Unity Classic | {count} read-only {(count==1?"save":"saves")}. Use Ctrl+S to keep an Unreal copy.";
                 return;
             case "refresh":RefreshSaves();r.status="Saves and imports refreshed";return;
             case "clearblock":ClearPlan();r.status="Preview cleared";return;
@@ -397,6 +418,15 @@ public sealed partial class CountyController : IDisposable
         switch(action)
         {
             case "block":PreviewLots(p,o,r);return;
+            case "countryhome":
+                Require(!Session.IsGuest,"Only the host can place rural properties.");
+                Require(Enum.TryParse<RuralLayout>(o.kind,out var layout)&&Enum.IsDefined(layout),"Choose a rural layout.");
+                Require(Map.Towns.PlanRural(p,layout,Session.WaterCover,out var property,out string reason,true),reason??"No suitable frontage.");
+                r.status="Rural property established.";return;
+            case "wake":
+                Require(!Map.IsProcedural,"The boat wake demo is available on Cedar Coast.");
+                r.roadY=TerrainMap.Start.Z-300;r.roadX=TerrainMap.ShoreX(r.roadY)-690;
+                r.status="Boat wake test  /  Cedar Coast";return;
             case "inspect":
                 lastDetail=Inspect(p);inspection=p;surveyedAt=game.Seconds;r.status="Land survey";return;
             case "area":
@@ -432,6 +462,12 @@ public sealed partial class CountyController : IDisposable
                 var owner=Map.Farms.At(p);
                 Require(owner!=null,"Choose an existing farm.");
                 int targetOperator=o.value==0?owner.Id:(int)o.value;
+                if(o.kind=="join")
+                {
+                    var other=Map.Farms.At(Point(o.x2,o.y2));
+                    Require(other!=null && other.OperatorId!=owner.OperatorId,"Select a farm with a different operator.");
+                    targetOperator=other.Id;
+                }
                 bool changed=Session.SetFarmOperator(owner.Id,targetOperator,out string info);
                 Require(changed,info);r.status=info??"Farm operator updated";return;
             case "municipal":
@@ -469,7 +505,9 @@ public sealed partial class CountyController : IDisposable
                     r.status=plan.Warning??$"{plan.Path.Length:N0} m | {plan.Path.GradePercent:F1}% grade";
                     return;
                 }
-                Require(Session.BuildRoad(request),game.Message??"Unsuitable road route.");
+                Require(Session.BuildRoad(request,Session.IsGuest?null:path=>{
+                    r.roadX=path.Road.End.X;r.roadY=path.Road.End.Z;r.roadId=path.Road.id;
+                }),game.Message??"Unsuitable road route.");
                 r.status=game.Message??"Road built";return;
             case "demolish":
                 var path=Map.Roads.Pick(p,(float)Math.Clamp(game.Span*.009,14,62),out _);
@@ -489,7 +527,7 @@ public sealed partial class CountyController : IDisposable
                         Session.Sculpt(new TerrainSession.Dab{x=p.X,z=p.Z,mode=mode,radius=radius,
                             strength=o.x2 is >0 and <=1?(float)o.x2:1,seconds=strength/steps,target=Math.Clamp(target,TerrainMap.MinHeight,TerrainMap.MaxHeight)});
                 }
-                finally {Session.FinishSculpt();}
+                finally {if(!o.dragging)Session.FinishSculpt();}
                 r.status=$"{mode} | {radius:N0} m brush";return;
             case "water":
                 float volume=(float)Math.Clamp(o.value>0?o.value:10000,1,WaterWorld.MaxPourVolume);
@@ -532,9 +570,10 @@ public sealed partial class CountyController : IDisposable
             Require(basis!=null,"Choose a source road for the parallel route.");
             float side=basis.SideAt(end);
             float minimum=RoadNetwork.ParallelMinimum(basis.Profile,RoadProfile.For(type));
-            Require(Math.Abs(side)<=RoadNetwork.MaximumSpacing,"Parallel road spacing cannot exceed 220 m.");
-            return new RoadRequest{type=type,parallelTo=basis.Road.id,structure=RoadStructure.Surface,
-                offset=(side<0?-1:1)*Math.Max(minimum,Math.Abs(side))};
+            float distance=o.spacing>0?(float)o.spacing:Math.Abs(side);
+            Require(distance<=RoadNetwork.MaximumSpacing,"Parallel road spacing cannot exceed 220 m.");
+            return new RoadRequest{type=type,parallelTo=basis.Road.id,structure=style==RoadStructure.Auto?RoadStructure.Surface:style,
+                lift=(float)o.lift,offset=(side<0?-1:1)*Math.Max(minimum,distance)};
         }
         MapPoint? bend=null;
         if(terms.Contains("bend",StringComparer.OrdinalIgnoreCase))bend=Point(o.value,o.radius);
@@ -545,11 +584,12 @@ public sealed partial class CountyController : IDisposable
             double offset=o.value==0?length*.25:o.value;
             bend=Point((start.X+end.X)*.5-dz*offset/length,(start.Z+end.Z)*.5+dx*offset/length);
         }
-        var request=RoadRequest.Between(start,end,bend,type:type);
+        var request=RoadRequest.Between(start,end,bend,fromRoadEnd:o.continuation,type:type);
         request.structure=style;
+        var lift=o.lift>0?o.lift:o.value;
         request.lift=style switch {
-            RoadStructure.Bridge=>o.value>0?(float)Math.Clamp(o.value,3,RoadNetwork.MaxLift):9,
-            RoadStructure.Tunnel=>o.value>0?(float)Math.Clamp(o.value,8,RoadNetwork.MaxLift):11,
+            RoadStructure.Bridge=>lift>0?(float)Math.Clamp(lift,3,RoadNetwork.MaxLift):9,
+            RoadStructure.Tunnel=>lift>0?(float)Math.Clamp(lift,8,RoadNetwork.MaxLift):11,
             _=>0
         };
         return request;

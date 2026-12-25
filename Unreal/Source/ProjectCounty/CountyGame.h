@@ -6,6 +6,9 @@
 #include "CountyScene.h"
 #include "CountyLink.h"
 #include "CountyLab.h"
+#include "CountyDirectory.h"
+#include "CountyWorldSetup.h"
+#include "CountyOverlays.h"
 #include "CountyGame.generated.h"
 
 class ACameraActor;
@@ -44,6 +47,50 @@ private:
     FCountyFrame County;
     FCountyLink Link;
     FCountyScene Landscape;
+    FCountyWorldSetup Setup;
+    FCountyDirectory Directory;
+    FCountyOverlays Layers;
+    void WorldSetup();
+    void DirectoryTools();
+    void OpenDirectory(FString Kind);
+    void OverlayTools();
+    UPROPERTY(Transient)
+    TMap<FString,TObjectPtr<UTexture2D>> Art;
+    bool bTitle=false,bTray=false,bMenu=false,bSaving=false,bSaveWindow=false,bQuality=false,bDebug=false;
+    bool bTitleQualityLoaded=false;
+    bool bInspector=false,bStroke=false,bBackToTitle=false,bSignalTest=false,bAwaitRoad=false;
+    int32 Tray=0,StructMode=0,FromRoad=0,ModalSpeed=-1,GuideSequence=0;
+    float WaterRate=3000,RoadSpacing=35;
+    double LastGuide=0,WakeStart=-100,ShowUntil=0,NextPour=0;
+    FString HeightText,Tip;
+    FVector2D GuideEnd=FVector2D::ZeroVector,WakePoint=FVector2D::ZeroVector;
+    TOptional<FVector2D> SurveyPin;
+    TOptional<FVector2D> FarmReview;
+    TOptional<FVector2D> SignalClick;
+    FVector2D PhasePoint=FVector2D::ZeroVector;
+    FString PhaseReading;
+    double NextPhaseRead=0;
+    bool ChangingWorld() const;
+    FCountyFrame Guide;
+    void LoadArt();
+    void Icon(FString Name,float X,float Y,float Size,FLinearColor Color);
+    void Image(FString Name,float X,float Y,float W,float H,FLinearColor Color);
+    bool Segment(FString Text,FString Pic,float X,float Y,float W,float H,bool Active=false);
+    void SignalHUD();
+    void TitleScreen();
+    void MenuTools();
+    void OpenSaves(bool Save);
+    void CloseModal();
+    void SaveBrowser();
+    void ChooseTray(int32 Choice);
+    void ContextTray();
+    void FitMap();
+    void TestSignal();
+    void RoadCursor();
+    FString RouteKind() const;
+    void PauseModal();
+    void SetQuality(int32 Preset);
+    void DrawWake();
     TWeakObjectPtr<ACameraActor> Viewer;
     TArray<FCountyOrder> Queue;
     FString Message, Tool=TEXT("inspect"), ToolKind, Overlay, Code=TEXT("360183"), Slot=TEXT("My county");
@@ -51,7 +98,7 @@ private:
     FVector2D Mouse=FVector2D::ZeroVector, Previous=FVector2D::ZeroVector, Point=FVector2D::ZeroVector;
     double Span=1450, InitialSpan=1450, Brush=80, Heading=-90, Tilt=54, Elapsed=0, LastRequest=0, TicksDue=0;
     float Unit=1, ScreenW=0, ScreenH=0;
-    int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0, OperatorId=0, ParcelMask=0;
+    int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0, ParcelMask=0;
     bool bClick=false,bOver=false,bFirst=false,bFresh=false,bReady=false,bFail=false,bTest=false,bHidden=false;
     bool bExitConfirm=false,bReplaceConfirm=false,bView=false,bMapHit=false;
     FString Address=TEXT("127.0.0.1"), Port=TEXT("7777");

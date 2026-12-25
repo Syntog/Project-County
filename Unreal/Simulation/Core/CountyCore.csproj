@@ -39,5 +39,8 @@
              Exclude="$(Game)/*Check.cs" Link="Domain/%(Filename)%(Extension)" />
     <Content Include="$(GameAssets)/Resources/CedarCoast*.json;$(GameAssets)/Resources/Props*.txt" Link="Resources/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="$(GameAssets)/StreamingAssets/city-growth-ruleset.json" Link="StreamingAssets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(GameAssets)/Resources/Signal/*.png" Link="Interface/Signal/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(GameAssets)/Resources/Coastline/*.png" Link="Interface/Coastline/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(GameAssets)/Resources/CedarCoastSkyline.jpg;$(GameAssets)/Resources/ProjectCountyLogo.png" Link="Interface/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
 </Project>

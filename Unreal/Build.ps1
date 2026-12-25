@@ -63,6 +63,17 @@ try {
     if($Step -in 'All','Simulation','Preview','Stage','Archive'){
         $env:DOTNET_CLI_HOME="$base\Local\Dotnet"
         Invoke-CountyBuild 'Simulation' 'dotnet' @('publish',"$base\Simulation\Host\CountyHost.csproj",'-c','Release','--no-self-contained','-p:EnableBridge=true','-p:UseSharedCompilation=false','-p:NuGetAudit=false','-o',$sim)
+        # Rasterize the fixed title at double size. The packaged HUD uses a small
+        # bitmap font for controls and cannot rely on a runtime Slate font atlas.
+        Add-Type -AssemblyName System.Drawing
+        $wordmark=[Drawing.Bitmap]::new(1272,170)
+        $graphics=[Drawing.Graphics]::FromImage($wordmark)
+        $face=[Drawing.Font]::new('Arial',130,[Drawing.FontStyle]::Bold,[Drawing.GraphicsUnit]::Pixel)
+        try {
+            $graphics.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+            $graphics.DrawString('PROJECT COUNTY',$face,[Drawing.Brushes]::White,-9,4)
+            $wordmark.Save("$sim\Interface\CountyWordmark.png",[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $face.Dispose();$graphics.Dispose();$wordmark.Dispose() }
     }
     if($Step -in 'All','Stage','Preview'){
         if($Step -ne 'Preview' -and !$NativeCook) {
@@ -85,7 +96,7 @@ try {
         if($player.ExitCode -ne 0){throw 'Packaged game failed its self-test.'}
         if($NativeCook -and (Test-Path -LiteralPath (Join-Path (Split-Path $NativeCook -Parent) 'partition.txt'))){
             $id=(Get-Content -LiteralPath "$output\UnrealPlayer\package.json" -Raw | ConvertFrom-Json).id
-            & "$base\BuildTools\Test-CountyGameplay.ps1" -PlayerRoot "$verify\Players\$id" -Partition -SkipTour
+            & "$base\BuildTools\Test-CountyGameplay.ps1" -PlayerRoot "$verify\Players\$id" -Partition -Signal -SkipTour
         }
         Write-Host "Verified player in $output"
     }
