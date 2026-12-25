@@ -1084,7 +1084,7 @@ namespace ProjectCounty.Foundation
 
         bool FitParcel(LotSite site,JurisdictionMap.Area limits,string template,float frontage,float depth,float footprint,
             int stories,float minFit,float minFront,Func<MapPoint,bool> wet,List<TownHome> pending,out TownHome home,ParcelSurvey survey,
-            out string reason,float? requestedSetback=null)
+            out string reason,float? requestedSetback=null,float? fixedWidth=null)
         {
             home=default;
             var road=site.Road;
@@ -1111,7 +1111,7 @@ namespace ProjectCounty.Foundation
             var at=road.At(site.Travel);
             float outward=site.Side*FrontOffset(road);
             var look=new Vector2(at.Direction.y*site.Side,-at.Direction.x*site.Side);
-            float buildingWidth=Mathf.Min(frontage-RanchCatalog.SideClearance,Mathf.Sqrt(footprint*1.10f));
+            float buildingWidth=fixedWidth??Mathf.Min(frontage-RanchCatalog.SideClearance,Mathf.Sqrt(footprint*1.10f));
             float buildingDepth=footprint/buildingWidth;
             float Setback(float houseDepth)=>requestedSetback.HasValue?
                 Mathf.Clamp(requestedSetback.Value,0,Math.Max(0,depth-houseDepth-.5f)):RanchCatalog.Setback(depth);
@@ -1445,12 +1445,13 @@ namespace ProjectCounty.Foundation
             for(int x=(int)(bounds.Left/ClaimBucket);x<=(int)(bounds.Right/ClaimBucket);x++)yield return ClaimKey(x,z);
         }
 
-        static bool ValidParcel(TownParcel parcel,double extent=TerrainMap.Extent)
+        static bool ValidParcel(TownParcel parcel,double extent=TerrainMap.Extent,bool tower=false)
         {
             if(parcel!=null&&(parcel.subdivisionId<0||parcel.lotId<0||(parcel.subdivisionId==0)!=(parcel.lotId==0)))return false;
             if(parcel?.boundary==null||parcel.boundary.Length==0)return parcel==null||
                 parcel.ranchId==0&&parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
-            if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||parcel.stories is <1 or >4||
+            if((parcel.template==TowerTemplate)!=tower||(tower?parcel.stories!=TowerFloors:parcel.stories is <1 or >4))return false;
+            if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||
                 !ValidPoint(parcel.Access,extent)||!(parcel.frontage>=5&&parcel.frontage<=400)||
                 !(parcel.buildingWidth>=1&&parcel.buildingWidth<=200)||!(parcel.buildingDepth>=1&&parcel.buildingDepth<=200)||
                 parcel.boundary.Length>12)return false;

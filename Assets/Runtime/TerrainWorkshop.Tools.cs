@@ -215,7 +215,7 @@ namespace ProjectCounty.Foundation
         {
             if(Event.current.type!=EventType.Repaint||debugOptions)return;
             string warning=roadTool&&roadPreviewVisible?roadPreview.Error??roadPreview.Warning:
-                (cityTool is CityTool.Factory or CityTool.Plaza or CityTool.Rural or CityTool.Grocery)&&ring.enabled&&hoveredRural==null?industryError:null;
+                PlacingCityItem&&cityTool!=CityTool.Place&&ring.enabled&&(cityTool!=CityTool.Rural||hoveredRural==null)?industryError:null;
             string message=Time.unscaledTime<noticeUntil?notice:
                 !string.IsNullOrEmpty(GUI.tooltip)?GUI.tooltip:
                 !string.IsNullOrEmpty(warning)?warning:
@@ -229,6 +229,8 @@ namespace ProjectCounty.Foundation
                 cityTool==CityTool.Rural&&session.GeneratingRoads?"Waiting for roads to finish":
                 hoveredRural!=null&&(cityTool==CityTool.Rural||!PlacingCityItem&&!editing&&!roadTool&&!waterTool)?RuralSummary(hoveredRural):
                 cityTool==CityTool.Rural?ring.enabled&&ruralPreview!=null?ruralPreview:"Click beside a rural road or on the outskirts of town":
+                cityTool==CityTool.OneWorldTradeCenter?ring.enabled&&industryOutline.Count>0?
+                    "Click to place One World Trade Center  ·  Esc cancels":"Find a level 84 × 84 m site beside a local road  ·  Esc cancels":
                 PlacingCityItem?"Click beside a street on the side you want to build  ·  Esc cancels":
                 hoveredFarm!=null?$"Farm {hoveredFarm.Id}  ·  {hoveredFarm.HoldingAcres:N1} acres  ·  {hoveredFarm.Fields.Count:N0} parcels"+
                     (activeTab==4?"  ·  Click to pin":""):

@@ -18,6 +18,7 @@ namespace ProjectCounty.Foundation
         WaterWorld water;
         WaterView waterView;
         RoadView roadView;
+        [SerializeField] GameObject towerPrefab;
         TownView townView;
         FarmView farmView;
         FarmSimulation.Farm hoveredFarm;
@@ -25,7 +26,7 @@ namespace ProjectCounty.Foundation
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll,townListScroll;
-        enum CityTool { Directory, Place, Factory, Plaza, Rural, Grocery }
+        enum CityTool { Directory, Place, Factory, Plaza, Rural, Grocery, OneWorldTradeCenter }
         RuralLayout ruralLayout=RuralLayout.Deep;
         RuralProperty hoveredRural;
         string ruralPreview;
@@ -145,7 +146,7 @@ namespace ProjectCounty.Foundation
             waterView=new WaterView(transform,water,map);
             capture=new WorkshopCapture();
             roadView=new RoadView(transform,map);
-            townView=new TownView(transform,map);
+            townView=new TownView(transform,map,towerPrefab);
             farmView=new FarmView(transform,map);
             focus=TakePreviewStart();
             var viewer=new GameObject("Perspective survey camera",typeof(Camera));
@@ -480,6 +481,7 @@ namespace ProjectCounty.Foundation
             if(roadTool)return "Roads / "+roadMode;
             if(PlacingCityItem)return cityTool switch {
                 CityTool.Rural=>"Rural homes",
+                CityTool.OneWorldTradeCenter=>"Place One World Trade Center",
                 CityTool.Factory=>"Place food processor",CityTool.Plaza=>"Place processing campus",CityTool.Grocery=>"Place grocery store",_=>"Place City"};
             if(waterTool)return "Water";
             if(activeTab==4)return "Farms";
@@ -652,7 +654,7 @@ namespace ProjectCounty.Foundation
             if(PlacingCityItem)
             {
                 if(cityTool==CityTool.Place)ReadTown(point);
-                else ReadProperty(point);
+                else ReadProperty(point,Input.GetMouseButtonDown(0));
                 return;
             }
             if(roadTool){ReadRoad(point);return;}
@@ -872,13 +874,18 @@ namespace ProjectCounty.Foundation
             townPending=sent&&session.IsGuest;
         }
 
-        void ReadProperty(MapPoint point)
+        void ReadProperty(MapPoint point,bool clicked)
         {
             if(townPending)return;
             bool rural=cityTool==CityTool.Rural;
-            var kind=cityTool==CityTool.Grocery?IndustryKind.Grocery:cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza;
+            var kind=cityTool switch {
+                CityTool.OneWorldTradeCenter=>IndustryKind.OneWorldTradeCenter,
+                CityTool.Grocery=>IndustryKind.Grocery,
+                CityTool.Factory=>IndustryKind.Factory,
+                _=>IndustryKind.Plaza
+            };
             if(rural&&(session.IsGuest||session.GeneratingRoads))return;
-            if(Input.GetMouseButtonDown(0))
+            if(clicked)
             {
                 // The host validates the exact click, independent of the throttled preview.
                 if(rural)
@@ -924,7 +931,7 @@ namespace ProjectCounty.Foundation
             }
             if(industryOutline.Count==0)
             {
-                DrawFootprint(point,rural?8:kind==IndustryKind.Factory?15:30,new Color(1,.36f,.24f));
+                DrawFootprint(point,rural?8:kind==IndustryKind.Factory?15:kind==IndustryKind.OneWorldTradeCenter?42:30,new Color(1,.36f,.24f));
                 return;
             }
             ring.enabled=true;

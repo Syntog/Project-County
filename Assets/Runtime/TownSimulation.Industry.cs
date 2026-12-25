@@ -4,7 +4,8 @@ using Clipper2Lib;
 
 namespace ProjectCounty.Foundation
 {
-    public enum IndustryKind { Factory, Plaza, Grocery }
+    // Append only. Saved maps and network messages use these numeric values.
+    public enum IndustryKind { Factory, Plaza, Grocery, OneWorldTradeCenter }
 
     // Reuse the fitted site geometry and access point, keeping it out of residential counts.
     [Serializable]
@@ -17,6 +18,21 @@ namespace ProjectCounty.Foundation
     public sealed partial class TownSimulation
     {
         const int MaximumWorkplaces=512;
+        // The 60.96 m base has projecting entrance canopies. Reserve the full
+        // square plaza even when a bend or a neighboring claim clips the lot.
+        internal const float TowerPad=74;
+        const float TowerLot=84;
+        const int TowerFloors=94;
+        const string TowerTemplate="one_world_trade_center";
+        static string SiteTemplate(IndustryKind kind)=>kind switch
+        {
+            IndustryKind.Factory=>"factory",
+            IndustryKind.Plaza=>"factory_plaza",
+            IndustryKind.Grocery=>"grocery",
+            IndustryKind.OneWorldTradeCenter=>TowerTemplate,
+            _=>null
+        };
+
         readonly List<Workplace> workplaces=new();
         public IReadOnlyList<Workplace> Workplaces=>workplaces;
         internal event Action<Workplace> WorkplaceAdded;
@@ -28,9 +44,11 @@ namespace ProjectCounty.Foundation
             if(TownGrowthRules.Current==null){error="Growth settings could not be loaded.";return false;}
             if(workplaces.Count>=MaximumWorkplaces){error="The map has reached its workplace limit.";return false;}
             error="Choose a site beside a local road.";
-            if(!ValidPoint(point)||kind is not (IndustryKind.Factory or IndustryKind.Plaza or IndustryKind.Grocery))return false;
+            string template=SiteTemplate(kind);
+            if(!ValidPoint(point)||template==null)return false;
             bool plaza=kind==IndustryKind.Plaza;
-            float frontage=plaza?84:48,depth=plaza?76:46;
+            bool tower=kind==IndustryKind.OneWorldTradeCenter;
+            float frontage=tower?TowerLot:plaza?84:48,depth=tower?TowerLot:plaza?76:46;
             double nearest=depth*depth;
             RoadNetwork.Path street=null;
             RoadNetwork.Station entry=default;
@@ -47,10 +65,12 @@ namespace ProjectCounty.Foundation
             var candidate=new LotSite(street,entry.Distance,side,entry.Offset(side*FrontOffset(street)),0);
             // Industrial sites can also go on unincorporated land. Use the same setbacks,
             // grade, water, junction and parcel checks as a residential property.
-            if(!FitParcel(candidate,null,kind==IndustryKind.Grocery?"grocery":plaza?"factory_plaza":"factory",frontage,depth,plaza?3240:810,
-                1,.92f,.95f,wet,null,out site,null)||!ValidParcel(site.parcel,map.ExtentMetres))
+            if(!FitParcel(candidate,null,template,frontage,depth,tower?TowerPad*TowerPad:plaza?3240:810,
+                tower?TowerFloors:1,.92f,.95f,wet,null,out site,null,out _,
+                requestedSetback:tower?(TowerLot-TowerPad)*.5f:null,fixedWidth:tower?TowerPad:null)||
+                !ValidParcel(site.parcel,map.ExtentMetres,tower)||tower&&!ValidTowerPad(site))
             {
-                error=$"Needs {frontage} m of clear, level frontage.";
+                error=tower?"Needs a clear, level 84 × 84 m site beside the road.":$"Needs {frontage} m of clear, level frontage.";
                 return false;
             }
             error=null;
@@ -78,14 +98,26 @@ namespace ProjectCounty.Foundation
 
         static bool ValidWorkplace(Workplace item,double extent)
         {
-            if(item==null||item.kind is not (IndustryKind.Factory or IndustryKind.Plaza or IndustryKind.Grocery)||
-                !ValidHome(item.site,extent)||item.site.parcel?.boundary is not {Length:>0})return false;
+            if(item==null||SiteTemplate(item.kind)==null)return false;
+            bool tower=item.kind==IndustryKind.OneWorldTradeCenter;
+            if(!ValidHome(item.site,extent,tower)||item.site.parcel?.boundary is not {Length:>0})return false;
             var parcel=item.site.parcel;
-            if(parcel.template!=(item.kind==IndustryKind.Grocery?"grocery":item.kind==IndustryKind.Plaza?"factory_plaza":"factory"))return false;
+            if(parcel.template!=SiteTemplate(item.kind)||tower&&!ValidTowerPad(item.site))return false;
             var shape=FarmPlotGeometry.Paths(parcel.boundary);
             var bounds=FarmPlotGeometry.Bounds(shape);
             return bounds.Width<=140&&bounds.Height<=140&&FarmPlotGeometry.Contains(shape,item.site.Point)&&
                 DistanceSquared(parcel.Access,item.site.Point)<100*100;
+        }
+
+        static bool ValidTowerPad(TownHome site)
+        {
+            var parcel=site.parcel;
+            if(parcel.ranchId!=0||parcel.buildingWidth!=TowerPad||parcel.buildingDepth!=TowerPad)return false;
+            // Recheck the whole pad on load. Allow for cm rounding at rotated edges.
+            double angle=site.heading*Math.PI/180;
+            var axis=new UnityEngine.Vector2((float)Math.Cos(angle),-(float)Math.Sin(angle));
+            var pad=new Paths64{FarmPlotGeometry.Path(BuildingCorners(site.Point,axis,TowerPad-.06f,TowerPad-.06f))};
+            return Math.Abs(Clipper.Area(Clipper.Difference(pad,FarmPlotGeometry.Paths(parcel.boundary),FillRule.NonZero)))<=.5;
         }
 
         static bool Intersects(Paths64 a,Paths64 b)=>b.Count!=0&&

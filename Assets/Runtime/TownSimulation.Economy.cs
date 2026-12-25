@@ -195,8 +195,9 @@ namespace ProjectCounty.Foundation
             {
                 CancelFounding();
                 employers.Clear();unserved.Clear();
-                foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind,
-                    workplaceEconomy.TryGetValue(item,out var finances)?finances.HouseholdQuints:0);
+                foreach(var item in workplaces)
+                    if(workplaceEconomy.TryGetValue(item,out var finances))
+                        Register(item.site.Point,item.site.parcel.roadId,item.kind,finances.HouseholdQuints);
                 foreach(var farm in map.Farms.Farms.Values)Register(farm.Home,farm.AccessRoad,null);
             }
             newEmployers.Clear();

@@ -44,6 +44,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6ad4b2f2d8f141429358a0469e7dc969, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  towerPrefab: {fileID: 1936927769165200331, guid: 1d22b3d026e78ea4596d3f9b23fd7b2f, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

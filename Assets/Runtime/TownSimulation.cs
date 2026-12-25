@@ -813,8 +813,8 @@ namespace ProjectCounty.Foundation
             return ValidSales(record.development,record.homes);
         }
 
-        static bool ValidHome(TownHome home,double extent)=>ValidPoint(home.Point,extent)&&float.IsFinite(home.heading)&&
-            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel,extent)&&
+        static bool ValidHome(TownHome home,double extent,bool tower=false)=>ValidPoint(home.Point,extent)&&float.IsFinite(home.heading)&&
+            Mathf.Abs(home.heading)<=360&&(uint)home.type<=(uint)HousingType.Skyscraper&&ValidParcel(home.parcel,extent,tower)&&
             (home.type==HousingType.House||home.parcel?.ranchId is null or 0);
 
         static bool ValidDecision(TownGrowthDecision decision)=>decision.review>=0&&

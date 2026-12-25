@@ -79,6 +79,7 @@ namespace ProjectCounty.Foundation
                 saves.Write(map,null,state,null,quick:true);
                 Require(fresh.List().Single(e=>e.Path==retired).Unreadable,"A new quicksave replaced an old build.");
                 VerifyEconomy(root);
+                VerifyLandmark(root);
                 VerifyGeneratedWorld(root,first);
                 VerifyWaterArchive(root,map,state);
 
@@ -244,6 +245,67 @@ namespace ProjectCounty.Foundation
                 archive.GetEntry("map.json").Length<frame.samples.Length*10L,
                 "The large snapshot was truncated or copied into map JSON.");
             Debug.Log("Water archive passed: exact sample round trip, checksum rejection, and 50,000 streamed tiles.");
+        }
+
+        static void VerifyLandmark(string root)
+        {
+            const IndustryKind tower=IndustryKind.OneWorldTradeCenter;
+            var prefab=UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Landmarks/One World Trade Center/One World Trade Center.prefab");
+            Require(prefab&&prefab.GetComponent<MeshRenderer>().sharedMaterial.shader.name=="County/CurtainWall",
+                "One World Trade Center or its material is missing.");
+            var mesh=prefab.GetComponent<MeshFilter>().sharedMesh;
+            Require(mesh.GetIndexCount(0)==1964*3&&Mathf.Abs(mesh.bounds.size.y-546.2f)<.01f&&
+                prefab.transform.localScale==Vector3.one,"Landmark scale or triangle count changed.");
+
+            var map=new TerrainMap(manualRoadsOnly:true);
+            using var host=new TerrainSession(map);
+            double mid=TerrainMap.Extent*.5;
+            var center=new MapPoint(TerrainMap.ShoreX(mid)+21500,mid+8000);
+            MapPoint At(double x,double z)=>new(center.X+x,center.Z+z);
+            map.BeginStroke();map.Dab(center,850,1,7,BrushMode.Flatten,100);map.EndStroke();
+            Require(!host.PreviewIndustry(center,tower,out _,out _),"A tower had no access road.");
+            Require(host.BuildRoad(RoadRequest.Between(At(-490,-70),At(490,70),null,type:RoadType.LocalStreet)),
+                "Landmark street was rejected.");
+            var click=At(0,37);
+            Require(host.PreviewIndustry(click,tower,out var preview,out string reason),reason);
+            Require(map.Towns.Workplaces.Count==0&&preview.parcel.stories==94&&
+                preview.parcel.buildingWidth==74&&preview.parcel.buildingDepth==74,"Incorrect landmark preview.");
+            Require(host.PlaceIndustry(click,tower)&&!host.PlaceIndustry(click,tower)&&
+                !host.PlaceIndustry(click,IndustryKind.Factory),"The landmark parcel did not reserve its site.");
+            var local=map.Towns.EconomyAt(preview.Point);
+            Require(map.Towns.WorkplaceEconomy(map.Towns.Workplaces.Single()).Jobs==0&&local.Jobs==0&&
+                local.Score==0&&local.Households==0&&local.Factories==0&&local.Farms==0,"Landmark created demand.");
+            map.Towns.Advance(500,_=>false);
+            Require(map.Towns.Towns.Count==0&&map.Towns.Workplaces.Count==1,"Landmark triggered automatic development.");
+
+            var saves=new GameSaves(root);
+            var game=new GameState{seconds=500,speed=0,focusX=center.X,focusZ=center.Z,range=900,pitch=60};
+            saves.Write(map,null,game,"Tower");
+            host.LoadSave(saves.Read(saves.List().Single(e=>e.Name=="Tower")));
+            var saved=map.Towns.Workplaces.Single();
+            Require(saved.kind==tower&&saved.site.x==preview.x&&saved.site.z==preview.z&&
+                Mathf.Abs(saved.site.heading-preview.heading)<.001f&&!host.PlaceIndustry(click,tower),
+                "Saved landmark lost its position, heading or parcel.");
+
+            var remote=new TerrainMap(manualRoadsOnly:true);
+            using var guest=new TerrainSession(remote);
+            host.Host(0);guest.Join("127.0.0.1",host.Port);
+            Wait(()=>guest.Ready&&remote.Towns.Workplaces.Count==1);
+            Require(remote.Towns.Workplaces[0].kind==tower&&guest.PlaceIndustry(At(0,-37),tower),
+                "A guest could not see or request the landmark.");
+            Wait(()=>map.Towns.Workplaces.Count==2&&remote.Towns.Workplaces.Count==2);
+            Require(remote.Towns.Workplaces[1].kind==tower&&map.Towns.Workplaces[1].kind==tower,
+                "Guest and host disagree about the new landmark.");
+            Debug.Log("Landmark passed: scale, placement, land claims, economy, named save and multiplayer.");
+
+            void Wait(Func<bool> done)
+            {
+                var time=System.Diagnostics.Stopwatch.StartNew();
+                while(!done()&&time.ElapsedMilliseconds<6000)
+                {host.Pump();guest.Pump();System.Threading.Thread.Sleep(10);}
+                Require(done(),"Landmark sync failed. "+host.Status+" / "+guest.Status);
+            }
         }
 
         static void VerifyEconomy(string root)

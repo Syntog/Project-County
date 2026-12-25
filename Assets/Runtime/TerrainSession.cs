@@ -816,7 +816,13 @@ namespace ProjectCounty.Foundation
                 var update=Encode(new Message{kind="workplaces",workplaces=new[]{workplace}});
                 foreach(var peer in ready)peer.Send(update);
             }
-            status=kind==IndustryKind.Grocery?"Grocery store opened":kind==IndustryKind.Plaza?"Food processing campus opened":"Food processor opened";
+            status=kind switch
+            {
+                IndustryKind.OneWorldTradeCenter=>"One World Trade Center placed",
+                IndustryKind.Grocery=>"Grocery store opened",
+                IndustryKind.Plaza=>"Food processing campus opened",
+                _=>"Food processor opened"
+            };
             return true;
         }
 

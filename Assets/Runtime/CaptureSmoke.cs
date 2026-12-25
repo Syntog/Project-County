@@ -54,6 +54,7 @@ namespace ProjectCounty.Foundation
             bool regional=phaseSmoke||farmPace||Array.IndexOf(args,"-agricultureSmoke")>=0||mountain||Array.IndexOf(args,"-regionalSmoke")>=0;
             bool ranches=Array.IndexOf(args,"-ranchSmoke")>=0;
             bool rural=Array.IndexOf(args,"-ruralSmoke")>=0;
+            bool landmark=Array.IndexOf(args,"-landmarkSmoke")>=0;
             bool fringe=Array.IndexOf(args,"-fringeSmoke")>=0;
             bool measure=Array.IndexOf(args,"-measureSmoke")>=0;
             bool blocks=Array.IndexOf(args,"-blockSmoke")>=0;
@@ -72,7 +73,7 @@ namespace ProjectCounty.Foundation
             bool shores=Array.IndexOf(args,"-shoreSmoke")>=0;
             bool forests=Array.IndexOf(args,"-forestSmoke")>=0||Array.IndexOf(args,"-forestLoadSmoke")>=0;
             bool detail=riverFix||mountainRiver||valley||materials||forests||shores||Array.IndexOf(args,"-detailSmoke")>=0;
-            bool world=detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
+            bool world=landmark||detail||automatic||boundary||dense||setup||lab||blocks||measure||fringe||rural||ranches||survey||settlements||municipal||regional||Array.IndexOf(args,"-worldSmoke")>=0;
             bool signal=Array.IndexOf(args,"-signalSmoke")>=0;
             if(world||signal||Array.IndexOf(args,"-coastlineSmoke")>=0)
             {
@@ -104,6 +105,7 @@ namespace ProjectCounty.Foundation
                 else if(lab)Debug.Log("Block development lab smoke passed.");
                 else if(measure)Debug.Log("Map measurement smoke passed.");
                 else if(fringe)Debug.Log("Town fringe smoke passed.");
+                else if(landmark)Debug.Log("Landmark smoke passed. Verified the Cities button, road-facing parcel and tower in the player.");
                 else if(rural)Debug.Log("Rural smoke passed. Six properties, seven dwellings and one public road.");
                 else if(ranches)Debug.Log("Ranch smoke passed.");
                 else if(survey&&SurveyReplay.Requested)Debug.Log("Land survey replay passed. Housing and commerce held across zoom levels.");
@@ -1373,6 +1375,63 @@ namespace ProjectCounty.Foundation
                 {
                     var run=FringeSmoke(workshop,Shot);
                     while(run.MoveNext())yield return run.Current;
+                    yield break;
+                }
+                if(Array.IndexOf(Environment.GetCommandLineArgs(),"-landmarkSmoke")>=0)
+                {
+                    Write("openWorkshop",true);
+                    while(Read<TerrainMap>("map")==null)yield return null;
+                    var terrain=Read<TerrainMap>("map");
+                    var session=Read<TerrainSession>("session");
+                    session.SetSimulationSpeed(0);
+                    session.SetAutomaticFarms(false);
+                    terrain.Towns.RuralEnabled=false;
+                    double mid=TerrainMap.Extent*.5;
+                    MapPoint At(double x,double z)=>new(TerrainMap.ShoreX(mid)+21500+x,mid+8000+z);
+                    terrain.BeginStroke();terrain.Dab(At(0,0),700,1,7,BrushMode.Flatten,100);terrain.EndStroke();
+                    Check(session.BuildRoad(RoadRequest.Between(At(-550,0),At(550,0),null,type:RoadType.LocalStreet)),
+                        "Landmark street failed.");
+                    void Look(MapPoint p,float distance,float tilt,float yaw)
+                    {
+                        Call("SetFocus",p.X,p.Z);
+                        Write("range",distance);Write("pitch",tilt);Write("heading",yaw);
+                    }
+                    Look(At(0,42),260,63,0);
+                    for(int i=0;i<65;i++)yield return null;
+                    void Press(Vector2 p)
+                    {
+                        Check((bool)Call("OnFixedInterface",p),"Unprotected landmark control.");
+                        PaintHud(workshop,target,p*Read<float>("uiScale"));
+                        Call("Layout");
+                    }
+                    Call("Layout");
+                    var toolbar=Read<Rect>("toolbar");
+                    Press(new Vector2(toolbar.x+TerrainWorkshop.TabWidth*3.5f,toolbar.center.y));
+                    var strip=Read<Rect>("contextRow");
+                    Press(new Vector2(strip.xMax-84,strip.center.y));
+                    Check(Read<object>("cityTool").ToString()=="OneWorldTradeCenter","Landmark button failed.");
+                    Write("noticeUntil",0f);
+                    Call("ReadProperty",At(0,40),false);
+                    Check(Read<LineRenderer>("ring").enabled&&Read<string>("industryError")==null&&
+                        terrain.Towns.Workplaces.Count==0,"Landmark preview failed.");
+                    Shot("landmark-button");
+                    Call("ReadProperty",At(0,40),true);
+                    Check(terrain.Towns.Workplaces.Count==1&&terrain.Towns.Workplaces[0].kind==IndustryKind.OneWorldTradeCenter,
+                        "Button placed the wrong model.");
+                    Press(new Vector2(strip.x+55,strip.center.y));
+                    var towerSite=terrain.Towns.Workplaces[0].site;
+                    Look(new MapPoint(towerSite.x+257.5,towerSite.z+446),1380,29,30);
+                    for(int i=0;i<100;i++)yield return null;
+                    var tower=GameObject.Find("One World Trade Center(Clone)");
+                    Check(tower&&tower.activeInHierarchy&&Mathf.Abs(tower.GetComponent<MeshRenderer>().bounds.size.y-546.2f)<.02f&&
+                        Vector3.Dot(tower.transform.forward,Vector3.back)>.99f,"Incorrect landmark scale or orientation.");
+                    int indices=0;
+                    foreach(var part in tower.GetComponentsInChildren<MeshFilter>())indices+=(int)part.sharedMesh.GetIndexCount(0);
+                    Check(indices==1998*3,"Landmark tower and plaza must remain under 2,000 triangles.");
+                    Shot("landmark-skyline",true);
+                    Look(towerSite.Point,185,24,18);
+                    for(int i=0;i<50;i++)yield return null;
+                    Shot("landmark-plaza",true);
                     yield break;
                 }
                 if(Array.IndexOf(Environment.GetCommandLineArgs(),"-ruralSmoke")>=0)

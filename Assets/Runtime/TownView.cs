@@ -52,9 +52,10 @@ namespace ProjectCounty.Foundation
         internal int LastOutlineParcelsBuilt {get;private set;}
         internal int OutlineParcelCount=>outlineGeometry.Count;
 
-        public TownView(Transform parent,TerrainMap map)
+        public TownView(Transform parent,TerrainMap map,GameObject towerPrefab=null)
         {
             this.map=map;
+            this.towerPrefab=towerPrefab;
             root=new GameObject("Town buildings").transform;
             root.SetParent(parent,false);
             material=new Material(Resources.Load<Shader>("CountyRoad"));
@@ -83,7 +84,7 @@ namespace ProjectCounty.Foundation
             if(moved)
             {
                 foreach(var (town,node) in townRoots.Values)node.localPosition=town.Center.RelativeTo(origin);
-                foreach(var (site,node) in workplaces)node.localPosition=site.Point.RelativeTo(origin,node.localPosition.y);
+                foreach(var (site,node,_) in workplaces)node.localPosition=site.Point.RelativeTo(origin,node.localPosition.y);
             }
             SyncRural(focus,range,moved);
             // Leave distant dirty chunks queued until their town comes into view.
@@ -296,11 +297,11 @@ namespace ProjectCounty.Foundation
                 if(key==outlinedTown)QueueOutline(0);
                 for(int i=0;i<site.Claims.Length;i++)QueueHome(key,i);
             }
-            foreach(var (site,node) in workplaces)
+            foreach(var (site,node,plaza) in workplaces)
             {
                 int pad=1+Mathf.CeilToInt((site.parcel.buildingWidth+site.parcel.buildingDepth)*.5f/(float)TerrainMap.Spacing);
                 if(area.Overlaps((int)(site.x/TerrainMap.Spacing)-pad,(int)(site.z/TerrainMap.Spacing)-pad,pad*2))
-                    SetWorkplaceGrade(site,node);
+                    SetWorkplaceGrade(site,node,plaza);
             }
             if(outlinedTown>0)
                 for(int i=0;i<outlinedClaims.Count;i++)
@@ -501,8 +502,9 @@ namespace ProjectCounty.Foundation
         {
             ClearLabHouses();
             ClearRural();
-            foreach(var (_,node) in workplaces)
+            foreach(var (_,node,pad) in workplaces)
             {
+                if(pad)Object.Destroy(pad);
                 node.gameObject.SetActive(false);
                 Object.Destroy(node.gameObject);
             }

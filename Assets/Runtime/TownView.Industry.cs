@@ -5,39 +5,100 @@ namespace ProjectCounty.Foundation
 {
     public sealed partial class TownView
     {
-        readonly List<(TownHome site,Transform node)> workplaces=new();
+        readonly List<(TownHome site,Transform node,Mesh pad)> workplaces=new();
         readonly Dictionary<IndustryKind,Mesh> industryMeshes=new();
+        readonly GameObject towerPrefab;
 
         void AddWorkplace(Workplace workplace)
         {
             var site=workplace.site;
             bool plaza=workplace.kind==IndustryKind.Plaza;
-            if(!industryMeshes.TryGetValue(workplace.kind,out var mesh))
+            bool tower=workplace.kind==IndustryKind.OneWorldTradeCenter;
+            Mesh mesh;
+            if(tower)mesh=new Mesh{name="One World Trade Center plaza"};
+            else if(!industryMeshes.TryGetValue(workplace.kind,out mesh))
                 industryMeshes.Add(workplace.kind,mesh=BuildIndustry(plaza,workplace.kind==IndustryKind.Grocery));
             var item=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
-            var node=item.transform;
-            node.SetParent(root,false);
-            node.localRotation=Quaternion.Euler(0,site.heading,0);
-            node.localScale=new Vector3(site.parcel.buildingWidth/(plaza?60:30),1,site.parcel.buildingDepth/(plaza?54:27));
-            SetWorkplaceGrade(site,node);
             item.GetComponent<MeshFilter>().sharedMesh=mesh;
             item.GetComponent<MeshRenderer>().sharedMaterial=material;
-            workplaces.Add((site,node));
+            var node=item.transform;
+            Mesh pad=null;
+            if(tower)
+            {
+                // The prefab is in metres with the south entrance facing local +Z.
+                // Only the stone plinth changes height when the ground changes.
+                pad=mesh;
+                node=Object.Instantiate(towerPrefab,root,false).transform;
+                item.transform.SetParent(node,false);
+            }
+            else
+            {
+                node.SetParent(root,false);
+                node.localScale=new Vector3(site.parcel.buildingWidth/(plaza?60:30),1,site.parcel.buildingDepth/(plaza?54:27));
+            }
+            node.localRotation=Quaternion.Euler(0,site.heading,0);
+            SetWorkplaceGrade(site,node,pad);
+            workplaces.Add((site,node,pad));
         }
 
         // The fitted industrial footprint sits on one level pad. Re-seat it on
         // terrain edits without regenerating the shared building geometry.
-        void SetWorkplaceGrade(TownHome site,Transform node)
+        void SetWorkplaceGrade(TownHome site,Transform node,Mesh pad)
         {
             var rotation=node.localRotation;
-            float grade=float.NegativeInfinity;
-            for(int z=-1;z<=1;z++)
-            for(int x=-1;x<=1;x++)
+            float grade=float.NegativeInfinity,lowest=float.PositiveInfinity;
+            int steps=pad?12:2;
+            gradeSamples.Clear();
+            for(int z=0;z<=steps;z++)
+            for(int x=0;x<=steps;x++)
             {
-                var p=rotation*new Vector3(x*site.parcel.buildingWidth*.5f,0,z*site.parcel.buildingDepth*.5f);
-                grade=Mathf.Max(grade,map.Height(new MapPoint(site.x+p.x,site.z+p.z)));
+                var p=rotation*new Vector3((x/(float)steps-.5f)*site.parcel.buildingWidth,0,
+                    (z/(float)steps-.5f)*site.parcel.buildingDepth);
+                float height=map.Height(new MapPoint(site.x+p.x,site.z+p.z),gradeSamples);
+                grade=Mathf.Max(grade,height);
+                lowest=Mathf.Min(lowest,height);
             }
             node.localPosition=site.Point.RelativeTo(origin,grade+.12f);
+            if(pad)BuildTowerPad(pad,site,node.localPosition.y,lowest-1);
+        }
+
+        // Four stone approaches line up with the different entrance widths.
+        // 32 plaza triangles and a two-triangle path to the road, 1,998 in all.
+        void BuildTowerPad(Mesh mesh,TownHome site,float top,float bottom)
+        {
+            vertices.Clear();colors.Clear();triangles.Clear();
+            const float outer=TownSimulation.TowerPad*.5f,inner=30;
+            Color granite=new(.51f,.54f,.55f),path=new(.69f,.69f,.66f),wall=new(.38f,.40f,.41f);
+            for(int i=0;i<4;i++)
+            {
+                var turn=Quaternion.Euler(0,90*i,0);
+                float door=i==0?10.5f:i==2?7.5f:4.5f;
+                Vector3 P(float x,float z,float y=0)=>turn*new Vector3(x,y,z);
+                Quad(P(-outer,outer),P(-door,outer),P(-door,inner),P(-inner,inner),granite);
+                Quad(P(-door,outer),P(door,outer),P(door,inner),P(-door,inner),path);
+                Quad(P(door,outer),P(outer,outer),P(inner,inner),P(door,inner),granite);
+                Quad(P(-outer,outer,bottom-top),P(outer,outer,bottom-top),P(outer,outer),P(-outer,outer),wall);
+            }
+            // The street can slope or curve across the entrance. Fit each
+            // end to its own sidewalk station, keeping the tower itself level.
+            if(map.Roads.Roads.TryGetValue(site.parcel.roadId,out var road))
+            {
+                var entry=road.Nearest(site.parcel.Access);
+                var local=Quaternion.Euler(0,-site.heading,0);
+                float side=Mathf.Sign((local*new Vector3(entry.Direction.x,0,entry.Direction.y)).x);
+                Vector3 Curb(float x)
+                {
+                    var at=road.At(entry.Distance+side*x);
+                    float offset=road.Profile.HalfWidth-.06f;
+                    float y=road.Profile.Elevation(at.Height,offset)+(road.Profile.Sidewalk>0?.13f:0);
+                    return local*at.Offset(-side*offset).RelativeTo(site.Point,y+.02f-top);
+                }
+                Quad(Curb(-4),Curb(4),new Vector3(5,0,outer),new Vector3(-5,0,outer),path);
+            }
+            mesh.Clear();
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(triangles,0);
         }
 
         // Metres in local space with +Z toward the street. Both layouts keep

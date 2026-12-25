@@ -8,17 +8,22 @@ namespace ProjectCounty.Foundation
         bool farmInspectorClosed;
         GUIStyle sliderThumb;
         float ContextToolsTop=>contextSettings.height>0?contextSettings.y:contextRow.y;
+        const int CityCellWidth=125,LandmarkCellWidth=168;
+        const int CityRowWidth=(int)CityTool.OneWorldTradeCenter*CityCellWidth+LandmarkCellWidth;
 
-        void LayoutContextTools(float w,float h)
+        void LayoutContextTools(float w,float zoomLeft)
         {
             // The visible strips are also the hit masks. Map space around them stays interactive.
-            float width=activeTab switch {2=>waterTool?524:282,3=>750,4=>388,MeasureTab=>280,_=>500};
-            contextRow=new Rect((w-width)*.5f,toolbar.y-37,width,32);
+            float width=activeTab switch {2=>waterTool?524:282,3=>CityRowWidth,4=>388,MeasureTab=>280,_=>500};
+            // Keep the last city button clear of the minimap controls on narrow screens.
+            float left=Mathf.Min((w-width)*.5f,zoomLeft-6-width);
+            contextRow=new Rect(left,toolbar.y-37,width,32);
             boundaryReservations.Add(contextRow);
             contextSettings=inspector=default;
+            if(activeTab==3&&cityTool==CityTool.OneWorldTradeCenter)return;
             if(activeTab==3&&cityTool==CityTool.Rural)
             {
-                contextSettings=new Rect(contextRow.x,contextRow.y-37,width,32);
+                contextSettings=new Rect((w-625)*.5f,contextRow.y-37,625,32);
                 boundaryReservations.Add(contextSettings);
                 return;
             }
@@ -146,6 +151,7 @@ namespace ProjectCounty.Foundation
             Tool(CityTool.Plaza,"Processing hub","Larger food processor in the same industrial chain");
             Tool(CityTool.Grocery,"Grocery store","Sells packaged food to households in its connected market; hires as demand rises");
             Tool(CityTool.Rural,"Rural homes","Place a home in the countryside or on the outskirts of town");
+            Tool(CityTool.OneWorldTradeCenter,"One World Trade Center","Place a landmark on clear, level land beside a local road  ·  84 × 84 m");
             if(cityTool==CityTool.Rural&&contextSettings.height>0)
             {
                 Frame(contextSettings);
@@ -183,7 +189,8 @@ namespace ProjectCounty.Foundation
             void Tool(CityTool tool,string label,string tip)
             {
                 bool active=cityTool==tool&&(tool!=CityTool.Directory||inspector.height>0);
-                if(!Segment(ToolCell((int)tool*125,125),label,active,tip:tip))return;
+                int width=tool==CityTool.OneWorldTradeCenter?LandmarkCellWidth:CityCellWidth;
+                if(!Segment(ToolCell((int)tool*CityCellWidth,width),label,active,tip:tip))return;
                 selectedBlockPoint=null;
                 SelectArea(null);
                 cityTool=tool;

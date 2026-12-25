@@ -927,6 +927,12 @@ The `.county.bak` files are the previous copies.
   blocks over 100 acres, and the overlay shows outlines only for regional
   blocks over 5 km wide or deep. The block survey allocates lots within
   existing roads. Cities plan new streets separately.
+- Choose **Cities → One World Trade Center** and hover over clear, level
+  ground beside a local street. Allow about 84 × 84 m for the property.
+  Click when the outline turns green to place the tower facing the road.
+  Press **Esc** to leave placement mode. Each landmark keeps its own lot
+  when saved. Cities never build it automatically, and it adds no jobs,
+  residents or housing demand.
 - Choose **Cities → Rural homes** and click beside a road in the countryside
   or on the outskirts of town. The side you click determines which side of the road the house
   occupies. Try **Roadside** for a short driveway, **Deep lot** for a

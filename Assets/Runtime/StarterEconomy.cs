@@ -102,6 +102,8 @@ namespace ProjectCounty.Foundation
 
             foreach(var site in workplaces)
             {
+                // Landmarks share the parcel and save format but have no market activity.
+                if(site.kind is not (IndustryKind.Factory or IndustryKind.Plaza or IndustryKind.Grocery))continue;
                 var market=Market(site.site.parcel.roadId);
                 if(market==null)continue;
                 sites.Add(site,market);

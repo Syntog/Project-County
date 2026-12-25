@@ -75,21 +75,22 @@ namespace ProjectCounty.Foundation
             boundaryReservations.Add(toolbar);
             inspector=default;
             float top=toolbar.y;
+            float miniWidth=Mathf.Clamp(Mathf.Round(w*.11f),146,186);
+            const int zoomOffset=35;
             if(!collapsed)
             {
                 if(activeTab==1){LayoutRoadTools(w);top=roadFormation.y;}
-                else {LayoutContextTools(w,h);top=ContextToolsTop;}
+                else {LayoutContextTools(w,w-Edge-miniWidth-zoomOffset);top=ContextToolsTop;}
             }
             statusRect=new Rect((w-statusWidth)*.5f,top-33,statusWidth,28);
             // Farm hover text must not suppress the map hit that caused it to appear.
             if(statusWidth>0&&(Time.unscaledTime<noticeUntil||editing||roadTool||waterTool||PlacingCityItem||Measuring))
                 boundaryReservations.Add(statusRect);
-            float miniWidth=Mathf.Clamp(Mathf.Round(w*.11f),146,186);
             float miniHeight=Mathf.Round(miniWidth/1.24f);
             navigation=miniExpanded?new Rect(w-Edge-456,top-44-306,456,306):
                 new Rect(w-Edge-miniWidth,h-Edge-miniHeight,miniWidth,miniHeight);
             overviewRect=new Rect(navigation.x+4,navigation.y+4,navigation.width-8,navigation.height-8);
-            zoomBar=new Rect(navigation.x-35,navigation.yMax-86,30,86);
+            zoomBar=new Rect(navigation.x-zoomOffset,navigation.yMax-86,30,86);
             boundaryReservations.Add(navigation);
             boundaryReservations.Add(zoomBar);
             if(overlaysOpen)LayoutOverlays(w,h);
