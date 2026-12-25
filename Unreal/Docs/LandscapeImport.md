@@ -1,20 +1,27 @@
 # Inspect a county as an Unreal Landscape
 
-## Playable Alpine Pass
+## Playable World Partition grid
 
-The game uses `/Game/County/AlpinePass`, its shared material and the matching
-external actors in `Content/__ExternalActors__/County/AlpinePass`. Keep those
-assets together. The native map covers 10 km centered at 132,000 m east and
-232,000 m north. Its first height row is the northern edge. Use **New map →
-Alpine pass** in the packaged game to travel there.
+The Windows game uses `/Game/County/AlpinePass`, its shared material and
+the external actors in `Content/__ExternalActors__/County/AlpinePass`.
+Keep these assets together. The editor template is a 10 km square centered
+at 132,000 m east and 232,000 m north. It defines the streaming grid for
+every county. At runtime the player projects the camera into this reference
+grid and fills the active Landscape proxies from the current world.
 
 ![Terrain controls and the World Partition count in the Windows game](Partition.png)
 
-In **Terrain → View & light**, watch the loaded count as you zoom toward a
-corner. The Windows test recorded 16 in the overview, 4 in the northwest,
-4 different cells in the southeast, and 16 after returning. A terrain edit
-returned control to the editable ground and retired all 16 native cells.
-These counts depend on the camera position and the area visible at that zoom.
+Open **Terrain → View & light** on any map. The counter shows the cells
+currently supplying native ground. On Alpine Pass the Windows test loaded
+16 at the overview, four in the northwest, four different cells in the
+southeast, and all 16 again on return. The brush and save reload kept all
+16. Survey colors use the editable mesh while the overlay is selected.
+
+The simulation samples from south to north. The client reverses those rows
+for Unreal and uses one shared height range across all cells in a window.
+Both sides of a shared edge use the same heights and normals. Edits change
+the simulation and the transient Landscape data. The cooked map remains
+unchanged. Export the current view to make a separate editor asset.
 
 Run **Build Native Landscape.cmd** to compile the editor module, validate
 the deterministic source and cook the map. On first generation the editor

@@ -828,7 +828,7 @@ void FCountyScene::SetCoverage(uint64 Coverage)
 {
     if(Covered==Coverage || !Ground.IsValid() || !Background.IsValid())return;
     const auto* Mesh=Ground->GetProcMeshSection(0);
-    if(Coverage && (!Mesh||Side!=505||Mesh->ProcVertexBuffer.Num()!=Side*Side))return;
+    if(Coverage && (!Mesh||(Side!=505 && Side!=169)||Mesh->ProcVertexBuffer.Num()!=Side*Side))return;
     Covered=Coverage;
     Ground->SetVisibility(Coverage==0);
     Ground->SetCollisionEnabled(Coverage?ECollisionEnabled::NoCollision:ECollisionEnabled::QueryOnly);
@@ -840,23 +840,24 @@ void FCountyScene::SetCoverage(uint64 Coverage)
 
     // Far-away components still need a horizon when World Partition unloads
     // them. The simulation runs south to north, the Landscape north to south.
-    // Use the full-resolution border of each 63-quad component so there is
-    // no missing row or T junction against the native height field.
+    // Each source edge is divided into 21 or 63 segments. The native grid
+    // subdivides these same linear edges without shifting their endpoints.
+    const int32 Quads=(Side-1)/8,Row=Quads+1;
     CountyLandscape::FGeometry Filler;
     for(int32 CY=0;CY<8;++CY)
     for(int32 CX=0;CX<8;++CX)
     {
         if(Coverage&(uint64(1)<<((7-CY)*8+CX)))continue;
         const int32 Start=Filler.Count();
-        for(int32 Y=0;Y<=63;++Y)
+        for(int32 Y=0;Y<=Quads;++Y)
         {
-            const int32 At=(CY*63+Y)*Side+CX*63;
-            Filler.Section.ProcVertexBuffer.Append(Mesh->ProcVertexBuffer.GetData()+At,64);
+            const int32 At=(CY*Quads+Y)*Side+CX*Quads;
+            Filler.Section.ProcVertexBuffer.Append(Mesh->ProcVertexBuffer.GetData()+At,Row);
             if(Y==0)continue;
-            for(int32 X=1;X<=63;++X)
+            for(int32 X=1;X<=Quads;++X)
             {
-                const int32 I=Start+Y*64+X;
-                Filler.Index(I-65,I-64,I);Filler.Index(I-65,I,I-1);
+                const int32 I=Start+Y*Row+X;
+                Filler.Index(I-Row-1,I-Row,I);Filler.Index(I-Row-1,I,I-1);
             }
         }
     }

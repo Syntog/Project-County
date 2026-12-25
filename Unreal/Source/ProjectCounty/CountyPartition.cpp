@@ -1,4 +1,8 @@
 #include "CountyGame.h"
+#include "CountyNativeCollision.h"
+#include "CountyNativeHeights.h"
+#include "Components/SceneComponent.h"
+#include "Misc/Crc.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
@@ -32,20 +36,61 @@ bool ACountyHUD::PartitionReady() const
         World->GetMapName().EndsWith(TEXT("AlpinePass"));
 }
 
+// The partition index is cooked once at a 10 km reference scale. Like
+// the camera, the Landscape lives in the current simulation window's
+// local coordinates. Reuse the actual streamed actors, never the old
+// elevation data, when the window moves to another part of the county.
+void ACountyHUD::PreparePartition()
+{
+    bNativeActive=bPartitionCounty && bNativeEnabled && County.NaturalView &&
+        (County.Grid==169 || County.Grid==505) && County.Span>0 &&
+        County.Heights.Num()==County.Grid*County.Grid;
+    if(!bNativeActive)return;
+    const uint32 Hash=FCrc::MemCrc32(County.Heights.GetData(),County.Heights.Num()*sizeof(float));
+    const double Spacing=County.Span*100./504.;
+    if(NativeHash==Hash && NativeSpacing==Spacing && !NativeSamples.IsEmpty())return;
+    NativeProxies.Reset();
+    NativeSpacing=Spacing;
+    NativeHash=Hash;
+    double Low=DBL_MAX,High=-DBL_MAX;
+    for(float H:County.Heights)
+    {
+        if(!FMath::IsFinite(H)){NativeSamples.Reset();bNativeActive=false;return;}
+        Low=FMath::Min(Low,double(H));
+        High=FMath::Max(High,double(H));
+    }
+    NativeOriginZ=(High+Low)*50.;
+    NativeUnit=FMath::Max(.1,(High-Low)*100./62000.);
+    NativeSamples.SetNumUninitialized(505*505);
+    // Simulation rows start in the south. Match the planar triangles used
+    // by picking and fill meshes, including their SW-to-NE diagonal.
+    const int32 N=County.Grid,Step=504/(N-1);
+    for(int32 Y=0;Y<=504;++Y)
+    for(int32 X=0;X<=504;++X)
+    {
+        const int32 I=FMath::Min(X/Step,N-2),J=FMath::Min(Y/Step,N-2);
+        const int32 Index=J*N+I;
+        const double A=double(X-I*Step)/Step,B=double(Y-J*Step)/Step;
+        const float* P=County.Heights.GetData()+Index;
+        const double H=A>=B?(1.-A)*P[0]+(A-B)*P[1]+B*P[N+1]:(1.-B)*P[0]+(B-A)*P[N]+A*P[N+1];
+        NativeSamples[(504-Y)*505+X]=uint16(FMath::Clamp(
+            FMath::RoundToInt((H*100.-NativeOriginZ)/NativeUnit)+32768,0,65535));
+    }
+}
+
 void ACountyHUD::UpdatePartition()
 {
     if(!bPartitionAvailable)return;
     auto* PC=Cast<ACountyPlayerController>(GetOwningPlayerController());
     if(!PC)return;
-    // A 505 by 505 display frame is supplied only for the ungraded Alpine
-    // tile. Outside it, or after a brush edit, restore editable ground.
-    bNativeActive=bPartitionCounty && bNativeEnabled && County.Ok && County.NaturalView &&
-        County.Network.IsEmpty() && !bReplay && County.Grid==505 && County.Span==10000 &&
-        County.CX==132000 && County.CY==232000 && County.Seed==AlpineRecipe();
-    PC->FocusLocation=GamePosition(Centre);
-    PC->FocusRadius=bNativeActive?float(FMath::Clamp(Span*86.,165000.,860000.)):0.f;
+    const double ReferenceScale=bNativeActive?10000./County.Span:1.;
+    PC->FocusLocation=FVector((Centre.X-County.CX)*100.*ReferenceScale,
+        (County.CY-Centre.Y)*100.*ReferenceScale,0.);
+    PC->FocusRadius=bNativeActive?float(FMath::Clamp(Span*86.*ReferenceScale,165000.,860000.)):0.f;
     ProxyCount=0;
     uint64 Mask=0;
+    for(auto It=NativeProxies.CreateIterator();It;++It)
+        if(!It->IsValid())It.RemoveCurrent();
     for(TActorIterator<ALandscapeStreamingProxy> It(GetWorld());It;++It)
     {
         ALandscapeStreamingProxy* Proxy=*It;
@@ -60,7 +105,34 @@ void ACountyHUD::UpdatePartition()
                 Bits|=uint64(1)<<(Base.Y/63*8+Base.X/63);
             }
         }
-        const bool Visible=Bits!=0 && Proxy->LandscapeComponents.Num()==4 && FMath::CountBits(Bits)==4;
+        bool Visible=Bits!=0 && Proxy->LandscapeComponents.Num()==4 && FMath::CountBits(Bits)==4;
+        if(Visible && !NativeProxies.Contains(Proxy))
+        {
+            // Only refresh a complete proxy. Its four components must agree
+            // before the matching pieces of the fallback surface are retired.
+            const FIntPoint Offset=Proxy->GetSectionBase();
+            const FVector Location((Offset.X-252)*NativeSpacing,(Offset.Y-252)*NativeSpacing,NativeOriginZ);
+            const FVector Scale(NativeSpacing,NativeSpacing,NativeUnit*128.);
+            auto* Root=Proxy->GetRootComponent();
+            if(!Root || Root->GetAttachParent())Visible=false;
+            else
+            {
+                const FTransform Transform(FQuat::Identity,Location,Scale);
+                if(!Transform.Equals(Proxy->GetActorTransform()))
+                {
+                    // Static Landscape components cannot use MoveComponent.
+                    // The local window is rebased atomically with replacement
+                    // render and physics data on the game thread.
+                    Root->SetRelativeTransform_Direct(Transform);
+                    Root->UpdateComponentToWorld(EUpdateTransformFlags::SkipPhysicsUpdate,ETeleportType::TeleportPhysics);
+                }
+                Proxy->SetActorEnableCollision(true);
+                Visible=CountyNativeCollision::Update(Proxy,NativeSamples) &&
+                    CountyNativeHeights::Update(Proxy,NativeSamples);
+                if(Visible)NativeProxies.Add(Proxy);
+            }
+        }
+        if(!Visible)NativeProxies.Remove(Proxy);
         if(Proxy->IsHidden()==Visible)Proxy->SetActorHiddenInGame(!Visible);
         if(Proxy->GetActorEnableCollision()!=Visible)Proxy->SetActorEnableCollision(Visible);
         if(Visible){Mask|=Bits;++ProxyCount;}
@@ -74,7 +146,8 @@ FString ACountyHUD::PartitionStatus() const
     if(!bPartitionAvailable)return TEXT("Editable terrain  /  map not cooked");
     if(!bPartitionCounty)return TEXT("Editable terrain");
     if(!bNativeActive)return TEXT("Editable terrain  /  live simulation");
-    return FString::Printf(TEXT("World Partition  /  %d of 16 loaded"),ProxyCount);
+    if(!ProxyCount)return TEXT("World Partition  /  awaiting cells");
+    return FString::Printf(TEXT("World Partition  /  %d cells  /  %.1f km"),ProxyCount,County.Span*.001);
 }
 
 // Runs only in an isolated --test player directory. Require actual spatial
@@ -97,13 +170,17 @@ void ACountyHUD::TestPartition()
         FScreenshotRequest::RequestScreenshot(Dir/File,false,false);
         TestWait=Elapsed+.8;
     };
-    auto Probe=[&]()
+    auto Probe=[&](double Tolerance=1000.)
     {
         const FVector Target=GamePosition(Centre);
         FHitResult Hit;
-        if(!GetWorld()->LineTraceSingleByChannel(Hit,Target+FVector(0,0,700000),Target-FVector(0,0,700000),ECC_Visibility)
-            || !Cast<ALandscapeStreamingProxy>(Hit.GetActor()))return false;
-        return FMath::Abs(Target.Z-Hit.ImpactPoint.Z)<1000.;
+        const bool Found=GetWorld()->LineTraceSingleByChannel(Hit,Target+FVector(0,0,1500000),
+            Target-FVector(0,0,1500000),ECC_Visibility) && Cast<ALandscapeStreamingProxy>(Hit.GetActor());
+        const FString Row=FString::Printf(TEXT("%d at %.2f %.2f width %.2f grid %d terrain %.4f collision %.4f native %d\n"),
+            TestPhase,Centre.X,Centre.Y,County.Span,County.Grid,Target.Z*.01,Hit.ImpactPoint.Z*.01,Found?1:0);
+        FFileHelper::SaveStringToFile(Row,*(Dir/TEXT("elevations.txt")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
+            &IFileManager::Get(),FILEWRITE_Append);
+        return Found && FMath::Abs(Target.Z-Hit.ImpactPoint.Z)<Tolerance;
     };
     auto Record=[&](const TCHAR* Step)
     {
@@ -148,15 +225,66 @@ void ACountyHUD::TestPartition()
         Overlay.Empty();Action(TEXT("view"));break;
     case 13:
         if(!Settled||NativeCoverage!=MAX_uint64)return;
+        TestGround=Landscape.Height(Centre.X,Centre.Y);
         Point=Centre;Action(TEXT("raise"));break;
     case 14:
-        if(bNativeActive || NativeCoverage || County.Grid!=129){Fail(TEXT("Brush did not hand off to editable terrain."));return;}
+        if(!Settled)return;
+        if(!bNativeActive || NativeCoverage!=MAX_uint64 || County.Grid!=505 ||
+            Landscape.Height(Centre.X,Centre.Y)<=TestGround+.01 || !Probe(10.))
+            {Fail(TEXT("Native collision did not follow the brush."));return;}
+        TestGround=Landscape.Height(Centre.X,Centre.Y);
         Action(TEXT("save"),TEXT(""),0,TEXT("EditedTest"));break;
     case 15:Action(TEXT("load"),TEXT(""),0,TEXT("EditedTest"));break;
+    case 16:
+        if(!Settled || NativeCoverage!=MAX_uint64)return;
+        if(!bNativeActive || FMath::Abs(Landscape.Height(Centre.X,Centre.Y)-TestGround)>.01 || !Probe(10.))
+            {Fail(FString::Printf(TEXT("Sculpted ground changed from %.3f to %.3f on reload."),
+                TestGround,Landscape.Height(Centre.X,Centre.Y)));return;}
+        Record(TEXT("edited"));
+        AlpineVista(2);TestWait=Elapsed+.8;break;
+    case 17:
+        if(!Settled || !ProxyCount)return;
+        if(!bNativeActive || County.Grid!=169 || County.CX<700000 || !Probe(100.))
+            {Fail(TEXT("Native ground missing at High Lakes."));return;}
+        Record(TEXT("lakes"));Capture(TEXT("HighLakes.png"));break;
+    case 18:case 20:case 22:case 24:
+    {
+        const int32 Corner=(TestPhase-18)/2;
+        Span=1024;Tilt=47;
+        Centre=FVector2D(Corner&1?County.Extent-512:512,Corner&2?County.Extent-512:512);
+        Action(TEXT("view"));TestWait=Elapsed+.6;break;
+    }
+    case 19:case 21:case 23:case 25:
+    {
+        if(!Settled || !ProxyCount)return;
+        const TCHAR* Edge[]={TEXT("mapSW"),TEXT("mapSE"),TEXT("mapNW"),TEXT("mapNE")};
+        const int32 Corner=(TestPhase-19)/2;
+        if(!bNativeActive || County.Grid!=169 || County.Span!=1536 ||
+            FMath::Abs(County.CX-Centre.X)!=256 || FMath::Abs(County.CY-Centre.Y)!=256 || !Probe(15.))
+            {Fail(FString(TEXT("Map edge collision failed at "))+Edge[Corner]);return;}
+        Record(Edge[Corner]);break;
+    }
+    case 26:
+        Span=County.Extent;Centre=FVector2D(Span*.5,Span*.5);Tilt=89;
+        Action(TEXT("view"));TestWait=Elapsed+.8;break;
+    case 27:
+        if(!Settled || NativeCoverage!=MAX_uint64)return;
+        if(!bNativeActive || County.Span!=County.Extent || !Probe(20.))
+            {Fail(TEXT("Full map landscape failed."));return;}
+        Record(TEXT("full"));Capture(TEXT("FullMap.png"));break;
+    case 28:Action(TEXT("new"),TEXT("starter"));break;
+    case 29:
+        if(!Settled || !ProxyCount)return;
+        if(!bNativeActive || County.Roads<1 || !Probe(20.))
+            {Fail(TEXT("Roaded county did not activate native ground."));return;}
+        Record(TEXT("town"));
+        First=Centre+FVector2D(-300,160);Point=Centre+FVector2D(300,160);bFirst=true;
+        Action(TEXT("road"),TEXT("5"));bFirst=false;break;
     default:
         if(!Settled)return;
-        if(bNativeActive||NativeCoverage||County.Grid!=129){Fail(TEXT("Sculpted ground was replaced."));return;}
-        Record(TEXT("edited"));
+        if(!bNativeActive || !ProxyCount || County.Roads<5 || !Probe(20.))
+            {Fail(TEXT("Road building lost native collision."));return;}
+        Record(TEXT("road"));
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
             County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("partition.txt")));
         FPlatformMisc::RequestExit(false);return;

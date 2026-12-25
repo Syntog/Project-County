@@ -20,7 +20,7 @@ The eight generated landscapes cover 500 × 500 miles. **Land settings** adjusts
 eleven features. A complete PCW world code overrides the individual controls.
 Cedar Works and Classic are fixed maps.
 
-## Phase 2 terrain preview
+## Phase 2 terrain and streaming
 
 In Cedar Works, zoom out to about 2.7 km and orbit toward the horizon to
 see the surrounding woodland. Zoom back in on the main street to inspect
@@ -39,31 +39,36 @@ original starting valley. **Tab** hides the interface.
 
 ![Morning in Alpine Pass](Docs/Highlands.png)
 
-Open **Terrain → View & light** and look for **World Partition** above
-the export buttons. Zoom in and pan toward a corner of the pass. The
-counter changes as Unreal loads the landscape around the camera.
-**Use editable terrain** switches to the live mesh. **Use native Landscape**
-turns the automatic switch back on for eligible views.
+Open **Terrain → View & light** on any map. **World Partition** shows
+the number of loaded cells and the width of the current terrain window.
+Use the minimap to travel across the county. Zoom in to see finer ground.
+Roads and brush strokes update the native Landscape, including collision.
+Saves keep your actual camera position, zoom and edits.
 
-The first overlook uses a 10 × 10 km native Unreal Landscape with 64
-components in 16 streaming cells. Its sample spacing is about 19.84 m.
-The three other overlooks, the country beyond the pass and all other map
-presets use the editable mesh. The simulation keeps running across the
-boundary. A road or terrain edit switches the county to editable ground
-so a baked surface cannot cover changes. An unmodified save can return
-to native terrain. Loading an edited save preserves the changes.
+Unreal streams up to 16 cells containing 64 Landscape components. The
+simulation supplies fresh heights as the camera moves. A window can cover
+the entire 500 × 500 mile map at overview scale or a small part of town.
+Panning by a short distance reuses the same samples. At the first Alpine
+overlook the original 10 km reference grid stays in use until the view
+leaves its bounds or zooms below 1 km.
 
-**Terrain → View & light** works on existing counties too. Day, Morning and
-Dusk change sunlight, shadows and haze without advancing the simulation.
-The detail controls below apply to editable ground. Native components use
-Unreal's landscape detail system. Your edits and save data keep the same
-physical scale.
+![Terrain at High Lakes on a streamed window](Docs/HighLakes.png)
 
-| Detail | Ground image | Terrain grid | Best use |
+The editable mesh fills the distance and any cells still loading. Survey
+overlays use it to display their colors. Clear the overlay to see native
+ground again. **Use editable terrain** and **Use native Landscape** let
+you switch surfaces manually without changing the simulation.
+
+Day, Morning and Dusk change sunlight, shadows and haze without advancing
+the simulation. All native windows share a 505 × 505 vertex grid. Light
+and High subdivide the sampled triangles to fit that grid. Ultra samples
+every vertex, as does the original Alpine reference view.
+
+| Detail | Mesh texture | Native source samples | Editable mesh samples |
 | --- | --- | --- | --- |
-| Light | 1024 × 1024 | 129 × 129 | Moving around quickly |
-| High (default) | 2048 × 2048 | 129 × 129 | Towns and ordinary play |
-| Ultra | 2048 × 2048 | 257 × 257 | Examining slopes, riverbanks and grading |
+| Light | 1024 × 1024 | 169 × 169 | 129 × 129 |
+| High (default) | 2048 × 2048 | 169 × 169 | 129 × 129 |
+| Ultra | 2048 × 2048 | 505 × 505 | 257 × 257 |
 
 ![Town streets and woodland in Cedar Works](Docs/Street.png)
 
@@ -211,8 +216,10 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
 
 - `Source/ProjectCounty` contains the C++ game mode, camera, HUD, picking,
   procedural geometry, view cache and simulation connection. A player controller
-  supplies a 2D streaming source at the camera target. At each loaded component,
-  the renderer retires the matching procedural triangles. Outside the active
+  maps the camera target to a 2D streaming source in the cooked grid. Each
+  proxy receives matching transient height and normal textures and a new
+  Chaos heightfield. The renderer retires the corresponding procedural
+  triangles once the whole proxy is ready. Outside the active
   cells, the terrain grid and distant bands fill in the view. World Partition
   streams Landscape actors. Roads, water, trees, and simulation data still
   come from the live model.
@@ -254,8 +261,8 @@ The script builds the editor module, checks the height source, reuses or creates
 Alpine Pass and cooks the map with its streaming cells. It leaves the player
 package alone. Then `Build.ps1 -Step Stage` uses the newest successful
 partition cook, or an explicit `-NativeCook` path. The stage uses Alpine Pass
-as its persistent world and boots into Cedar Works with the streaming source
-disabled. **Cook Native Content.cmd** remains the Entry-only diagnostic path.
+as its persistent world and streams Cedar Works on startup.
+**Cook Native Content.cmd** remains the Entry-only diagnostic path.
 
 The optional `Archive` step invokes UAT for a conventional .pak archive. It requires
 a writable engine intermediate directory and a locally installed .NET 10 runtime.
@@ -301,12 +308,12 @@ a 505 × 505 heightmap, verifies its scale and elevations, and switches from
 the slope overlay back to textured terrain. Add `-SkipTour` to skip the
 regional tour while iterating on those views.
 
-The partition check requires a cooked native map. It verifies overview coverage,
-two different sets of loaded components at opposite corners, collision with
-real Landscape proxies, clock and save state, full coverage on return, and
-the handoff to editable terrain through a brush stroke and a reload. Inspect
-`Partition\Saved\CountyTests\cells.txt` in the gameplay results for counts
-and a 64-bit component mask at each stop.
+The partition check uses a cooked native map. It verifies streaming across
+the pass, a brush edit and reload, High Lakes, all four world corners,
+the full world, and a new road in Cedar Works. Inspect
+`Partition\Saved\CountyTests\cells.txt` for the 64-bit component masks and
+`elevations.txt` for the live terrain height and the hit on the native
+collision surface in metres.
 
 For a camera comparison, pass <code>-UnityCapture</code> with a Unity debug ZIP
 from the world code of the **first** supplied Unity save. The test extracts

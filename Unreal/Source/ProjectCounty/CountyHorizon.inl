@@ -138,7 +138,7 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
     }
     // Native LOD edges can be a few metres below the fixed simulation
     // samples. Close the inside of the distant ring at those silhouettes.
-    if(bBuildLand && F.Grid==505)
+    if(bBuildLand && (F.Grid==505 || F.Grid==169))
     {
         const int32 Start=Land.Count();
         for(int32 I=0;I<Boundary;++I)

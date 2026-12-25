@@ -133,7 +133,7 @@ namespace GroundDetail
             S.Rock=Smooth((Slope-.019f)*7.f);
             S.Beach=Smooth((2.6f-H)*.48f);
             S.Alpine=Smooth((H-1430.f)/780.f);
-            if(N==505)
+            if(N==505 || N==169)
             {
                 // Match the cooked material's elevation and slope response
                 // in the distant rings and in unloaded Landscape components.

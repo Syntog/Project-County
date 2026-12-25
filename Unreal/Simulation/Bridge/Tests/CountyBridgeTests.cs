@@ -121,6 +121,18 @@ try
         var created=Send(new(){action="new",kind=kind,seed="360183",span=5600});
         Require(created.seed.StartsWith("PCW20-"+kind+"-360183")&&created.extent==804672,"Generated "+kind);
         Console.WriteLine($"{kind}: {created.seed}, elevations {created.heights.Min():N1} to {created.heights.Max():N1} m");
+        if(!args.Contains("--landscapes"))continue;
+        // Visit the opposite quadrant. Send already checks every height and water sample for finiteness.
+        double east=created.cx<created.extent*.5?600000:200000;
+        double north=created.cy<created.extent*.5?600000:200000;
+        var distant=Send(new(){action="view",partition=true,cx=east,cy=north,span=24000});
+        Require(distant.naturalView&&distant.seed==created.seed&&distant.grid==169&&distant.heights.Length>0&&
+            Math.Max(Math.Abs(distant.cx-east),Math.Abs(distant.cy-north))+12000<=distant.span*.5,
+            $"Missing distant native terrain for {kind}");
+        var panned=Send(new(){action="view",partition=true,cx=east+2,cy=north+2,span=24000});
+        Require(panned.cx==distant.cx&&panned.cy==distant.cy&&panned.span==distant.span&&
+            ReferenceEquals(panned.heights,distant.heights),$"Unstable native terrain window for {kind}");
+        Send(new(){action="view",cx=created.cx,cy=created.cy,span=created.span});
     }
 
     var migration=Send(new(){action="save",name="Migration"});

@@ -19,28 +19,51 @@ public sealed partial class CountyController
             Math.Min(a.Z,b.Z)<=North&&Math.Max(a.Z,b.Z)>=South;
     }
 
-    void Capture(Snapshot output,Order o)
+    // The camera remains in the player's coordinates. Only the sampled frame
+    // is snapped, so a save, export or network update never inherits its origin.
+    (double x,double z,double width,int grid) DisplayWindow(Order o,string mode)
     {
         var extent=Map.ExtentMetres;
         var span=Math.Clamp(game.Span,28,extent);
         double radius=span*.5;
         var cx=Math.Clamp(game.Focus.X,radius,extent-radius);
         var cy=Math.Clamp(game.Focus.Z,radius,extent-radius);
-        game.Focus=new MapPoint(cx,cy);
-        // Only the display sampling window is anchored to the cooked Landscape.
-        // Save, export and inspection still use the player's real focus and zoom.
-        bool anchored=o.partition && Map.EditCount==0 && Map.Roads.Roads.Count==0 &&
-            !Session.IsGuest && !Session.IsHost && string.IsNullOrEmpty(o.overlay) &&
-            Map.World?.Recipe.Code=="PCW20-MT-360183-50-50-50-50-A085067050050050050050" &&
-            span<=10000 && Math.Max(Math.Abs(cx-132000),Math.Abs(cy-232000))+
-                Math.Min(radius,3500)<=5000.01;
-        if(anchored){cx=132000;cy=232000;radius=5000;span=10000;}
+        if(!o.partition || mode.Length!=0 || o.action is "new" or "load" or "disconnect")
+            return (cx,cy,span,Math.Clamp(o.grid>0?o.grid:129,2,513));
+
+        // Keep the original Alpine overlook and both corner cameras on the
+        // baked lattice. Terrain() still samples live grades and brush edits.
+        if(span is >=1000 and <=10000 &&
+           Map.World?.Recipe.Code=="PCW20-MT-360183-50-50-50-50-A085067050050050050050" &&
+           Math.Max(Math.Abs(cx-132000),Math.Abs(cy-232000))+radius<=5000.01)
+            return (132000,232000,10000,505);
+
+        // Four zoom bands per octave. A quarter-frame step shifts the
+        // lattice by exactly two of the eight Landscape components. Even
+        // halfway between centers the camera fits inside the sampled area.
+        double quantum=Math.ScaleB(1,Math.ILogB(span)-2);
+        double width=Math.Min(extent,1.5*Math.Ceiling(span/quantum)*quantum);
+        double stride=width*.25,half=width*.5;
+        double Snap(double value)=>Math.Clamp(Math.Round(value/stride)*stride,half,extent-half);
+        return (Snap(cx),Snap(cy),width,o.grid>200?505:169);
+    }
+
+    void Capture(Snapshot output,Order o)
+    {
+        string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
+        mode=(mode??"").ToLowerInvariant();
+        var (cx,cy,span,grid)=DisplayWindow(o,mode);
+        double radius=span*.5;
         var window=new Window(cx-radius,cy-radius,cx+radius,cy+radius);
-        output.cx=cx;output.cy=cy;output.span=span;output.extent=extent;
+        output.cx=cx;output.cy=cy;output.span=span;output.extent=Map.ExtentMetres;
+        output.cameraSpan=Math.Clamp(game.Span,28,output.extent);
+        double margin=output.cameraSpan*.5;
+        output.cameraX=Math.Clamp(game.Focus.X,margin,output.extent-margin);
+        output.cameraY=Math.Clamp(game.Focus.Z,margin,output.extent-margin);
         output.yaw=game.Yaw;output.pitch=game.Pitch;
         output.network=Session.IsHost?$"Host | {Session.Port} | {Session.Players}/8":
             Session.IsGuest?"Guest | "+Session.Status:"";
-        output.grid=anchored?505:Math.Clamp(o.grid>0?o.grid:129,2,513);
+        output.grid=grid;
         output.seconds=game.Seconds;
         output.towns=Map.Towns.Towns.Count;
         output.farms=Map.Farms.Farms.Count;
@@ -61,8 +84,6 @@ public sealed partial class CountyController
             surveyedAt=game.Seconds;
         }
         output.detail=lastDetail;
-        string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
-        mode=(mode??"").ToLowerInvariant();
         Terrain(output,window,mode);
         output.naturalView=mode.Length==0;
         if(o.horizon)Horizon(output);
@@ -82,7 +103,7 @@ public sealed partial class CountyController
                 output.detail=planSummary;
             }
         }
-        if(!analysis&&span<=16000)Forest(output.shapes,window,span);
+        if(!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
     }
 
     void Terrain(Snapshot s,Window area,string mode)
@@ -94,7 +115,9 @@ public sealed partial class CountyController
         if(renew)
         {
             heights=new float[n*n];colors=new int[n*n];
-            var sampled=new Dictionary<long,float>(n*n,TerrainMap.SampleKeys);
+            // At regional zoom adjacent vertices share no source samples.
+            // Avoid retaining a million one-use dictionary entries on Ultra.
+            var sampled=step<2*TerrainMap.Spacing?new Dictionary<long,float>(n*n,TerrainMap.SampleKeys):null;
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {

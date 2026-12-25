@@ -10,6 +10,7 @@
 
 class ACameraActor;
 class UTexture2D;
+class ALandscapeStreamingProxy;
 
 UCLASS()
 class ACountyPlayerController : public APlayerController
@@ -109,6 +110,13 @@ private:
     bool bNativeActive=false;
     int32 ProxyCount=0;
     uint64 NativeCoverage=0,FirstCoverage=0;
+    FVector2D LastCameraRequest=FVector2D::ZeroVector;
+    TArray<uint16> NativeSamples;
+    TSet<TWeakObjectPtr<ALandscapeStreamingProxy>> NativeProxies;
+    double NativeSpacing=0,NativeUnit=0,NativeOriginZ=0;
+    uint32 NativeHash=0;
+    double TestGround=0;
+    void PreparePartition();
     void UpdatePartition();
     void TestPartition();
     bool PartitionReady() const;

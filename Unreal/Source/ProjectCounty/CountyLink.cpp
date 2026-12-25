@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435502) return false;
+        if (Magic!=0x4D435503) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R](FString& Text)
         {
@@ -26,6 +26,10 @@ namespace
         Out.Ok=Flag(); Out.AutoFarms=Flag(); Out.Rural=Flag();
         Str(Out.Status); Str(Out.Detail); Str(Out.Seed); Str(Out.Name); Str(Out.Region);
         R<<Out.CX<<Out.CY<<Out.Span<<Out.Extent<<Out.Seconds<<Out.Yaw<<Out.Pitch;
+        R<<Out.CameraX<<Out.CameraY<<Out.CameraSpan;
+        if(R.IsError() || !FMath::IsFinite(Out.CameraX) || !FMath::IsFinite(Out.CameraY) ||
+            !FMath::IsFinite(Out.CameraSpan) || Out.CameraSpan<0 || Out.CameraSpan>Out.Extent ||
+            Out.CameraX<0 || Out.CameraX>Out.Extent || Out.CameraY<0 || Out.CameraY>Out.Extent)return false;
         Str(Out.Network);
         R<<Out.Population<<Out.Jobs<<Out.Towns<<Out.Farms<<Out.Roads;
         int32 Saves=0; R<<Saves;

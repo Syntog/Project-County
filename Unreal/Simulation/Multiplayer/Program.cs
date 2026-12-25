@@ -185,13 +185,14 @@ sealed class Player:IDisposable
                 if(count<0||count>65536)throw new InvalidDataException("Invalid string in host frame.");
                 return Encoding.UTF8.GetString(r.ReadBytes(count));
             }
-            if(r.ReadInt32()!=0x4D435502)throw new InvalidDataException("Unexpected host protocol.");
+            if(r.ReadInt32()!=0x4D435503)throw new InvalidDataException("Unexpected host protocol.");
             bool accepted=r.ReadBoolean();
             r.ReadBoolean();r.ReadBoolean();
             string status=ReadText();ReadText();
             string code=ReadText(),title=ReadText();ReadText();
-            double focusX=r.ReadDouble(),focusY=r.ReadDouble();r.ReadDouble();r.ReadDouble();
+            r.BaseStream.Seek(4*sizeof(double),SeekOrigin.Current); // Display window and world extent
             double time=r.ReadDouble();r.ReadDouble();r.ReadDouble();
+            double focusX=r.ReadDouble(),focusY=r.ReadDouble();r.ReadDouble();
             string network=ReadText();
             int population=r.ReadInt32(),jobs=r.ReadInt32(),towns=r.ReadInt32(),farms=r.ReadInt32(),roads=r.ReadInt32();
             int saves=r.ReadInt32();

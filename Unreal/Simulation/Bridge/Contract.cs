@@ -25,6 +25,8 @@ namespace ProjectCounty.Foundation
         public bool ok=true,autofarms,rural;
         public string status="",detail="",seed="",name="",region="",network="";
         public double cx,cy,span,extent,seconds,yaw,pitch;
+        // The native frame may cover more land than the player's view.
+        public double cameraX,cameraY,cameraSpan;
         public int grid,population,jobs,towns,farms,roads;
         public string[] saves=[];
         public float[] heights=[],water=[];

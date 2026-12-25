@@ -42,11 +42,13 @@ void Send(Snapshot s)
 {
     using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
     {
-        w.Write(0x4D435502);
+        w.Write(0x4D435503);
         w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
         Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
         w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
-        w.Write(s.yaw); w.Write(s.pitch); Text(w,s.network);
+        w.Write(s.yaw); w.Write(s.pitch);
+        w.Write(s.cameraX); w.Write(s.cameraY); w.Write(s.cameraSpan);
+        Text(w,s.network);
         w.Write(s.population); w.Write(s.jobs); w.Write(s.towns); w.Write(s.farms); w.Write(s.roads);
         w.Write(s.saves.Length);
         foreach(string name in s.saves) Text(w,name);

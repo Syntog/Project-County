@@ -59,7 +59,7 @@ void ACountyHUD::TerrainSettings()
         {
             bNativeEnabled=!bNativeEnabled;
             bView=true;
-            Message=bNativeEnabled?TEXT("Native Landscape is available in the unmodified Alpine Pass square."):
+            Message=bNativeEnabled?TEXT("Native Landscape follows the camera and updates after edits."):
                 TEXT("Editable terrain follows your camera.");
         }
         Label(TEXT("Export this view as a 505 x 505 tile."),26,429,12,Muted,245);
@@ -103,7 +103,7 @@ void ACountyHUD::TestTerrain()
         SwitchPanel(3);Span=2700;Tilt=21;Heading=0;Action(TEXT("view"));break;
     case 1:
         if(!Landscape.HasGroundMaps() || County.HorizonHeights.Num()!=FCountyFrame::HorizonSamples ||
-            County.Grid!=129||County.Shapes.Num()<1200){Fail(TEXT("Missing terrain textures, distant terrain or forest."));break;}
+            County.Grid!=(bPartitionAvailable?169:129)||County.Shapes.Num()<1200){Fail(TEXT("Missing terrain textures, distant terrain or forest."));break;}
         TestWait=Elapsed+.8;break;
     case 2: Capture(TEXT("CedarVista.png"));break;
     case 3: bHidden=true;Light(1);break;
@@ -114,7 +114,7 @@ void ACountyHUD::TestTerrain()
         Light(0);DetailPreset=2;Span=465;Tilt=36;Heading=-64;
         Centre=Origin+FVector2D(70,0);Action(TEXT("view"));break;
     case 8:
-        if(County.Grid!=257){Fail(TEXT("Ultra detail failed."));break;}
+        if(County.Grid!=(bPartitionAvailable?505:257)){Fail(TEXT("Ultra detail failed."));break;}
         Capture(TEXT("Street.png"));break;
     case 9:
         DetailPreset=1;Action(TEXT("new"),TEXT("alpine"));break;

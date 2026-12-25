@@ -14,6 +14,7 @@ struct FCountyFrame
     FString Status, Detail, Seed, Name, Region, Network;
     double Yaw=-90,Pitch=54;
     double CX=0,CY=0,Span=0,Extent=0,Seconds=0;
+    double CameraX=0,CameraY=0,CameraSpan=0;
     int32 Grid=0,Population=0,Jobs=0,Towns=0,Farms=0,Roads=0;
     TArray<FString> Saves;
     TArray<float> Heights,Water;

@@ -65,7 +65,7 @@ public sealed partial class CountyController
     // its rendered triangle so a coarse hill never leaves floating trees.
     float[] HorizonGroves(Snapshot s)
     {
-        if(s.span>16000)return [];
+        if(s.span>((s.grid is 169 or 505)?26000:16000))return [];
         int stride=1;
         while(s.span/(8.5*stride)>58)stride*=2;
         double spacing=8.5*stride,reach=1.55*s.span;

@@ -36,7 +36,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'
         $result='partition.txt'
-        $captures=@('Native','Northwest','Southeast')
+        $captures=@('Native','Northwest','Southeast','HighLakes','FullMap')
     }
     if($name -eq 'Terrain'){
         $mode='-CountyTerrainTest'
@@ -162,12 +162,19 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     }
     if($name -eq 'Partition'){
         $rows=@(Get-Content -LiteralPath "$screens\cells.txt")
-        if($rows.Count -ne 5 -or $rows[0] -ne 'overview 16 ffffffffffffffff' -or
+        if($rows.Count -ne 13 -or $rows[0] -ne 'overview 16 ffffffffffffffff' -or
             $rows[1] -notmatch '^northwest ([1-9]|1[0-5]) [a-f0-9]{16}$' -or
             $rows[2] -notmatch '^southeast ([1-9]|1[0-5]) [a-f0-9]{16}$' -or
             $rows[1].Split(' ')[2] -eq $rows[2].Split(' ')[2] -or
-            $rows[3] -ne 'return 16 ffffffffffffffff' -or $rows[4] -ne 'edited 0 0000000000000000'){
+            $rows[3] -ne 'return 16 ffffffffffffffff' -or $rows[4] -ne 'edited 16 ffffffffffffffff' -or
+            $rows[10] -ne 'full 16 ffffffffffffffff'){
             throw 'Native cell coverage did not change and recover as expected.'
+        }
+        $steps='lakes','mapSW','mapSE','mapNW','mapNE','full','town','road'
+        for($i=0;$i -lt $steps.Count;$i++){
+            if($rows[$i+5] -notmatch ('^'+$steps[$i]+' ([1-9]|1[0-6]) [a-f0-9]{16}$')){
+                throw "Missing streamed terrain at $($steps[$i])"
+            }
         }
         foreach($row in $rows){Write-Host $row}
     }

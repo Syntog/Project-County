@@ -80,9 +80,10 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     }
     O.Yaw=Heading; O.Pitch=Tilt;
     O.Grid=DetailPreset==2?257:129;
+    // The reset response initializes the camera before requesting a window.
     O.Partition=bPartitionCounty && bNativeEnabled && !bReplay &&
-        (ActionName==TEXT("view")||ActionName==TEXT("tick")||ActionName==TEXT("inspect")||
-         ActionName==TEXT("heightmap")||ActionName==TEXT("save"));
+        ActionName!=TEXT("new") && ActionName!=TEXT("load") &&
+        ActionName!=TEXT("join") && ActionName!=TEXT("disconnect");
     if(ActionName==TEXT("tick")) { O.Dt=Value; O.Value=Speed; }
     if(ActionName==TEXT("new")||ActionName==TEXT("load"))
     {
@@ -205,11 +206,11 @@ void ACountyHUD::Pump(float Dt)
             if(Reset)
             {
                 Lab.ResetSelection(); bLevel=false; SurveyPage=0; bLabPaused=false;
-                bPartitionCounty=bPartitionAvailable && County.Seed==AlpineRecipe() &&
-                    ((Finished==TEXT("new") && bOpeningAlpine)||Finished==TEXT("load"));
+                bPartitionCounty=bPartitionAvailable;
                 bNativeEnabled=true;
-                Origin=Centre=FVector2D(County.CX,County.CY);
-                Span=InitialSpan=County.Span;
+                Origin=Centre=FVector2D(County.CameraX,County.CameraY);
+                LastCameraRequest=Centre;
+                Span=InitialSpan=County.CameraSpan;
                 Heading=Finished==TEXT("load")?County.Yaw:-90;
                 Tilt=Finished==TEXT("load")?FMath::Clamp(County.Pitch,21.,89.):54;
                 bReady=true; bFirst=false; bView=false;
@@ -220,11 +221,11 @@ void ACountyHUD::Pump(float Dt)
                     LightPreset=1;Landscape.SetSun(1);
                     AlpineVista(0);
                 }
+                else if(bPartitionCounty)Action(TEXT("view"));
                 if(Finished==TEXT("load") && County.Ok)
                 {
                     // Never carry a read-only import label over to a writable save.
                     Speed=0; TicksDue=0;
-                    if(bPartitionCounty)Action(TEXT("view"));
                     if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
                     {
                         Slot.Empty();
@@ -234,10 +235,12 @@ void ACountyHUD::Pump(float Dt)
             }
             if(bReviewFrame)
             {
-                Centre=FVector2D(County.CX,County.CY); Span=County.Span; Heading=County.Yaw; Tilt=County.Pitch;
+                LastCameraRequest=Centre=FVector2D(County.CameraX,County.CameraY);
+                Span=County.CameraSpan; Heading=County.Yaw; Tilt=County.Pitch;
                 Panel=10; bView=false;
             }
             Landscape.Apply(County);
+            PreparePartition();
             UpdatePartition();
             SetView();
         }
@@ -270,6 +273,8 @@ void ACountyHUD::Pump(float Dt)
     {
         if(Link.Dispatch(Queue[0]))
         {
+            if(Queue[0].Action==TEXT("view") || Queue[0].Action==TEXT("tick"))
+                LastCameraRequest=FVector2D(Queue[0].CX,Queue[0].CY);
             LastRequest=Elapsed;
             if(Queue[0].Action==TEXT("tick"))LastTick=Elapsed;
         }
@@ -394,12 +399,9 @@ void ACountyHUD::MoveView(double Dt)
     const double R=.5*Span;
     Centre.X=FMath::Clamp(Centre.X,R,County.Extent-R);
     Centre.Y=FMath::Clamp(Centre.Y,R,County.Extent-R);
-    if(bNativeActive)
-    {
-        if(Span>10000. || FMath::Max(FMath::Abs(Centre.X-132000.),FMath::Abs(Centre.Y-232000.))+
-            FMath::Min(Span*.5,3500.)>5000.01)bView=true;
-    }
-    else if(FVector2D::Distance(Centre,FVector2D(County.CX,County.CY))>Span*.125)bView=true;
+    // Native tiles are snapped to a lattice. Compare to the last requested
+    // camera, otherwise an idle view near a tile edge would refresh forever.
+    if(FVector2D::Distance(Centre,LastCameraRequest)>Span*.125)bView=true;
     SetView();
     FVector Eye,Dir;
     bMapHit=false;
@@ -436,6 +438,8 @@ void ACountyHUD::RunTest()
     const FString Dir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
     if(!Link.Issue.IsEmpty() || Elapsed>180 || TestPhase<0)
     {
+        if(bPartitionTest && TestPhase>=0)
+            Message=FString::Printf(TEXT("Partition step %d, grid %d, %d proxies. "),TestPhase,County.Grid,ProxyCount)+Message;
         IFileManager::Get().MakeDirectory(*Dir,true);
         FFileHelper::SaveStringToFile(TEXT("FAIL ")+Message+Link.Issue,*(Dir/TEXT("result.txt")));
         FPlatformMisc::RequestExit(false);
@@ -526,8 +530,9 @@ void ACountyHUD::RunTest()
             Action(TEXT("view"),Overlay);
             break;
         case 10:
-            if(!MiniMap || OverviewRoads!=County.Roads || FMath::Abs(County.CX/County.Extent-.625)>1.e-6 ||
-                FMath::Abs(County.CY/County.Extent-.75)>1.e-6 || County.Span>25000.)
+            if(!MiniMap || OverviewRoads!=County.Roads || FMath::Abs(Centre.X/County.Extent-.625)>1.e-6 ||
+                FMath::Abs(Centre.Y/County.Extent-.75)>1.e-6 || Span>25000. ||
+                FMath::Max(FMath::Abs(County.CX-Centre.X),FMath::Abs(County.CY-Centre.Y))+Span*.5>County.Span*.5+.01)
             {
                 TestPhase=-1; Message=TEXT("Minimap navigation failed"); break;
             }

@@ -52,7 +52,8 @@ void ACountyHUD::TestTools()
     case 14: SwitchPanel(10);Action(TEXT("stoprecord"));break;
     case 15: Action(TEXT("replay"));break;
     case 16:
-        if(!bReplay || County.Roads!=ImportedRoads){Fail(TEXT("Replay did not rewind."));break;}
+        if(!bReplay || County.Roads!=ImportedRoads || Centre!=Origin || Span!=InitialSpan)
+            {Fail(TEXT("Replay did not rewind to the original camera."));break;}
         Capture(TEXT("Replay.png"));break;
     case 17: Action(TEXT("step"),TEXT("end"));break;
     case 18:
