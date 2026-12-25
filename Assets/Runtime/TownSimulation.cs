@@ -143,7 +143,7 @@ namespace ProjectCounty.Foundation
                 foreach(var home in record.homes)Add(home);
             }
 
-            internal void Add(TownHome home){homes.Add(home);StreetHouseholds+=Units(home.type);Expand(home.Point);}
+            internal void Add(TownHome home){homes.Add(home);StreetHouseholds+=Units(home.type);region.Towns.HouseholdMarketChanged();Expand(home.Point);}
 
             void Expand(MapPoint point)
             {
@@ -496,7 +496,7 @@ namespace ProjectCounty.Foundation
             bool strong=StrongDemand(town);
             report.households=town.HouseholdCount;
             report.streetHouseholds=town.StreetHouseholds;
-            report.unmetHouseholds=town.Automatic?Unmet(town):-1;
+            report.unmetHouseholds=town.EconomicGrowth?Unmet(town):-1;
             report.sustainedDemand=strong;
             // A road edit, a refreshed employment network or a save can
             // interrupt a frame after publication but before the first sale.
@@ -514,7 +514,7 @@ namespace ProjectCounty.Foundation
             }
             else foreach(byte step in ReviewRegionalLink(work,wet))yield return step;
             if(work.Grew){report.streetDecision="Regional link";yield break;}
-            if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)
+            if(town.EconomicGrowth&&town.HouseholdCount>=town.HouseholdTarget)
             {
                 if(town.PlanDirty&&town.plans.Length>0)
                     foreach(var step in SurveyStreets(work,GrowthStreets(town),wet))yield return step;
@@ -548,7 +548,7 @@ namespace ProjectCounty.Foundation
             bool coordinated=constructing||report.independentStreets>0||
                 town.Development.subdivisions.Exists(s=>s.stage==SubdivisionStage.Planned)&&
                 town.LastDecision.review-town.Development.lastRoad<12;
-            if(town.Automatic&&town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet,true))
+            if(town.EconomicGrowth&&town.HouseholdTarget>=24&&town.LastDecision.review%4==3&&Upgrade(town,wet,true))
             {report.streetDecision="Scheduled housing near jobs";work.Grew=true;yield break;}
             // A steady supply of short new streets can otherwise keep the normal
             // frontage search in the core forever, even after a large annexation.
@@ -631,7 +631,7 @@ namespace ProjectCounty.Foundation
                 {
                     town.Add(home);
                     IndexHome(town,home);
-                    Decide(town,"Built home",town.Automatic?"Housing near local jobs":"Filled available street frontage",
+                    Decide(town,"Built home",town.EconomicGrowth?"Housing near local jobs":"Filled available street frontage",
                         home.parcel.roadId,town.Homes.Count-1);
                     work.Grew=true;
                     yield break;
@@ -664,7 +664,7 @@ namespace ProjectCounty.Foundation
             foreach(byte step in CheckExpansion(work,wet))yield return step;
             if(work.Grew)yield break;
             if(Upgrade(town,wet)){work.Grew=true;yield break;}
-            Decide(town,"Waited",town.Automatic?"No suitable frontage near jobs":"No usable frontage or street fit");
+            Decide(town,"Waited",town.EconomicGrowth?"No suitable frontage near jobs":"No usable frontage or street fit");
         }
 
         bool StillReserved(TownHome home)
@@ -690,7 +690,7 @@ namespace ProjectCounty.Foundation
                 eligible++;
                 if(home.type==HousingType.Skyscraper)continue;
                 double distance=DistanceSquared(home.Point,town.Center);
-                if(town.Automatic)
+                if(town.EconomicGrowth)
                 {
                     if(!town.CanUpgrade(home,remaining,out double appeal))continue;
                     distance-=appeal*100000;

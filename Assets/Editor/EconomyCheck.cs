@@ -170,7 +170,7 @@ public static class EconomyCheck
         if(!session.PlaceIndustry(At(-248,155),IndustryKind.Factory))
             Require(session.PlaceIndustry(At(248,155),IndustryKind.Factory),"An additional employer could not open.");
         var after=map.Towns.EconomyAt(center);
-        Require(after.Score>before.Score&&after.Score<=100&&town.HouseholdTarget==original*2,
+        Require(after.Score>before.Score&&after.Score<=100&&town.HouseholdTarget>=original*2&&town.HouseholdTarget<=original*2+1,
             "Nearby jobs did not raise desirability and housing demand.");
         Run(48);
         Require(map.Towns.Towns.Count==1&&town.HouseholdCount>original&&town.HouseholdCount<=town.HouseholdTarget,

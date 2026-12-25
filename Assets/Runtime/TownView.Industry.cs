@@ -13,7 +13,7 @@ namespace ProjectCounty.Foundation
             var site=workplace.site;
             bool plaza=workplace.kind==IndustryKind.Plaza;
             if(!industryMeshes.TryGetValue(workplace.kind,out var mesh))
-                industryMeshes.Add(workplace.kind,mesh=BuildIndustry(plaza));
+                industryMeshes.Add(workplace.kind,mesh=BuildIndustry(plaza,workplace.kind==IndustryKind.Grocery));
             var item=new GameObject(mesh.name,typeof(MeshFilter),typeof(MeshRenderer));
             var node=item.transform;
             node.SetParent(root,false);
@@ -42,7 +42,7 @@ namespace ProjectCounty.Foundation
 
         // Metres in local space with +Z toward the street. Both layouts keep
         // the loading aprons, stacks and towers inside the fitted envelope.
-        Mesh BuildIndustry(bool plaza)
+        Mesh BuildIndustry(bool plaza,bool grocery)
         {
             vertices.Clear();colors.Clear();triangles.Clear();
             var box=new PropertyGeometry(Vector3.one,"A090909");
@@ -52,7 +52,18 @@ namespace ProjectCounty.Foundation
             Color brick=new(.67f,.34f,.22f),steel=new(.33f,.44f,.48f),roof=new(.67f,.73f,.72f),
                 white=new(.92f,.87f,.73f),gold=new(.95f,.63f,.18f),paving=new(.43f,.44f,.43f);
             Part(box,paving,0,-6.5f,0,plaza?59.8f:29.8f,6.5f,plaza?53.8f:26.8f);
-            if(plaza)
+            if(grocery)
+            {
+                Part(box,paving,0,0,0,29.8f,.12f,26.8f);
+                Part(box,white,0,.12f,-3,24,5,17);
+                Part(box,steel,0,5.12f,-3,24.4f,.35f,17.4f);
+                Part(box,new Color(.20f,.43f,.28f),0,3.8f,5.65f,24,1.4f,.45f);
+                for(int i=-2;i<=2;i++)Part(box,Glass,i*4,.4f,5.6f,3.5f,3,.18f);
+                Part(box,steel,0,.2f,6.2f,4,3.2f,.8f);
+                for(int i=-2;i<=2;i++)Part(box,white,i*5,.13f,9,0.15f,.03f,7);
+                Part(box,brick,10,0,-12,6,4,4);
+            }
+            else if(plaza)
             {
                 Hall(-12,-7,24,36,10,5,brick);
                 Hall(16,-13,24,24,8,4,steel);
@@ -76,7 +87,7 @@ namespace ProjectCounty.Foundation
                 Stack(11,-8,22);
                 Office(11,3,6,13,2);
             }
-            var mesh=new Mesh{name=plaza?"Factory plaza":"Factory"};
+            var mesh=new Mesh{name=grocery?"Grocery store":plaza?"Food processing campus":"Food processor"};
             mesh.SetVertices(vertices);
             mesh.SetColors(colors);
             mesh.SetTriangles(triangles,0);

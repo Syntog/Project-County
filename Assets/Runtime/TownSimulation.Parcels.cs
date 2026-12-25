@@ -355,7 +355,7 @@ namespace ProjectCounty.Foundation
                     {
                         token.ThrowIfCancellationRequested();
                         var sites=new List<LotSite>(SurveyStreet(path,town.Limits,town.Center,town.LayoutSeed,step,
-                            employers:employers,automatic:town.Automatic));
+                            employers:employers,automatic:town.EconomicGrowth));
                         result.Add(new StreetFrontage(sites));
                     }
                     return result;

@@ -91,7 +91,7 @@ namespace ProjectCounty.Foundation
                     !ReservationFree(path.Road.Start,path.Road.End,line.width,initial)||
                     path.GradePercent>path.Profile.RecommendedGrade+1)return false;
                 var a=path.Road.Start;var b=path.Road.End;
-                if(t.Automatic&&Appeal(t.Employers,a,path.Road.startRoadId)<1)return false;
+                if(t.EconomicGrowth&&Appeal(t.Employers,a,path.Road.startRoadId)<1)return false;
                 foreach(var proposal in t.plans)
                     if(proposal.width>0&&Alongside(a,b,proposal.Start,proposal.End,42))return false;
                 foreach(var project in city.subdivisions)

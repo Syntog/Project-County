@@ -3585,7 +3585,7 @@ namespace ProjectCounty.Foundation
                     Check(Read<object>("cityTool").ToString()=="Plaza"&&session.PlaceIndustry(Near(75,32),IndustryKind.Plaza),
                         "Factory plaza button or placement failed.");
                     for(int i=0;i<80;i++)yield return null;
-                    Check(region.Towns.Workplaces.Count==2&&region.Towns.EconomyAt(hub).Households==192,
+                    Check(region.Towns.Workplaces.Count==2&&region.Towns.EconomyAt(hub).Households==153,
                         "Missing employers or household demand.");
                     Shot("06-factories","contextRow","inspector");
                     ClickRow(180);

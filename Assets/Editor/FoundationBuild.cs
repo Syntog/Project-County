@@ -102,6 +102,12 @@ public static class FoundationBuild
         PackageWindows();
     }
 
+    public static void BuildEconomyPhase1()
+    {
+        StarterEconomyCheck.Verify();
+        PackageWindows();
+    }
+
     static void PackageWindows()
     {
         var scene=EditorSceneManager.OpenScene(Scene);

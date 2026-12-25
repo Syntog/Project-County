@@ -6,7 +6,8 @@ namespace ProjectCounty.Foundation
 {
     public struct EconomicOutlook
     {
-        public int Score,Farms,Factories,Plazas,Households;
+        public int Score,Farms,Factories,Plazas,Groceries,Households,Jobs;
+        public double MonthlyPayroll,MonthlySales,LocalGoods,ImportedGoods,ExportedGoods;
     }
 
     public sealed partial class TownSimulation
@@ -17,20 +18,20 @@ namespace ProjectCounty.Foundation
         {
             internal readonly MapPoint Point;
             internal readonly IndustryKind? Kind;
-            internal readonly int Households,Reach,Pull,HalfSize;
+            internal readonly int Households,HouseholdQuints,Reach,Pull,HalfSize;
             internal readonly HashSet<int> Network;
 
-            internal Employer(MapPoint point,IndustryKind? kind,HashSet<int> network)
+            internal Employer(MapPoint point,IndustryKind? kind,HashSet<int> network,int? householdQuints=null)
             {
                 Point=point;Kind=kind;Network=network;
                 var economy=TownGrowthRules.Current.tuning.version_one.economy;
                 var profile=kind switch {
                     IndustryKind.Plaza=>economy.factory_plaza,
-                    IndustryKind.Factory=>economy.factory,
+                    IndustryKind.Factory or IndustryKind.Grocery=>economy.factory,
                     _=>economy.farm
                 };
-                Households=profile.households;Reach=profile.reach_m;
-                Pull=profile.desirability;HalfSize=profile.starter_radius_m;
+                HouseholdQuints=householdQuints??profile.households*5;Households=HouseholdQuints/5;Reach=profile.reach_m;
+                Pull=kind==IndustryKind.Grocery?Math.Min(40,HouseholdQuints):profile.desirability;HalfSize=profile.starter_radius_m;
             }
 
             internal double Influence(MapPoint point)
@@ -46,6 +47,7 @@ namespace ProjectCounty.Foundation
             internal int HalfSize {get;}
             internal Employer[] Employers=Array.Empty<Employer>();
             public int HouseholdTarget {get;internal set;}
+            public bool EconomicGrowth=>Automatic||region.IsProcedural;
             internal int StreetHouseholds {get;private set;}
             public int HouseholdCount=>StreetHouseholds+RuralHouseholds;
             public string Stage=>Classification(Residents);
@@ -58,13 +60,14 @@ namespace ProjectCounty.Foundation
             {
                 var home=homes[index];
                 StreetHouseholds+=Units(type)-Units(home.type);
+                region.Towns.HouseholdMarketChanged();
                 home.type=type;
                 if(type!=HousingType.House&&home.parcel?.ranchId is >0)
                     home.parcel=home.parcel.WithoutRanch();
                 homes[index]=home;
             }
 
-            internal double Cadence(double interval)=>!Automatic?interval:
+            internal double Cadence(double interval)=>!EconomicGrowth?interval:
                 interval*(HouseholdTarget switch {>=100=>.4,>=24=>.8,_=>1.5});
 
             internal bool CanUpgrade(TownHome home,int remaining,out double appeal)
@@ -105,19 +108,31 @@ namespace ProjectCounty.Foundation
             RefreshEconomy();
             var result=new EconomicOutlook();
             double score=0;
+            int householdQuints=0;
             foreach(var source in employers)
             {
                 double pull=source.Influence(point);
-                if(pull<=0)continue;
+                if(DistanceSquared(point,source.Point)>=(double)source.Reach*source.Reach)continue;
                 score+=pull*(1-score/100);
-                result.Households+=source.Households;
+                householdQuints+=source.HouseholdQuints;
                 switch(source.Kind)
                 {
                     case IndustryKind.Plaza:result.Plazas++;break;
+                    case IndustryKind.Grocery:result.Groceries++;break;
                     case IndustryKind.Factory:result.Factories++;break;
                     default:result.Farms++;break;
                 }
             }
+            foreach(var pair in workplaceEconomy)
+            {
+                double reach=pair.Key.kind==IndustryKind.Plaza?TownGrowthRules.Current.tuning.version_one.economy.factory_plaza.reach_m:TownGrowthRules.Current.tuning.version_one.economy.factory.reach_m;
+                if(DistanceSquared(point,pair.Key.site.Point)>=reach*reach)continue;
+                var business=pair.Value;
+                result.Jobs+=business.Jobs;result.MonthlySales+=business.Sales;result.MonthlyPayroll+=business.Payroll;
+                if(pair.Key.kind==IndustryKind.Grocery){result.LocalGoods+=business.LocalGoods;result.ImportedGoods+=business.ImportedGoods;}
+                else result.ExportedGoods+=business.ExportedGoods;
+            }
+            result.Households=householdQuints/5;
             result.Score=(int)Math.Round(score);
             return result;
         }
@@ -137,6 +152,7 @@ namespace ProjectCounty.Foundation
             newEmployers.Clear();
             economicRevision=(-1,-1,-1,-1);
             components.Clear();employers.Clear();unserved.Clear();
+            workplaceEconomy=new Dictionary<Workplace,WorkplaceEconomics>();householdMarketDirty=true;
             nextEmployer=cursor;nextFounding=currentTime+wait;
         }
 
@@ -144,9 +160,11 @@ namespace ProjectCounty.Foundation
         {
             var revision=(map.Roads.TopologyRevision,map.Farms.Farms.Count,workplaces.Count,towns.Count);
             if(TownGrowthRules.Current==null)return;
-            if(economicRevision==revision){RefreshPhases(false);return;}
+            bool salesChanged=householdMarketDirty&&workplaces.Exists(s=>s.kind==IndustryKind.Grocery);
+            if(economicRevision==revision&&!salesChanged){RefreshPhases(false);return;}
+            RefreshStarterMarkets();
             int farmReach=TownGrowthRules.Current.tuning.version_one.economy.farm.reach_m;
-            bool append=economicRevision.roads==map.Roads.TopologyRevision&&economicRevision.industry==workplaces.Count&&
+            bool append=!salesChanged&&economicRevision.roads==map.Roads.TopologyRevision&&economicRevision.industry==workplaces.Count&&
                 economicRevision.towns==towns.Count&&economicRevision.farms>=0&&
                 economicRevision.farms+newEmployers.Count==map.Farms.Farms.Count;
             if(economicRevision.roads!=map.Roads.TopologyRevision)components.Clear();
@@ -167,7 +185,8 @@ namespace ProjectCounty.Foundation
             {
                 CancelFounding();
                 employers.Clear();unserved.Clear();
-                foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind);
+                foreach(var item in workplaces)Register(item.site.Point,item.site.parcel.roadId,item.kind,
+                    workplaceEconomy.TryGetValue(item,out var finances)?finances.HouseholdQuints:0);
                 foreach(var farm in map.Farms.Farms.Values)Register(farm.Home,farm.AccessRoad,null);
             }
             newEmployers.Clear();
@@ -178,13 +197,18 @@ namespace ProjectCounty.Foundation
                 if(System.Linq.Enumerable.SequenceEqual(town.Employers,sources))continue;
                 town.Employers=sources;
                 town.HouseholdTarget=0;
-                if(town.Automatic)foreach(var source in sources)town.HouseholdTarget+=source.Households;
+                if(town.EconomicGrowth)
+                {
+                    int quints=0;
+                    foreach(var source in sources)quints+=source.HouseholdQuints;
+                    town.HouseholdTarget=quints/5;
+                }
                 town.Frontage.Reset();
                 if(town.Review!=null)town.Review.Invalidated=true;
             }
             RefreshPhases(true);
 
-            void Register(MapPoint point,int roadId,IndustryKind? kind)
+            void Register(MapPoint point,int roadId,IndustryKind? kind,int? householdQuints=null)
             {
                 if(!map.Roads.Roads.TryGetValue(roadId,out var path))return;
                 int component=map.Roads.ComponentId(path);
@@ -193,16 +217,17 @@ namespace ProjectCounty.Foundation
                     network=RoadNetwork.ConnectedTo(path);
                     components[component]=network;
                 }
-                var source=new Employer(point,kind,network);
+                var source=new Employer(point,kind,network,householdQuints);
                 employers.Add(source);
                 // Allocate the demand once, even if two centers can reach this employer.
                 Town owner=At(point);
+                if(owner!=null&&!network.Contains(owner.roads[0]))owner=null;
                 if(owner==null&&map.BaseJurisdictions.CityAt(point)==null)
                 {
                     double nearest=Math.Pow(Math.Min(400,source.Reach),2);
                     foreach(var town in schedule)
                     {
-                        if(!town.Automatic||!network.Contains(town.roads[0]))continue;
+                        if(!town.EconomicGrowth||!network.Contains(town.roads[0]))continue;
                         double d=DistanceSquared(town.Center,point);
                         if(d<nearest){owner=town;nearest=d;}
                     }
@@ -211,7 +236,7 @@ namespace ProjectCounty.Foundation
                 {
                     // Farms still supply jobs and demand to existing settlements.
                     // Only industry outside farmhouse reach can start a new one.
-                    if(kind.HasValue&&!map.Farms.NearFarmhouse(point,farmReach))
+                    if(kind.HasValue&&kind!=IndustryKind.Grocery&&source.Households>0&&!map.Farms.NearFarmhouse(point,farmReach))
                         unserved.Add(source);
                     return;
                 }

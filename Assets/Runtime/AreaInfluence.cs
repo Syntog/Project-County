@@ -58,7 +58,8 @@ namespace ProjectCounty.Foundation
             {
                 if(!map.Roads.Roads.ContainsKey(workplace.site.parcel.roadId))continue;
                 var profile=workplace.kind==IndustryKind.Plaza?economy.factory_plaza:economy.factory;
-                yield return new AreaInfluence(workplace.site.Point,2*profile.reach_m,jobWeight*profile.desirability*.01f);
+                float strength=map.Towns.WorkplaceJobStrength(workplace);
+                if(strength>0)yield return new AreaInfluence(workplace.site.Point,2*profile.reach_m,jobWeight*strength);
             }
 
             // Use the same population curve as the road survey. Occupied

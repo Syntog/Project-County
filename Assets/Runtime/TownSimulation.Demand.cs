@@ -114,7 +114,7 @@ namespace ProjectCounty.Foundation
             }
             else recent=(recent+city.volume)/2;
             int trend=Math.Clamp(recent,6,28);
-            int expected=t.Automatic?Unmet(t):Math.Max(trend,city.marketDemand);
+            int expected=t.EconomicGrowth?Unmet(t):Math.Max(trend,city.marketDemand);
             city.forecast=expected+(int)Math.Ceiling(expected*.20);
             city.remaining=Math.Max(0,city.forecast-city.available-city.committed);
             if(city.districts.Count==0)return;
@@ -180,7 +180,7 @@ namespace ProjectCounty.Foundation
         // a second market can justify land even if more distant lots sit empty.
         static void IssuePermits(Town t,CityDevelopment city,StreetReview report)
         {
-            if(t.Automatic&&Unmet(t)<4)return;
+            if(t.EconomicGrowth&&Unmet(t)<4)return;
             var ordered=new List<NeighborhoodPlan>(city.districts);
             ordered.Sort((a,b)=>{
                 int rank=b.pressure.CompareTo(a.pressure);

@@ -215,7 +215,7 @@ namespace ProjectCounty.Foundation
         {
             if(Event.current.type!=EventType.Repaint||debugOptions)return;
             string warning=roadTool&&roadPreviewVisible?roadPreview.Error??roadPreview.Warning:
-                (cityTool is CityTool.Factory or CityTool.Plaza or CityTool.Rural)&&ring.enabled&&hoveredRural==null?industryError:null;
+                (cityTool is CityTool.Factory or CityTool.Plaza or CityTool.Rural or CityTool.Grocery)&&ring.enabled&&hoveredRural==null?industryError:null;
             string message=Time.unscaledTime<noticeUntil?notice:
                 !string.IsNullOrEmpty(GUI.tooltip)?GUI.tooltip:
                 !string.IsNullOrEmpty(warning)?warning:

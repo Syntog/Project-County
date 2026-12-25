@@ -120,6 +120,7 @@ namespace ProjectCounty.Foundation
             var claim=new Claim(property.homes[0],property);
             ruralProperties.Add(property);
             RuralHomes+=property.homes.Length;
+            HouseholdMarketChanged();
             ruralRoads.Add(property.homes[0].parcel.roadId);
             populationRevision++;
             IndexClaim(claim,notify);

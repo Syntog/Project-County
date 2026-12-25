@@ -233,7 +233,7 @@ namespace ProjectCounty.Foundation
                 if(!WorthLink(from,from.Nearest(p.Road.Start).Distance,to,to.Nearest(p.Road.End).Distance,
                     p.Length+land.Demolished*100+land.Trimmed*8,town.Limits.SettlementPhase(start),major))
                 {work.Report.shortDetours++;work.Report.Reject(request,"No sufficient detour proven",p);yield break;}
-                if(town.Automatic&&Appeal(town.Employers,start,from.Road.id)<1)yield break;
+                if(town.EconomicGrowth&&Appeal(town.Employers,start,from.Road.id)<1)yield break;
                 var line=PlannedStreet.From(p,"",0);
                 if(DisplacesCorridor(town,line)&&!major)yield break;
                 if(divide)
@@ -282,7 +282,7 @@ namespace ProjectCounty.Foundation
                         int needed=3+land.Demolished;
                         var sites=new List<TownHome>();
                         foreach(byte step in PreviewStreetLots(work,p,wet,needed,sites,land))yield return step;
-                        if(sites.Count<needed||town.Automatic&&
+                        if(sites.Count<needed||town.EconomicGrowth&&
                             !sites.Exists(h=>Appeal(town.Employers,h.Point,path.Road.id)>=1))
                         {work.Report.insufficientLots++;continue;}
                         FinishConnection(work,p,PlannedStreet.From(p,"",0),wet,true,"Extended a main road to new lots");

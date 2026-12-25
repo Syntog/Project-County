@@ -25,7 +25,7 @@ namespace ProjectCounty.Foundation
         JurisdictionOverlay boundaries;
         readonly List<Rect> boundaryReservations=new(10);
         Vector2 areaScroll,townListScroll;
-        enum CityTool { Directory, Place, Factory, Plaza, Rural }
+        enum CityTool { Directory, Place, Factory, Plaza, Rural, Grocery }
         RuralLayout ruralLayout=RuralLayout.Deep;
         RuralProperty hoveredRural;
         string ruralPreview;
@@ -89,6 +89,13 @@ namespace ProjectCounty.Foundation
 
         void Awake()
         {
+            if(Application.isBatchMode&&Array.IndexOf(Environment.GetCommandLineArgs(),"-economySmoke")>=0)
+            {
+                try{StarterEconomyCheck.Verify();Application.Quit(0);}
+                catch(Exception error){Debug.LogException(error);Application.Quit(1);}
+                enabled=false;
+                return;
+            }
             int quality=Array.IndexOf(QualityNames,PlayerPrefs.GetString(QualityPreference,""));
             if(quality>=0&&Array.IndexOf(Environment.GetCommandLineArgs(),"-screen-quality")<0)
                 QualitySettings.SetQualityLevel(quality,true);
@@ -468,7 +475,7 @@ namespace ProjectCounty.Foundation
             if(roadTool)return "Roads / "+roadMode;
             if(PlacingCityItem)return cityTool switch {
                 CityTool.Rural=>"Rural homes",
-                CityTool.Factory=>"Place Factory",CityTool.Plaza=>"Place Factory Plaza",_=>"Place City"};
+                CityTool.Factory=>"Place food processor",CityTool.Plaza=>"Place processing campus",CityTool.Grocery=>"Place grocery store",_=>"Place City"};
             if(waterTool)return "Water";
             if(activeTab==4)return "Farms";
             if(Measuring)return measureArea?"Measure area":"Measure distance";
@@ -864,7 +871,7 @@ namespace ProjectCounty.Foundation
         {
             if(townPending)return;
             bool rural=cityTool==CityTool.Rural;
-            var kind=cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza;
+            var kind=cityTool==CityTool.Grocery?IndustryKind.Grocery:cityTool==CityTool.Factory?IndustryKind.Factory:IndustryKind.Plaza;
             if(rural&&(session.IsGuest||session.GeneratingRoads))return;
             if(Input.GetMouseButtonDown(0))
             {
@@ -1427,7 +1434,7 @@ namespace ProjectCounty.Foundation
                 foreach(var plan in town.plans)if(plan.leg==0)projects++;
                 actionLabel+=projects==1?"  ·  1 street project":$"  ·  {projects} street projects";
             }
-            if(town.Automatic)
+            if(town.EconomicGrowth)
             {
                 int target=town.HouseholdTarget;
                 actionLabel=$"Households  {town.HouseholdCount:N0}  ·  Target  {target:N0}";
@@ -1635,12 +1642,15 @@ namespace ProjectCounty.Foundation
                 Fill(new Rect(x,y+51,w,5),Line);
                 Fill(new Rect(x,y+51,w*local.Score/100f,5),Mint);
                 Source(0,"Farms",local.Farms);
-                Source(1,"Factories",local.Factories);
-                Source(2,"Plazas",local.Plazas);
-                Text(new Rect(x,y+104,w,22),"Local demand",13,Paper);
+                Source(1,"Processors",local.Factories+local.Plazas);
+                Source(2,"Groceries",local.Groceries);
+                Text(new Rect(x,y+104,w,22),"Supported homes",13,Paper);
                 string units=local.Households==1?"1 household":$"{local.Households:N0} households";
                 Text(new Rect(x,y+104,w,22),units,13,Paper,TextAnchor.MiddleRight);
-                Fill(new Rect(x,y+131,w,1),Line);
+                var economicRow=new Rect(x,y+128,w,18);
+                Text(economicRow,$"Jobs {local.Jobs:N0}  |  Sales ${local.MonthlySales:N0}/mo",12,Muted);
+                GUI.Label(economicRow,new GUIContent("",$"Monthly wages: ${local.MonthlyPayroll:N0}\nFood purchased locally: {local.LocalGoods:N0} units\nFood imported: {local.ImportedGoods:N0} units\nFood exported: {local.ExportedGoods:N0} units"),GUIStyle.none);
+                Fill(new Rect(x,y+148,w,1),Line);
 
                 void Source(int index,string label,int value)
                 {
@@ -1661,11 +1671,11 @@ namespace ProjectCounty.Foundation
                 if(Clock.Speed==0)Text(new Rect(x,y+267,w,22),"Resume the simulation to start growth.",13,Warm,TextAnchor.MiddleCenter);
                 return;
             }
-            var list=new Rect(x,y+164,w,140);
+            var list=new Rect(x,y+174,w,130);
             float listWidth=w-(count*28>list.height?17:0);
-            Text(new Rect(x,y+136,listWidth,24),"Settlement",12,Muted);
-            Text(new Rect(x,y+136,listWidth-78,24),"Stage",12,Muted,TextAnchor.MiddleRight);
-            Text(new Rect(x,y+136,listWidth,24),"Residents",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+150,listWidth,24),"Settlement",12,Muted);
+            Text(new Rect(x,y+150,listWidth-78,24),"Stage",12,Muted,TextAnchor.MiddleRight);
+            Text(new Rect(x,y+150,listWidth,24),"Residents",12,Muted,TextAnchor.MiddleRight);
             int requested=DirectoryClick(new Rect(x,list.y,listWidth,list.height),townListScroll.y,count,28,"View city and annexation details");
             townListScroll=GUI.BeginScrollView(list,townListScroll,new Rect(0,0,listWidth,count*28));
             TownSimulation.Town next=null;

@@ -159,7 +159,7 @@ namespace ProjectCounty.Foundation
                     int minimum=TownGrowthRules.Current.tuning.version_one.minimum_street_sites;
                     var sites=new List<TownHome>();
                     foreach(var step in PreviewStreetLots(work,link,wet,minimum+1,sites))yield return step;
-                    extend=sites.Count>=minimum&&(!t.Automatic||sites.Exists(h=>
+                    extend=sites.Count>=minimum&&(!t.EconomicGrowth||sites.Exists(h=>
                         Appeal(t.Employers,h.Point,link.Road.startRoadId)>=1));
                     report.accessDecision=extend?"Surveyed access ready":"Insufficient buildable frontage";
                 }

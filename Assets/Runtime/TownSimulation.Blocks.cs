@@ -208,7 +208,7 @@ namespace ProjectCounty.Foundation
                     if(work.Skipped(lot.site)||!town.Limits.Contains(lot.home.Point)||town.InConstruction(lot.home.Point))continue;
                     // A planned block can lie inside the limits yet have no route
                     // to the employer. Rank a local copy, leaving the plan reusable.
-                    if(town.Automatic)
+                    if(town.EconomicGrowth)
                     {
                         var site=lot.site;
                         double pull=Appeal(town.Employers,site.Edge,site.Road.Road.id);

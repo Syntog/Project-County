@@ -67,7 +67,7 @@ namespace ProjectCounty.Foundation
                     var edge=road.At(travel).Offset(side*FrontOffset(road));
                     if(!OnOutskirts(town.Limits,town.Center,edge)||!Dry(edge,wet))continue;
                     float pull=(float)Appeal(town.Employers,edge,road.Road.id);
-                    if(town.Automatic&&pull<1)continue;
+                    if(town.EconomicGrowth&&pull<1)continue;
                     if(map.ManualRoadsOnly)blocks??=new BlockFrontages(this,town);
                     var site=new LotSite(road,travel,side,edge,DistanceSquared(town.Center,edge),pull);
                     if(GrowOutskirts(town,site,wet,blocks)){work.Grew=true;yield break;}
@@ -87,7 +87,7 @@ namespace ProjectCounty.Foundation
             var road=site.Road;
             uint seed=SiteSeed(site.Edge)^town.LayoutSeed;
             float style=Land.Roll(seed);
-            bool pair=!town.Automatic||town.HouseholdTarget-town.HouseholdCount>=2;
+            bool pair=!town.EconomicGrowth||town.HouseholdTarget-town.HouseholdCount>=2;
             var first=style<.13f&&pair?RuralLayout.Pair:style<.35f?RuralLayout.Rear:
                 style<.90f?RuralLayout.Deep:RuralLayout.Roadside;
             // Offset entrances independently on the two sides. Leave room
@@ -114,7 +114,7 @@ namespace ProjectCounty.Foundation
                 foreach(var home in property.homes)
                 {
                     if(town.InConstruction(home.Point))return false;
-                    if(town.Automatic&&Appeal(town.Employers,home.Point,road.Road.id)<1)return false;
+                    if(town.EconomicGrowth&&Appeal(town.Employers,home.Point,road.Road.id)<1)return false;
                     if(map.IsProcedural&&!map.Suitability.HousingAt(home.x,home.z).Buildable)return false;
                 }
                 AddRural(property,true);

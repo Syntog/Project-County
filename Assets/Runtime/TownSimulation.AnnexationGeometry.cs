@@ -253,7 +253,7 @@ namespace ProjectCounty.Foundation
             {
                 var at=path.Nearest(center);
                 if(!town.Limits.Contains(at.Point)||!Dry(at.Point,wet)||
-                    town.Automatic&&Appeal(town.Employers,at.Point,path.Road.id)<1||
+                    town.EconomicGrowth&&Appeal(town.Employers,at.Point,path.Road.id)<1||
                     path.Road.turnaround&&at.Distance>path.Length-2*RoadNetwork.TurnaroundRadius)continue;
                 bool end=at.Distance<1||at.Distance>path.Length-1;
                 var toward=Axis(at.Point,center);
@@ -314,7 +314,7 @@ namespace ProjectCounty.Foundation
                     if(++tested>32)yield break;
                     yield return 0;
                     if(!FitHome(site,expanded,wet,lots,out var home)||!Land.Contains(added,home.Point)||
-                        town.Automatic&&Appeal(town.Employers,home.Point,access)<1||
+                        town.EconomicGrowth&&Appeal(town.Employers,home.Point,access)<1||
                         map.IsProcedural&&!map.Suitability.HousingAt(home.x,home.z).Buildable||
                         map.IsProcedural&&!ValidatePrepared(site,home,wet)||
                         fronts.Overlaps(home.parcel))continue;

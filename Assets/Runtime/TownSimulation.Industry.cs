@@ -4,7 +4,7 @@ using Clipper2Lib;
 
 namespace ProjectCounty.Foundation
 {
-    public enum IndustryKind { Factory, Plaza }
+    public enum IndustryKind { Factory, Plaza, Grocery }
 
     // Reuse the fitted site geometry and access point, keeping it out of residential counts.
     [Serializable]
@@ -28,7 +28,7 @@ namespace ProjectCounty.Foundation
             if(TownGrowthRules.Current==null){error="Growth settings could not be loaded.";return false;}
             if(workplaces.Count>=MaximumWorkplaces){error="The map has reached its workplace limit.";return false;}
             error="Choose a site beside a local road.";
-            if(!ValidPoint(point)||kind is not (IndustryKind.Factory or IndustryKind.Plaza))return false;
+            if(!ValidPoint(point)||kind is not (IndustryKind.Factory or IndustryKind.Plaza or IndustryKind.Grocery))return false;
             bool plaza=kind==IndustryKind.Plaza;
             float frontage=plaza?84:48,depth=plaza?76:46;
             double nearest=depth*depth;
@@ -47,7 +47,7 @@ namespace ProjectCounty.Foundation
             var candidate=new LotSite(street,entry.Distance,side,entry.Offset(side*FrontOffset(street)),0);
             // Industrial sites can also go on unincorporated land. Use the same setbacks,
             // grade, water, junction and parcel checks as a residential property.
-            if(!FitParcel(candidate,null,plaza?"factory_plaza":"factory",frontage,depth,plaza?3240:810,
+            if(!FitParcel(candidate,null,kind==IndustryKind.Grocery?"grocery":plaza?"factory_plaza":"factory",frontage,depth,plaza?3240:810,
                 1,.92f,.95f,wet,null,out site,null)||!ValidParcel(site.parcel,map.ExtentMetres))
             {
                 error=$"Needs {frontage} m of clear, level frontage.";
@@ -78,10 +78,10 @@ namespace ProjectCounty.Foundation
 
         static bool ValidWorkplace(Workplace item,double extent)
         {
-            if(item==null||item.kind is not (IndustryKind.Factory or IndustryKind.Plaza)||
+            if(item==null||item.kind is not (IndustryKind.Factory or IndustryKind.Plaza or IndustryKind.Grocery)||
                 !ValidHome(item.site,extent)||item.site.parcel?.boundary is not {Length:>0})return false;
             var parcel=item.site.parcel;
-            if(parcel.template!=(item.kind==IndustryKind.Plaza?"factory_plaza":"factory"))return false;
+            if(parcel.template!=(item.kind==IndustryKind.Grocery?"grocery":item.kind==IndustryKind.Plaza?"factory_plaza":"factory"))return false;
             var shape=FarmPlotGeometry.Paths(parcel.boundary);
             var bounds=FarmPlotGeometry.Bounds(shape);
             return bounds.Width<=140&&bounds.Height<=140&&FarmPlotGeometry.Contains(shape,item.site.Point)&&

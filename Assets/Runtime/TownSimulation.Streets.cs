@@ -66,11 +66,11 @@ namespace ProjectCounty.Foundation
             return true;
         }
 
-        static int Unmet(Town t)=>t.Automatic?Math.Max(0,t.HouseholdTarget-t.HouseholdCount):int.MaxValue;
+        static int Unmet(Town t)=>t.EconomicGrowth?Math.Max(0,t.HouseholdTarget-t.HouseholdCount):int.MaxValue;
 
         // Job-driven settlements have a waiting list. In free-growing cities
         // measure demand absorbed by duplexes and apartments on city streets.
-        static bool StrongDemand(Town t)=>t.Automatic?Unmet(t)>=18:
+        static bool StrongDemand(Town t)=>t.EconomicGrowth?Unmet(t)>=18:
             t.StreetHouseholds-t.homes.Count>=Math.Max(6,t.homes.Count/4);
 
         static int ReserveTarget(Town t,bool strong)
@@ -90,7 +90,7 @@ namespace ProjectCounty.Foundation
             if(t.policy.awaitingDevelopment)return false;
             int count=t.homes.Count;
             if(count<6||t.LastDecision.action=="Opened street"||Unmet(t)<4)return false;
-            bool surge=t.Automatic&&Unmet(t)>=18;
+            bool surge=t.EconomicGrowth&&Unmet(t)>=18;
             int interval=surge?5:7;
             if(count<t.roads.Count*(surge?3:4)||count%interval!=0)return false;
             // Fill the core of a compact street network. On a long through
@@ -564,20 +564,20 @@ namespace ProjectCounty.Foundation
                     !FitsJunctions(p)||LeavesGap(p)||!map.Roads.HasStreetRoom(p,35))
                 {work.Report.rejectedGeometry++;yield break;}
                 if(linksOnly&&p.Road.endRoadId==0)yield break;
-                if(town.Automatic&&Appeal(town.Employers,p.Road.Start,p.Road.startRoadId)<1)yield break;
+                if(town.EconomicGrowth&&Appeal(town.Employers,p.Road.Start,p.Road.startRoadId)<1)yield break;
                 var sites=new List<TownHome>(min+1);
                 foreach(byte step in PreviewStreetLots(work,p,wet,min+1,sites))yield return step;
                 bool link=p.Road.endRoadId!=0;
                 if(sites.Count<min&&(!link||sites.Count==0)||p.Road.turnaround&&sites.Count<3)
                 {work.Report.insufficientLots++;work.Report.Reject(line.Request,"Too few usable street lots",p);yield break;}
-                if(town.Automatic&&!sites.Exists(h=>Appeal(town.Employers,h.Point,p.Road.startRoadId)>=1))yield break;
+                if(town.EconomicGrowth&&!sites.Exists(h=>Appeal(town.Employers,h.Point,p.Road.startRoadId)>=1))yield break;
                 if(!TryStreet(line.Request,town.Limits,wet,out p)||
                     sites.FindAll(h=>DryParcel(FarmPlotGeometry.Paths(h.parcel.boundary),map.GroundHeight(h.Point),wet))
                         .Count<(link?1:min))yield break;
                 // Complete a block in one review only when enough households are
                 // waiting, or a growing town is already using its street network.
                 var sides=new List<PlannedStreet>();
-                if(line.project>0&&(town.Automatic?Unmet(town)>=12:town.homes.Count>=14)&&
+                if(line.project>0&&(town.EconomicGrowth?Unmet(town)>=12:town.homes.Count>=14)&&
                     town.homes.Count>=town.roads.Count*3)
                     foreach(var other in town.plans)
                         if(other.project==line.project&&other.leg>0)sides.Add(other);

@@ -178,7 +178,7 @@ namespace ProjectCounty.Foundation
                 policy.access=null;
                 policy.pressure=0;
             }
-            if(town.Automatic&&town.HouseholdCount>=town.HouseholdTarget)policy.pressure=0;
+            if(town.EconomicGrowth&&town.HouseholdCount>=town.HouseholdTarget)policy.pressure=0;
         }
 
         // Only a failed search for usable lots and streets increases pressure.

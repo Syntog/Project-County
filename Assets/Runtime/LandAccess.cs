@@ -95,6 +95,7 @@ namespace ProjectCounty.Foundation
             map.Farms.Reset+=Invalidate;
             map.Towns.Changed+=TownChanged;
             map.Towns.WorkplaceAdded+=WorkplaceAdded;
+            map.Towns.WorkplaceJobsChanged+=Invalidate;
             map.Farms.Changed+=(farm,_)=>FarmChanged(farm);
         }
 
@@ -142,10 +143,11 @@ namespace ProjectCounty.Foundation
             var parcel=workplace.site.parcel;
             var economy=TownGrowthRules.Current?.tuning.version_one.economy;
             if(economy==null||!map.Roads.Roads.TryGetValue(parcel.roadId,out var road))return;
-            var profile=workplace.kind==IndustryKind.Plaza?economy.factory_plaza:economy.factory;
+            float strength=map.Towns.WorkplaceJobStrength(workplace);
+            if(strength<=0)return;
             // A workplace is fixed until the next map reset. Seed the same
             // routing queue immediately, even before its first home grows.
-            var source=AddSource(road,parcel.Access,new Reach{Jobs=profile.desirability*.01f});
+            var source=AddSource(road,parcel.Access,new Reach{Jobs=strength});
             Spread(road,source.Travel,source.Value);
         }
 

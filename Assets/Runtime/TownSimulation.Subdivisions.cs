@@ -39,7 +39,7 @@ namespace ProjectCounty.Foundation
                     DistanceSquared(line.End,r.End)>4||!FitsJunctions(p)||!graph.HasStreetRoom(p,35)||
                     p.GradePercent>p.Profile.RecommendedGrade+1||
                     i==0&&lines.Length==1&&LeavesGap(p))return false;
-                if(i==0&&t.Automatic&&Appeal(t.Employers,r.Start,r.startRoadId)<1)
+                if(i==0&&t.EconomicGrowth&&Appeal(t.Employers,r.Start,r.startRoadId)<1)
                 {error="No connection to local jobs";return false;}
                 if(i==0&&lines.Length>1&&r.endRoadId!=0)return false;
                 if(i>0)
@@ -231,7 +231,7 @@ namespace ProjectCounty.Foundation
                     path.Road.startRoadId<=0||path.Road.startRoadId==path.Road.endRoadId||
                     !map.Roads.Roads.TryGetValue(path.Road.startRoadId,out var from)||
                     !HasFrontage(from)||!FitsJunctions(path)||LeavesGap(path)||!map.Roads.HasStreetRoom(path,36))continue;
-                if(town.Automatic&&Appeal(town.Employers,path.Road.Start,path.Road.startRoadId)<1)continue;
+                if(town.EconomicGrowth&&Appeal(town.Employers,path.Road.Start,path.Road.startRoadId)<1)continue;
                 if(lead.type==RoadType.Collector&&
                     !ReservationFree(path.Road.Start,path.Road.End,lead.width))continue;
                 var lots=new List<TownHome>();
