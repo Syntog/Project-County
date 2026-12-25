@@ -1,5 +1,32 @@
 # Inspect a county as an Unreal Landscape
 
+## Playable Alpine Pass
+
+The game uses `/Game/County/AlpinePass`, its shared material and the matching
+external actors in `Content/__ExternalActors__/County/AlpinePass`. Keep those
+assets together. The native map covers 10 km centered at 132,000 m east and
+232,000 m north. Its first height row is the northern edge. Use **New map →
+Alpine pass** in the packaged game to travel there.
+
+![Terrain controls and the World Partition count in the Windows game](Partition.png)
+
+In **Terrain → View & light**, watch the loaded count as you zoom toward a
+corner. The Windows test recorded 16 in the overview, 4 in the northwest,
+4 different cells in the southeast, and 16 after returning. A terrain edit
+returned control to the editable ground and retired all 16 native cells.
+These counts depend on the camera position and the area visible at that zoom.
+
+Run **Build Native Landscape.cmd** to compile the editor module, validate
+the deterministic source and cook the map. On first generation the editor
+reads back 255,025 samples and checks shared proxy edges before saving.
+The cook includes both the normal entry level and the spatially loaded
+Alpine Pass cells. The script reuses complete existing source assets and
+rejects partial sets. It will not replace existing maps with a user export.
+For a check without a cook, run `.\BuildTools\Cook-CountyPartition.ps1 -CheckOnly`
+after generating the heightmap in this workspace.
+
+## Export any other view
+
 In an offline game, frame the terrain you want to study. Under **Terrain** open **View & light**, select **Export .r16** and then **Open exports**. Each export creates a separate `County_` folder. Keep `Terrain.r16` and `Terrain.json` together. A small area gives finer detail because every square has 505 samples along each side.
 
 The exported ground includes sculpting and road grading. Buildings, roads as meshes, trees, water surfaces and the running simulation stay in the game. Editor changes stay in the resulting inspection level.

@@ -3,7 +3,8 @@
 #include "Commandlets/Commandlet.h"
 #include "CountyLandscapeImport.generated.h"
 
-// Imported tiles are standalone editor inspection maps. The game never loads them.
+// -CountySource imports a standalone inspection map. Add -CountyShipping to
+// generate the playable, World Partition enabled AlpinePass map instead.
 UCLASS()
 class UCountyLandscapeImportCommandlet : public UCommandlet
 {

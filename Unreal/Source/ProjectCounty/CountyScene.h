@@ -20,12 +20,15 @@ public:
     void Apply(const FCountyFrame& Frame);
     double Height(double X, double Y) const;
     void SetSun(int32 Preset);
+    void SetCoverage(uint64 Coverage);
     void SetDetail(int32 Size,const FCountyFrame& Frame);
     bool HasGroundMaps() const { return bTextured; }
     int32 DetailSize() const { return Resolution; }
 
 private:
     TWeakObjectPtr<UProceduralMeshComponent> Ground;
+    TWeakObjectPtr<UProceduralMeshComponent> Background;
+    uint64 Covered=0;
     TWeakObjectPtr<UProceduralMeshComponent> Horizon;
     TWeakObjectPtr<UProceduralMeshComponent> Forest;
     TWeakObjectPtr<UProceduralMeshComponent> FarForest;

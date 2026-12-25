@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('All','Editor','Game','Cook','Surface','Simulation','Stage','Preview','Archive')][string]$Step='All',
+param([ValidateSet('All','Editor','Game','Cook','Partition','Surface','Simulation','Stage','Preview','Archive')][string]$Step='All',
       [string]$UE='E:\Unreal Engine\UE_5.7',[ValidateSet('Shipping','Development')][string]$Config='Shipping',
       [string]$NativeCook)
 $ErrorActionPreference='Stop'
@@ -42,7 +42,10 @@ try {
             if(!(Test-Path "$base\Content\CountySurface.uasset")){throw 'Missing CountySurface'}
         }
     }
-    if($Step -in 'All','Cook'){
+    if($Step -in 'All','Partition'){
+        & "$base\BuildTools\Cook-CountyPartition.ps1" -UE $UE
+    }
+    if($Step -eq 'Cook'){
         $env:UE_ROOT=$UE
         $started=[DateTime]::UtcNow
         Invoke-CountyBuild 'NativeCook' "$base\Cook Native Content.cmd" @('-Batch')
@@ -63,8 +66,11 @@ try {
     }
     if($Step -in 'All','Stage','Preview'){
         if($Step -ne 'Preview' -and !$NativeCook) {
-            $receipt=Get-ChildItem -Path "$base\Local\NativeCook\Run-*\success.txt" -File |
+            $receipts=Get-ChildItem -Path "$base\Local\NativeCook\Run-*\success.txt" -File |
+                Sort-Object LastWriteTimeUtc -Descending
+            $receipt=$receipts | Where-Object { Test-Path -LiteralPath "$($_.DirectoryName)\partition.txt" } |
                 Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if(!$receipt){$receipt=$receipts|Select-Object -First 1}
             if(!$receipt){throw 'No completed native cook. Run Cook Native Content.cmd before Stage.'}
             $NativeCook=Join-Path $receipt.DirectoryName 'Windows'
         }
@@ -77,6 +83,10 @@ try {
         $player=Start-Process -FilePath "$output\MilCaminos.exe" -ArgumentList @('--test',('"{0}"' -f $verify)) -WindowStyle Hidden -PassThru -Wait
         Get-Content -LiteralPath "$verify\test.log" -Tail 6 | Out-Host
         if($player.ExitCode -ne 0){throw 'Packaged game failed its self-test.'}
+        if($NativeCook -and (Test-Path -LiteralPath (Join-Path (Split-Path $NativeCook -Parent) 'partition.txt'))){
+            $id=(Get-Content -LiteralPath "$output\UnrealPlayer\package.json" -Raw | ConvertFrom-Json).id
+            & "$base\BuildTools\Test-CountyGameplay.ps1" -PlayerRoot "$verify\Players\$id" -Partition -SkipTour
+        }
         Write-Host "Verified player in $output"
     }
     if($Step -eq 'Archive'){

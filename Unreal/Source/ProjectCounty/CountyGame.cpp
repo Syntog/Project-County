@@ -16,6 +16,7 @@ ACountyMode::ACountyMode()
     DefaultPawnClass=nullptr;
     bStartPlayersAsSpectators=true;
     HUDClass=ACountyHUD::StaticClass();
+    PlayerControllerClass=ACountyPlayerController::StaticClass();
 }
 
 void ACountyHUD::BeginPlay()
@@ -37,7 +38,9 @@ void ACountyHUD::BeginPlay()
     bMigrationTest=FParse::Param(FCommandLine::Get(),TEXT("CountyMigrationTest"));
     bToolsTest=FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest"));
     bTerrainTest=FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest"));
-    bTest=bTerrainTest||bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
+    bPartitionTest=FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest"));
+    bPartitionAvailable=PartitionReady();
+    bTest=bPartitionTest||bTerrainTest||bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
     if(bTest) Speed=0;
     if(Link.Start(bTest))
     {
@@ -77,6 +80,9 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     }
     O.Yaw=Heading; O.Pitch=Tilt;
     O.Grid=DetailPreset==2?257:129;
+    O.Partition=bPartitionCounty && bNativeEnabled && !bReplay &&
+        (ActionName==TEXT("view")||ActionName==TEXT("tick")||ActionName==TEXT("inspect")||
+         ActionName==TEXT("heightmap")||ActionName==TEXT("save"));
     if(ActionName==TEXT("tick")) { O.Dt=Value; O.Value=Speed; }
     if(ActionName==TEXT("new")||ActionName==TEXT("load"))
     {
@@ -199,6 +205,9 @@ void ACountyHUD::Pump(float Dt)
             if(Reset)
             {
                 Lab.ResetSelection(); bLevel=false; SurveyPage=0; bLabPaused=false;
+                bPartitionCounty=bPartitionAvailable && County.Seed==AlpineRecipe() &&
+                    ((Finished==TEXT("new") && bOpeningAlpine)||Finished==TEXT("load"));
+                bNativeEnabled=true;
                 Origin=Centre=FVector2D(County.CX,County.CY);
                 Span=InitialSpan=County.Span;
                 Heading=Finished==TEXT("load")?County.Yaw:-90;
@@ -215,6 +224,7 @@ void ACountyHUD::Pump(float Dt)
                 {
                     // Never carry a read-only import label over to a writable save.
                     Speed=0; TicksDue=0;
+                    if(bPartitionCounty)Action(TEXT("view"));
                     if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
                     {
                         Slot.Empty();
@@ -228,6 +238,7 @@ void ACountyHUD::Pump(float Dt)
                 Panel=10; bView=false;
             }
             Landscape.Apply(County);
+            UpdatePartition();
             SetView();
         }
         if(bTest && bFail) TestPhase=-1;
@@ -274,6 +285,7 @@ void ACountyHUD::Tick(float DeltaSeconds)
     if(CapturePhase)UpdateCapture();
     Pump(DeltaSeconds);
     if(bReady && !bTest && !CapturePhase)MoveView(DeltaSeconds);
+    if(bPartitionAvailable)UpdatePartition();
 }
 FVector ACountyHUD::GamePosition(const FVector2D& P,double Up) const
 {
@@ -382,7 +394,12 @@ void ACountyHUD::MoveView(double Dt)
     const double R=.5*Span;
     Centre.X=FMath::Clamp(Centre.X,R,County.Extent-R);
     Centre.Y=FMath::Clamp(Centre.Y,R,County.Extent-R);
-    if(FVector2D::Distance(Centre,FVector2D(County.CX,County.CY))>Span*.125)bView=true;
+    if(bNativeActive)
+    {
+        if(Span>10000. || FMath::Max(FMath::Abs(Centre.X-132000.),FMath::Abs(Centre.Y-232000.))+
+            FMath::Min(Span*.5,3500.)>5000.01)bView=true;
+    }
+    else if(FVector2D::Distance(Centre,FVector2D(County.CX,County.CY))>Span*.125)bView=true;
     SetView();
     FVector Eye,Dir;
     bMapHit=false;
@@ -426,6 +443,7 @@ void ACountyHUD::RunTest()
     }
     if(!bReady||!bFresh||Link.IsBusy()||Queue.Num()||Elapsed<3||Elapsed<TestWait)return;
     if(bToolsTest){if(!CapturePhase)TestTools();return;}
+    if(bPartitionTest){TestPartition();return;}
     if(bTerrainTest){TestTerrain();return;}
     if(bMigrationTest)
     {

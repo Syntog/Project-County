@@ -39,10 +39,25 @@ original starting valley. **Tab** hides the interface.
 
 ![Morning in Alpine Pass](Docs/Highlands.png)
 
+Open **Terrain → View & light** and look for **World Partition** above
+the export buttons. Zoom in and pan toward a corner of the pass. The
+counter changes as Unreal loads the landscape around the camera.
+**Use editable terrain** switches to the live mesh. **Use native Landscape**
+turns the automatic switch back on for eligible views.
+
+The first overlook uses a 10 × 10 km native Unreal Landscape with 64
+components in 16 streaming cells. Its sample spacing is about 19.84 m.
+The three other overlooks, the country beyond the pass and all other map
+presets use the editable mesh. The simulation keeps running across the
+boundary. A road or terrain edit switches the county to editable ground
+so a baked surface cannot cover changes. An unmodified save can return
+to native terrain. Loading an edited save preserves the changes.
+
 **Terrain → View & light** works on existing counties too. Day, Morning and
 Dusk change sunlight, shadows and haze without advancing the simulation.
-The detail controls affect the player view. Your edits and save data keep
-the same physical scale.
+The detail controls below apply to editable ground. Native components use
+Unreal's landscape detail system. Your edits and save data keep the same
+physical scale.
 
 | Detail | Ground image | Terrain grid | Best use |
 | --- | --- | --- | --- |
@@ -60,9 +75,8 @@ keep their original colors. The natural ground textures give way to the
 regional color map above a 65 km span.
 
 To inspect terrain in Unreal Editor, see [Landscape export and import](Docs/LandscapeImport.md).
-The live simulation still drives editable procedural meshes. Native Landscape
-inspection maps are separate from live games. There is no World Partition
-streaming or synchronization of editor changes back to saves in this preview.
+Custom inspection maps stay separate from the playable Alpine Pass map.
+Changes made in Unreal Editor do not write back to saves.
 
 | Action | Input |
 | --- | --- |
@@ -196,8 +210,12 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
 ## Architecture
 
 - `Source/ProjectCounty` contains the C++ game mode, camera, HUD, picking,
-  procedural geometry, view cache and simulation connection. Unreal rebuilds visible
-  terrain from the current editable map window. It does not depend on World Partition.
+  procedural geometry, view cache and simulation connection. A player controller
+  supplies a 2D streaming source at the camera target. At each loaded component,
+  the renderer retires the matching procedural triangles. Outside the active
+  cells, the terrain grid and distant bands fill in the view. World Partition
+  streams Landscape actors. Roads, water, trees, and simulation data still
+  come from the live model.
 - `Simulation/Core` compiles the shared road, water, terrain, town, property, farm,
   economy, networking and persistence code from `Assets/Runtime` against .NET 10.
   The portable services and math code supply the calls that previously depended on
@@ -230,11 +248,14 @@ under `Artifacts\Shipping\Run-*`. Keep `MilCaminos.exe` and `UnrealPlayer` toget
 The script leaves the installed game and repository's published files untouched.
 
 For separate steps, run `Build.ps1 -Step Editor` and `Build.ps1 -Step Game`.
-Double-click **Cook Native Content.cmd** in a Windows session where Unreal Editor
-can start normally. To use a different engine folder, set `UE_ROOT` first.
-After a successful cook, `Build.ps1 -Step Stage` takes the newest complete
-`Local\NativeCook\Run-*\Windows` folder, or an explicit `-NativeCook` path.
-It performs both launch tests without writing to the engine installation.
+Double-click **Build Native Landscape.cmd** in a Windows session where Unreal
+Editor can start. To use a different engine folder, set `UE_ROOT` first.
+The script builds the editor module, checks the height source, reuses or creates
+Alpine Pass and cooks the map with its streaming cells. It leaves the player
+package alone. Then `Build.ps1 -Step Stage` uses the newest successful
+partition cook, or an explicit `-NativeCook` path. The stage uses Alpine Pass
+as its persistent world and boots into Cedar Works with the streaming source
+disabled. **Cook Native Content.cmd** remains the Entry-only diagnostic path.
 
 The optional `Archive` step invokes UAT for a conventional .pak archive. It requires
 a writable engine intermediate directory and a locally installed .NET 10 runtime.
@@ -245,6 +266,7 @@ Only the native build checks for the game's own material.
 
 ```powershell
 dotnet run --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -c Release -- --landscapes --loopback
+dotnet run --project .\Simulation\NativeLandscape -c Release -- --test-partition
 dotnet run --project .\Simulation\Multiplayer -c Release -- .\Local\Simulation\CountyHost.exe --regional
 dotnet run --project .\Simulation\CityReplay -c Release -- -all
 ..\Launcher\Tests\run.ps1
@@ -261,7 +283,7 @@ $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
-.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Workshop -Terrain
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Workshop -Terrain -Partition
 ```
 
 The package test verifies all player files and the loaded material, renders
@@ -278,6 +300,13 @@ detail levels, captures the light presets and four mountain views, exports
 a 505 × 505 heightmap, verifies its scale and elevations, and switches from
 the slope overlay back to textured terrain. Add `-SkipTour` to skip the
 regional tour while iterating on those views.
+
+The partition check requires a cooked native map. It verifies overview coverage,
+two different sets of loaded components at opposite corners, collision with
+real Landscape proxies, clock and save state, full coverage on return, and
+the handoff to editable terrain through a brush stroke and a reload. Inspect
+`Partition\Saved\CountyTests\cells.txt` in the gameplay results for counts
+and a 64-bit component mask at each stop.
 
 For a camera comparison, pass <code>-UnityCapture</code> with a Unity debug ZIP
 from the world code of the **first** supplied Unity save. The test extracts

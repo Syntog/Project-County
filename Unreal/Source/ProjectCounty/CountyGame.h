@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/PlayerController.h"
 #include "CountyScene.h"
 #include "CountyLink.h"
 #include "CountyLab.h"
@@ -9,6 +10,17 @@
 
 class ACameraActor;
 class UTexture2D;
+
+UCLASS()
+class ACountyPlayerController : public APlayerController
+{
+    GENERATED_BODY()
+public:
+    FVector FocusLocation=FVector::ZeroVector;
+    float FocusRadius=0;
+    virtual bool IsStreamingSourceEnabled() const override {return FocusRadius>0;}
+    virtual bool GetStreamingSourcesInternal(TArray<FWorldPartitionStreamingSource>& Sources) const override;
+};
 
 UCLASS()
 class ACountyMode : public AGameModeBase
@@ -93,6 +105,14 @@ private:
     int32 VistaIndex=0;
     bool bAlpine=false,bOpeningAlpine=false;
     void TestTerrain();
+    bool bPartitionAvailable=false,bPartitionCounty=false,bPartitionTest=false,bNativeEnabled=true;
+    bool bNativeActive=false;
+    int32 ProxyCount=0;
+    uint64 NativeCoverage=0,FirstCoverage=0;
+    void UpdatePartition();
+    void TestPartition();
+    bool PartitionReady() const;
+    FString PartitionStatus() const;
     double TestWait=0;
     void Action(FString ActionName,FString Kind=TEXT(""),double Value=0,const FString& Name=TEXT(""));
     void Select(FString Id,FString Kind=TEXT(""));

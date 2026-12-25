@@ -126,6 +126,7 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     J->SetStringField(TEXT("name"),O.Name); J->SetStringField(TEXT("seed"),O.Seed);
     J->SetStringField(TEXT("overlay"),O.Overlay);
     J->SetBoolField(TEXT("horizon"),O.Action!=TEXT("overview"));
+    J->SetBoolField(TEXT("partition"),O.Partition);
     J->SetNumberField(TEXT("grid"),O.Grid); J->SetNumberField(TEXT("span"),O.Span);
     J->SetNumberField(TEXT("yaw"),O.Yaw); J->SetNumberField(TEXT("pitch"),O.Pitch);
     J->SetNumberField(TEXT("cx"),O.CX); J->SetNumberField(TEXT("cy"),O.CY);

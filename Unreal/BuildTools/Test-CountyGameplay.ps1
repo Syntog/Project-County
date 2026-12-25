@@ -13,6 +13,7 @@ param(
     [string]$UnityCapture,
     [switch]$SkipTour,
     [switch]$Workshop,
+    [switch]$Partition,
     [switch]$Terrain
 )
 $ErrorActionPreference='Stop'
@@ -21,7 +22,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain){throw 'Select a tour, the terrain test, the workshop or a save to check.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition){throw 'Select a tour, partition, terrain, workshop or a save to check.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -32,6 +33,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $mode='-CountyTour'
     $result='tour.txt'
     $captures=@('Starter','Mountains','Regional','Navigation','Overview')
+    if($name -eq 'Partition'){
+        $mode='-CountyPartitionTest'
+        $result='partition.txt'
+        $captures=@('Native','Northwest','Southeast')
+    }
     if($name -eq 'Terrain'){
         $mode='-CountyTerrainTest'
         $result='terrain.txt'
@@ -154,6 +160,17 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
         if((Get-FileHash "$screens\Morning.png").Hash -eq (Get-FileHash "$screens\Dusk.png").Hash){throw 'Lighting did not change.'}
         Write-Host "Landscape validated at $($raw.DirectoryName)"
     }
+    if($name -eq 'Partition'){
+        $rows=@(Get-Content -LiteralPath "$screens\cells.txt")
+        if($rows.Count -ne 5 -or $rows[0] -ne 'overview 16 ffffffffffffffff' -or
+            $rows[1] -notmatch '^northwest ([1-9]|1[0-5]) [a-f0-9]{16}$' -or
+            $rows[2] -notmatch '^southeast ([1-9]|1[0-5]) [a-f0-9]{16}$' -or
+            $rows[1].Split(' ')[2] -eq $rows[2].Split(' ')[2] -or
+            $rows[3] -ne 'return 16 ffffffffffffffff' -or $rows[4] -ne 'edited 0 0000000000000000'){
+            throw 'Native cell coverage did not change and recover as expected.'
+        }
+        foreach($row in $rows){Write-Host $row}
+    }
     Write-Host "$name $status"
 }
 Add-Type -AssemblyName System.Drawing
@@ -163,6 +180,7 @@ try {
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}
+    if($Partition){Invoke-CountyScenario 'Partition' ''}
     $index=0
     foreach($file in $UnitySave){$index++; Invoke-CountyScenario "Import-$index" $file}
 } finally {

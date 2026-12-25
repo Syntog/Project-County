@@ -6,6 +6,7 @@ struct FCountyOrder
     FString Action,Kind,Name,Seed,Overlay;
     double X=0,Y=0,X2=0,Y2=0,Radius=85,Value=0,Dt=0,CX=0,CY=0,Span=2100;
     int32 Grid=129;
+    bool Partition=false;
     double Yaw=-90,Pitch=54;
 };
 

@@ -10,6 +10,7 @@ namespace ProjectCounty.Foundation
         public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw,pitch;
         public int grid;
         public bool horizon;
+        public bool partition;
     }
 
     public sealed class Shape

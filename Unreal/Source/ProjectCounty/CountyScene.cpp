@@ -679,7 +679,8 @@ void FCountyScene::Initialize(AActor* Owner)
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
-        FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")))
+        FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")) ||
+        FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest")))
     {
         const FString TestDir=FPaths::ProjectSavedDir()/TEXT("CountyTests");
         IFileManager::Get().MakeDirectory(*TestDir,true);
@@ -715,6 +716,7 @@ void FCountyScene::Initialize(AActor* Owner)
         return Mesh;
     };
     Ground=Create(true,true);
+    Background=Create(false,false);
     Horizon=Create(false,false);
     Forest=Create(false,true);
     FarForest=Create(false,false);
@@ -822,6 +824,47 @@ void FCountyScene::SetSun(int32 Preset)
     if(SkyLight.IsValid())SkyLight->RecaptureSky();
 }
 
+void FCountyScene::SetCoverage(uint64 Coverage)
+{
+    if(Covered==Coverage || !Ground.IsValid() || !Background.IsValid())return;
+    const auto* Mesh=Ground->GetProcMeshSection(0);
+    if(Coverage && (!Mesh||Side!=505||Mesh->ProcVertexBuffer.Num()!=Side*Side))return;
+    Covered=Coverage;
+    Ground->SetVisibility(Coverage==0);
+    Ground->SetCollisionEnabled(Coverage?ECollisionEnabled::NoCollision:ECollisionEnabled::QueryOnly);
+    if(!Coverage || Coverage==MAX_uint64)
+    {
+        Background->ClearAllMeshSections();
+        return;
+    }
+
+    // Far-away components still need a horizon when World Partition unloads
+    // them. The simulation runs south to north, the Landscape north to south.
+    // Use the full-resolution border of each 63-quad component so there is
+    // no missing row or T junction against the native height field.
+    CountyLandscape::FGeometry Filler;
+    for(int32 CY=0;CY<8;++CY)
+    for(int32 CX=0;CX<8;++CX)
+    {
+        if(Coverage&(uint64(1)<<((7-CY)*8+CX)))continue;
+        const int32 Start=Filler.Count();
+        for(int32 Y=0;Y<=63;++Y)
+        {
+            const int32 At=(CY*63+Y)*Side+CX*63;
+            Filler.Section.ProcVertexBuffer.Append(Mesh->ProcVertexBuffer.GetData()+At,64);
+            if(Y==0)continue;
+            for(int32 X=1;X<=63;++X)
+            {
+                const int32 I=Start+Y*64+X;
+                Filler.Index(I-65,I-64,I);Filler.Index(I-65,I,I-1);
+            }
+        }
+    }
+    Filler.Section.SectionLocalBox=Mesh->SectionLocalBox;
+    Background->SetMaterial(0,Ground->GetMaterial(0));
+    Filler.Upload(Background.Get());
+}
+
 void FCountyScene::SetDetail(int32 Size,const FCountyFrame& Frame)
 {
     if(Size==Resolution)return;
@@ -888,6 +931,7 @@ void FCountyScene::Apply(const FCountyFrame& F)
             if(!bTextured)Ground->SetMaterial(0,SurfaceMaterial.Get());
             Horizon->SetMaterial(0,Ground->GetMaterial(0));
         }
+        SetCoverage(0);
         Land.Upload(Ground.Get(),true);
         if (Fog.IsValid())
         {

@@ -14,6 +14,9 @@
 !/Content/CountySurface.uasset
 /Build/Windows/FileOpenOrder/
 /Content/*.umap
-/Content/__ExternalActors__/
+/Content/__ExternalActors__/*
+!/Content/__ExternalActors__/County/
+/Content/__ExternalActors__/County/*
+!/Content/__ExternalActors__/County/AlpinePass/
 /Content/__ExternalObjects__/
 /Content/Generated/Landscapes/

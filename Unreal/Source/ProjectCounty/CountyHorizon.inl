@@ -136,6 +136,25 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
             }
         }
     }
+    // Native LOD edges can be a few metres below the fixed simulation
+    // samples. Close the inside of the distant ring at those silhouettes.
+    if(bBuildLand && F.Grid==505)
+    {
+        const int32 Start=Land.Count();
+        for(int32 I=0;I<Boundary;++I)
+        {
+            auto EdgeVertex=Land.Section.ProcVertexBuffer[Points[I].GroundIndex];
+            EdgeVertex.Position.Z-=11000.;
+            Land.Section.SectionLocalBox+=EdgeVertex.Position;
+            Land.Section.ProcVertexBuffer.Add(EdgeVertex);
+        }
+        for(int32 I=0;I<Boundary;++I)
+        {
+            const int32 J=(I+1)%Boundary;
+            Land.Index(Points[I].GroundIndex,Points[J].GroundIndex,Start+I);
+            Land.Index(Points[J].GroundIndex,Start+J,Start+I);
+        }
+    }
     if(!bGroves)return;
     // Locate each world-anchored grove in the same triangle emitted above.
     // An angular bin may cover several triangles in the first transition band.

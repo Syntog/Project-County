@@ -133,6 +133,16 @@ namespace GroundDetail
             S.Rock=Smooth((Slope-.019f)*7.f);
             S.Beach=Smooth((2.6f-H)*.48f);
             S.Alpine=Smooth((H-1430.f)/780.f);
+            if(N==505)
+            {
+                // Match the cooked material's elevation and slope response
+                // in the distant rings and in unloaded Landscape components.
+                const float Snow=Smooth((H-3502.f)/488.f);
+                const float Grass=FMath::Pow(FMath::Clamp(1.f-Slope,0.f,1.f),12.f);
+                S.Color=FMath::Lerp(FVector3f(128,121,111),FMath::Lerp(
+                    FVector3f(115,131,80),FVector3f(226,233,241),Snow),Grass);
+                S.Rock=1.f-Grass;S.Alpine=Snow;
+            }
         }
         TArray<FColor> Pixels,Normals;
         Pixels.SetNumUninitialized(Size*Size);
@@ -198,6 +208,7 @@ namespace GroundDetail
                     Color=FMath::Lerp(Color,FVector3f(218.f,227.f,233.f),Smooth((Alpine-.56f)*2.55f-.91f*Rock+.18f*Soil+.21f*Broad));
                     const float Light=1.f+Broad*.094f+Soil*.119f+Tuft*.108f+Fine*.092f+Fleck*.103f;
                     Color=FMath::Lerp(Base,Color*Light,ScreenEdge);
+                    if(N==505)Color=Base*(1.f+.21f*Noise(U/180.,V/180.)+.055f*Broad+.041f*Soil);
                     auto Byte=[](float F0){return uint8(FMath::Clamp(F0+.5f,0.f,255.f));};
                     Pixels[Y*Size+X]=FColor(Byte(Color.X),Byte(Color.Y),Byte(Color.Z));
                     const float Amplitude=ScreenEdge*(11.f+Rock*30.f);

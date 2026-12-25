@@ -23,11 +23,16 @@ $base=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if(!$UE) {throw 'Set UE_ROOT or pass -UE with the UE installation folder containing Engine.'}
 $engine=(Resolve-Path -LiteralPath (Join-Path $UE 'Engine')).Path
 $native=![string]::IsNullOrWhiteSpace($NativeCook)
+$partition=$false
 if($PassThru -and !$KeepStage){throw '-PassThru requires -KeepStage.'}
 if($native) {
     $cook=(Resolve-Path -LiteralPath $NativeCook).Path
     $contentName='ProjectCounty'
     $run=Split-Path $cook -Parent
+    $partition=Test-Path -LiteralPath "$run\partition.txt" -PathType Leaf
+    if($partition) {
+        & "$PSScriptRoot\Cook-CountyPartition.ps1" -CheckOnly -NativeCook $cook
+    }
     if((Get-Content -LiteralPath "$run\success.txt" -Raw).Trim() -ne (Split-Path $run -Leaf)) {
         throw 'Use a completed Windows cook from Cook Native Content.cmd.'
     }
@@ -146,6 +151,16 @@ try {
     }
     foreach($ini in Get-ChildItem -LiteralPath "$base\Config" -File -Filter '*.ini') {
         Copy-CountyDiagnosticFile $base ('Config/'+$ini.Name) ('ProjectCounty/Config/'+$ini.Name)
+    }
+    if($partition){
+        # A single persistent world keeps the simulation alive while the
+        # streaming source is activated or retired. Never point an older
+        # cook at a missing map or change the developer's editor startup map.
+        $iniPath="$project\Config\DefaultEngine.ini"
+        $settings=[IO.File]::ReadAllText($iniPath)
+        if(!$settings.Contains('GameDefaultMap=/Engine/Maps/Entry')){throw 'Unexpected game default map.'}
+        [IO.File]::WriteAllText($iniPath,$settings.Replace('GameDefaultMap=/Engine/Maps/Entry','GameDefaultMap=/Game/County/AlpinePass'))
+        & "$PSScriptRoot\Cook-CountyPartition.ps1" -CheckOnly -NativeCook $stage
     }
     Copy-Item -LiteralPath "$base\Binaries\Win64\$name.exe" -Destination $bin
     Copy-Item -LiteralPath $simulation -Destination "$bin\Simulation" -Recurse

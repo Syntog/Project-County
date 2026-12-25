@@ -27,12 +27,20 @@ public sealed partial class CountyController
         var cx=Math.Clamp(game.Focus.X,radius,extent-radius);
         var cy=Math.Clamp(game.Focus.Z,radius,extent-radius);
         game.Focus=new MapPoint(cx,cy);
+        // Only the display sampling window is anchored to the cooked Landscape.
+        // Save, export and inspection still use the player's real focus and zoom.
+        bool anchored=o.partition && Map.EditCount==0 && Map.Roads.Roads.Count==0 &&
+            !Session.IsGuest && !Session.IsHost && string.IsNullOrEmpty(o.overlay) &&
+            Map.World?.Recipe.Code=="PCW20-MT-360183-50-50-50-50-A085067050050050050050" &&
+            span<=10000 && Math.Max(Math.Abs(cx-132000),Math.Abs(cy-232000))+
+                Math.Min(radius,3500)<=5000.01;
+        if(anchored){cx=132000;cy=232000;radius=5000;span=10000;}
         var window=new Window(cx-radius,cy-radius,cx+radius,cy+radius);
         output.cx=cx;output.cy=cy;output.span=span;output.extent=extent;
         output.yaw=game.Yaw;output.pitch=game.Pitch;
         output.network=Session.IsHost?$"Host | {Session.Port} | {Session.Players}/8":
             Session.IsGuest?"Guest | "+Session.Status:"";
-        output.grid=Math.Clamp(o.grid>0?o.grid:129,2,513);
+        output.grid=anchored?505:Math.Clamp(o.grid>0?o.grid:129,2,513);
         output.seconds=game.Seconds;
         output.towns=Map.Towns.Towns.Count;
         output.farms=Map.Farms.Farms.Count;

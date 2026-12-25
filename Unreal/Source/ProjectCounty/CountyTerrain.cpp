@@ -52,8 +52,19 @@ void ACountyHUD::TerrainSettings()
     Paragraph(DetailPreset==0?TEXT("1K surfaces and the standard terrain grid for faster camera movement."):
         DetailPreset==1?TEXT("2K surfaces and the standard grid for towns and regional views."):
         TEXT("2K surfaces and four times the terrain cells. Moving or sculpting may take longer."),26,305,245,4,12);
-    Label(TEXT("UNREAL LANDSCAPE"),26,378,13,Gold);
-    Paragraph(TEXT("Export the current terrain square as a 505 x 505 heightmap with scale settings."),26,402,245,3,12);
+    Label(PartitionStatus(),26,371,13,Gold,245);
+    if(bPartitionCounty)
+    {
+        if(Button(bNativeEnabled?TEXT("Use editable terrain"):TEXT("Use native Landscape"),26,393,245,30))
+        {
+            bNativeEnabled=!bNativeEnabled;
+            bView=true;
+            Message=bNativeEnabled?TEXT("Native Landscape is available in the unmodified Alpine Pass square."):
+                TEXT("Editable terrain follows your camera.");
+        }
+        Label(TEXT("Export this view as a 505 x 505 tile."),26,429,12,Muted,245);
+    }
+    else Paragraph(TEXT("Export the current terrain square as a 505 x 505 heightmap with scale settings."),26,402,245,3,12);
     if(Button(TEXT("Export .r16"),26,455,120,30))
     {
         if(County.Network.IsEmpty()&&Link.Pending!=TEXT("heightmap")&&Queue.IsEmpty())
