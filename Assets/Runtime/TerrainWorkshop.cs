@@ -422,7 +422,12 @@ namespace ProjectCounty.Foundation
             bool menuInput=!labOpen&&HandleSaveShortcuts();
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             // Use spare frame time for larger maps; reduce the allowance promptly on a hitch.
-            double target=map.Towns.Towns.Count>=8&&Time.unscaledDeltaTime<=.018f?5:1.8;
+            float frameTime=Time.unscaledDeltaTime;
+            double target=map.Towns.Towns.Count>=8&&frameTime<=.018f?5:1.8;
+            // At accelerated speeds a single expensive survey can fall behind
+            // even in a small world. Use spare frame time only while work is pending.
+            if(Clock.Speed>=5&&frameTime<.018f&&map.Towns.ReviewingGrowth)
+                target=Math.Max(target,Math.Min(5,1.8+(.018f-frameTime)*500));
             map.Towns.FrameBudgetMilliseconds=Math.Min(target,map.Towns.FrameBudgetMilliseconds+.15);
             if(!menuSpeed.HasValue)
             {

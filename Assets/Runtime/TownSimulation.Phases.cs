@@ -16,7 +16,7 @@ namespace ProjectCounty.Foundation
             internal readonly float[] Values;
             readonly double left,bottom,dx,dz;
 
-            PhaseField(JurisdictionMap.Area city)
+            internal PhaseField(JurisdictionMap.Area city)
             {
                 left=city.minX;bottom=city.minZ;
                 Width=Resolution(city.maxX-left);
@@ -70,6 +70,29 @@ namespace ProjectCounty.Foundation
                 if(x1<0)return null;
                 return new FarmBounds(grid.left+(x0-1)/grid.dx,grid.bottom+(z0-1)/grid.dz,
                     grid.left+(x1+1)/grid.dx,grid.bottom+(z1+1)/grid.dz);
+            }
+
+            // A single update can change several distant job centers. The
+            // bounding rectangle is a broad filter, not proof that every
+            // block between those centers has a new zoning value.
+            internal static bool Affects(FarmBounds box,PhaseField before,PhaseField after)
+            {
+                var grid=after??before;
+                if(grid==null)return false;
+                if(before!=null&&after!=null&&(before.Width!=after.Width||before.Height!=after.Height||
+                    before.left!=after.left||before.bottom!=after.bottom||before.dx!=after.dx||before.dz!=after.dz))
+                    return true;
+                int x0=Math.Clamp((int)Math.Floor((box.Left-grid.left)*grid.dx),0,grid.Width-1);
+                int x1=Math.Clamp((int)Math.Ceiling((box.Right-grid.left)*grid.dx),0,grid.Width-1);
+                int z0=Math.Clamp((int)Math.Floor((box.Bottom-grid.bottom)*grid.dz),0,grid.Height-1);
+                int z1=Math.Clamp((int)Math.Ceiling((box.Top-grid.bottom)*grid.dz),0,grid.Height-1);
+                for(int z=z0;z<=z1;z++)
+                for(int x=x0;x<=x1;x++)
+                {
+                    int index=z*grid.Width+x;
+                    if((before?.Values[index]??0)!=(after?.Values[index]??0))return true;
+                }
+                return false;
             }
 
             internal static PhaseField Build(Town town)
@@ -138,7 +161,8 @@ namespace ProjectCounty.Foundation
                 town.PhaseEmployers=town.Employers;
                 town.PhaseHousing=town.CurrentPhaseHousing;
                 var next=PhaseField.Build(town);
-                var area=PhaseField.ChangedBounds(published?.Field,next);
+                var previous=published?.Field;
+                var area=PhaseField.ChangedBounds(previous,next);
                 if(!area.HasValue)continue;
                 if(surveyed)town.PlanDirty=true;
                 if(town.Limits.LocalActivity==null)
@@ -151,7 +175,8 @@ namespace ProjectCounty.Foundation
                 town.Frontage.Invalidate(area.Value.Samples);
                 if(town.Review!=null)town.Review.Invalidated=true;
                 foreach(var block in Blocks)
-                    if(block.Face.Box.Overlaps(area.Value))block.Invalidate("Local activity changed");
+                    if(block.Face.Box.Overlaps(area.Value)&&PhaseField.Affects(block.Face.Box,previous,next))
+                        block.Invalidate("Local activity changed");
             }
             if(rebind)BoundaryChanged?.Invoke();
         }
@@ -177,6 +202,13 @@ namespace ProjectCounty.Foundation
                 new Employer(east,IndustryKind.Factory,access),new Employer(north,IndustryKind.Plaza,new HashSet<int>{8})};
             sim.RefreshPhases(true);
             var city=terrain.Jurisdictions.Find(limits.Id);
+            var field=city.LocalActivity.Field;
+            var separated=new PhaseField(limits);
+            separated.Values[0]=separated.Values[^1]=1;
+            FarmBounds Around(MapPoint point)=>new FarmBounds(point.X-15,point.Z-15,point.X+15,point.Z+15);
+            if(!PhaseField.Affects(Around(west),null,field)||!PhaseField.Affects(Around(east),field,null)||
+                PhaseField.Affects(Around(center),null,separated)||PhaseField.Affects(Around(west),field,field))
+                throw new InvalidOperationException("Local activity invalidated an unchanged block or missed a job center.");
             float before=city.SettlementPhase(west);
             if(before>=limits.SettlementPhase(west)||city.SettlementPhase(east)>=limits.SettlementPhase(east)||
                 city.SettlementPhase(north)!=limits.SettlementPhase(north)||limits.LocalActivity!=null)
