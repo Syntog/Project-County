@@ -115,6 +115,7 @@ try
     Require(reopened.farms==field.farms&&reopened.jobs==expanded.jobs,"Expanded economy persisted");
     Console.WriteLine("Gameplay, camera, terrain, economy, placements and save checks passed.");
 
+    new SidebarChecks((order,accepted)=>Send(order,accepted)).Verify(reopened);
     var signal=new SignalChecks((order,accepted)=>Send(order,accepted));
     signal.DirectoryAndLayers(reopened);
     var presets=args.Contains("--landscapes")?new[]{"PL","RH","RV","GL","MT","AR","MX","CO"}:new[]{"CO"};
@@ -189,6 +190,29 @@ try
     Console.WriteLine("Read-only Unity compatibility fixture and rejection paths passed.");
     if(args.Contains("--landscapes"))
     {
+        var beforePlan=Send(new(){action="view"});
+        string planned=beforePlan.seed+"-R";
+        var point=Send(new(){action="worldpreview",kind="CO",seed=planned,value=1});
+        var seat=point.shapes.First(f=>f.color==2);
+        var hover=Send(new(){action="worldpreview",kind="inspect",seed=planned,x=seat.x,y=seat.y});
+        Require(hover.region==seat.type.Split('\t')[0]&&hover.cameraX==seat.x&&hover.cameraY==seat.y,
+            "Hover must find the surveyed county seat");
+        var task=new Order{action="worldpreview",kind="regional",seed=planned};
+        Send(task);
+        Send(new(){action="worldpreview",kind="cancel"});
+        var afterPlan=Send(new(){action="view"});
+        Require(beforePlan.seed==afterPlan.seed&&beforePlan.roads==afterPlan.roads&&beforePlan.farms==afterPlan.farms&&
+            beforePlan.seconds==afterPlan.seconds&&beforePlan.heights.SequenceEqual(afterPlan.heights),"Cancelled survey changed the active game");
+        long deadline=Environment.TickCount64+180000;
+        while(true)
+        {
+            var status=Send(task);
+            Require(status.seconds is >=0 and <=1&&status.status.Length>0,"Invalid regional survey status");
+            if(status.jobs==1)break;
+            if(Environment.TickCount64>=deadline)throw new TimeoutException("Regional survey");
+            Thread.Sleep(40);
+        }
+        Console.WriteLine("Cancelled regional generation preserved the current game. Restart reached completion.");
         var regional=Send(new(){action="regionalroads"});
         Require(regional.roads>0&&regional.farms>0&&regional.seed.EndsWith("-R"),"Starter network");
         var atlasView=Send(new(){action="overview"});
@@ -232,6 +256,19 @@ try
             "Online session created a landscape export");
         Guest(new(){action="road",kind="5",x=x-300,y=y+160,x2=x+300,y2=y+160});
         WaitUntil((h,g)=>h.roads==host.roads+1&&g.roads==h.roads);
+        Guest(new(){action="load",name="Original"},false);
+        var live=Send(new(){action="save",name="SharedNow",speed=5,resumeSpeed=5});
+        Send(new(){action="save",name="SharedPaused",speed=0,resumeSpeed=3});
+        Send(new(){action="load",name="Missing"},false);
+        var earlier=Send(new(){action="load",name="Original"});
+        Require(earlier.network.StartsWith("Host")&&earlier.roads==host.roads&&earlier.speed==0,"Shared reload");
+        WaitUntil((h,g)=>h.roads==host.roads&&g.roads==h.roads);
+        var again=Send(new(){action="load",name="SharedNow"});
+        Require(again.speed==5&&again.resumeSpeed==5&&again.roads==live.roads,"Speed restoration");
+        WaitUntil((h,g)=>h.roads==host.roads+1&&g.roads==h.roads);
+        var paused=Send(new(){action="load",name="SharedPaused"});
+        Require(paused.speed==0&&paused.resumeSpeed==3,"Resume speed restoration");
+        Console.WriteLine("Confirmed safe multiplayer host reload and simulation speed restoration.");
         var left=Guest(new(){action="disconnect"});
         Require(left.name==local.name&&left.roads==local.roads&&left.network=="","Guest recovery");
         Send(new(){action="disconnect"});

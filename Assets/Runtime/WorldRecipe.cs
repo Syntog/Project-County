@@ -23,6 +23,11 @@ namespace ProjectCounty.Foundation
         public string type="CO";
         public LandConversion conversion;
         public bool regionalRoads;
+#if COUNTY_UNREAL
+        // Early Unreal saves generated a different settlement survey from the
+        // same PCW code. Keep the archive choice separate from the public code.
+        internal bool LegacyUnrealSurvey;
+#endif
         public bool AutomaticSurvey=>version>=11;
 
         // Use the full fractional area. Only the numbers displayed in the

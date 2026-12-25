@@ -103,7 +103,11 @@ namespace ProjectCounty.Foundation
             if((uint)x>=N||(uint)z>=N)throw new ArgumentOutOfRangeException();
             int i=z*N+x;
             return new SiteSurvey(atlas.Water[i]!=0,grade[i]*.25f,atlas.Fertility[i],
+#if COUNTY_UNREAL
+                Fresh(i),Drainage(i),Harbor(i),AcresPerCell*(room[i]&31),Room(i),access,!atlas.LegacyUnrealSurvey);
+#else
                 Fresh(i),Drainage(i),Harbor(i),AcresPerCell*(room[i]&31),Room(i),access);
+#endif
         }
     }
 }

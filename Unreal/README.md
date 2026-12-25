@@ -7,9 +7,16 @@ It does not launch Unity, the benchmark program or either engine editor.
 
 ## Phase 3 · Signal interface
 
-Choose **Cedar Works** on the Project County title screen for a town with housing,
-a processor and a grocery on connected roads. Click a business to inspect its
-activity. Open **Roads**, select a street type and mark the endpoints. Advance
+![Title screen](Docs/Title.png)
+
+The title uses the Unity workshop artwork and the same four choices. **New world**
+opens the map designer. **Cedar Coast** opens the classic map. **Load game**
+opens the save browser. **Graphics** offers six presets from Very Low to Ultra.
+Press **Esc** to quit from the title.
+
+Choose **New world → Presets → Cedar Works → Create world** for a town with housing,
+a processor and a grocery on connected roads. Click a business and choose **Details**
+to inspect its activity. Open **Roads**, select a street type and mark the endpoints. Advance
 time to watch household demand change. Click the selected tab again to put
 the tool away. Save with **Ctrl + S** before replacing a county.
 
@@ -33,18 +40,22 @@ Select **Regional** roads for the network. The eight generated landscapes cover
 500 × 500 miles. The Landscape and Advanced panels adjust eleven features.
 You can also paste a complete PCW code. Cedar Works and Classic are fixed maps.
 
-Use the wheel to zoom and right drag to pan. Turn on county lines and sites,
-search for a county or seat and click the map to choose a start. **Locate start**
-returns to your selection. **Pin current map** keeps a reference while you adjust
-the settings. Drag the divider to compare. **Create world** starts the selected
-map. From a running game, **Replace world** confirms the change.
+Use the wheel to zoom and drag to pan. Turn on county lines and sites, then
+search for a county or click land to start at the county seat. **Locate starting point**
+returns to your selection. **Pin map** keeps a reference while you adjust
+the settings. Drag the divider to compare. Select **Create world** and confirm
+**Replace world** if a game is already open. You can cancel regional road generation
+while it is running. The current game stays in place until the new world is ready.
 
 ![Preview and starting location controls](Docs/Setup.png)
 
-**G** opens the directory. Search by name or identifier, open a row to inspect
-its details, then follow a link to related places. **Show on map** moves the
-camera. **Close** returns to your original view. From a survey reading, use
-**Government directory** to look up the pinned site.
+**G** or the crest opens the government directory. Follow links from a state to
+a county and its settlements. Use the full directory for additional records,
+search and camera controls. **L** opens Land survey. Click the ground to pin the
+site, then select **Government** for the local authority, county services, area
+and population. The colored names open the linked records.
+
+![Government pin with the arterial and widening overlays](Docs/Government.png)
 
 ## Phase 2 terrain and streaming
 
@@ -55,7 +66,7 @@ crowns and branches gain detail as the camera moves closer.
 
 ![Cedar Works at a 2.7 km span](Docs/CedarVista.png)
 
-Save your current game first. Choose **New world → Alpine Pass → Create world** for
+Save your current game first. Choose **New world → Presets → Alpine Pass → Create world** for
 a playable mountain county in morning light. It opens above a river between
 two ridges. The starting 10 km square ranges from about 1,552 to 4,420 m.
 Use **Terrain → View & light → Next overlook** to visit a river valley,
@@ -117,7 +128,7 @@ Changes made in Unreal Editor do not write back to saves.
 | Inspect and measure | O opens Overlays, L opens land suitability and G opens the directory. M measures distance. Shift + M measures area. |
 | Shape land | Choose a terrain tool, adjust the radius with [ and ], then hold the left button. Shift reverses raising and lowering. Ctrl + Z and Ctrl + Y undo and redo. |
 | Road structures | Select a bridge or tunnel and adjust height or depth with Page Up and Page Down. |
-| Workshop | F8 toggles Blocks. F7 or Shift + F9 opens report options. F9 captures a report. F10 takes a pair of screenshots. |
+| Workshop | F8 toggles Blocks. F7 opens replay and files. Shift + F9 opens report options. F9 captures a report. F10 takes a pair of screenshots. |
 | Change time | Space to pause or resume, keys 1–4 for 1×, 3×, 5× and 10× |
 | Manage a game | F5 to quicksave, Ctrl + S to save, Ctrl + L to load, Tab to hide controls, Esc to cancel or open the menu |
 
@@ -126,25 +137,27 @@ Select the parcel colors to accept, then click inside the town. An empty selecti
 approves all parcels. **Blocks** previews lot layouts without changing the road network.
 **Farms** creates farms and toggles automatic growth. **Manage together** takes
 two farm selections followed by confirmation. **Separate** returns a farm to
-independent operation. Select a field with **Divide field** to review a split.
+independent operation. Pin a field and choose **Divide into a new farm** to review a split.
 The **people** button supports direct connections on a trusted LAN. Save before joining.
 Guests return to their local county on disconnect. Only the host can save a shared
 county or change simulation speed.
 
 ### Survey land and plan streets
 
-Close any active tool and click a point on the map. The **Use** tab compares six
-land uses. **Area** considers the surroundings, **Site** considers the spot, and
-**Blend** combines 65% area with 35% site. The preview interpolates a grid of
-samples. Click the location to get a direct model reading. **Gov** shows the
-responsible authorities and totals. **Growth** shows demand, neighborhoods,
-subdivisions, street plans, arterial routes and future widening. Select one layer
-at a time. The arterial layer uses dashed lines for planned routes.
+Press **L** or choose **Overlays → Terrain → Land survey**. Hover for a reading
+and click to pin a location. Compare six land uses. **Area** considers the surroundings,
+**Site** considers the spot, and **Blend** combines 65% area with 35% site.
+Toggle the heatmap to inspect the terrain under the pin. Under **Overlays → City growth**,
+combine demand, neighborhoods, subdivisions, street plans, arterial routes and
+future widening. Dashed lines indicate planned routes.
 
-**Land** includes distance, bearing, grade and rectangular area. Drag across the
-map or select two endpoints. Use **Measure → Clear** to clear the reading. Choose
-**More layers** for roads, structures, farm parcels, city phases, water depth
-and shoreline. Under **Terrain → Flatten**, choose **Sample** and click the
+**Measure** shows distance, bearing, rise and grade or rectangular area. Drag across
+the map or select two endpoints. The area readout includes east–west and north–south
+distances, square feet, acreage and perimeter. Use **Clear** or Esc to remove it.
+
+![Area and side measurements](Docs/Survey.png)
+
+Under **Terrain → Flatten**, choose **Sample** and click the
 ground to lock a target elevation, or enter a height. The strength slider
 affects sculpting. **Water → Add water** pours at the chosen flow rate while
 you hold the mouse button and the simulation is running.
@@ -153,30 +166,32 @@ you hold the mouse button and the simulation is running.
 
 Press **F8** and click inside a closed road block. Single-player time pauses
 until you leave. Edit the lot rules, switch off unwanted frontage in **Roads**
-and review access, overlap and shape under **Checks**. **Pin A** retains a
+and review access, overlap and shape under **Checks**. **Pin as A** retains a
 layout on this block. Edit B and switch between A and B to compare. This tool
 previews lots without transferring ownership or constructing homes.
 
 ![Block Lab lot comparison](Docs/BlockLab.png)
 
-**Files** has four starting layouts and eight personal slots. Use **Copy JSON**
-and **Paste JSON** to exchange version 1 settings with Unity Block Lab. Road
-exclusions are specific to the original block and do not transfer. The numbered
-presets live under <code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\BlockLab</code>.
+**Files** saves named JSON presets and exports reports with the selected block's
+roads, lots, homes and validation results. Choose **Slots** for four starting
+layouts and eight numbered presets. Use the clipboard controls to exchange
+version 1 settings with Unity Block Lab. Road exclusions apply only on the matching
+block. Files live under <code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\BlockLab</code>.
 
 ### Replay and capture
 
-In an offline county press **Shift + F9**, then **Record**. Play normally and return
-to report options to stop or review. The recorder holds the most recent 180 simulation
+In an offline county press **F7**, then **Record**. Play normally and return
+to the same panel to stop or review. The recorder holds the most recent 180 simulation
 views, subject to a 48 MiB estimated memory budget. Use the arrow keys or
 the controls to step through them. Edits are disabled during review. Esc
 returns to the live county, paused. Press Space to resume. Starting a new
 recording, loading or creating a county, connecting or quitting clears history.
 
-**F10** creates a side-by-side image with and without controls. **Capture ZIP**
-includes both views, camera and map metadata, a town summary, frame timings
-and your optional note. A game save is included only if you turn on **Include
-save**. **Open reports folder** opens the local reports under
+**F10** creates a side-by-side image with and without controls. **F9** captures
+a local ZIP with both views, camera and map metadata, a town summary and frame
+timings. **Shift + F9** lets you add a note and opt into **Include current map
+snapshot** before choosing **Save report**. The **F7** panel's **Open reports
+folder** button opens the local reports under
 <code>%LOCALAPPDATA%\Mil Caminos\Unreal\Saved\Counties\Reports</code>. Review
 any visible names, notes and save data before sharing a report.
 
@@ -198,11 +213,12 @@ changes. Fine brush edits are visible in the game view only.
 1. Save the current game. Open **Load game** and choose **Show Unity originals**.
    This opt-in list reads the original save folder for the current Windows user.
    Select an entry labeled **Classic**. The game asks before replacing the active county.
-2. After loading, the game is paused. Review the county. Press **Ctrl + S**, enter a new
-   name, then choose **New save**. The Unity original stays read-only. Replacing a
-   named Unreal save requires confirmation.
-3. Press Space to resume. Old Unity interface preferences and speed settings do
-   not transfer.
+2. The saved simulation speed is restored. Press Space to pause if you need to
+   inspect the county. Press **Ctrl + S**, enter a new name and choose **New save**.
+   The Unity original stays read-only.
+3. Replacing a named Unreal save requires confirmation. The prior version is
+   available as **Previous copy** under **Load game**. A multiplayer host can
+   load a replacement county for everyone after confirming the change.
 
 If the Unity file is on another PC, use **Open import folder**, copy the
 complete `.county` there and select **Refresh**. These entries are labeled **Unity**.
@@ -234,9 +250,14 @@ simulation and runtime ship together. This build is independent of the compariso
 
 Classic terrain noise, procedural buildings, vegetation, lighting and road structures
 still differ from Unity. Imported Unity camera angles and distance convert to
-Unreal yaw and tile span. Current world generation can produce a different road
-number or frontage at a historical coordinate. The [city replay tests](Simulation/CityReplay/README.md)
-describe the two known differences and preserve the original strict checks.
+Unreal yaw and tile span. The [city replay tests](Simulation/CityReplay/README.md)
+reproduce the original Groveton road 801 and Franklinville factory location.
+The survey now preserves Unity's intermediate precision when scoring settlements.
+New maps and Unity imports use the corrected scoring. Previous Unreal saves
+retain their original survey when reloaded, saved again or joined by a guest.
+Keep the save to share that layout. Starting again with its code uses the new
+survey. Hosts and guests must use matching updated Unreal players.
+
 Two separate processes have exchanged a complete region, edits and time updates
 on one PC. Two physical PCs, network latency and mixed Unity and Unreal sessions
 remain unverified. Keep Unity Classic available for unsupported saves and comparisons.
@@ -332,7 +353,8 @@ land and government views, area measurements, replay, a ZIP with an optional
 save and the two different sides of the comparison image.
 
 The Signal check renders the title, dashboard, all six trays, overlays, saves,
-directory, menu and setup. It checks the packaged artwork, visible title text,
+directory, government, city details, multiplayer, graphics, report options, menu
+and setup. It checks the packaged artwork, visible title text,
 road preview, save metadata, reloaded overlay selection and initial map preview.
 It also sends clicks to the workshop menu, New world and all six tabs, then
 checks that a second click on Measure releases the tool.

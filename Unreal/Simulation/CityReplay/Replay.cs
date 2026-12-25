@@ -7,26 +7,46 @@ using ProjectCounty.Foundation;
 // No rendering, save imports or network services.
 internal static class Replay
 {
-    // Same two world codes, river, employer mix and growth assertions. The
-    // portable generator renumbers the first street and rejects the old factory
-    // frontage. Pin the resulting surveys exactly instead of searching at run
-    // time or allowing any settlement to pass. Original fixture commands remain
-    // available for detecting cross-runtime differences.
-    static void PortableEconomy()
+    static void Economy()
     {
-        Console.WriteLine("Groveton fixture on the portable map, Winter Haven, road 799.");
-        CityGrowthReplay.VerifyGroveton(799,"Winter Haven");
-        Console.WriteLine("Franklinville fixture on the portable map, Milwaukee, factory 7.9 m from original.");
-        CityGrowthReplay.VerifyFranklinvilleGrowth(new MapPoint(358949.42610998667,442189.267288666),"Milwaukee");
+        // The capture pins road 801. Check its original name as well.
+        CityGrowthReplay.VerifyGroveton(801,"Groveton");
+        CityGrowthReplay.VerifyFranklinvilleGrowth();
+    }
+
+    static void SurveyCompatibility()
+    {
+        const string code="PCW20-CO-374776-50-50-50-50-R";
+        const string site="site-2655242";
+        if(!WorldRecipe.TryParse(code,out var recipe))throw new InvalidOperationException(code);
+        var current=new TerrainMap(world:GeneratedWorld.Generate(recipe));
+        var json=current.CreateSave(Array.Empty<WaterFrame>());
+        var archive=System.Text.Json.Nodes.JsonNode.Parse(json).AsObject();
+        if(!archive.Remove("unitySettlementScores") || current.World.Counties.Find(site)?.Name!="Groveton")
+            throw new InvalidOperationException("Missing current survey marker or Groveton.");
+
+        // An earlier UE save uses exactly the same PCW code. Exercise cache
+        // invalidation in both directions, including a re-save and a guest join.
+        var prior=TerrainMap.ParseSave(archive.ToJsonString(),current);
+        if(prior.validatedWorld.Counties.Find(site)?.Name!="Winter Haven")
+            throw new InvalidOperationException("Old Unreal survey was not restored.");
+        var restored=new TerrainMap(world:prior.validatedWorld);
+        var again=TerrainMap.ParseSave(restored.CreateSave(Array.Empty<WaterFrame>()),restored);
+        if(again.validatedWorld!=restored.World || current.ResolveWorld(code,true).Counties.Find(site)?.Name!="Winter Haven")
+            throw new InvalidOperationException("Legacy survey changed on re-save or remote reset.");
+        var fresh=TerrainMap.ParseSave(json,restored);
+        if(fresh.validatedWorld.Counties.Find(site)?.Name!="Groveton")
+            throw new InvalidOperationException("Current save reused a legacy survey.");
+        Console.WriteLine("Unity-compatible and earlier Unreal settlement maps kept distinct.");
     }
 
     static int Main(string[] args)
     {
         string[] sites=["-harrell","-barneveld","-highland","-groveton","-franklinville"];
         string[] options=args.Where(a=>a!="-growthTrace").ToArray();
-        if(options.Length>1||options.Length==1&&options[0] is not ("-all" or "-long" or "-neighborhoods" or "-economy")&&!sites.Contains(options[0]))
+        if(options.Length>1||options.Length==1&&options[0] is not ("-all" or "-long" or "-neighborhoods" or "-economy" or "-survey")&&!sites.Contains(options[0]))
         {
-            Console.Error.WriteLine("Use no arguments for the three capture seeds, or choose -all, -economy, -long, -neighborhoods, "+
+            Console.Error.WriteLine("Use no arguments for the three capture seeds, or choose -all, -economy, -survey, -long, -neighborhoods, "+
                 string.Join(", ",sites)+". Add -growthTrace for detailed planner logs.");
             return 2;
         }
@@ -38,9 +58,11 @@ internal static class Replay
                 case null:CityGrowthReplay.Verify();break;
                 case "-all":
                     CityGrowthReplay.Verify();
-                    PortableEconomy();
+                    Economy();
+                    SurveyCompatibility();
                     break;
-                case "-economy":PortableEconomy();break;
+                case "-economy":Economy();break;
+                case "-survey":SurveyCompatibility();break;
                 case "-neighborhoods":TownSimulation.VerifyNeighborhoodGrowth();break;
                 default:CityGrowthReplay.VerifyExtended(args);break;
             }

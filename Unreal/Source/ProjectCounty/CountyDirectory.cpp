@@ -19,6 +19,8 @@ void FCountyDirectory::Receive(const FCountyFrame& Frame)
         Error=TEXT("Unable to read the directory. Select a tab to try again.");
         return;
     }
+    Stats.Reset();
+    for(const auto& Pair:Data->GetObjectField(TEXT("stats"))->Values)Stats.Add(Pair.Key,Pair.Value->AsString());
     Title=Data->GetStringField(TEXT("title"));
     Tab=Data->GetStringField(TEXT("tab"));
     Layer=Data->GetStringField(TEXT("layer"));
@@ -50,6 +52,17 @@ void ACountyHUD::OpenDirectory(FString Kind)
 {
     if(!bReady||bReplay)return;
     Directory=FCountyDirectory{};
+    Directory.bGovernment=Kind==TEXT("government")||Kind==TEXT("county")||Kind==TEXT("town")||
+        Kind.StartsWith(TEXT("state/"))||Kind.StartsWith(TEXT("area/"))||Kind.StartsWith(TEXT("outside/"));
+    if(Directory.bGovernment)
+    {
+        if(SurveyPin.IsSet()&&(bInspector||bTray))
+        {
+            Directory.BackPin=SurveyPin;
+            Directory.BackCentre=Centre;Directory.BackSpan=Span;Directory.BackHeading=Heading;Directory.BackTilt=Tilt;
+        }
+        ChooseTray(-1);
+    }
     Directory.bOpen=true;Directory.bDirty=true;
     Directory.Current.Key=MoveTemp(Kind);
     Directory.Pin=Point.IsNearlyZero()?Centre:Point;
@@ -66,7 +79,8 @@ void ACountyHUD::DirectoryTools()
     auto* PC=GetOwningPlayerController();
     float MX=0,MY=0;
     if(PC->GetMousePosition(MX,MY))Mouse=FVector2D(MX,MY)/Unit;
-    bOver=true;
+    const bool Compact=D.bGovernment;
+    if(!Compact)bOver=true;
     const auto Press=[PC](const FKey& Key){return PC->WasInputKeyJustPressed(Key);};
     const auto SRGB=[](uint8 R,uint8 G,uint8 B){return FLinearColor::FromSRGBColor(FColor(R,G,B));};
     const auto Surface=SRGB(28,31,36),Well=SRGB(38,42,49),Line=SRGB(68,73,80);
@@ -74,6 +88,24 @@ void ACountyHUD::DirectoryTools()
     constexpr float W=936,H=568;
     const float X=(ScreenW-W)*.5f,Y=(ScreenH-H)*.5f,L=X+20,R=X+388;
     constexpr float Left=344,Right=528;
+    const float SX=16,SY=Layers.bOpen?90:56,SL=SX+12,SR=SX+344;
+    const bool Search=!Route.Query.IsEmpty();
+    const float SH=Search?538.f:343.f+39*FMath::Clamp(D.Rows.Num(),1,5);
+    if(Compact)
+    {
+        FrameBox(SX,SY,356,SH);
+        bOver|=Hover(SX,SY,356,SH);
+        Box(SX+1,SY+1,354,33,Well);
+        Icon(TEXT("crest"),SL,SY+8,18,Accent);Label(TEXT("GOVERNMENT"),SL+26,SY+9,13,Accent,152,true);
+        if(D.BackPin.IsSet()&&Segment(TEXT("Back to pin"),TEXT("pin"),SX+199,SY+2,121,29))
+        {
+            D.bOpen=D.bGovernment=false;SurveyPin=D.BackPin;
+            Centre=D.BackCentre;Span=D.BackSpan;Heading=D.BackHeading;Tilt=D.BackTilt;
+            SurveyPage=2;bInspector=true;bView=true;return;
+        }
+    }
+    else
+    {
     Box(0,0,ScreenW,ScreenH,FLinearColor(0,0,0,.48f));
     Box(X-1,Y-1,W+2,H+2,Line);Box(X,Y,W,H,Surface);
     Box(X,Y,W,3,Accent);Box(X,Y+97,W,1,Line);
@@ -81,6 +113,7 @@ void ACountyHUD::DirectoryTools()
     Icon(TEXT("crest"),L,Y+15,21,Accent);
     Label(TEXT("DIRECTORY"),L+29,Y+16,18,Accent);
     Label(County.Name,L+176,Y+18,15,Muted,480);
+    }
     auto Load=[&D](FCountyDirectory::FRoute Next)
     {
         D.Current=MoveTemp(Next);D.bTyping=false;D.bDirty=true;D.bVisitFirst=false;D.Refresh=0;
@@ -91,6 +124,8 @@ void ACountyHUD::DirectoryTools()
         if(Key.IsEmpty())return;
         if(D.History.Num()>=48)D.History.RemoveAt(0);
         D.History.Add(Route);
+        D.bLocate=Compact;
+        if(Compact&&(Key.StartsWith(TEXT("farm/"))||Key.StartsWith(TEXT("home/"))))D.bGovernment=false;
         Load({MoveTemp(Key),FString(),0});
     };
     auto Clear=[&]()
@@ -100,24 +135,26 @@ void ACountyHUD::DirectoryTools()
     };
     const bool Esc=Press(EKeys::Escape);
     if(Esc&&D.bTyping)Clear();
-    else if(Esc||Button(TEXT("Close"),X+W-99,Y+10,79,31))
+    else if(Esc||(!D.bTyping&&!D.Title.IsEmpty()&&Press(EKeys::G))||
+        (Compact?Segment(TEXT(""),TEXT("close"),SX+324,SY+2,28,29):Button(TEXT("Close"),X+W-99,Y+10,79,31)))
     {
-        D.bOpen=false;bClick=false;return;
+        D.bOpen=D.bGovernment=false;bClick=false;return;
     }
-    if(D.History.Num()&&(Button(TEXT("Back"),X+W-180,Y+10,75,31)||Press(EKeys::RightMouseButton)))
+    if(!Compact&&D.History.Num()&&(Button(TEXT("Back"),X+W-180,Y+10,75,31)||Press(EKeys::RightMouseButton)))
         Load(D.History.Pop());
     const TCHAR* Tabs[]={TEXT("Government"),TEXT("Developed"),TEXT("County seats"),TEXT("Rural homes"),TEXT("Farms"),TEXT("Local address")};
     const TCHAR* Keys[]={TEXT("government"),TEXT("cities"),TEXT("seats"),TEXT("rural"),TEXT("farms"),TEXT("local")};
-    for(int32 I=0;I<6;++I)
+    if(!Compact)for(int32 I=0;I<6;++I)
     {
         const bool Active=Route.Key==Keys[I]||(Route.Key!=TEXT("local")&&!D.Title.IsEmpty()&&D.Tab==Keys[I]);
         if(Button(Tabs[I],L+I*150,Y+50,145,35,Active))Visit(Keys[I]);
     }
-    const float SearchY=Y+113;
-    if(bClick&&!Hover(R,SearchY,Right,34))D.bTyping=false;
-    if(Button(Route.Query.IsEmpty()&&!D.bTyping?TEXT("Find by name or ID"):Route.Query+(D.bTyping?TEXT("|"):TEXT("")),
-        R,SearchY,Right-83,34,D.bTyping))D.bTyping=true;
-    if(Button(TEXT("Clear"),R+Right-77,SearchY,77,34))Clear();
+    const float SearchY=Compact?SY+42:Y+113,SearchX=Compact?SL:R,SearchW=Compact?332:Right-83;
+    if(bClick&&!Hover(SearchX,SearchY,SearchW,34))D.bTyping=false;
+    const TCHAR* Placeholder=Compact?TEXT("Find a state, county or settlement"):TEXT("Find by name or ID");
+    if(Button(Route.Query.IsEmpty()&&!D.bTyping?FString(Placeholder):Route.Query+(D.bTyping?TEXT("|"):TEXT("")),
+        SearchX,SearchY,SearchW,Compact?28:34,D.bTyping))D.bTyping=true;
+    if(!Compact&&Button(TEXT("Clear"),R+Right-77,SearchY,77,34))Clear();
     if(D.bTyping)
     {
         FString Prior=Route.Query;
@@ -156,9 +193,122 @@ void ACountyHUD::DirectoryTools()
     {
         const auto Old=Point;
         Point=D.Pin;
-        Action(TEXT("directory"),Route.Key,Route.Page,Route.Query);
+        Action(TEXT("directory"),D.bGovernment?TEXT("gov/")+Route.Key:Route.Key,Route.Page,Route.Query);
         Point=Old;
         D.bPending=true;D.bDirty=false;D.Refresh=Elapsed+3;
+    }
+    if(Compact)
+    {
+        if(!D.Error.IsEmpty())
+        {
+            Paragraph(D.Error,SL,SY+120,332,5);
+            if(Button(TEXT("Try again"),SL,SY+240,332,32)){D.bDirty=true;D.Refresh=0;}
+            return;
+        }
+        if(D.Title.IsEmpty()){Label(TEXT("Reading local records..."),SL,SY+116,15,Muted);return;}
+        const auto Mint=SRGB(110,223,188),Warm=SRGB(247,159,102),Sky=SRGB(129,201,242);
+        const bool Ready=!D.bDirty&&!D.bPending;
+        auto RightText=[&](FString Text,float End,float Top,float Limit,float Size,FLinearColor Color,bool Bold=false)
+        {Label(Text,End-FMath::Min(Limit,TextWidth(Text,Size,Bold)),Top,Size,Color,Limit,Bold);};
+        auto Locate=[&]()
+        {
+            if(D.Width>1)
+            {
+                Centre=D.Target;Heading=-90;Tilt=D.Pitch;Span=D.Width;bView=true;
+                SetView();
+            }
+        };
+        if(D.bLocate&&Ready){D.bLocate=false;Locate();}
+        if(!Search)
+        {
+            float A=SL;
+            if(!D.Links.Num())Label(County.Name,A,SY+80,13,Muted,296);
+            for(int32 I=0;I<D.Links.Num();++I)
+            {
+                const auto& Crumb=D.Links[I];
+                const float Width=FMath::Min(TextWidth(Crumb.Name,13,true)+14,(SR-A)/(D.Links.Num()-I));
+                Label(Crumb.Name,A,SY+80,13,I==0?Accent:I==1?Sky:Warm,Width-8,true);
+                if(Hover(A,SY+75,Width,24)&&bClick&&Ready){bClick=false;Visit(Crumb.Key);return;}
+                Box(A+Width-6,SY+81,1,12,Line);
+                A+=Width;
+            }
+            Label(D.Title,SL,SY+106,TextWidth(D.Title,21,true)>296?17:21,White,296,true);
+            if(Segment(TEXT(""),TEXT("target"),SX+315,SY+101,31,31))Locate();
+            Box(SL-1,SY+142,334,117,Well);
+            auto Stat=[&](const TCHAR* Key){return D.Stats.FindRef(Key);};
+            Label(TEXT("RESIDENTS"),SL+10,SY+147,11,Muted,150,true);
+            RightText(TEXT("PER SQ MI OF LAND"),SR-10,SY+147,153,11,Muted,true);
+            Label(Stat(TEXT("residents")),SL+10,SY+164,20,White,168,true);
+            RightText(Stat(TEXT("density")),SR-10,SY+164,136,18,White,true);
+            Box(SL+10,SY+196,312,5,Stat(TEXT("residents"))==TEXT("0")?Line:Warm);
+            Box(SL+10,SY+196,3.12f*FCString::Atoi(*Stat(TEXT("percent"))),5,Mint);
+            Label(TEXT("In cities   ")+Stat(TEXT("incorporated")),SL+10,SY+208,13,Mint,140);
+            RightText(TEXT("Unincorporated   ")+Stat(TEXT("rural")),SR-10,SY+208,170,13,Warm);
+            Box(SL+10,SY+228,312,1,Line);
+            Label(TEXT("Land   ")+Stat(TEXT("land")),SL+10,SY+235,13,White,155);
+            RightText(TEXT("Water   ")+Stat(TEXT("water")),SR-10,SY+235,155,13,Sky);
+        }
+        const float Top=SY+(Search?112:294);
+        Label(D.Group.ToUpper()+FString::Printf(TEXT("    %d"),D.Count),SL,Top-21,12,Accent,252,true);
+        RightText(TEXT("RESIDENTS"),SR,Top-21,78,12,Muted,true);
+        float End=SR;
+        int32 Next=Route.Page;
+        if(D.Pages>1)
+        {
+            End-=20;
+            const float Height=SH-(Top-SY)-49;
+            if(Segment(TEXT(""),TEXT("arrowUp"),End+2,Top,18,18))--Next;
+            if(Segment(TEXT(""),TEXT("arrowDown"),End+2,Top+Height-18,18,18))++Next;
+            if(Height>50)
+            {
+                Box(End+8,Top+20,5,Height-40,Line);
+                Box(End+8,Top+20+(Height-50)*Route.Page/(D.Pages-1),5,10,Accent);
+            }
+            if(Hover(SX,SY,356,SH))
+            {
+                if(Press(EKeys::MouseScrollUp))--Next;
+                if(Press(EKeys::MouseScrollDown))++Next;
+            }
+            if(Press(EKeys::PageUp))--Next;
+            if(Press(EKeys::PageDown))++Next;
+            if(Ready&&Next>=0&&Next<D.Pages&&Next!=Route.Page){Route.Page=Next;D.bDirty=true;D.Refresh=0;return;}
+        }
+        for(int32 I=0;I<D.Rows.Num();++I)
+        {
+            const auto& Row=D.Rows[I];
+            const float T=Top+39*I;
+            Box(SL,T,End-SL,1,Line);
+            const bool Hot=Hover(SL,T,End-SL,39);
+            if(Hot)Box(SL,T+1,End-SL,38,Well);
+            Label(Row.Name,SL+3,T+3,14,White,End-SL-94,true);
+            Label(Row.Note,SL+3,T+21,12,Row.Key.StartsWith(TEXT("state/"))?Sky:
+                Row.Note.StartsWith(TEXT("Seat"))?Warm:Row.Note.StartsWith(TEXT("County seat"))?Accent:Muted,End-SL-93);
+            RightText(Row.Value,End-24,T+11,68,14,White,true);
+            Icon(TEXT("target"),End-15,T+13,13,Muted);
+            if(Ready&&bClick&&Hot){bClick=false;Visit(Row.Key);return;}
+        }
+        if(D.Rows.IsEmpty())Label(Search?TEXT("No matches. Try a shorter name."):TEXT("No entries in this area."),SL,Top+7,14,Muted,332);
+        const float Foot=SY+SH-40;
+        Box(SX+1,Foot,354,1,Line);
+        if(Search)
+        {
+            if(Segment(TEXT("Clear search"),TEXT(""),SL,Foot+4,332,31))Clear();
+        }
+        else if(D.Layer==TEXT("city"))
+        {
+            if(Segment(D.bDeveloped?TEXT("City details"):TEXT("Surveyed site details"),TEXT("cities"),SL,Foot+4,332,31))
+            {
+                D.bGovernment=false;D.bDirty=true;D.Refresh=0;Route.Page=0;
+            }
+        }
+        else Label(TEXT("Click the map to inspect local government"),SL+35,Foot+12,13,Muted,296);
+        if(!bOver&&bClick&&bMapHit)
+        {
+            D.bOpen=D.bGovernment=false;bClick=false;
+            SurveyPin=Point;SurveyPage=2;bInspector=true;
+            Action(TEXT("inspect"));
+        }
+        return;
     }
     if(!D.Error.IsEmpty())
     {

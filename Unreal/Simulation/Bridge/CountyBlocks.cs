@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using Clipper2Lib;
 
 namespace ProjectCounty.Foundation;
@@ -12,6 +13,7 @@ public sealed partial class CountyController
     TownSimulation.Block sourceBlock;
     int blockRevision,roadRevision;
     string planSummary="";
+    Func<string> blockReport;
     static readonly int[] ParcelColors={0x66bfd0,0xf7be61,0xa3d787,0xe98775,0xb7a0dc,0x467fdf};
 
     void ShowProposals(Window view,List<Shape> shapes)
@@ -34,6 +36,7 @@ public sealed partial class CountyController
     {
         planningLayer.Clear();
         sourceBlock=null;
+        blockReport=null;
         planSummary="";
     }
 
@@ -65,14 +68,53 @@ public sealed partial class CountyController
         var display=new BlockDisplay(plan);
         foreach(var _ in display.Build(Map,plan))
             Require(Environment.TickCount64<=deadline,"This block is too large for a live preview.");
-        DrawLand(display.Free.Rings,0x458875,planningLayer);
-        foreach(var part in display.Isolated)DrawLand(part.Rings,0xb55751,planningLayer);
-        double total=0;
-        int index=0;
-        foreach(var lot in display.Lots.Where(l=>l.Proposed))
+        // Only change how the detached preview is drawn. Switching between
+        // Lots, Access and Houses must never place an actual home or lane.
+        bool houses=order.continuation==2;
+        if(!houses)
         {
-            total+=lot.Area;
-            DrawLand(lot.Plot.Rings,lot.Invalid||!lot.Access?0xdf3930:ParcelColors[index++%ParcelColors.Length],planningLayer);
+            DrawLand(display.Free.Rings,0xffd44f,planningLayer);
+            foreach(var part in display.Isolated)DrawLand(part.Rings,0xff9266,planningLayer);
+            DrawLand(display.Farmed.Rings,0x54ff9c,planningLayer);
+        }
+        double total=0;
+        var positions=new List<string>();
+        int siteIndex=0;
+        void Outline(int id,Path64 ring)
+        {
+            if(ring.Count<2)return;
+            var line=new System.Text.StringBuilder("~").Append(id);
+            foreach(var p in ring)
+                line.Append(CultureInfo.InvariantCulture,$"|{p.X/FarmPlotGeometry.Units:F2}|{p.Y/FarmPlotGeometry.Units:F2}");
+            positions.Add(line.ToString());
+        }
+        // Negative IDs reference parcel rows. Positive IDs are open street
+        // centerlines so the Frontage tab can highlight a whole curved road.
+        foreach(var edge in block.Face.Edges.Where(e=>TownSimulation.HasFrontage(e.Street)))
+        {
+            var path=new Path64();
+            edge.Append(path);
+            path.Add(new Point64(edge.End.Point.X*FarmPlotGeometry.Units,edge.End.Point.Z*FarmPlotGeometry.Units));
+            Outline(edge.Street.Road.id,path);
+        }
+        foreach(var lot in display.Lots)
+        {
+            ++siteIndex;
+            foreach(var ring in lot.Plot.Rings)Outline(-siteIndex,ring);
+            var home=lot.Home;
+            var parcel=home.parcel;
+            var access=parcel?.Access??home.Point;
+            if(lot.Proposed)total+=lot.Area;
+            if(!houses)
+                DrawLand(lot.Plot.Rings,lot.Invalid||!lot.Access?0xff4a4a:lot.Proposed?0x59bdff:0x54ff9c,planningLayer);
+            else if(lot.Proposed)
+            {
+                int floors=parcel?.stories??1;
+                planningLayer.Add(new Shape{type=floors<=2?"house":"building",x=home.x,y=home.z,z=Map.Height(home.Point),
+                    width=parcel?.buildingWidth??10,depth=parcel?.buildingDepth??13,height=Math.Max(3,floors*2.85),
+                    yaw=-home.heading,color=0xe6d8b9});
+            }
+            positions.Add(FormattableString.Invariant($"^{home.x:F2}|{home.z:F2}|{access.X:F2}|{access.Z:F2}|{lot.Area:F2}|{parcel?.roadId??0}|{(lot.Proposed?1:0)}|{(lot.Access?1:0)}"));
         }
         double full=block.Face.Area;
         int count=plan.Lots.Count;
@@ -90,6 +132,11 @@ public sealed partial class CountyController
             $"Rejected   {diagnostics.failedSite} site   {diagnostics.failedSize} size"
         };
         if(!string.IsNullOrWhiteSpace(diagnostics.message))lines.Add(diagnostics.message);
+        var vertices=block.Face.Land.SelectMany(r=>r).ToArray();
+        double minX=vertices.Min(v=>v.X)/FarmPlotGeometry.Units,maxX=vertices.Max(v=>v.X)/FarmPlotGeometry.Units;
+        double minZ=vertices.Min(v=>v.Y)/FarmPlotGeometry.Units,maxZ=vertices.Max(v=>v.Y)/FarmPlotGeometry.Units;
+        lines.Add(FormattableString.Invariant($"@{block.Face.Key:X8}|{full:F6}|{count}|{display.Used:F6}|{display.Reserved:F6}|{display.Available:F6}|{display.Blocked:F6}|{display.Issues}|{display.Missing}|{diagnostics.attempts}|{diagnostics.failedSite}|{diagnostics.failedSize}|{diagnostics.failedFit}|{diagnostics.failedAccess}|{(minX+maxX)*.5:F2}|{(minZ+maxZ)*.5:F2}|{Math.Max(maxX-minX,maxZ-minZ):F2}"));
+        lines.AddRange(positions);
         // Road IDs are local to the selected block. Give the HUD an anchor on
         // each frontage for matching the controls to their physical locations.
         foreach(var group in block.Face.Edges.Where(e=>TownSimulation.HasFrontage(e.Street))
@@ -103,7 +150,60 @@ public sealed partial class CountyController
         roadRevision=Map.Roads.Revision;
         blockRevision=block.Revision;
         planSummary=string.Join("\n",lines);
+        blockReport=()=>BlockReportJson(parameters,diagnostics,display,plan);
         result.status=diagnostics.message??"Parcel preview only";
+    }
+
+    Snapshot LabReport(Order o)
+    {
+        var result=new Snapshot{grid=3,heights=new float[9],water=new float[9],colors=new int[9],span=1,extent=1};
+        try
+        {
+            Require(blockReport!=null&&sourceBlock!=null&&sourceBlock.Revision==blockRevision&&
+                Map.Roads.Revision==roadRevision&&Map.Towns.Blocks.Contains(sourceBlock)&&
+                sourceBlock.Face.Key.ToString("X8")==o.kind,"Select the block again before exporting.");
+            result.detail=blockReport();
+            Require(System.Text.Encoding.UTF8.GetByteCount(result.detail)<=32*1024*1024,"Report exceeds 32 MB.");
+        }
+        catch(Exception e) when(e is not OutOfMemoryException)
+        {
+            result.ok=false;result.detail="";result.status=e.Message;
+        }
+        return result;
+    }
+
+    // Match BlockLabFiles' report header and geometry, but leave the actual
+    // file operation to the desktop player. Diagnostics never enter the save.
+    string BlockReportJson(BlockLabSettings settings,BlockLabDiagnostics diagnostics,BlockDisplay display,TownSimulation.Block plan)
+    {
+        var face=plan.Face;
+        var report=new {
+            format="Project County Block Lab",schemaVersion=1,kind="report",savedUtc=DateTime.UtcNow.ToString("o"),
+            settings,blockKey=face.Key.ToString("X8"),world=Map.World?.Recipe.Code??Map.Jurisdictions.MapId,
+            units="Map x/z, dimensions and access coordinates in metres. Heading in degrees. Settings setback in feet.",
+            diagnostics,blockAcres=face.Area,occupiedAcres=display.Used,plannedAcres=display.Reserved,
+            coveragePercent=100*(display.Used+display.Reserved)/Math.Max(.0001,face.Area),
+            availableAcres=display.Available,isolatedAcres=display.Blocked,existingLots=display.Built,
+            proposedLots=plan.Lots.Count,invalidLots=display.Issues,missingAccess=display.Missing,
+            outsideLocalTarget=display.OutsideTarget,outline=FarmPlotGeometry.Rings(face.Outline),land=FarmPlotGeometry.Rings(face.Land),
+            farmed=FarmPlotGeometry.Rings(display.Farmed.Rings),available=FarmPlotGeometry.Rings(display.Free.Rings),
+            isolated=display.Isolated.SelectMany(s=>FarmPlotGeometry.Rings(s.Rings)),
+            roads=face.Edges.Select(edge=>{
+                var path=new Path64();
+                edge.Append(path);
+                var centerline=path.Select(v=>new FarmVertex(v.X/FarmPlotGeometry.Units,v.Y/FarmPlotGeometry.Units)).Append(new FarmVertex(edge.End.Point));
+                return new {roadId=edge.Street.Road.id,type=edge.Street.Road.type.ToString(),
+                    halfWidth=edge.Street.Profile.HalfWidth,from=edge.From,to=edge.To,centerline};
+            }),
+            lots=display.Lots.Select(l=>new {
+                proposed=l.Proposed,access=l.Access,acres=l.Area,invalidShape=l.InvalidShape,
+                roadOverlap=l.RoadOverlap,propertyOverlap=l.PropertyOverlap,
+                localAcreage=l.Compliance switch{-1=>"below",0=>"within",1=>"above",_=>"outside city"},
+                homes=l.Rural?.homes??new[]{l.Home},lanes=l.Rural?.lanes,
+                existingLandInBlock=l.Proposed?null:FarmPlotGeometry.Rings(Clipper.Intersect(l.Plot.Rings,face.Land,FillRule.NonZero))
+            })
+        };
+        return JsonSerializer.Serialize(report,new JsonSerializerOptions{IncludeFields=true});
     }
 
     static BlockLabSettings Parameters(Order o)

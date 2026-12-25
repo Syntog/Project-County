@@ -47,7 +47,10 @@ void ACountyHUD::BeginPlay()
     LoadArt();
     int32 Quality=1;
     if(!bTest && GConfig->GetInt(TEXT("County"),TEXT("Quality"),Quality,GGameUserSettingsIni))
-        DetailPreset=FMath::Clamp(Quality,0,2);
+        GraphicsLevel=FMath::Clamp(Quality,0,2)*2+1;
+    if(!bTest && GConfig->GetInt(TEXT("County"),TEXT("GraphicsLevel"),Quality,GGameUserSettingsIni))
+        GraphicsLevel=FMath::Clamp(Quality,0,5);
+    DetailPreset=GraphicsLevel/2;
     if(Link.Start(bTest))
     {
         Action(TEXT("new"),TEXT("starter"));
@@ -67,9 +70,12 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     O.Overlay=Overlay; O.Radius=Brush; O.Span=Span; O.CX=Centre.X; O.CY=Centre.Y;
     O.X=bFirst?First.X:Point.X; O.Y=bFirst?First.Y:Point.Y;
     O.X2=Point.X; O.Y2=Point.Y;
-    if(ActionName==TEXT("inspect"))SurveyPin=Point;
+    if(ActionName==TEXT("inspect")){SurveyPin=Point;O.X=Point.X;O.Y=Point.Y;}
     O.Layers=Layers.Encode();
-    if(ActionName==TEXT("directory")||ActionName==TEXT("phasehover")){O.X=Point.X;O.Y=Point.Y;}
+    O.Speed=ModalSpeed>=0?ModalSpeed:Speed;
+    O.ResumeSpeed=O.Speed?O.Speed:ResumeSpeed;
+    if(ActionName==TEXT("location")){O.X=Point.X;O.Y=Point.Y;}
+    if(ActionName==TEXT("directory")||ActionName==TEXT("phasehover")||ActionName==TEXT("sidebar")){O.X=Point.X;O.Y=Point.Y;}
     if(ActionName==TEXT("road")||ActionName==TEXT("roadguide"))
     {
         if(Kind.EndsWith(TEXT("-bend"))){O.Value=Bend.X;O.Radius=Bend.Y;}
@@ -123,7 +129,7 @@ void ACountyHUD::SwitchPanel(int32 Index)
         if(bLabPaused)Speed=LabSpeed;
         bLabPaused=false;
     }
-    if(Index==9 && Panel!=9){Overlay.Reset(); bView=true;}
+    if(Index==9 && Panel!=9){Layers.bOpen=false;Overlay.Reset(); bView=true;}
     if(Index==9 && Panel!=9 && County.Network.IsEmpty())
     {
         bLabPaused=true; LabSpeed=Speed; Speed=0;
@@ -184,6 +190,18 @@ void ACountyHUD::Pump(float Dt)
     {
         if(Finished==TEXT("worldpreview")){Setup.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("directory")){Directory.Receive(Incoming);bFresh=true;return;}
+        if(Finished==TEXT("sidebar")){Sidebar.Receive(Incoming);bFresh=true;return;}
+        if(Finished==TEXT("labreport"))
+        {
+            bFail=!Incoming.Ok || !Lab.SaveReport(Incoming.Detail);
+            Message=bFail?TEXT("Unable to save the report. Check the block and folder."):TEXT("Saved the block report.");
+            ShowUntil=Elapsed+4;bFresh=true;return;
+        }
+        if(Finished==TEXT("location"))
+        {
+            HoverAddress=FVector2D(Incoming.CX,Incoming.CY);
+            AddressLabel=Incoming.Location;bFresh=true;return;
+        }
         if(Finished==TEXT("phasehover")){PhaseReading=Incoming.Detail;return;}
         if(Finished==TEXT("roadguide"))
         {
@@ -231,6 +249,7 @@ void ACountyHUD::Pump(float Dt)
         if(Incoming.Grid>=3)
         {
             bool Reset=!bReady || (Incoming.Ok && (Finished==TEXT("new")||Finished==TEXT("load")||Finished==TEXT("disconnect"))) ||
+                (Incoming.Network.StartsWith(TEXT("Guest")) && (Incoming.Seed!=County.Seed || Incoming.Extent!=County.Extent)) ||
                 County.Network.StartsWith(TEXT("Guest"))!=Incoming.Network.StartsWith(TEXT("Guest")) ||
                 (Incoming.Network.StartsWith(TEXT("Guest")) && Incoming.Network.Contains(TEXT("Connected")) && !County.Network.Contains(TEXT("Connected")));
             bool bReviewFrame=Incoming.Ok && (Finished==TEXT("replay")||Finished==TEXT("step")||Finished==TEXT("live"));
@@ -247,6 +266,7 @@ void ACountyHUD::Pump(float Dt)
                 if(bSaveWindow){bBackToTitle=false;CloseModal();bTitle=false;}
                 bInspector=bTray=bMenu=Directory.bOpen=false;WakeStart=-100;
                 SurveyPin.Reset();
+                Sidebar=FCountySidebar();bNetworkOpen=false;AddressLabel.Reset();
                 PhaseReading.Reset();
                 Lab.ResetSelection(); bLevel=false; SurveyPage=0; bLabPaused=false;
                 bPartitionCounty=bPartitionAvailable;
@@ -268,11 +288,11 @@ void ACountyHUD::Pump(float Dt)
                 if(Finished==TEXT("load") && County.Ok)
                 {
                     // Never carry a read-only import label over to a writable save.
-                    Speed=0; TicksDue=0;
+                    Speed=bTest?0:County.Speed; ResumeSpeed=County.ResumeSpeed; TicksDue=0;
                     if(Slot.StartsWith(TEXT("Classic: ")) || Slot.StartsWith(TEXT("Unity: ")))
                     {
                         Slot.Empty();
-                        Message=TEXT("Imported read-only. Paused. Press Ctrl+S and name your Unreal copy.");
+                        Message=TEXT("Imported read-only. Press Ctrl+S and name your Unreal copy.");
                     }
                 }
             }
@@ -371,9 +391,15 @@ void ACountyHUD::MoveView(double Dt)
     if(!PC->GetMousePosition(X,Y)) { bMapHit=false; return; }
     Previous=Mouse;
     Mouse=FVector2D(X,Y)/Unit;
-    if(Setup.bOpen || Directory.bOpen || ChangingWorld())return;
+    if(Setup.bOpen || (Directory.bOpen && (!Directory.bGovernment || Directory.bTyping)) || ChangingWorld())return;
     if(bSaveWindow && (Link.Pending==TEXT("save") ||
         Queue.ContainsByPredicate([](const FCountyOrder& O){return O.Action==TEXT("save");})))return;
+    if(bReportOpen)
+    {
+        if(PC->WasInputKeyJustPressed(EKeys::Escape)){bReportOpen=false;Editing=0;}
+        else if(Editing)TextEntry();
+        return;
+    }
     if(Editing!=0){TextEntry();return;}
     const auto Press=[PC](FKey K){return PC->WasInputKeyJustPressed(K);};
     const auto Held=[PC](FKey K){return PC->IsInputKeyDown(K);};
@@ -387,65 +413,73 @@ void ACountyHUD::MoveView(double Dt)
         else if(Press(EKeys::Right))Action(TEXT("step"));
         return;
     }
-    if(Press(EKeys::Escape))
+    if(!Directory.bOpen)
     {
-        if(bReplaceConfirm){bReplaceConfirm=false;bOverwriteConfirm=false;}
-        else if(bExitConfirm)bExitConfirm=false;
-        else if(bSaveWindow)CloseModal();
-        else if(bQuality||bDebug){bQuality=bDebug=false;}
-        else if(bMenu)bMenu=false;
-        else if(Layers.bOpen)Layers.bOpen=false;
-        else if(bExpandedMap)bExpandedMap=false;
-        else if(bFirst || FarmReview.IsSet())Select(Tool,ToolKind);
-        else if(bTray||bInspector||Panel!=0)ChooseTray(-1);
-        else if(bHidden)bHidden=false;
-        else if(bTitle)bExitConfirm=true;
-        else bMenu=true;
-        return;
-    }
-    if(bExitConfirm || bReplaceConfirm || bTitle || bSaveWindow)return;
-    if(Ctrl&&(Press(EKeys::S)||Press(EKeys::L))){OpenSaves(Press(EKeys::S));return;}
-    if(Press(EKeys::Tab))bHidden=!bHidden;
-    if(Press(EKeys::F10)){BeginCapture(true);return;}
-    if(Press(EKeys::F7)||(Shift && Press(EKeys::F9))){ChooseTray(-1);SwitchPanel(10);return;}
-    if(Press(EKeys::F9)){BeginCapture(false);return;}
-    if(Press(EKeys::F8)){const bool Open=Panel!=9;ChooseTray(-1);if(Open)SwitchPanel(9);return;}
-    if(Press(EKeys::G)||Press(EKeys::L)||Press(EKeys::O))
-    {
-        bHidden=false;bMenu=false;
-        if(Press(EKeys::O)){Layers.bOpen=!Layers.bOpen;bExpandedMap=false;}
-        else if(Press(EKeys::G))OpenDirectory(TEXT("government"));
-        else if(bInspector && SurveyPage==1)ChooseTray(-1);
-        else {ChooseTray(-1);bInspector=true;SurveyPage=1;Overlay=TEXT("housing");bView=true;}
-        return;
-    }
-    if(!County.Network.StartsWith(TEXT("Guest")))
-    {
-        if(Press(EKeys::F5))Action(TEXT("save"));
-        if(!bLabPaused)
+        if(Press(EKeys::Escape))
         {
-            if(Press(EKeys::SpaceBar))Speed=Speed?0:ResumeSpeed;
-            if(Press(EKeys::One))Speed=1;
-            if(Press(EKeys::Two))Speed=3;
-            if(Press(EKeys::Three))Speed=5;
-            if(Press(EKeys::Four))Speed=10;
-            if(Held(EKeys::LeftControl)||Held(EKeys::RightControl))
+            if(bReplaceConfirm){bReplaceConfirm=false;bOverwriteConfirm=false;}
+            else if(bExitConfirm)bExitConfirm=false;
+            else if(bSaveWindow)CloseModal();
+            else if(bQuality||bDebug){bQuality=bDebug=false;}
+            else if(bMenu)bMenu=false;
+            else if(bNetworkOpen)bNetworkOpen=false;
+            else if(Layers.bOpen)Layers.bOpen=false;
+            else if(bExpandedMap)bExpandedMap=false;
+            else if(bFirst || FarmReview.IsSet())Select(Tool,ToolKind);
+            else if(bMeasured){bMeasured=false;Message.Empty();ShowUntil=0;}
+            else if(bTray && Tray==4 && SurveyPin.IsSet()){SurveyPin.Reset();Sidebar=FCountySidebar();Select(TEXT("inspect"));}
+            else if(bTray||bInspector||Panel!=0)ChooseTray(-1);
+            else if(bHidden)bHidden=false;
+            else if(bTitle)bExitConfirm=true;
+            else bMenu=true;
+            return;
+        }
+        if(bExitConfirm || bReplaceConfirm || bTitle || bSaveWindow)return;
+        if(Ctrl&&(Press(EKeys::S)||Press(EKeys::L))){OpenSaves(Press(EKeys::S));return;}
+        if(Press(EKeys::Tab))bHidden=!bHidden;
+        if(Press(EKeys::F10)){BeginCapture(true);return;}
+        if(Press(EKeys::F7)){ChooseTray(-1);SwitchPanel(10);return;}
+        if(Shift && Press(EKeys::F9)){OpenReportOptions();return;}
+        if(Press(EKeys::F9)){Note.Reset();bIncludeWorld=false;BeginCapture(false);return;}
+        if(Press(EKeys::F8)){const bool Open=Panel!=9;ChooseTray(-1);if(Open)SwitchPanel(9);return;}
+        if(Press(EKeys::G)||Press(EKeys::L)||Press(EKeys::O))
+        {
+            if(Panel==9)ChooseTray(-1);
+            bHidden=false;bMenu=bNetworkOpen=false;
+            if(Press(EKeys::O)){Layers.bOpen=!Layers.bOpen;Layers.Category=-1;bExpandedMap=false;}
+            else if(Press(EKeys::G))OpenDirectory(TEXT("government"));
+            else if(bInspector && SurveyPage==1)ChooseTray(-1);
+            else {ChooseTray(-1);bInspector=true;SurveyPage=1;Overlay=TEXT("agriculture");bView=true;}
+            return;
+        }
+        if(!County.Network.StartsWith(TEXT("Guest")))
+        {
+            if(Press(EKeys::F5))Action(TEXT("save"));
+            if(!bLabPaused)
             {
-                if(Press(EKeys::Z))Action(TEXT("undo"));
-                if(Press(EKeys::Y))Action(TEXT("redo"));
+                if(Press(EKeys::SpaceBar))Speed=Speed?0:ResumeSpeed;
+                if(Press(EKeys::One))Speed=1;
+                if(Press(EKeys::Two))Speed=3;
+                if(Press(EKeys::Three))Speed=5;
+                if(Press(EKeys::Four))Speed=10;
+                if(Held(EKeys::LeftControl)||Held(EKeys::RightControl))
+                {
+                    if(Press(EKeys::Z))Action(TEXT("undo"));
+                    if(Press(EKeys::Y))Action(TEXT("redo"));
+                }
             }
         }
+        if(Press(EKeys::Home)||Press(EKeys::End))FitMap();
+        if(Press(EKeys::R)){ChooseTray(1);Select(TEXT("road"),TEXT("5"));}
+        if(Press(EKeys::M)){ChooseTray(5);Select(Shift?TEXT("area"):TEXT("measure"));}
+        if(Panel==1 && (StructMode==2 || StructMode==3))
+        {
+            auto& Lift=StructMode==2?BridgeHeight:TunnelDepth;
+            Lift=FMath::Clamp(Lift+int(Press(EKeys::PageUp))-int(Press(EKeys::PageDown)),StructMode==2?3.:8.,60.);
+        }
+        if(Press(EKeys::LeftBracket))Brush=FMath::Max(24.,Brush*.8);
+        if(Press(EKeys::RightBracket))Brush=FMath::Min(1600.,Brush*1.25);
     }
-    if(Press(EKeys::Home)||Press(EKeys::End))FitMap();
-    if(Press(EKeys::R)){ChooseTray(1);Select(TEXT("road"),TEXT("5"));}
-    if(Press(EKeys::M)){ChooseTray(5);Select(Shift?TEXT("area"):TEXT("measure"));}
-    if(Panel==1 && (StructMode==2 || StructMode==3))
-    {
-        auto& Lift=StructMode==2?BridgeHeight:TunnelDepth;
-        Lift=FMath::Clamp(Lift+int(Press(EKeys::PageUp))-int(Press(EKeys::PageDown)),StructMode==2?3.:8.,60.);
-    }
-    if(Press(EKeys::LeftBracket))Brush=FMath::Max(24.,Brush*.8);
-    if(Press(EKeys::RightBracket))Brush=FMath::Min(1600.,Brush*1.25);
     if(!bOver)
     {
         if(Press(EKeys::MouseScrollUp))Zoom(.78);

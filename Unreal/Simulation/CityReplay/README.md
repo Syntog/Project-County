@@ -9,19 +9,20 @@ dotnet run -c Release --project Unreal/Simulation/CityReplay -- -all
 | Option | Coverage |
 | --- | --- |
 | No arguments | Original Harrell, Barneveld and Highland Park sites, with 180, 400 and 400 growth reviews respectively. |
-| -economy | Two economic scenarios on the current portable maps. Checks employer-driven growth, lot ownership and river clearance. |
-| -all | The three original growth checks followed by the two portable economic scenarios. |
+| -economy | Groveton on road 801 and Franklinville at the original factory location. Checks employer-driven growth, lot ownership and river clearance. |
+| -survey | Reopens a pre-fix Unreal survey and the corrected survey for the same PCW code. Tests re-saving and resolving the guest's map. |
+| -all | All three city growth captures, both original economic scenarios and survey compatibility. |
 | -harrell, -barneveld, -highland | Individual frame-budget runs of 180, 300 or 800 reviews. |
 | -long | Barneveld over 800 reviews. |
 | -neighborhoods | Original neighborhood development test. |
-| -groveton, -franklinville | Strict cross-runtime checks using the original Unity pins. Currently fail during setup due to map differences. |
+| -groveton, -franklinville | Individual strict cross-runtime checks using the original Unity pins. |
 
 Add `-growthTrace` for detailed planning decisions. A failed assertion returns exit code 1. An invalid option returns 2.
 
-## Economic site differences
+## Settlement compatibility
 
-Both economic scenarios retain the original world codes and growth assertions. The portable generator returns a different street number and settlement at the Groveton coordinates. The portable check requires Winter Haven and road 799. The original check requires road 801.
+The Unity Windows player kept intermediate values in wider registers while computing regional suitability. Rounding after every operation changed some integer scores on .NET. A different winner in one survey cell could shift later settlement names and road numbers. The Unreal simulation preserves the original float coefficients and rounding points in the regional survey. Both economic tests use the captured coordinates and original growth assertions.
 
-At the Franklinville coordinates the factory lacks sufficient frontage. The portable check uses a fixed site 7.9 metres from the old location in the settlement now named Milwaukee. It retains the same river reference point, 320 reviews and access checks. Both portable checks use fixed positions so unexpected changes remain visible.
+New games and imported Unity saves use the corrected survey. Earlier Unreal saves keep their original settlement list, including after another save or a multiplayer join. Players need matching versions of the Unreal game. A PCW code alone recreates the corrected survey. Keep the save file when sharing an older world.
 
 The historical demand switch and test-only checks compile into this separate executable. The shipping simulation uses current economic rules.

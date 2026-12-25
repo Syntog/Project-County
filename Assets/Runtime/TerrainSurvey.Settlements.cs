@@ -86,7 +86,11 @@ namespace ProjectCounty.Foundation
             double relief=Math.Max(ridgeX,ridgeZ);
             double market=(atlas.Fertility[i-4]+atlas.Fertility[i+4]+atlas.Fertility[i-4*N]+atlas.Fertility[i+4*N])*.25;
             double potential=land.Settlement*.38+land.Transportation*.22+land.Agriculture*.17+
+#if COUNTY_UNREAL
+                land.Industry*.08+(recipe.LegacyUnrealSurvey?survey.Room(i)*15:survey.Room(i)*15.0)-land.Grade*.8;
+#else
                 land.Industry*.08+survey.Room(i)*15-land.Grade*.8;
+#endif
             string reason;
             if(RiverCrossing(i,1)||RiverCrossing(i,-1)||RiverCrossing(i,N)||RiverCrossing(i,-N))
             {

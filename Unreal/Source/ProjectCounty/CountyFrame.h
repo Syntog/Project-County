@@ -19,6 +19,9 @@ struct FCountyFrame
     TArray<FString> Saves;
     TArray<FString> SaveDetails;
     FString Location,Layers;
+    FString MapTitle;
+    bool CanUndo=false,CanRedo=false;
+    int32 Speed=0,ResumeSpeed=1;
     int32 RoadId=0;
     double RoadX=0,RoadY=0;
     TArray<float> Heights,Water;

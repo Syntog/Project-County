@@ -15,7 +15,8 @@ public sealed partial class CountyController
     {
         var county=Map.Jurisdictions.CountyAt(p);
         var city=Map.Jurisdictions.CityAt(p);
-        return $"{Map.World?.States?.StateFor(county)?.Name}|{county?.Name}|{Map.Towns.InArea(city?.Id)?.Name}";
+        var state=Map.World?.States?.StateFor(county);
+        return $"{state?.Name}|{county?.Name}|{Map.Towns.InArea(city?.Id)?.Name??city?.Name}|{state?.Id}|{(city?.IsCountySeat==true?1:0)}";
     }
 
     // Send a page of links, not the whole world catalog. Stable IDs are resolved
@@ -23,7 +24,9 @@ public sealed partial class CountyController
     sealed record DirectoryItem(string key,string name,string note="",string value="",string other="");
     const int DirectoryRows=7;
 
-    Snapshot DirectoryQuery(Order order)
+    Snapshot SidebarQuery(Order o)=>DirectoryQuery(o,true);
+
+    Snapshot DirectoryQuery(Order order,bool sidebar=false)
     {
         var result=new Snapshot{grid=3,heights=new float[9],water=new float[9],colors=new int[9],span=1,extent=1};
         try
@@ -33,7 +36,8 @@ public sealed partial class CountyController
             result.extent=Map.ExtentMetres;
             result.seconds=game.Seconds;
             result.seed=Map.World?.Recipe.Code??"Cedar Coast";
-            BuildDirectory(order,result);
+            if(sidebar)BuildSidebar(order,result);
+            else BuildDirectory(order,result);
         }
         catch(Exception e) when(e is not OutOfMemoryException)
         {
@@ -43,12 +47,161 @@ public sealed partial class CountyController
         return result;
     }
 
+    static void PopulationFields(Dictionary<string,string> fields,Totals t)
+    {
+        fields["residents"]=t.Residents.ToString("N0");
+        fields["density"]=t.Land<=0?"-":t.Density is >0 and <.01?"<0.01":t.Density.ToString(t.Density is >0 and <1?"N2":"N1");
+        fields["incorporated"]=t.Incorporated.ToString("N0");
+        fields["rural"]=t.Unincorporated.ToString("N0");
+        fields["percent"]=(t.Residents>0?100L*t.Incorporated/t.Residents:0).ToString();
+        string AreaSize(double n)=>t.Land+t.Water<1?$"{n*640:N1} ac":$"{n:N1} sq mi";
+        fields["land"]=AreaSize(t.Land);
+        fields["water"]=AreaSize(t.Water);
+    }
+
+    bool Remote(Farm farm)=>Map.Roads.Roads.TryGetValue(farm.AccessRoad,out var road)&&
+        (road.Road.farmConnector||Map.Roads.Roads.TryGetValue(road.Road.startRoadId,out var upstream)&&upstream.Road.farmConnector);
+
+    // Pointer and pin reads never replace the visible world, change the camera
+    // or claim the live simulation's pinned inspection.
+    void BuildSidebar(Order o,Snapshot result)
+    {
+        var p=Bound(new(o.x,o.y));
+        result.name=o.kind;
+        result.cx=p.X;result.cy=p.Z;
+        var values=new Dictionary<string,string>();
+        var rows=new List<DirectoryItem>();
+        int pages=1,page=0;
+        if(o.kind is "land" or "address")
+        {
+            var site=Map.Suitability.At(p.X,p.Z);
+            var address=site.Wet?default:census.At(p);
+            values["status"]=site.Wet?"Water at site":site.Buildable?"Buildable ground":"Limited building potential";
+            values["policy"]=Map.ConversionPolicy==LandConversion.Organic?"Organic growth":"Unrestricted conversion";
+            values["place"]=address.Town!=null?"Within city limits":address.City!=null?"Surveyed site":
+                address.County!=null?"Unincorporated":"";
+            values["authority"]=address.Authority??(site.Wet?"Water at site":"Outside local boundaries");
+            values["provider"]=address.Provider??"-";
+            if(o.kind=="address")
+            {
+                void Link(string label,string name,string key)=>rows.Add(new(key??"",label,"",name??"-"));
+                var seat=Map.Jurisdictions.SeatOf(address.County);
+                Link("State",address.State?.Name,address.State!=null?"state/"+address.State.Id:null);
+                Link("County",address.County?.Name,address.County!=null?"area/"+address.County.Id:null);
+                Link("County seat",seat?.Name,seat!=null?"area/"+seat.Id:null);
+                if(address.City!=null)Link(address.Town!=null?"City":"Surveyed site",address.City.Name,"area/"+address.City.Id);
+                else if(address.County!=null)Link("City","Unincorporated","outside/"+address.County.Id);
+                else Link("City",null,null);
+                values["scope"]=address.Town!=null?"CITY":address.County!=null?"COUNTY":"NATIONAL";
+                PopulationFields(values,address.Town!=null?census.City(address.City):address.County!=null?census.County(address.County):census.Nation());
+            }
+            else if(!site.Wet)
+            {
+                values["grade"]=$"{site.Grade:0.0}%";
+                values["soil"]=site.Fertility.ToString();
+                values["drainage"]=site.Drainage.ToString("P0");
+                values["connected"]=$"{site.ConnectedAcres:N1} ac";
+                values["road"]=site.Access.Road.ToString("P0");
+                values["jobs"]=site.Access.Jobs.ToString("P0");
+                for(int i=0;i<6;i++)values["score"+i]=site.Score((LandUse)i).ToString();
+                var use=(LandUse)Math.Clamp((int)o.value,0,5);
+                int area=AreaScore(p,use,site,AreaInfluence.Sources(Map,use).ToArray());
+                int property=site.Score(use);
+                values["use"]=((int)use).ToString();
+                values["area"]=area.ToString();
+                values["property"]=property.ToString();
+                values["combined"]=Combine(area,property).ToString();
+            }
+        }
+        else if(o.kind is "cities" or "seats")
+        {
+            bool seats=o.kind=="seats";
+            values["hasSeats"]=Map.World!=null?"1":"0";
+            if(seats)
+            {
+                foreach(var county in Map.BaseJurisdictions.Areas.Where(a=>!a.IsCity).OrderBy(a=>a.Name))
+                    if(Map.BaseJurisdictions.SeatOf(county) is {} seat)
+                        rows.Add(new("area/"+county.Id,county.Name,"",seat.Name,"area/"+seat.Id));
+            }
+            else
+            {
+                var local=Map.Towns.EconomyAt(p);
+                values["score"]=local.Score.ToString();
+                values["farms"]=local.Farms.ToString("N0");
+                values["processors"]=(local.Factories+local.Plazas).ToString("N0");
+                values["groceries"]=local.Groceries.ToString("N0");
+                values["homes"]=$"{local.Households:N0} "+(local.Households==1?"household":"households");
+                values["sales"]=$"Jobs {local.Jobs:N0}   |   Sales ${local.MonthlySales:N0}/mo";
+                values["trade"]=$"Wages ${local.MonthlyPayroll:N0}/mo    Local {local.LocalGoods:N0}    Imports {local.ImportedGoods:N0}    Exports {local.ExportedGoods:N0}";
+                foreach(var town in Map.Towns.Towns.Values)
+                    rows.Add(new("area/"+town.Limits.Id,town.Name,town.Stage,town.Residents.ToString("N0"),
+                        town.Proposal is {Length:>0}&&Session.CanManageCity(town)?"!":""));
+            }
+            int size=seats?9:4;
+            pages=Math.Max(1,(rows.Count+size-1)/size);
+            page=Math.Clamp((int)o.value,0,pages-1);
+            rows=rows.Skip(page*size).Take(size).ToList();
+        }
+        else if(o.kind is "farm" or "next" or "remote" or "summary")
+        {
+            var farms=Map.Farms.Farms;
+            var field=o.kind=="farm"?Map.Farms.PlotAt(p):null;
+            Farm farm=field?.Owner??(o.kind=="farm"?Map.Farms.At(p):null);
+            if(o.kind is "next" or "remote")
+            {
+                bool remote=o.kind=="remote";
+                farm=farms.Values.Where(f=>!remote||Remote(f)).OrderBy(f=>f.Id<=o.value).ThenBy(f=>f.Id).FirstOrDefault();
+                Require(farm!=null,remote?"No farms with remote access roads yet.":"No farms in the region yet.");
+            }
+            void Row(string key,string label,string value)=>rows.Add(new(key,label,"",value));
+            if(farm==null)
+            {
+                Row("farms","Farms",farms.Count.ToString("N0"));
+                Row("land","Total land",$"{farms.Values.Sum(f=>f.HoldingAcres):N1} ac");
+                Row("wheat","Wheat fields",farms.Values.Sum(f=>f.WheatCount).ToString("N0"));
+                Row("pasture","Pastures",farms.Values.Sum(f=>f.PastureCount).ToString("N0"));
+                Row("orchard","Orchards",farms.Values.Sum(f=>f.OrchardCount).ToString("N0"));
+                Row("woodland","Wooded plots",farms.Values.Sum(f=>f.WoodlandCount).ToString("N0"));
+            }
+            else
+            {
+                values["farm"]=farm.Id.ToString();
+                values["operator"]=farm.OperatorId.ToString();
+                var access=Map.Farms.AccessFor(farm);
+                int group=farms.Values.Count(f=>f.OperatorId==farm.OperatorId);
+                values["size"]=group.ToString();
+                Row("land","Total land",$"{farm.HoldingAcres:N1} ac");
+                void Use(FarmLand kind,int n)=>Row("field",$"{kind}    {n:N0}",$"{farm.Area(kind):N1} ac");
+                Use(FarmLand.Wheat,farm.WheatCount);Use(FarmLand.Pasture,farm.PastureCount);
+                Use(FarmLand.Orchard,farm.OrchardCount);Use(FarmLand.Woodland,farm.WoodlandCount);
+                Row("yard","Yard and verge",$"{farm.YardAcres+farm.Area(FarmLand.Verge):N2} ac");
+                Row(access.Complete?"ok":"limited",access.YardConnected?Remote(farm)?"Gravel connector":"Road access":"No road access",
+                    $"{access.Reachable} / {access.Working} plots reached");
+                Row("operator",group==1?"Operator":$"Operator   {group} farms",$"Farm {farm.OperatorId}");
+                if(field==null)Row("select","Select a field","Click on the map");
+                else{Row("selected",$"{field.Record.land} {field.Record.id}",$"{field.Acres:N1} ac");values["field"]=field.Record.id.ToString();}
+                var pin=field?.Center??farm.Home;
+                values["authority"]=census.At(pin).Authority??"Outside boundaries";
+                result.cx=pin.X;result.cy=pin.Z;
+                double reach=0;
+                foreach(var plot in farm.Fields)foreach(var vertex in plot.Outline)
+                    reach=Math.Max(reach,Math.Max(Math.Abs(vertex.Point.X-pin.X),Math.Abs(vertex.Point.Z-pin.Z)));
+                result.span=Math.Clamp(reach*3.5,640,result.extent);
+            }
+        }
+        else throw new ArgumentException("Unknown inspector.");
+        result.detail=JsonSerializer.Serialize(new {values,rows,pages,page});
+    }
+
     void BuildDirectory(Order o,Snapshot result)
     {
         var catalog=Map.Jurisdictions;
         var states=Map.World?.States;
         var farms=Map.Farms.Farms;
         string key=o.kind??"",query=(o.name??"").Trim();
+        bool compact=key.StartsWith("gov/",StringComparison.Ordinal);
+        if(compact)key=key[4..];
+        var stats=new Dictionary<string,string>();
         var pin=inspection??game.Focus;
         var point=Bound(new(o.x,o.y));
         if(key=="county")key=catalog.CountyAt(point) is {} here?"area/"+here.Id:"government";
@@ -82,6 +235,7 @@ public sealed partial class CountyController
         }
         void Size(Totals t)
         {
+            PopulationFields(stats,t);
             string density=t.Land<=0?"-":t.Density is >0 and <.01?"<0.01":t.Density.ToString(t.Density<1?"N2":"N1");
             string AreaSize(double value)=>value<1?$"{value*640:N2} ac":$"{value:N2} sq mi";
             Fact($"{t.Residents:N0} residents    /    {density} per land sq mi");
@@ -118,8 +272,6 @@ public sealed partial class CountyController
             }
             rows.Add(new("area/"+site.Id,site.Name,note,Count(people)));
         }
-        bool Remote(Farm farm)=>Map.Roads.Roads.TryGetValue(farm.AccessRoad,out var road)&&
-            (road.Road.farmConnector||Map.Roads.Roads.TryGetValue(road.Road.startRoadId,out var upstream)&&upstream.Road.farmConnector);
         void Addresses(Area county)
         {
             bool InCounty(MapPoint p)=>county==null||county.Contains(p)&&catalog.CountyAt(p)==county&&
@@ -327,9 +479,10 @@ public sealed partial class CountyController
                 break;
             default:throw new InvalidOperationException("Directory entry unavailable.");
         }
-        int pages=Math.Max(1,(rows.Count+DirectoryRows-1)/DirectoryRows);
+        int size=compact?(query.Length>0?9:5):DirectoryRows;
+        int pages=Math.Max(1,(rows.Count+size-1)/size);
         int page=Math.Clamp((int)o.value,0,pages-1);
         result.detail=JsonSerializer.Serialize(new {title,group,layer,column,tab,page,pages,developed,count=rows.Count,
-            facts,links,rows=rows.Skip(page*DirectoryRows).Take(DirectoryRows)});
+            facts,links,stats,rows=rows.Skip(page*size).Take(size)});
     }
 }

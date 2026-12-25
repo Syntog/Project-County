@@ -49,6 +49,7 @@ private:
     FCountyScene Landscape;
     FCountyWorldSetup Setup;
     FCountyDirectory Directory;
+    FCountySidebar Sidebar;
     FCountyOverlays Layers;
     void WorldSetup();
     void DirectoryTools();
@@ -56,8 +57,23 @@ private:
     void OverlayTools();
     UPROPERTY(Transient)
     TMap<FString,TObjectPtr<UTexture2D>> Art;
+    UPROPERTY(Transient)
+    TMap<int32,TObjectPtr<UTexture2D>> LetterSheets;
+    TMap<int32,TArray<int32>> LetterWidths;
+    int32 PrepareLetters(float Size,bool Bold);
     bool bTitle=false,bTray=false,bMenu=false,bSaving=false,bSaveWindow=false,bQuality=false,bDebug=false;
     bool bTitleQualityLoaded=false;
+    float SaveScroll=0,SaveGrab=-1;
+    int32 GraphicsLevel=3;
+    bool bNetworkOpen=false;
+    void NetworkPanel();
+    FVector2D HoverAddress=FVector2D::ZeroVector;
+    FString AddressLabel;
+    double NextAddress=0;
+    float TrayTop() const;
+    float MiniWidth() const;
+    void Dashboard();
+    FString ToolHelp() const;
     bool bInspector=false,bStroke=false,bBackToTitle=false,bSignalTest=false,bAwaitRoad=false;
     int32 Tray=0,StructMode=0,FromRoad=0,ModalSpeed=-1,GuideSequence=0;
     float WaterRate=3000,RoadSpacing=35;
@@ -118,6 +134,9 @@ private:
     void SurveyTools();
     void SwitchPanel(int32 Index);
     void DrawMeasure();
+    bool bReportOpen=false;
+    void OpenReportOptions();
+    void ReportOptions();
     void DiagnosticTools();
     void BeginCapture(bool bPair);
     void UpdateCapture();
@@ -180,7 +199,9 @@ private:
     void HandleMap();
     void TextEntry();
     void Box(float X,float Y,float W,float H,FLinearColor Color);
-    void Label(const FString& Text,float X,float Y,float Size,FLinearColor Color,float Limit=0);
+    void Label(const FString& Text,float X,float Y,float Size,FLinearColor Color,float Limit=0,bool Bold=false);
+    float TextWidth(const FString& Text,float Size,bool Bold=false);
+    void FrameBox(float X,float Y,float W,float H);
     void Paragraph(const FString& Text,float X,float Y,float MaxWidth,int32 Lines,float Size=13);
     bool Button(const FString& Text,float X,float Y,float W,float H,bool Active=false);
     bool Hover(float X,float Y,float W,float H) const;

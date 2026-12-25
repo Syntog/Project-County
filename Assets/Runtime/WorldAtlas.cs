@@ -13,6 +13,9 @@ namespace ProjectCounty.Foundation
         public const int Size=2048;
         public const float PeakLimit=36000;
         public readonly double ExtentMetres,CellSize;
+#if COUNTY_UNREAL
+        internal readonly bool LegacyUnrealSurvey;
+#endif
         public readonly bool HighPeaks,Alpine;
         public readonly bool CorrectedRivers,GradedRivers;
         internal readonly int RiverThreshold;
@@ -587,6 +590,9 @@ namespace ProjectCounty.Foundation
             // Each atlas fixes the chosen water levels and the regional layout.
             // The next preview may replace the cache without affecting this one.
             ExtentMetres=recipe.ExtentMetres;
+#if COUNTY_UNREAL
+            LegacyUnrealSurvey=recipe.LegacyUnrealSurvey;
+#endif
             CellSize=ExtentMetres/Size;
             DetailScale=TerrainMap.Extent/ExtentMetres;
             DetailKey=GeneratedWorld.DetailSeed(recipe.seed);

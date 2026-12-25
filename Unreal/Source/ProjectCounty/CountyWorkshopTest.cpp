@@ -39,17 +39,25 @@ void ACountyHUD::TestTools()
         Lab.Tab=1;Capture(TEXT("Frontage.png"));break;
     case 8:
         SwitchPanel(0);bInspector=true;Centre=Origin;Span=InitialSpan;Tilt=54;Overlay=TEXT("housing");SurveyPage=1;Point=Centre;Action(TEXT("inspect"));break;
-    case 9: Capture(TEXT("Housing.png"));break;
-    case 10: Overlay=TEXT("government");SurveyPage=2;Action(TEXT("inspect"));break;
-    case 11: Capture(TEXT("Government.png"));break;
+    case 9:
+        if(!Sidebar.Error.IsEmpty()){Fail(*Sidebar.Error);break;}
+        if(Sidebar.Current!=TEXT("land")){--TestPhase;return;}
+        Capture(TEXT("Housing.png"));break;
+    case 10:
+        Overlay.Reset();SurveyPage=2;Layers.Decode(TEXT("arterials,widening"));Layers.Category=7;Layers.bOpen=true;
+        Point=Centre;Action(TEXT("inspect"));break;
+    case 11:
+        if(!Sidebar.Error.IsEmpty()){Fail(*Sidebar.Error);break;}
+        if(Sidebar.Current!=TEXT("address")){--TestPhase;return;}
+        Capture(TEXT("Government.png"));break;
     case 12:
-        Select(TEXT("area"));bMeasured=true;
+        Layers.Reset();ChooseTray(5);Select(TEXT("area"));bMeasured=true;
         MeasureStart=First=Centre-FVector2D(120,70); MeasureEnd=Point=Centre+FVector2D(140,80);
         bFirst=true;Action(TEXT("area"));bFirst=false;break;
     case 13:
         if(!County.Detail.Contains(TEXT("acres"))){Fail(TEXT("Area reading missing."));break;}
         Capture(TEXT("Survey.png"));break;
-    case 14: SwitchPanel(10);Action(TEXT("stoprecord"));break;
+    case 14: ChooseTray(-1);SwitchPanel(10);Action(TEXT("stoprecord"));break;
     case 15: Action(TEXT("replay"));break;
     case 16:
         if(!bReplay || County.Roads!=ImportedRoads || Centre!=Origin || Span!=InitialSpan)

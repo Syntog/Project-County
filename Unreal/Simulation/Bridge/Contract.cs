@@ -9,6 +9,7 @@ namespace ProjectCounty.Foundation
         public string action="", kind="", name="", seed="", saveRoot="", overlay="";
         public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw,pitch;
         public int grid;
+        public int speed,resumeSpeed=1;
         public bool horizon;
         public bool partition;
         public string layers="";
@@ -32,9 +33,12 @@ namespace ProjectCounty.Foundation
         // The native frame may cover more land than the player's view.
         public double cameraX,cameraY,cameraSpan;
         public int grid,population,jobs,towns,farms,roads;
+        public int speed,resumeSpeed=1;
         public string[] saves=[];
         public string[] saveDetails=[];
         public string location="",layers="";
+        public string mapTitle="";
+        public bool undo,redo;
         public double roadX,roadY;
         public int roadId;
         public float[] heights=[],water=[];

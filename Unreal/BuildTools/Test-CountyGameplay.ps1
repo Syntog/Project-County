@@ -37,7 +37,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Signal'){
         $mode='-CountySignalTest'
         $result='signal.txt'
-        $captures=@('Title','Dashboard','Roads','TerrainTray','Water','Cities','Farms','Measure','Overlays','Saves','Directory','Menu','Setup')
+        $captures=@('Title','Dashboard','Roads','TerrainTray','Water','Cities','Farms','Measure','Overlays','Saves','Directory','Menu','Setup','GovernmentPanel','CityPanel','Network','Quality','ReportOptions')
     }
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'

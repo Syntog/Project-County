@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435504) return false;
+        if (Magic!=0x4D435505) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R](FString& Text)
         {
@@ -36,6 +36,8 @@ namespace
         if(R.IsError() || Saves<0 || Saves>4096)return false;
         for(int32 I=0;I<Saves && !R.IsError();++I) Str(Out.Saves.AddDefaulted_GetRef());
         Str(Out.Location);Str(Out.Layers);
+        R<<Out.Speed<<Out.ResumeSpeed;
+        Str(Out.MapTitle); Out.CanUndo=Flag();Out.CanRedo=Flag();
         R<<Out.RoadId<<Out.RoadX<<Out.RoadY;
         int32 Details=0;R<<Details;
         if(R.IsError() || Details<0 || Details>4096)return false;
@@ -135,6 +137,7 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     J->SetStringField(TEXT("name"),O.Name); J->SetStringField(TEXT("seed"),O.Seed);
     J->SetStringField(TEXT("overlay"),O.Overlay);
     J->SetStringField(TEXT("layers"),O.Layers);
+    J->SetNumberField(TEXT("speed"),O.Speed);J->SetNumberField(TEXT("resumeSpeed"),O.ResumeSpeed);
     J->SetNumberField(TEXT("lift"),O.Lift);J->SetNumberField(TEXT("spacing"),O.Spacing);
     J->SetNumberField(TEXT("continuation"),O.Continuation);J->SetBoolField(TEXT("dragging"),O.Dragging);
     J->SetBoolField(TEXT("horizon"),O.Action!=TEXT("overview"));

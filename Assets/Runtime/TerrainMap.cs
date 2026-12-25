@@ -20,6 +20,9 @@ namespace ProjectCounty.Foundation
     {
         public double seconds,focusX,focusZ;
         public int speed,resumeSpeed=1;
+#if COUNTY_UNREAL
+        public bool starterMarket;
+#endif
         public float range,heading,pitch;
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
         public bool showFertility,structureOverlay,streetPlanOverlay,waterDepthOverlay,shorelineOverlay;
@@ -72,6 +75,11 @@ namespace ProjectCounty.Foundation
             public string build;
             public int version, generator;
             public string worldCode;
+#if COUNTY_UNREAL
+            // Absent from early Unreal archives. Unity imports always use
+            // the original settlement arithmetic, regardless of this field.
+            public bool unitySettlementScores;
+#endif
             public SavedSample[] samples;
             public WaterFrame[] water;
             public RoadRecord[] roads;
@@ -149,14 +157,24 @@ namespace ProjectCounty.Foundation
 
         // The code selects the generator before edits, roads or water are applied.
         // Reuse the preview verbatim when starting, and rebuild it on load or join.
+#if COUNTY_UNREAL
+        internal GeneratedWorld ResolveWorld(string code,bool legacy=false)=>ResolveWorld(code,World,legacy);
+        static GeneratedWorld ResolveWorld(string code,GeneratedWorld current,bool legacy)
+#else
         internal GeneratedWorld ResolveWorld(string code)=>ResolveWorld(code,World);
-
         static GeneratedWorld ResolveWorld(string code,GeneratedWorld current)
+#endif
         {
             if(string.IsNullOrEmpty(code))return null;
+#if COUNTY_UNREAL
+            if(current!=null&&current.Recipe.LegacyUnrealSurvey!=legacy)current=null;
+#endif
             if(current!=null&&current.Recipe.Code==code)return current;
             if(!WorldRecipe.TryParse(code,out var recipe)||recipe.Code!=code)
                 throw new ArgumentException("Unsupported world seed.");
+#if COUNTY_UNREAL
+            recipe.LegacyUnrealSurvey=legacy;
+#endif
             return GeneratedWorld.Generate(recipe);
         }
 
@@ -560,6 +578,9 @@ namespace ProjectCounty.Foundation
             bool needsEconomy=Towns.Workplaces.Count!=0||Array.Exists(towns,t=>t.automatic);
             var file=new SaveFile { version=game!=null||needsEconomy||needsRural?SaveVersion:IsProcedural?SeededMapVersion:ClassicMapVersion,
                 generator=IsProcedural?SeededGenerator:GeneratorVersion,worldCode=World?.Recipe.Code,
+#if COUNTY_UNREAL
+                unitySettlementScores=World?.Recipe.LegacyUnrealSurvey==false,
+#endif
                 samples=Export(),water=water,roads=Roads.Export(),
                 jurisdictions=IsProcedural?null:BaseJurisdictions.Export(),towns=towns,farms=Farms.Export(),
                 mapOnly=game==null,workplaces=Towns.ExportWorkplaces(),rural=rural,
@@ -661,7 +682,11 @@ namespace ProjectCounty.Foundation
             if(!TownSimulation.RuralClaimsFit(file.rural,file.towns,file.workplaces,file.farms))
                 throw new InvalidDataException("A rural property overlaps other occupied land.");
             if(!WaterFrame.ValidSnapshot(file.water,sampleCount/WaterFlow.Side))throw new InvalidDataException("The map save contains invalid water data.");
+#if COUNTY_UNREAL
+            file.validatedWorld=ResolveWorld(file.worldCode,current?.World,!importingUnity&&!file.unitySettlementScores);
+#else
             file.validatedWorld=ResolveWorld(file.worldCode,current?.World);
+#endif
             file.validatedJurisdictions=file.validatedWorld?.Counties??
                 (file.version==1?JurisdictionMap.CedarCoast():JurisdictionMap.UpgradeCedarCoast(file.jurisdictions));
             if(!TownSimulation.ValidBoundaries(file.validatedJurisdictions,file.towns))

@@ -9,6 +9,7 @@ struct FCountyOrder
     bool Partition=false;
     bool Dragging=false;
     FString Layers;
+    int32 Speed=0,ResumeSpeed=1;
     double Lift=0,Spacing=0;
     int32 Continuation=0;
     double Yaw=-90,Pitch=54;

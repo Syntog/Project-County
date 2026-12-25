@@ -31,7 +31,11 @@ void ACountyHUD::TestSignal()
         ChooseTray(0);Select(TEXT("flatten"));Shot(TEXT("TerrainTray.png"));break;
     case 5:ChooseTray(2);Shot(TEXT("Water.png"));break;
     case 6:ChooseTray(3);Select(TEXT("countryhome"),TEXT("Deep"));Shot(TEXT("Cities.png"));break;
-    case 7:ChooseTray(4);Shot(TEXT("Farms.png"));break;
+    case 7:
+        if(!bTray||Tray!=4){ChooseTray(4);TestWait=Elapsed+.35;return;}
+        if(!Sidebar.Error.IsEmpty()){Fail(Sidebar.Error);return;}
+        if(Sidebar.Current.IsEmpty())return;
+        Shot(TEXT("Farms.png"));break;
     case 8:ChooseTray(5);Shot(TEXT("Measure.png"));break;
     case 9:ChooseTray(-1);Layers.Decode(TEXT("arterials,widening"));Layers.Category=7;Layers.bOpen=true;
         Action(TEXT("view"));break;
@@ -48,6 +52,7 @@ void ACountyHUD::TestSignal()
         CloseModal();Layers.Reset();Action(TEXT("load"),TEXT(""),0,TEXT("Signal County"));break;
     case 15:
         if(Layers.Count()!=2){Fail(TEXT("Saved overlay selection lost."));return;}
+        if(County.MapTitle!=TEXT("Cedar Works")){Fail(TEXT("Starter name lost on reload."));return;}
         Layers.Reset();Action(TEXT("view"));OpenDirectory(TEXT("cities"));TestWait=Elapsed+.4;break;
     case 16:
         if(Directory.bDirty||Directory.bPending)return;
@@ -67,17 +72,34 @@ void ACountyHUD::TestSignal()
         Shot(TEXT("Setup.png"));break;
     case 21:
         Setup.Close();CloseModal();ChooseTray(-1);
-        SignalClick=FVector2D(ScreenW*.5-255,ScreenH-34);TestWait=Elapsed+.18;break;
+        SignalClick=FVector2D(ScreenW*.5-250,ScreenH-34);TestWait=Elapsed+.18;break;
     case 22:case 23:case 24:case 25:case 26:case 27:
     {
         int32 Index=TestPhase-22;
         if(!bTray || Tray!=Index){Fail(FString::Printf(TEXT("Toolbar click %d failed."),Index));return;}
-        SignalClick=FVector2D(ScreenW*.5-255+102*FMath::Min(Index+1,5),ScreenH-34);
+        SignalClick=FVector2D(ScreenW*.5-250+100*FMath::Min(Index+1,5),ScreenH-34);
         TestWait=Elapsed+.18;break;
     }
     case 28:
         if(bTray || Tool!=TEXT("inspect")){Fail(TEXT("Re-click did not release measurement."));return;}
         break;
+    case 29:OpenDirectory(TEXT("government"));TestWait=Elapsed+.4;break;
+    case 30:
+        if(Directory.bDirty||Directory.bPending)return;
+        if(!Directory.bGovernment || !Directory.Error.IsEmpty() || Directory.Rows.IsEmpty())
+        {Fail(TEXT("No government directory. ")+Directory.Error);return;}
+        Shot(TEXT("GovernmentPanel.png"));break;
+    case 31:Directory.bOpen=false;ChooseTray(3);TestWait=Elapsed+.4;break;
+    case 32:
+        if(!Sidebar.Error.IsEmpty()){Fail(Sidebar.Error);return;}
+        if(Sidebar.Current.IsEmpty())return;
+        Shot(TEXT("CityPanel.png"));break;
+    case 33:ChooseTray(-1);SignalClick=FVector2D(ScreenW-72,18);TestWait=Elapsed+.3;break;
+    case 34:
+        if(!bNetworkOpen){Fail(TEXT("Network button did not open."));return;}
+        Shot(TEXT("Network.png"));break;
+    case 35:bNetworkOpen=false;bMenu=bQuality=true;Shot(TEXT("Quality.png"));break;
+    case 36:OpenReportOptions();Shot(TEXT("ReportOptions.png"));break;
     default:
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
             County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("signal.txt")));

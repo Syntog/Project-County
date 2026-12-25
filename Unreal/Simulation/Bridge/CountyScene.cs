@@ -6,6 +6,13 @@ namespace ProjectCounty.Foundation;
 
 public sealed partial class CountyController
 {
+    Snapshot LocationAt(Order o)
+    {
+        var p=Bound(new(o.x,o.y));
+        return new Snapshot{grid=3,heights=new float[9],water=new float[9],colors=new int[9],
+            cx=p.X,cy=p.Z,span=1,extent=Map.ExtentMetres,location=LocationNames(p)};
+    }
+
     // Tile samples are reused across simulation ticks. Terrain and water have independent
     // revisions so an active wave doesn't force resampling the soil and road grades.
     (TerrainMap map,int revision,int roads,double x,double z,double size,int n,string mode) tile;
@@ -75,6 +82,9 @@ public sealed partial class CountyController
         output.saves=saveNames;
         output.saveDetails=saveDetails;
         output.location=LocationNames(game.Focus);
+        output.mapTitle=Map.World?.Recipe.TypeName??(game.Starter?"Cedar Works":"Cedar Coast");
+        output.undo=Map.CanUndo;
+        output.redo=Map.CanRedo;
         output.rural=Map.Towns.RuralEnabled;
         output.autofarms=Session.AutomaticFarmsEnabled;
         // Each household counts once even when an outlying property has been incorporated.

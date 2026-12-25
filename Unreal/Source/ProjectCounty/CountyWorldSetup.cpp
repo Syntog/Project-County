@@ -11,7 +11,7 @@ namespace
     const TCHAR* const Names[]={TEXT("Cedar Works"),TEXT("Classic"),TEXT("Coastal"),TEXT("Plains"),TEXT("Mountains"),
         TEXT("Rolling hills"),TEXT("Great Lakes"),TEXT("River valley"),TEXT("Archipelago"),TEXT("Mixed"),TEXT("Alpine Pass")};
     const TCHAR* const Tuners[]={TEXT("Rivers"),TEXT("Lakes"),TEXT("Hills"),TEXT("Ocean"),TEXT("Relief"),
-        TEXT("Ruggedness"),TEXT("Erosion"),TEXT("Moisture"),TEXT("Forest"),TEXT("Wetlands"),TEXT("Coast")};
+        TEXT("Ruggedness"),TEXT("Erosion"),TEXT("Moisture"),TEXT("Forest cover"),TEXT("Wetlands"),TEXT("Coast complexity")};
     bool Digits(const FString& Value)
     {
         if(Value.IsEmpty())return false;
@@ -75,6 +75,7 @@ bool FCountyDraft::Read(const FString& Value)
         if(Parts.Num()==8 && Parts[7].StartsWith(TEXT("A"))&&Parts[7].Len()==22&&Digits(Parts[7].Mid(1)))
             for(int32 I=0;I<7;++I)Parsed.Factors[4+I]=FCString::Atoi(*Parts[7].Mid(1+3*I,3));
         if(Parsed.Code()!=Raw)return false;
+        for(int32 Factor:Parsed.Factors)if(Factor>100)return false;
     }
     else Parsed.Legacy=Raw; // The simulation validates historical survey fields.
     *this=Parsed;
@@ -140,7 +141,9 @@ struct FCountyDraftAtlas
 void FCountyWorldSetup::Open(bool bFreshStart)
 {
     bOpen=true;bFromMenu=bFreshStart;bCreating=false;bConfirm=false;
-    Text=Draft.Seed;
+    bInit=true;bAdvanced=bSoil=bPresets=bPicking=bRegional=bComplete=false;
+    bCounties=bStates=bCities=true;Split=.5;Match=AdvancedIndex=0;NextProbe=0;
+    Text=Draft.Seed;ProbeToken.Reset();ProbeLabel.Reset();Probe=FVector2D(-1,-1);
     Error.Empty();Pending.Empty();Notice.Empty();
     Zoom=1;Center=FVector2D(.5,.5);Due=0;Entry=Drag=0;Slider=-1;
 }
@@ -152,8 +155,31 @@ void FCountyWorldSetup::Close()
 }
 void FCountyWorldSetup::Receive(const FCountyFrame& Frame)
 {
-    if(!bOpen||Pending.IsEmpty()||Frame.Name!=Pending)return;
+    if(!bOpen)return;
+    if(!ProbeToken.IsEmpty() && Frame.Name==ProbeToken)
+    {
+        ProbeToken.Reset();
+        ProbeLabel=Frame.Detail;ProbeState=Frame.Status;ProbeSeat=Frame.Region;ProbeCity=Frame.Location;
+        Seat=FVector2D(Frame.CameraX,Frame.CameraY);
+        if(bPicking&&Frame.Ok&&!ProbeSeat.IsEmpty()&&Current)
+        {
+            Start=Seat;StartLabel=ProbeSeat;bStart=true;
+            Zoom=16;Center=Seat/Current->Extent;
+            Center.X=FMath::Clamp(Center.X,.5/Zoom,1-.5/Zoom);
+            Center.Y=FMath::Clamp(Center.Y,.5/Zoom,1-.5/Zoom);
+            Due=0;
+        }
+        bPicking=false;
+        return;
+    }
+    if(Pending.IsEmpty()||Frame.Name!=Pending)return;
     Pending.Empty();
+    if(bRegional)
+    {
+        if(!Frame.Ok){Error=Frame.Status;return;}
+        bComplete=Frame.Jobs==1;Progress=FMath::Clamp(Frame.Seconds,0.,1.);ProgressText=Frame.Status;
+        return;
+    }
     if(!Frame.Ok||Frame.Grid!=512||Frame.Extent<=0||Frame.Span<=0)
     {
         Error=Frame.Status.IsEmpty()?TEXT("Unable to survey this map."):Frame.Status;
@@ -182,9 +208,55 @@ void ACountyHUD::WorldSetup()
     const auto Surface=Signal(28,31,36),Well=Signal(38,42,49),Line=Signal(68,73,80);
     const auto Accent=Signal(255,190,64),Muted=Signal(185,194,204),Paper=FLinearColor::White;
     const auto Mint=Signal(135,227,190),Blue=Signal(163,226,255);
-    const float L=18,W=266,R=ScreenW-264,RW=246,Bottom=ScreenH-58;
-    const float MapSize=FMath::Min(R-340,ScreenH-161);
-    const float MX=(302+R-18-MapSize)*.5f,MY=85+(ScreenH-161-MapSize)*.5f;
+    const auto Warm=Signal(255,213,135),Ink=Signal(14,19,24),Border=Signal(83,88,97);
+    const float MapSize=FMath::Min(ScreenH,ScreenW-580.f);
+    const float MX=(ScreenW-MapSize)*.535f,MY=(ScreenH-MapSize)*.5f;
+    const float Side=ScreenW-MX-MapSize;
+    const float W=FMath::Min(398.f,MX-(MX<323?30:40)),RW=FMath::Min(340.f,Side-(Side<281?30:40));
+    const float L=(MX-W)*.5f,R=ScreenW-(Side+RW)*.5f,Bottom=ScreenH-60;
+    const float Gap=(ScreenH-750)/5;
+    auto Center=[&](const FString& Text,float X,float Y,float Width,float Size,FLinearColor Tint,bool Bold=false)
+    {
+        Label(Text,X+FMath::Max(2.f,(Width-TextWidth(Text,Size,Bold))*.5f),Y,Size,Tint,Width-4,Bold);
+    };
+    auto RightText=[&](const FString& Text,float End,float Y,float Size,FLinearColor Tint,bool Bold=false)
+    {Label(Text,End-TextWidth(Text,Size,Bold),Y,Size,Tint,0,Bold);};
+    auto Hit=[&](float X,float Y,float Width,float H)
+    {
+        if(!bClick||!Hover(X,Y,Width,H))return false;
+        bClick=false;return true;
+    };
+    auto Section=[&](const FString& Text,float X,float Y,float Width)
+    {
+        Label(Text,X,Y+5,13,Muted,Width,true);
+        float Used=TextWidth(Text,13,true)+12;
+        if(Used<Width)Box(X+Used,Y+11,Width-Used,1,Line);
+    };
+    auto LinkButton=[&](const FString& Text,float End,float Y,float Width)
+    {
+        RightText(Text,End,Y+5,14,Hover(End-Width,Y,Width,24)?Paper:Warm);
+        return Hit(End-Width,Y,Width,24);
+    };
+    auto PressButton=[&](const FString& Text,float X,float Y,float Width,float H,bool Active=false,bool Enabled=true)
+    {
+        bool Hot=Enabled&&Hover(X,Y,Width,H);
+        Box(X,Y,Width,H,!Enabled?Well:Active?Accent:Hot?Border:Line);
+        Center(Text,X,Y+(H-14)*.5f,Width,14,!Enabled?Muted:Active?Ink:Paper,true);
+        return Enabled&&Hit(X,Y,Width,H);
+    };
+    auto Choice=[&](const FString& Text,float X,float Y,float Width,float H,bool Active)
+    {
+        Box(X,Y,Width,H,Active?Line:Hover(X,Y,Width,H)?Border:Well);
+        if(Active)Box(X,Y+H-2,Width,2,Accent);
+        Center(Text,X,Y+(H-14)*.5f,Width,14,Active?Paper:Muted,Active);
+        return Hit(X,Y,Width,H);
+    };
+    auto Marker=[&](float X,float Y,float Radius,bool Seat)
+    {
+        Box(X-Radius-2,Y-Radius-2,2*Radius+4,2*Radius+4,Ink);
+        Box(X-Radius,Y-Radius,2*Radius,2*Radius,Mint);
+        if(Seat)Box(X-Radius*.5f,Y-Radius*.5f,Radius,Radius,Ink);
+    };
     auto Key=[&](const FKey& K){return PC->WasInputKeyJustPressed(K);};
     auto Held=[&](const FKey& K){return PC->IsInputKeyDown(K);};
     auto RecipeCode=[&]()->FString{return D.Preset==10?FString(AlpineRecipe()):D.Code();};
@@ -197,9 +269,22 @@ void ACountyHUD::WorldSetup()
         UI.Center.Y=FMath::Clamp(UI.Center.Y,Edge,1.-Edge);
         UI.Due=Elapsed+.28;
     };
+    auto FreshSeed=[&]()
+    {
+        FString Value;
+        do Value=FString::Printf(TEXT("%06d"),FMath::RandRange(0,999999));while(Value==D.Seed);
+        D.Read(Value);UI.Text=D.Seed;UI.Entry=0;
+    };
+    if(UI.bInit)
+    {
+        D=FCountyDraft{};
+        if(!bTest){if(County.Seed.StartsWith(TEXT("PCW")))D.Read(County.Seed);FreshSeed();}
+        UI.Text=D.Seed;UI.bInit=false;
+    }
     auto Changed=[&](bool KeepStart=false)
     {
         if(!KeepStart){UI.bStart=false;UI.StartLabel.Empty();}
+        UI.ProbeToken.Reset();UI.ProbeLabel.Reset();UI.Probe=FVector2D(-1,-1);UI.bPicking=false;
         UI.Current.Reset();UI.Pending.Empty();UI.Error.Empty();UI.Match=0;UI.Due=Elapsed+.38;
     };
     auto Cancel=[&]()
@@ -222,6 +307,13 @@ void ACountyHUD::WorldSetup()
         {
             Tell(TEXT("Disconnect before changing worlds."));return;
         }
+        if(!UI.bRegional && D.Roads && D.Preset>=2 && D.Preset<10)
+        {
+            UI.bRegional=true;UI.bConfirm=UI.bComplete=UI.bPicking=false;
+            UI.Pending.Reset();UI.ProbeToken.Reset();UI.Error.Reset();UI.Progress=0;UI.Due=0;
+            UI.ProgressText=TEXT("Checking settlements and river crossings.");
+            return;
+        }
         const bool Custom=UI.bStart&&D.Preset!=0;
         Action(TEXT("new"),D.Preset==10&&Custom?TEXT("MT"):Codes[D.Preset]);
         if(Queue.IsEmpty()||Queue.Last().Action!=TEXT("new")){Tell(TEXT("Wait for the current request."));return;}
@@ -231,18 +323,62 @@ void ACountyHUD::WorldSetup()
         UI.bCreating=true;UI.Close();
     };
     bOver=true;
-    Box(0,0,ScreenW,ScreenH,Surface);
-    if(UI.bConfirm)
+    Box(0,0,ScreenW,ScreenH,Ink);
+    if(UI.bRegional)
     {
-        const float X=(ScreenW-444)*.5f,Y=(ScreenH-174)*.5f;
-        Box(X,Y,444,174,Well);Box(X,Y,444,3,Accent);
-        Label(TEXT("Replace the current world?"),X+22,Y+22,23,Paper);
-        Label(TEXT("Unsaved changes will be lost."),X+22,Y+62,16,Muted);
-        if(Button(TEXT("Go back"),X+22,Y+110,182,40)||Key(EKeys::Escape))UI.bConfirm=false;
-        if(Button(TEXT("Replace world"),X+216,Y+110,206,40,true))Create();
+        constexpr float Size=490;
+        const float X=(ScreenW-1028)*.5f,Y=(ScreenH-522)*.5f,A=X+16,B=Y+16,TX=X+546,TY=Y+46;
+        FrameBox(X,Y,1028,522);
+        const int32 Mask=(UI.bCounties?1:0)|(UI.bStates?2:0);
+        const auto& Atlas=*UI.Current;
+        if(UTexture2D* Pic=UI.Current->Whole.Get(Mask))
+            DrawTexture(Pic,A*Unit,B*Unit,Size*Unit,Size*Unit,0,0,1,1,Paper,BLEND_Opaque);
+        if(UI.bCities)for(const auto& Site:Atlas.Sites)if(Site.Color==2)
+            Marker(A+Site.X/Atlas.Extent*Size,B+Size-Site.Y/Atlas.Extent*Size,3,true);
+        FVector2D P=(UI.bStart?UI.Start:Atlas.Opening)/Atlas.Extent;
+        float SX=A+P.X*Size,SY=B+Size-P.Y*Size;
+        Box(SX-10,SY-10,20,20,Ink);Box(SX-7,SY-7,14,14,Accent);Box(SX-3,SY-3,6,6,Ink);
+        Icon(TEXT("crest"),TX,TY,32,Accent);
+        Label(TEXT("NEW WORLD   /   ")+FString(Names[D.Preset]).ToUpper(),TX+44,TY+8,15,Accent,398,true);
+        bool Busy=UI.Error.IsEmpty();
+        Label(Busy?TEXT("Building roads and farms"):TEXT("Survey interrupted"),TX,TY+60,30,Paper,442,true);
+        Label(RecipeCode(),TX,TY+110,14,Muted,442);
+        Box(TX,TY+159,442,1,Line);
+        if(Busy)
+        {
+            Label(UI.ProgressText,TX,TY+194,16,Paper,386);
+            RightText(FString::Printf(TEXT("%d%%"),FMath::FloorToInt32(UI.Progress*100)),TX+442,TY+194,18,Accent,true);
+            Box(TX,TY+229,442,7,Well);Box(TX,TY+229,442*UI.Progress,7,Accent);
+            Label(FString::Printf(TEXT("%d settlement sites   /   %d county seats"),Atlas.Cities,Atlas.Counties),TX,TY+256,16,Muted);
+            Label(TEXT("Gravel lanes link outlying farms to public roads."),TX,TY+320,16,Paper);
+            Label(TEXT("Open Farms to visit a holding and inspect its fields."),TX,TY+347,15,Muted);
+        }
+        else
+        {
+            Paragraph(UI.Error,TX,TY+181,442,3,16);
+            Label(TEXT("Go back to retry or choose No roads."),TX,TY+246,16,Paper);
+            Label(TEXT("Your current world is unchanged."),TX,TY+275,16,Muted);
+        }
+        Label(UI.bStart?UI.StartLabel:TEXT("Starting view"),TX+200,TY+409,15,Warm,242);
+        if(Key(EKeys::Escape)||PressButton(TEXT("Back to setup"),TX,TY+398,186,40))
+        {
+            FCountyOrder CancelPlan;CancelPlan.Action=TEXT("worldpreview");CancelPlan.Kind=TEXT("cancel");
+            Queue.Add(MoveTemp(CancelPlan));
+            UI.bComplete=UI.bRegional=false;UI.Pending.Empty();UI.Error.Empty();return;
+        }
+        if(UI.bComplete){Create();return;}
+        if(Busy&&UI.Pending.IsEmpty()&&Elapsed>=UI.Due&&Link.Ready()&&!Link.IsBusy()&&Queue.IsEmpty())
+        {
+            FCountyOrder Plan;Plan.Action=TEXT("worldpreview");Plan.Kind=TEXT("regional");Plan.Seed=RecipeCode();
+            Plan.Name=UI.Pending=FString::FromInt(++UI.Serial);UI.Due=Elapsed+.12;Queue.Add(MoveTemp(Plan));
+        }
         return;
     }
-    if(Key(EKeys::Escape))
+    Box(0,0,MX,ScreenH,Surface);Box(MX+MapSize,0,Side,ScreenH,Surface);
+    const bool Confirm=UI.bConfirm,ConfirmClick=bClick&&Confirm;
+    if(Confirm){bClick=false;UI.Entry=0;}
+    bool EnterSearch=false;
+    if(!Confirm&&Key(EKeys::Escape))
     {
         if(UI.Entry){UI.Entry=0;UI.Text=D.Seed;}
         else Cancel();
@@ -259,7 +395,7 @@ void ACountyHUD::WorldSetup()
         else if(Key(EKeys::Enter))
         {
             if(UI.Entry==1)ApplyText();
-            else UI.Entry=0;
+            else {UI.Entry=0;EnterSearch=true;}
         }
         else if(Key(EKeys::BackSpace)&&!Input.IsEmpty())Input.LeftChopInline(1);
         else if(!Ctrl&&Input.Len()<64)
@@ -282,209 +418,323 @@ void ACountyHUD::WorldSetup()
         FString Display=Active?Value.Right(int32(Width/8)-3)+TEXT("|"):Value;
         Label(Display.IsEmpty()?FString(Placeholder):Display,X+9,Y+7,14,Active?Accent:Muted,Width-16);
     };
-    Box(301,0,1,Bottom,Line);Box(R-19,0,1,Bottom,Line);Box(0,Bottom,ScreenW,1,Line);
-    Label(TEXT("New world"),L,15,25,Paper);
-    Label(TEXT("SEED OR WORLD CODE"),L,55,12,Muted);
-    Field(1,UI.Text,TEXT("Six-digit seed or PCW code"),L,75,W);
-    if(Button(TEXT("Apply"),L,111,59,29))ApplyText();
-    if(Button(TEXT("Paste"),L+63,111,60,29))
+    Icon(TEXT("crest"),L,19,38,Accent);
+    Label(TEXT("New world"),L+50,16,24,Paper,W-50,true);
+    const float Miles=UI.Current?UI.Current->Extent/1609.344:(D.Preset<2?1000.f:500.f);
+    Label(FString::Printf(TEXT("%.0f x %.0f miles"),Miles,Miles),L+50,43,15,Muted);
+    if(LinkButton(UI.bPresets?TEXT("Close"):TEXT("Presets"),L+W,17,64))UI.bPresets=!UI.bPresets;
+    float Y=77+Gap;
+    Section(TEXT("SEED OR WORLD CODE"),L,Y,W-88);
+    if(LinkButton(TEXT("New seed"),L+W,Y,80)){FreshSeed();Changed();}
+    Y+=29;
+    Field(1,UI.Text,TEXT("Six-digit seed or PCW code"),L,Y,W-98);
+    bool PendingSeed=UI.Text!=D.Seed;
+    if(PendingSeed)
     {
-        FPlatformApplicationMisc::ClipboardPaste(UI.Text);UI.Text=UI.Text.TrimStartAndEnd().Left(64);ApplyText();
+        if(PressButton(TEXT("Apply"),L+W-91,Y,91,31,true))ApplyText();
     }
-    if(Button(TEXT("Copy"),L+127,111,59,29))
+    else if(PressButton(TEXT("Copy code"),L+W-91,Y,91,31))
     {
         FPlatformApplicationMisc::ClipboardCopy(*RecipeCode());Tell(TEXT("World code copied"));
     }
-    if(Button(TEXT("Random"),L+190,111,76,29))
+    FString Hint=PendingSeed?UI.Text:RecipeCode();
+    if(PendingSeed&&!Hint.StartsWith(TEXT("PCW")))Hint=TEXT("Apply six digits or a PCW1-PCW20 code.");
+    if(UI.NoticeUntil>Elapsed)Hint=UI.Notice;
+    if(TextWidth(Hint,13)>W)
     {
-        UI.Text=FString::Printf(TEXT("%06d"),FMath::RandRange(0,999999));ApplyText();
+        int32 Split=Hint.Find(TEXT("-A"));if(Split<12)Split=Hint.Len()/2;
+        Label(Hint.Left(Split),L,Y+34,13,Muted,W);Label(Hint.Mid(Split),L,Y+50,13,Muted,W);
     }
-    if(Button(TEXT("Landscape"),L,154,131,30,!UI.bAdvanced))UI.bAdvanced=false;
-    if(Button(TEXT("Advanced"),L+135,154,131,30,UI.bAdvanced))UI.bAdvanced=true;
-    if(!UI.bAdvanced)
-    {
-        for(int32 I=0;I<8;I++)
-        {
-            if(Button(Names[I+2],L+135*(I%2),193+32*(I/2),131,28,D.Preset==I+2))
-            {
-                D.Preset=I+2;D.Legacy.Empty();UI.Text=D.Seed;UI.Entry=0;Changed();
-            }
-        }
-    }
+    else Label(Hint,L,Y+37,13,Warm,W);
+    Y+=69+Gap;
     const bool Editable=D.Preset>=2&&D.Preset<10;
     if(!Held(EKeys::LeftMouseButton))UI.Slider=-1;
-    for(int32 I=UI.bAdvanced?4:0;I<(UI.bAdvanced?11:4);++I)
+    auto Tune=[&](const TCHAR* Text,int32 Index,float Row)
     {
-        const float Y=UI.bAdvanced?196+32*(I-4):328+28*I;
-        Label(Tuners[I],L,Y,14,Muted);
-        if(!Editable||((I==3||I==10)&&!D.Coastal()))
+        bool Available=Editable||D.Preset==10;
+        Label(Text,L,Row+7,15,Available?Paper:Muted);
+        if(!Editable||((Index==3||Index==10)&&!D.Coastal()))
         {
-            Label(Editable?TEXT("Inland landscape"):TEXT("Fixed landscape"),L+100,Y,13,Muted);
-            continue;
+            RightText(Editable?TEXT("Inland landscape"):TEXT("Fixed landscape"),L+W,Row+8,14,Muted);return;
         }
-        const float X=L+100;
-        if(Hover(X-6,Y-4,135,23)&&bClick){UI.Slider=I;UI.Entry=0;bClick=false;}
-        if(UI.Slider==I)
+        float X=L+72,Track=W-116;
+        if(Hit(X-6,Row+3,Track+12,24)){UI.Slider=Index;UI.Entry=0;}
+        int32& Value=D.Factors[Index];
+        if(UI.Slider==Index)
         {
-            int32 Value=FMath::Clamp(FMath::RoundToInt((Mouse.X-X)/1.23),0,100);
-            if(Value!=D.Factors[I]){D.Factors[I]=Value;D.Legacy.Empty();Changed();}
+            const int32 Update=FMath::Clamp(FMath::RoundToInt32((Mouse.X-X)*100/Track),0,100);
+            if(Update!=Value){Value=Update;D.Legacy.Empty();Changed();}
         }
-        Box(X,Y+7,123,3,Line);Box(X,Y+6,1.23f*D.Factors[I],4,Accent);
-        Box(X+1.23f*D.Factors[I]-4,Y+1,8,14,Paper);
-        Label(FString::FromInt(D.Factors[I]),L+236,Y,14,Paper);
-    }
-    if(UI.bAdvanced&&Editable&&Button(TEXT("Reset terrain settings"),L,416,W,26))
+        float Fill=Track*Value/100;
+        Box(X,Row+14,Track,3,Line);Box(X,Row+14,Fill,3,Accent);Box(X+Track*.5,Row+11,1,10,Muted);
+        Box(X+Fill-5,Row+9,10,13,Paper);
+        RightText(FString::FromInt(Value),L+W,Row+7,15,Paper);
+    };
+    if(UI.bPresets)
     {
-        for(int32& Amount:D.Factors)Amount=50;
-        D.Legacy.Empty();Changed();
+        Section(TEXT("QUICK START"),L,Y,W);
+        const int32 Presets[]={0,1,10};
+        for(int32 I=0;I<3;++I)
+        {
+            const int32 Id=Presets[I];
+            if(PressButton(Names[Id],L,Y+33+I*42,W,36,D.Preset==Id))
+            {
+                D=FCountyDraft{};if(Id==10)D.Read(AlpineRecipe());
+                D.Preset=Id;UI.Text=D.Seed;UI.Entry=0;UI.bPresets=UI.bAdvanced=false;Changed();Fit();
+            }
+        }
+        Paragraph(TEXT("Cedar Works includes a starter market. Classic opens Cedar Coast. Alpine Pass opens above a mountain river."),L,Y+168,W,5,14);
     }
-    Label(TEXT("WORLD SETTINGS"),L,453,12,Muted);
+    else
+    {
+        int32 Modified=0;
+        for(int32 I=4;I<11;++I)if(D.Factors[I]!=50)++Modified;
+        if(Choice(TEXT("Landscape"),L,Y,W*.5f,26,!UI.bAdvanced))UI.bAdvanced=false;
+        if(Choice(Modified?FString::Printf(TEXT("Advanced  /  %d"),Modified):FString(TEXT("Advanced")),L+W*.5f,Y,W*.5f,26,UI.bAdvanced))UI.bAdvanced=true;
+        if(!UI.bAdvanced)
+        {
+            float Col=(W+6)*.5f;
+            for(int32 I=0;I<8;++I)
+            {
+                float PX=L+(I%2)*Col,PY=Y+28+(I/2)*30;
+                bool Chosen=D.Preset==I+2;
+                if(Chosen)Box(PX,PY,Col-6,28,Signal(50,45,37));
+                if(!Chosen&&Hit(PX,PY,Col-6,28))
+                {
+                    D.Preset=I+2;D.Legacy.Empty();for(int32& Amount:D.Factors)Amount=50;
+                    UI.Text=D.Seed;UI.Entry=0;Changed();
+                }
+                Box(PX+7,PY+8,12,12,Chosen?Accent:Border);Box(PX+9,PY+10,8,8,Surface);
+                if(Chosen)Box(PX+11,PY+12,4,4,Accent);
+                Label(Names[I+2],PX+27,PY+6,15,Chosen?Warm:Paper,Col-33,Chosen);
+            }
+            float TerrainY=Y+158+Gap;
+            Section(TEXT("TERRAIN"),L,TerrainY,W-74);
+            if(LinkButton(TEXT("Reset all"),L+W,TerrainY,70)&&Editable)
+            {
+                for(int32& Amount:D.Factors)Amount=50;
+                D.Legacy.Empty();Changed();
+            }
+            for(int32 I=0;I<4;++I)Tune(Tuners[I],I,TerrainY+27+I*30);
+        }
+        else
+        {
+            static const TCHAR* const Effects[]={TEXT("Raise hills and mountain peaks."),TEXT("Add smaller ridges and hollows."),
+                TEXT("Widen valleys and soften steep banks."),TEXT("Darken grass and enrich the soil."),TEXT("Increase the area covered by trees."),
+                TEXT("Spread marshes across low banks."),TEXT("Shape smaller bays and headlands.")};
+            static const TCHAR* const Hints[]={TEXT("Watch peak elevation in the overview."),TEXT("Zoom in on a slope to see the detail."),
+                TEXT("Zoom in on a river bend."),TEXT("Use the Fertility layer to compare."),TEXT("Look for darker patches on the map."),
+                TEXT("Inspect a sheltered shore or floodplain."),TEXT("Follow the edges of islands and coasts.")};
+            if(!D.Coastal()&&UI.AdvancedIndex==6)UI.AdvancedIndex=0;
+            for(int32 I=0;I<7;++I)
+            {
+                float Row=Y+34+I*25;
+                bool Available=I!=6||D.Coastal();
+                if(Available&&Hit(L,Row,W,25))UI.AdvancedIndex=I;
+                bool Active=UI.AdvancedIndex==I;
+                if(Active){Box(L,Row,W,25,Signal(50,45,37));Box(L,Row,3,25,Accent);}
+                Label(Tuners[4+I],L+10,Row+5,15,!Available?Muted:Active?Warm:Paper,W-105,Active);
+                RightText(Available?FString::FromInt(D.Factors[4+I]):FString(TEXT("Inland map")),L+W-10,Row+5,14,Muted);
+            }
+            int32 Selected=UI.AdvancedIndex+4;
+            float Row=Y+215+Gap;
+            Section(FString(Tuners[Selected]).ToUpper(),L,Row,W-56);
+            if(LinkButton(TEXT("Reset"),L+W,Row,48)&&Editable){D.Factors[Selected]=50;D.Legacy.Empty();Changed();}
+            Tune(TEXT("Strength"),Selected,Row+24);
+            Label(Effects[UI.AdvancedIndex],L,Row+54,14,Paper,W);Label(Hints[UI.AdvancedIndex],L,Row+73,14,Muted,W);
+        }
+    }
+    Y+=318+2*Gap;
+    Section(TEXT("WORLD SETTINGS"),L,Y,W);
     if(Editable)
     {
-        Label(TEXT("Roads"),L,484,14,Paper);Label(TEXT("Farmland"),L,519,14,Paper);
-        const bool Regional=Button(TEXT("Regional"),L+74,476,93,30,D.Roads);
-        const bool NoRoads=Button(TEXT("None"),L+171,476,95,30,!D.Roads);
-        if((Regional&&!D.Roads)||(NoRoads&&D.Roads))
+        if(!D.Legacy.IsEmpty())
         {
-            D.Roads=!D.Roads;D.Legacy.Empty();Changed(true);
+            if(LinkButton(TEXT("Use PCW20"),L+W,Y+29,115)){D.Legacy.Empty();Changed();}
+            Label(TEXT("Legacy landscape"),L,Y+34,14,Muted);
         }
-        const bool Organic=Button(TEXT("Organic"),L+74,511,89,30,!D.Unrestricted);
-        const bool Free=Button(TEXT("Unrestricted"),L+167,511,99,30,D.Unrestricted);
-        if((Organic&&D.Unrestricted)||(Free&&!D.Unrestricted))
+        else Label(TEXT("Dry land sets state and county counts."),L,Y+34,14,Muted,W);
+        auto Option=[&](const TCHAR* HeadingName,const TCHAR* A,const TCHAR* B,bool FirstActive,float Row)
         {
-            D.Unrestricted=!D.Unrestricted;D.Legacy.Empty();Changed(true);
-        }
-        Label(D.Unrestricted?TEXT("Soil has little effect on growth."):TEXT("Growth favors vacant lots and poorer soil."),L,546,12,Muted,W);
+            Label(HeadingName,L,Row+7,15,Paper);
+            float SpanW=FMath::Min(220.f,W-82),X=L+W-SpanW;
+            bool Left=Choice(A,X,Row,SpanW*.45f,30,FirstActive);
+            bool Right=Choice(B,X+SpanW*.45f,Row,SpanW*.55f,30,!FirstActive);
+            return !PendingSeed&&(FirstActive?Right:Left);
+        };
+        if(Option(TEXT("Roads"),TEXT("Regional"),TEXT("No roads"),D.Roads,Y+68)){D.Roads=!D.Roads;D.Legacy.Empty();Changed(true);}
+        if(Option(TEXT("Farmland"),TEXT("Organic"),TEXT("Unrestricted"),!D.Unrestricted,Y+107)){D.Unrestricted=!D.Unrestricted;D.Legacy.Empty();Changed(true);}
+        Label(D.Unrestricted?TEXT("Soil has little effect on urban growth."):TEXT("Growth favors vacant lots and poorer soil."),L,Y+144,14,Muted,W);
     }
-    else Label(TEXT("Select a landscape to edit its recipe."),L,481,14,Muted,W);
-    Label(TEXT("QUICK START"),L,568,12,Muted);
-    if(Button(TEXT("Cedar Works"),L,587,104,29,D.Preset==0)){D.Preset=0;UI.Text=D.Seed;UI.Entry=0;Changed();Fit();}
-    if(Button(TEXT("Classic"),L+108,587,67,29,D.Preset==1)){D.Preset=1;UI.Text=D.Seed;UI.Entry=0;Changed();Fit();}
-    if(Button(TEXT("Alpine Pass"),L+179,587,87,29,D.Preset==10))
+    else
     {
-        D.Read(AlpineRecipe());D.Preset=10;UI.Entry=0;UI.Text=D.Seed;Changed();Fit();
+        Label(Names[D.Preset],L,Y+34,17,Warm,W,true);
+        Label(TEXT("Choose a landscape to edit its recipe."),L,Y+66,14,Muted,W);
     }
-    Label(TEXT("World overview"),R,15,23,Paper);
-    auto Fact=[&](const TCHAR* KeyName,const FString& Value,float Y)
-    {
-        Label(KeyName,R,Y,14,Muted,125);Label(Value,R+132,Y,14,Paper,114);
-    };
+    Label(TEXT("World overview"),R,17,22,Paper,RW-36,true);
+    Label(FText::AsNumber(FMath::RoundToInt(Miles*Miles)).ToString()+TEXT(" sq mi total"),R,43,15,Muted);
+    Icon(TEXT("map"),R+RW-34,23,30,Accent);
+    const float RG=(ScreenH-750)/4;
+    Y=77+RG;
+    const float FH=FMath::Min(23.f,21+RG/5);
     if(UI.Current)
     {
         const auto& Survey=UI.Current->Stats;
         const double Fresh=FMath::Max(0.,1.-Survey.X-Survey.Y);
-        Label(FString::Printf(TEXT("%.0f sq mi total"),FMath::Square(UI.Current->Extent/1609.344)),R,45,14,Muted);
-        Box(R,70,RW,6,Blue);Box(R,70,RW*(Survey.X+Survey.Y),6,Signal(68,134,184));Box(R,70,RW*Survey.X,6,Mint);
-        Fact(TEXT("Land"),FString::Printf(TEXT("%.0f sq mi"),Survey.Y2),84);
-        Fact(TEXT("Ocean"),FString::Printf(TEXT("%.1f%%"),100*Survey.Y),105);
-        Fact(TEXT("Lakes and rivers"),FString::Printf(TEXT("%.1f%%"),100*Fresh),126);
-        Fact(TEXT("Highest peak"),FString::Printf(TEXT("%.0f m"),Survey.Z),147);
-        Fact(TEXT("Mean fertility"),D.Preset<2?FString(TEXT("No survey")):FString::Printf(TEXT("%.0f / 100"),Survey.X2),168);
-        Label(FString::Printf(TEXT("%d states     %d counties     %d sites"),UI.Current->States,
-            UI.Current->Counties,UI.Current->Cities),R,195,14,Accent,RW);
+        auto Land=Signal(150,191,113),Sea=Signal(68,134,184),Water=Signal(112,203,227);
+        Box(R,Y,RW,7,Water);Box(R,Y,RW*(Survey.X+Survey.Y),7,Sea);Box(R,Y,RW*Survey.X,7,Land);
+        Y+=16;
+        auto Fact=[&](const TCHAR* Name,FString Value,FLinearColor Color)
+        {
+            bool Swatch=Color!=Paper;
+            if(Swatch)Box(R,Y+7,7,7,Color);
+            Label(Name,R+(Swatch?16:0),Y+3,14,Muted);
+            RightText(Value,R+RW,Y+3,14,Paper,true);Y+=FH;
+        };
+        Fact(TEXT("Land"),FText::AsNumber(FMath::RoundToInt(Survey.Y2)).ToString()+FString::Printf(TEXT(" sq mi  /  %.1f%%"),100*Survey.X),Land);
+        Fact(TEXT("Ocean"),FString::Printf(TEXT("%.1f%%"),100*Survey.Y),Sea);
+        Fact(TEXT("Lakes and rivers"),FString::Printf(TEXT("%.1f%%"),100*Fresh),Water);
+        Y+=5;
+        Fact(TEXT("Highest peak"),FText::AsNumber(FMath::RoundToInt(Survey.Z)).ToString()+TEXT(" m"),Paper);
+        Fact(TEXT("Mean fertility"),D.Preset<2?FString(TEXT("No survey")):FString::Printf(TEXT("%.0f / 100"),Survey.X2),Paper);
     }
-    else Label(UI.Error.IsEmpty()?TEXT("Surveying land and water..."):TEXT("Survey unavailable"),R,57,14,Muted);
-    Label(TEXT("MAP LAYERS"),R,232,12,Muted);
-    if(Button(TEXT("Fertility"),R,253,121,29,UI.bSoil))UI.bSoil=!UI.bSoil;
-    if(Button(TEXT("State lines"),R+125,253,121,29,UI.bStates))UI.bStates=!UI.bStates;
-    if(Button(TEXT("County lines"),R,286,121,29,UI.bCounties))UI.bCounties=!UI.bCounties;
-    if(Button(TEXT("Sites"),R+125,286,121,29,UI.bCities))UI.bCities=!UI.bCities;
+    else {Box(R,Y,RW,7,Well);Label(UI.Error.IsEmpty()?TEXT("Surveying land and water."):TEXT("Survey unavailable"),R,Y+21,15,Muted);Y+=21+5*FH;}
+    auto Total=[&](int32 Col,FString Name,int32 Count,FLinearColor Color)
+    {
+        const float Width=RW/3,X=R+Col*Width;
+        if(Col>0)Box(X,Y+10,1,30,Line);
+        Center(UI.Current?FText::AsNumber(Count).ToString():FString(TEXT("-")),X,Y+6,Width,18,Color,true);
+        Center(Name,X,Y+26,Width,14,Muted);
+    };
+    Total(0,TEXT("States"),UI.Current?UI.Current->States:0,Blue);
+    Total(1,TEXT("Counties"),UI.Current?UI.Current->Counties:0,Warm);
+    Total(2,TEXT("Sites"),UI.Current?UI.Current->Cities:0,Mint);
+    Y=253+2*RG;Section(TEXT("MAP LAYERS"),R,Y,RW);Y+=28;
+    auto Layer=[&](const TCHAR* Text,const TCHAR* Glyph,bool& Enabled,FLinearColor Tint)
+    {
+        if(Hit(R,Y,RW,27))Enabled=!Enabled;
+        Icon(Glyph,R,Y+4,19,Enabled?Tint:Muted);Label(Text,R+30,Y+6,15,Paper);
+        Box(R+RW-18,Y+5,16,16,Enabled?Accent:Border);
+        if(Enabled)Icon(TEXT("check"),R+RW-17,Y+6,14,Ink);else Box(R+RW-17,Y+6,14,14,Surface);
+        Y+=27;
+    };
+    Layer(TEXT("Fertility"),TEXT("farms"),UI.bSoil,Warm);Layer(TEXT("State lines"),TEXT("map"),UI.bStates,Blue);
+    Layer(TEXT("County lines"),TEXT("boundaries"),UI.bCounties,Warm);Layer(TEXT("Surveyed sites"),TEXT("cities"),UI.bCities,Warm);
     if(UI.bSoil)
     {
-        Box(R,325,RW/3,5,Signal(189,94,48));Box(R+RW/3,325,RW/3,5,Signal(248,220,129));Box(R+RW*2/3,325,RW/3,5,Signal(35,120,76));
-        Label(TEXT("Low fertility"),R,334,12,Muted);Label(TEXT("Rich soil"),R+194,334,12,Muted);
+        const FLinearColor Ramp[]={Signal(158,67,38),Signal(222,146,72),Signal(248,220,129),Signal(166,194,91),Signal(66,150,86),Signal(13,86,71)};
+        for(int32 I=0;I<50;++I)Box(R+I*RW/50,Y+10,RW/50+1,8,FMath::Lerp(Ramp[I/10],Ramp[I/10+1],(I%10)/10.f));
+        Label(TEXT("0  Low"),R,Y+24,13,Muted);RightText(TEXT("Rich  100"),R+RW,Y+24,13,Muted);
     }
-    else
+    else if(UI.bCities)
     {
-        Box(R,330,8,8,Accent);Label(TEXT("County seat"),R+15,326,13,Muted);
-        Box(R+130,331,6,6,Mint);Label(TEXT("Other sites"),R+145,326,13,Muted);
+        Marker(R+8,Y+16,6,true);Label(TEXT("County seat"),R+22,Y+9,14,Paper);
+        Marker(R+RW*.54f,Y+16,4,false);Label(TEXT("Other sites"),R+RW*.54f+14,Y+9,14,Paper);
+        Label(UI.bStates?TEXT("Hover for state land and water totals."):TEXT("Zoom in for villages and hamlets."),R,Y+30,14,Muted,RW);
     }
-    Label(TEXT("COUNTY FINDER"),R,359,12,Muted);
-    Field(2,UI.Search,TEXT("Search counties or seats"),R,379,RW);
+    Y=445+3*RG;
     auto Choose=[&](FVector2D Location,FString Description,bool Locate)
     {
         UI.Start=Location;UI.StartLabel=Description;UI.bStart=true;UI.Entry=0;
         if(Locate)
         {
-            UI.Center=Location/UI.Current->Extent;UI.Zoom=8;
+            UI.Center=Location/UI.Current->Extent;UI.Zoom=16;
             if(UI.Pinned)UI.Split=.15;
             ClampView();
         }
     };
-    if(UI.Current&&D.Preset!=0)
+    if(!UI.Pinned && UI.Current && D.Preset>=2)
     {
+        Section(TEXT("COUNTY FINDER"),R,Y,RW-70);
+        if(LinkButton(TEXT("Pin map"),R+RW,Y,68)){UI.Pinned=UI.Current;UI.Split=.5;UI.Entry=0;}
+        Y+=30;
+        Field(2,UI.Search,TEXT("Search counties or seats"),R,Y,RW);
         TArray<const FCountyShape*> Found;
-        for(const auto& Site:UI.Current->Sites)
-            if(Site.Color==2&&(UI.Search.IsEmpty()||Site.Type.Contains(UI.Search)))Found.Add(&Site);
+        if(!UI.Search.IsEmpty())for(const auto& Site:UI.Current->Sites)
+            if(Site.Color==2&&Site.Type.Contains(UI.Search))Found.Add(&Site);
         if(!Found.IsEmpty())
         {
-            if(Button(TEXT("<"),R,416,30,30))--UI.Match;
-            if(Button(TEXT(">"),R+216,416,30,30))++UI.Match;
+            Y+=34;
+            const float Pad=Found.Num()>1?30:0;
+            if(Pad&&PressButton(TEXT("<"),R,Y,26,42))--UI.Match;
+            if(Pad&&PressButton(TEXT(">"),R+RW-26,Y,26,42))++UI.Match;
             UI.Match=(UI.Match+Found.Num())%Found.Num();
             const auto& Site=*Found[UI.Match];
             FString Seat,CountyName;
             Site.Type.Split(TEXT("\t"),&Seat,&CountyName);
-            if(Button(Seat,R+34,416,178,30))Choose(FVector2D(Site.X,Site.Y),Seat,true);
-            Label(FString::Printf(TEXT("%d / %d    %s"),UI.Match+1,Found.Num(),*CountyName),R,450,13,Muted,RW);
+            Box(R+Pad,Y,RW-Pad*2,42,Well);
+            Center(CountyName,R+Pad,Y+3,RW-Pad*2,14,Paper,true);
+            Center(Seat+(Pad?FString::Printf(TEXT("  %d / %d"),UI.Match+1,Found.Num()):FString()),R+Pad,Y+23,RW-Pad*2,13,Mint);
+            if(Hit(R+Pad,Y,RW-Pad*2,42)||EnterSearch)Choose(FVector2D(Site.X,Site.Y),Seat,true);
         }
-        else Label(TEXT("No matching county seats"),R,423,14,Muted);
-    }
-    Label(TEXT("COMPARE"),R,480,12,Muted);
-    if(!UI.Pinned)
-    {
-        if(Button(TEXT("Pin current map"),R,500,RW,30)&&UI.Current)
-        {
-            UI.Pinned=UI.Current;UI.Split=.5;
-        }
+        else Label(UI.Search.IsEmpty()?TEXT("Choose a result to start at its seat."):TEXT("No matching counties or seats."),R,Y+38,14,Muted,RW);
     }
     else
     {
-        if(Button(TEXT("Restore"),R,500,121,30))
+        Section(TEXT("COMPARE"),R,Y,RW);Y+=30;
+        if(!UI.Pinned)
         {
-            D=UI.Pinned->Draft;UI.Text=D.Seed;Changed();UI.Current=UI.Pinned;
-            UI.Pinned.Reset();UI.Entry=0;UI.Search.Empty();
+            if(PressButton(TEXT("Pin current map"),R,Y,RW,33,false,UI.Current.IsValid())){UI.Pinned=UI.Current;UI.Split=.5;}
+            Label(TEXT("Pin this view to compare seeds or"),R,Y+44,14,Muted);
+            Label(TEXT("adjust terrain side by side."),R,Y+64,14,Muted);
         }
-        if(Button(TEXT("Unpin"),R+125,500,121,30))UI.Pinned.Reset();
+        else
+        {
+            if(PressButton(TEXT("Restore"),R,Y,(RW-8)/2,33))
+            {
+                D=UI.Pinned->Draft;UI.Text=D.Seed;Changed();UI.Entry=0;UI.Search.Empty();
+            }
+            if(PressButton(TEXT("Unpin"),R+(RW+8)/2,Y,(RW-8)/2,33))UI.Pinned.Reset();
+            Label(TEXT("Drag the divider to compare."),R,Y+44,14,Muted);
+            Label(TEXT("Create uses the right side."),R,Y+64,14,Muted);
+        }
     }
-    Label(UI.bStart?UI.StartLabel:TEXT("Default starting point"),R,546,14,Mint,RW);
-    if(Button(TEXT("Locate start"),R,576,148,34)&&UI.Current)
+    const bool OnMap=!Confirm&&Hover(MX,MY,MapSize,MapSize);
+    const FVector2D UV((Mouse.X-MX)/MapSize,1.-(Mouse.Y-MY)/MapSize),Mid(.5,.5);
+    auto ZoomAt=[&](double Factor,const FVector2D& Around)
+    {
+        const double Old=UI.Zoom;
+        UI.Zoom=FMath::Clamp(UI.Zoom*Factor,1.,16.);
+        UI.Center+=(Around-Mid)*(1./Old-1./UI.Zoom);
+        ClampView();
+    };
+    if(OnMap&&Key(EKeys::MouseScrollUp))ZoomAt(1.25,UV);
+    if(OnMap&&Key(EKeys::MouseScrollDown))ZoomAt(.8,UV);
+    if(OnMap&&(bClick||Key(EKeys::RightMouseButton)||Key(EKeys::MiddleMouseButton)))
+    {
+        UI.Entry=0;UI.Pointer=UV;UI.Press=Mouse;
+        UI.Drag=bClick?(UI.Pinned&&FMath::Abs(UV.X-UI.Split)*MapSize<17?1:3):2;
+        bClick=false;
+    }
+    const bool Pick=OnMap&&UI.Drag==3&&PC->WasInputKeyJustReleased(EKeys::LeftMouseButton)&&FVector2D::Distance(UI.Press,Mouse)<4.;
+    if(!Held(EKeys::LeftMouseButton)&&!Held(EKeys::RightMouseButton)&&!Held(EKeys::MiddleMouseButton))UI.Drag=0;
+    if(UI.Drag==1)UI.Split=FMath::Clamp(UV.X,.08,.92);
+    if(UI.Drag==3&&FVector2D::Distance(UI.Press,Mouse)>=4.)UI.Drag=2;
+    if(UI.Drag==2&&UI.Pointer!=UV)
+    {
+        UI.Center+=(UI.Pointer-UV)/UI.Zoom;
+        UI.Pointer=UV;ClampView();
+    }
+    Y=ScreenH-191;
+    Section(TEXT("NAVIGATION"),R,Y,RW);Y+=29;
+    if(PressButton(TEXT("-"),R,Y,34,30,false,UI.Zoom>1))ZoomAt(.5,Mid);
+    Center(FString::SanitizeFloat(UI.Zoom,0).Left(4)+TEXT("x"),R+34,Y+7,60,15,Paper,true);
+    if(PressButton(TEXT("+"),R+94,Y,34,30,false,UI.Zoom<16))ZoomAt(2,Mid);
+    if(PressButton(TEXT("Fit map"),R+RW-92,Y,92,30))Fit();
+    Label(TEXT("Scroll to zoom   /   Drag to pan"),R,Y+40,14,Muted,RW);
+    if(UI.bStart)
+    {
+        Label(UI.StartLabel,R,Y+62,14,Warm,RW-54,true);
+        if(LinkButton(TEXT("Reset"),R+RW,Y+57,52))UI.bStart=false;
+    }
+    else Label(D.Preset>=2&&UI.bCounties&&!UI.Pinned?TEXT("Click land to start at its county seat."):TEXT("Click a site to start there."),R,Y+62,14,Muted,RW);
+    Box(R,Bottom-16,RW,1,Line);
+    if(PressButton(TEXT("Locate starting point"),R,Bottom,RW,40,false,UI.Current.IsValid()))
     {
         UI.Center=(UI.bStart?UI.Start:UI.Current->Opening)/UI.Current->Extent;UI.Zoom=8;
         if(UI.Pinned)UI.Split=.15;
         ClampView();
     }
-    if(Button(TEXT("Reset"),R+152,576,94,34))UI.bStart=false;
-
-    const bool OnMap=Hover(MX,MY,MapSize,MapSize);
-    const FVector2D UV((Mouse.X-MX)/MapSize,1.-(Mouse.Y-MY)/MapSize);
-    auto ZoomAt=[&](double Factor,const FVector2D& Around)
-    {
-        const double Old=UI.Zoom;
-        UI.Zoom=FMath::Clamp(UI.Zoom*Factor,1.,16.);
-        UI.Center+=(Around-FVector2D(.5,.5))*(1./Old-1./UI.Zoom);
-        ClampView();
-    };
-    if(OnMap&&Key(EKeys::MouseScrollUp))ZoomAt(2,UV);
-    if(OnMap&&Key(EKeys::MouseScrollDown))ZoomAt(.5,UV);
-    if(OnMap&&bClick&&UI.Pinned&&FMath::Abs(UV.X-UI.Split)*MapSize<12){UI.Drag=1;bClick=false;}
-    if(!Held(EKeys::LeftMouseButton)&&!Held(EKeys::RightMouseButton)&&!Held(EKeys::MiddleMouseButton))UI.Drag=0;
-    if(OnMap&&(Key(EKeys::RightMouseButton)||Key(EKeys::MiddleMouseButton)))
-    {
-        UI.Drag=2;UI.Pointer=UV;
-    }
-    if(UI.Drag==1)UI.Split=FMath::Clamp(UV.X,.025,.975);
-    if(UI.Drag==2)
-    {
-        UI.Center+=(UI.Pointer-UV)/UI.Zoom;
-        UI.Pointer=UV;ClampView();
-    }
-    const FVector2D Mid(.5,.5);
-    if(Button(TEXT("-"),MX,18,34,32))ZoomAt(.5,Mid);
-    Label(FString::Printf(TEXT("%.0fx"),UI.Zoom),MX+44,25,15,Paper);
-    if(Button(TEXT("+"),MX+82,18,34,32))ZoomAt(2,Mid);
-    if(Button(TEXT("Fit map"),MX+120,18,77,32))Fit();
-    Label(FString::Printf(TEXT("%s   /   %s"),Names[D.Preset],*D.Seed),MX+215,24,17,Paper,MapSize-216);
-    Label(UI.Pinned?TEXT("Drag divider to compare    /    Right drag to pan"):TEXT("Click to choose a start    /    Wheel to zoom    /    Right drag to pan"),MX,58,13,Muted,MapSize);
     const int32 AtlasMask=(UI.bCounties?1:0)|(UI.bStates?2:0)|(UI.bCities&&UI.Zoom>=8?4:0)|(UI.bSoil?8:0);
     Box(MX-1,MY-1,MapSize+2,MapSize+2,Line);Box(MX,MY,MapSize,MapSize,Well);
     auto Slice=[&](FCountyDraftAtlas& Atlas,double Left,double Right,bool Active)
@@ -514,16 +764,13 @@ void ACountyHUD::WorldSetup()
             if(State?!UI.bStates:(!UI.bCities||(!Seat&&UI.Zoom<2)))continue;
             auto Position=Screen(Site.X,Site.Y);
             if(!Visible(Position,State?34.:5.))continue;
-            double X=Position.X,Y=Position.Y;
             if(State)
             {
-                Box(X-36,Y-9,72,18,Surface);Label(Site.Type,X-32,Y-7,12,Blue,65);
+                Box(Position.X-36,Position.Y-9,72,18,Surface);Label(Site.Type,Position.X-32,Position.Y-7,12,Blue,65);
             }
             else
             {
-                const int32 Radius=Seat?3:2;
-                Box(X-Radius-1,Y-Radius-1,2*Radius+2,2*Radius+2,Surface);
-                Box(X-Radius,Y-Radius,2*Radius,2*Radius,Seat?Accent:Mint);
+                Marker(Position.X,Position.Y,Seat?4:3,Seat);
             }
             double Delta=FVector2D::Distance(Position,Mouse);
             if(Delta<Distance){Distance=Delta;Nearest=&Site;}
@@ -532,27 +779,62 @@ void ACountyHUD::WorldSetup()
         auto Mark=Screen(Opening.X,Opening.Y);
         if(Visible(Mark,12))
         {
-            Box(Mark.X-10,Mark.Y-2,20,4,Surface);Box(Mark.X-2,Mark.Y-10,4,20,Surface);
-            Box(Mark.X-9,Mark.Y-1,18,2,Paper);Box(Mark.X-1,Mark.Y-9,2,18,Paper);
+            Box(Mark.X-10,Mark.Y-10,20,20,Ink);Box(Mark.X-7,Mark.Y-7,14,14,Accent);Box(Mark.X-3,Mark.Y-3,6,6,Ink);
         }
         if(OnMap&&UV.X>=Left&&UV.X<Right&&!UI.Drag)
         {
             FVector2D Location=At*Atlas.Extent;
-            FString Description=FString::Printf(TEXT("%.2f km E   %.2f km N"),Location.X*.001,Location.Y*.001);
-            if(Nearest)
+            FString Description,Title,StateDetail;
+            if(Nearest&&Nearest->Color!=3)
             {
-                if(Nearest->Color==3)Description=FString::Printf(TEXT("%s   %.0f sq mi land / %.0f water"),
-                    *Nearest->Type,Nearest->X2,Nearest->Y2);
-                else
+                Location=FVector2D(Nearest->X,Nearest->Y);
+                Nearest->Type.Split(TEXT("\t"),&Title,&Description);
+                if(Nearest->Color==2)Title+=TEXT("   /   County seat");
+                Description+=Active?TEXT("   /   Click to start here"):TEXT("   /   Pinned map");
+                if(Pick)
                 {
-                    Location=FVector2D(Nearest->X,Nearest->Y);
-                    Description=Nearest->Type.Replace(TEXT("\t"),TEXT("   /   "));
+                    if(Active&&D.Preset!=0)Choose(Location,Title,false);
+                    UI.Center=Location/Atlas.Extent;UI.Zoom=16;
+                    if(UI.Pinned)UI.Split=Active?.15:.85;
+                    ClampView();
                 }
             }
-            if(bClick&&Active&&D.Preset!=0){Choose(Location,Description,false);bClick=false;}
-            const float TX=FMath::Min(float(Mouse.X+12),MX+MapSize-267);
-            const float TY=Mouse.Y>MY+MapSize-39?Mouse.Y-34:Mouse.Y+12;
-            Box(TX,TY,265,25,Surface);Label(Description,TX+7,TY+5,13,Paper,251);
+            else if(Active&&D.Preset>=2)
+            {
+                const bool CustomStart=Pick&&(Held(EKeys::LeftShift)||Held(EKeys::RightShift));
+                const bool RequestSeat=Pick&&!CustomStart&&!UI.Pinned&&UI.bCounties;
+                const bool Moved=FVector2D::Distance(UI.Probe,Location)*MapSize*UI.Zoom/Atlas.Extent>1;
+                if(RequestSeat||(!UI.bPicking&&UI.ProbeToken.IsEmpty()&&Elapsed>=UI.NextProbe&&Moved&&
+                    UI.Pending.IsEmpty()&&Queue.IsEmpty()&&Link.Ready()&&!Link.IsBusy()))
+                {
+                    FCountyOrder Request;
+                    Request.Action=TEXT("worldpreview");Request.Seed=RecipeCode();Request.Kind=TEXT("inspect");
+                    Request.X=Location.X;Request.Y=Location.Y;
+                    Request.Name=UI.ProbeToken=FString::FromInt(++UI.Serial);
+                    UI.bPicking=RequestSeat;UI.Probe=Location;UI.NextProbe=Elapsed+.1;
+                    Queue.Add(MoveTemp(Request));
+                }
+                Description=UI.ProbeLabel;
+                if(UI.bCities)Title=!UI.ProbeCity.IsEmpty()?UI.ProbeCity:UI.ProbeSeat.IsEmpty()?FString():TEXT("County seat   /   ")+UI.ProbeSeat;
+                if(UI.bStates)StateDetail=UI.ProbeState;
+                if(CustomStart)Choose(Location,TEXT("Selected point"),false);
+            }
+            else
+            {
+                Description=FString::Printf(TEXT("%.2f km E   %.2f km N"),Location.X*.001,Location.Y*.001);
+                if(Pick&&Active&&D.Preset==1)Choose(Location,Description,false);
+            }
+            if(!Description.IsEmpty())
+            {
+                const float CardWidth=410,CardH=36+(!Title.IsEmpty()?22:0)+(!StateDetail.IsEmpty()?22:0);
+                const float TX=FMath::Clamp(float(Mouse.X-CardWidth*.5),MX+5,MX+MapSize-CardWidth-5);
+                const float TY=Mouse.Y>MY+MapSize-CardH-23?Mouse.Y-CardH-17:Mouse.Y+17;
+                Box(TX,TY,CardWidth,CardH,Surface);
+                float Row=TY+9;
+                if(!StateDetail.IsEmpty()){Center(StateDetail,TX,Row,CardWidth,14,Blue);Row+=22;}
+                if(!Title.IsEmpty()){Center(Title,TX,Row,CardWidth,15,Mint,true);Row+=22;}
+                Center(Description,TX,Row,CardWidth,14,Paper);
+            }
         }
     };
     if(UI.Pinned)Slice(*UI.Pinned,0,UI.Split,false);
@@ -560,13 +842,39 @@ void ACountyHUD::WorldSetup()
     if(UI.Pinned)
     {
         const float Divider=MX+MapSize*UI.Split;
-        Box(Divider-1,MY,3,MapSize,Paper);Box(Divider-6,MY+MapSize*.5-18,13,36,Accent);
-        Label(TEXT("Pinned   ")+UI.Pinned->Draft.Seed,MX,MY+MapSize+4,12,Muted,MapSize*.45f);
+        Box(Divider-1,MY,3,MapSize,Paper);Box(Divider-16,MY+MapSize*.5-18,32,36,Ink);
+        Center(TEXT("< >"),Divider-16,MY+MapSize*.5-10,32,18,Paper,true);
     }
     if(!UI.Current)
     {
-        Label(UI.Error.IsEmpty()?TEXT("Surveying terrain..."):UI.Error,MX+MapSize*.2f,MY+MapSize*.48f,17,Paper,MapSize*.68f);
-        if(!UI.Error.IsEmpty()&&Button(TEXT("Retry"),MX+MapSize*.43f,MY+MapSize*.55f,80,31))UI.Error.Empty();
+        float BX=MX+MapSize*.5f-182,BY=MY+MapSize*.5f-29;
+        Box(BX,BY,364,58,Surface);
+        if(!UI.Error.IsEmpty())
+        {
+            Paragraph(UI.Error,BX+10,BY+6,255,3,13);
+            if(PressButton(TEXT("Retry"),BX+272,BY+11,82,36))UI.Error.Reset();
+        }
+        else
+        {
+            Center(TEXT("Generating world..."),BX,BY+19,364,17,Paper,true);
+            Box(BX+12+240*FMath::Abs(FMath::Fmod(Elapsed*.85,2.)-1),BY+52,100,3,Accent);
+        }
+    }
+    else
+    {
+        float Across=(UI.Pinned&&UV.X<UI.Split?UI.Pinned->Extent:UI.Current->Extent)/1609.344/UI.Zoom;
+        int32 Scale=Across>=750?100:Across>=300?50:Across>=140?20:Across>=65?10:5;
+        float SW=MapSize*Scale/Across;
+        const float Row=MY+MapSize-50;
+        Box(MX+12,Row,SW+20,38,Surface);
+        Box(MX+22,Row+27,SW,2,Paper);
+        Center(FString::Printf(TEXT("%d mi"),Scale),MX+12,Row+6,SW+20,14,Paper,true);
+        if(UI.Zoom>=4&&!UI.Pinned)
+        {
+            Box(MX+MapSize-151,Row,139,37,Surface);
+            Center(UI.Current->Cached(UI)?FString::Printf(TEXT("%.0f m detail"),UI.Current->Extent/UI.Zoom/512):FString(TEXT("Refining...")),
+                MX+MapSize-151,Row+11,139,14,Accent,true);
+        }
     }
     if(UI.Pending.IsEmpty()&&UI.Error.IsEmpty()&&Elapsed>=UI.Due&&UI.Slider<0&&UI.Drag==0&&
         (!UI.Current||!UI.Current->Cached(UI))&&Link.Ready()&&!Link.IsBusy()&&Queue.IsEmpty())
@@ -577,18 +885,24 @@ void ACountyHUD::WorldSetup()
         Request.Value=UI.Current?UI.Zoom:1;Request.CX=UI.Center.X;Request.CY=UI.Center.Y;
         Queue.Add(MoveTemp(Request));
     }
-    if(Button(TEXT("Cancel"),L,Bottom+10,90,38)){Cancel();return;}
-    FString Foot=UI.NoticeUntil>Elapsed?UI.Notice:RecipeCode();
-    if(!Link.Ready())Foot=Link.Issue;
-    else if(!UI.Pending.IsEmpty())Foot=UI.Current?TEXT("Refining the local terrain..."):TEXT("Generating a preview. Your current world is unchanged.");
-    Label(Foot,130,Bottom+20,15,Muted,ScreenW-368);
-    if(UI.Current)
+    Box(L,Bottom-16,W,1,Line);
+    if(PressButton(TEXT("Cancel"),L,Bottom,88,40)){Cancel();return;}
+    const bool Available=UI.Current.IsValid()&&UI.Text==D.Seed&&!UI.bPicking;
+    if(PressButton(TEXT("Create world"),L+98,Bottom,W-98,40,Available,Available))
     {
-        if(Button(TEXT("Create world"),ScreenW-208,Bottom+9,190,40,true))
-        {
-            if(UI.Text!=D.Seed){ApplyText();return;}
-            if(UI.bFromMenu)Create();else UI.bConfirm=true;
-        }
+        if(UI.bFromMenu){Create();return;}
+        UI.bConfirm=true;
     }
-    else Label(TEXT("Create world"),ScreenW-187,Bottom+19,16,Muted);
+    if(UI.bConfirm)
+    {
+        bClick=ConfirmClick;
+        Box(0,0,ScreenW,ScreenH,FLinearColor(.001f,.003f,.004f,.68f));
+        const float X=ScreenW*.5f-239,Top=ScreenH*.5f-100;
+        FrameBox(X,Top,478,200);
+        Label(TEXT("Replace the current world?"),X+25,Top+22,23,Paper,432,true);
+        Label(TEXT("Unsaved changes to the current world will be lost."),X+25,Top+62,16,Warm,432);
+        Label(TEXT("Go back to save your progress before switching."),X+25,Top+88,15,Muted,432);
+        if(PressButton(TEXT("Go back"),X+25,Top+132,192,42)||Key(EKeys::Escape))UI.bConfirm=false;
+        if(PressButton(TEXT("Replace world"),X+228,Top+132,225,42,true))Create();
+    }
 }

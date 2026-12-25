@@ -23,7 +23,11 @@ namespace ProjectCounty.Foundation
         public bool Buildable=>!Wet&&Grade<25&&Drainage>=.2f;
 
         internal SiteSurvey(bool wet,float grade,int soil,float fresh,float drainage,bool harbor,
+#if COUNTY_UNREAL
+            float acres,float room,SiteAccess access,bool unitySurvey=false)
+#else
             float acres,float room,SiteAccess access)
+#endif
         {
             Wet=wet;Grade=grade;Access=access;
             Fertility=wet?0:Math.Clamp(soil,0,100);
@@ -35,6 +39,14 @@ namespace ProjectCounty.Foundation
                 Agriculture=Housing=Commerce=Industry=Settlement=Transportation=0;
                 return;
             }
+#if COUNTY_UNREAL
+            if(unitySurvey)
+            {
+                (Agriculture,Settlement,Housing,Commerce,Industry,Transportation)=
+                    SettlementScoring.Scores(grade,Fertility,FreshWater,Drainage,harbor,room,access);
+                return;
+            }
+#endif
             float slope=EaseOfUse(grade),field=Fertility*.01f;
             float foundation=slope*(.25f+.75f*Drainage);
             float port=harbor?1:0;

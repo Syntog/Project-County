@@ -50,15 +50,14 @@ bool ACountyHUD::Segment(FString Text,FString Pic,float X,float Y,float W,float 
     const bool Hot=Hover(X,Y,W,H);
     Box(X,Y,W,H,Active?Gold:Hot?Focus:PanelBg);
     if(!Active)Box(X,Y,1,H,Line);
-    const float Size=FMath::Min(17.f,H-9);
-    const float Font=H<32?12.f:13.f;
-    float TW,TH;GetTextSize(TEXT("Ag"),TW,TH,GEngine->GetLargeFont());
-    GetTextSize(Text,TW,TH,GEngine->GetLargeFont(),Font/FMath::Max(1.f,TH));
-    float Pad=Pic.IsEmpty()?0:Size+(Text.IsEmpty()?0:6);
-    float Left=X+FMath::Max(3.f,(W-TW-Pad)*.5f);
-    const auto Col=Active?Ink:Paper;
-    if(!Pic.IsEmpty())Icon(Pic,Left,Y+(H-Size)*.5f,Size,Col);
-    if(!Text.IsEmpty())Label(Text,Left+Pad,Y+(H-Font)*.5f,Font,Col,W-Pad-5);
+    const float Size=Pic.IsEmpty()?0:Text.IsEmpty()?FMath::Min(19.f,FMath::RoundToFloat(H*.54f)):16.f;
+    const float Font=13;
+    const bool Bold=Active||!Pic.IsEmpty();
+    const float TW=TextWidth(Text,Font,Bold);
+    const float Pad=Pic.IsEmpty()?0:Size+(Text.IsEmpty()?0:6);
+    const float Left=X+FMath::Max(4.f,FMath::RoundToFloat((W-TW-Pad)*.5f));
+    if(!Pic.IsEmpty())Icon(Pic,Left,Y+(H-Size)*.5f,Size,Active?Ink:Text.IsEmpty()?Paper:Quiet);
+    if(!Text.IsEmpty())Label(Text,Left+Pad,Y+(H-Font)*.5f,Font,Active?Ink:Paper,W-Pad-5,Bold);
     bOver|=Hot;
     if(Hot&&bClick){bClick=false;return true;}
     return false;
@@ -74,7 +73,8 @@ void ACountyHUD::ChooseTray(int32 Choice)
 {
     if(bStroke){bStroke=false;Action(TEXT("finishbrush"));}
     if(!Overlay.IsEmpty()){Overlay.Empty();bView=true;}
-    bInspector=bMenu=bExpandedMap=bDebug=bQuality=false;
+    bInspector=bMenu=bExpandedMap=bDebug=bQuality=bNetworkOpen=false;
+    SurveyPin.Reset();Sidebar=FCountySidebar();Directory.bOpen=false;
     bTray=Choice>=0;Tray=FMath::Max(0,Choice);
     static const int32 Panels[]={3,1,3,2,4,0};
     SwitchPanel(bTray?Panels[Tray]:0);
@@ -86,15 +86,17 @@ void ACountyHUD::ChooseTray(int32 Choice)
 
 void ACountyHUD::MenuTools()
 {
-    float X=ScreenW-276,Y=49;
-    const float W=260;
+    float X=ScreenW-271,Y=48;
+    const float W=254;
+    const TCHAR* QualityNames[]={TEXT("Very Low"),TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Very High"),TEXT("Ultra")};
+    FrameBox(X-1,Y,256,36+(bQuality?7:bDebug?6:County.Seed.StartsWith(TEXT("PCW"))?12:11)*32);
     auto Row=[&](const TCHAR* Pic,const TCHAR* Title,const TCHAR* Key=TEXT(""),bool Enabled=true)
     {
         const bool Hot=Hover(X,Y,W,32);
         Box(X,Y,W,32,Hot&&Enabled?Focus:PanelBg);Box(X,Y,W,1,Line);
         Icon(Pic,X+12,Y+8,16,Enabled?Quiet:Line);
-        Label(Title,X+38,Y+8,14,Enabled?Paper:Quiet,166);
-        Label(Key,X+192,Y+9,12,Enabled?Gold:Quiet,63);
+        Label(Title,X+37,Y+9,13,Enabled?Paper:Quiet,158);
+        Label(Key,X+W-12-TextWidth(Key,12),Y+10,12,Quiet,72);
         Y+=32;bOver|=Hot;
         if(!Enabled||!bClick||!Hot)return false;
         bClick=bMenu=false;return true;
@@ -105,17 +107,17 @@ void ACountyHUD::MenuTools()
     if(bDebug)
     {
         if(Row(TEXT("layers"),TEXT("Block development lab"),TEXT("F8"))){ChooseTray(-1);SwitchPanel(9);}
-        if(Row(TEXT("save"),TEXT("Capture report"),TEXT("F9")))BeginCapture(false);
-        if(Row(TEXT("menu"),TEXT("Report options"),TEXT("Shift+F9"))){ChooseTray(-1);SwitchPanel(10);}
-        if(Row(TEXT("expand"),TEXT("Split screenshot"),TEXT("F10")))BeginCapture(true);
+        if(Row(TEXT("save"),TEXT("Capture report"),TEXT("F9"))){Note.Reset();bIncludeWorld=false;bMenu=bDebug=false;BeginCapture(false);}
+        if(Row(TEXT("menu"),TEXT("Report options"),TEXT("Shift+F9")))OpenReportOptions();
+        if(Row(TEXT("menu"),TEXT("Replay and files"),TEXT("F7"))){ChooseTray(-1);SwitchPanel(10);}
+        if(Row(TEXT("expand"),TEXT("Split screenshot"),TEXT("F10"))){bMenu=bDebug=false;BeginCapture(true);}
         if(Row(TEXT("undo"),TEXT("Back to workshop"))){bDebug=false;bMenu=true;}
         return;
     }
     if(bQuality)
     {
-        const TCHAR* QualityNames[]={TEXT("Light"),TEXT("High"),TEXT("Ultra")};
-        for(int32 I=0;I<3;++I)
-            if(Row(TEXT("layers"),QualityNames[I],I==DetailPreset?TEXT("Active"):TEXT("")))
+        for(int32 I=0;I<6;++I)
+            if(Row(TEXT("layers"),QualityNames[I],I==GraphicsLevel?TEXT("Active"):TEXT("")))
             {SetQuality(I);bQuality=false;}
         if(Row(TEXT("undo"),TEXT("Back to workshop"))){bQuality=false;bMenu=true;}
         return;
@@ -129,206 +131,383 @@ void ACountyHUD::MenuTools()
         Message=TEXT("World code copied");ShowUntil=Elapsed+3;
     }
     if(Row(TEXT("save"),TEXT("Save game"),TEXT("Ctrl+S"),!Guest))OpenSaves(true);
-    if(Row(TEXT("load"),TEXT("Load game"),TEXT("Ctrl+L"),County.Network.IsEmpty()))OpenSaves(false);
-    if(Row(TEXT("target"),TEXT("Return to start")))
+    if(Row(TEXT("load"),TEXT("Load game"),TEXT("Ctrl+L"),!Guest))OpenSaves(false);
+    if(Row(TEXT("target"),County.Seed.StartsWith(TEXT("PCW"))?TEXT("Return to start"):TEXT("Return to coast")))
     {Centre=Origin;Span=InitialSpan;Heading=-90;Tilt=54;bView=true;}
     if(Row(TEXT("map"),TEXT("Full region"),TEXT("Home")))FitMap();
-    if(Row(TEXT("undo"),TEXT("Undo terrain"),TEXT("Ctrl+Z"),!Guest))Action(TEXT("undo"));
-    if(Row(TEXT("redo"),TEXT("Redo terrain"),TEXT("Ctrl+Y"),!Guest))Action(TEXT("redo"));
+    if(Row(TEXT("undo"),TEXT("Undo terrain"),TEXT("Ctrl+Z"),!Guest&&County.CanUndo))Action(TEXT("undo"));
+    if(Row(TEXT("redo"),TEXT("Redo terrain"),TEXT("Ctrl+Y"),!Guest&&County.CanRedo))Action(TEXT("redo"));
     if(Row(TEXT("sun"),TEXT("View & light"))){ChooseTray(0);bViewSettings=true;}
-    if(Row(TEXT("layers"),TEXT("Graphics quality"),DetailPreset==0?TEXT("Light"):DetailPreset==1?TEXT("High"):TEXT("Ultra")))
+    if(Row(TEXT("layers"),TEXT("Graphics quality"),QualityNames[GraphicsLevel]))
         bMenu=bQuality=true;
     if(Row(TEXT("menu"),TEXT("Debug"),TEXT(">")))bMenu=bDebug=true;
     if(Row(TEXT("close"),TEXT("Exit game")))bExitConfirm=true;
 }
 
-void ACountyHUD::SignalHUD()
+void ACountyHUD::Dashboard()
 {
-    if(Directory.bOpen){bOver=true;DirectoryTools();return;}
-    const float W=ScreenW,H=ScreenH;
+    const float W=ScreenW,Stats=W-674;
     const bool Guest=County.Network.StartsWith(TEXT("Guest"));
-    Tip.Empty();
     Box(0,0,W,40,PanelBg);Box(0,39,W,1,Line);
     Image(TEXT("stripe"),0,0,16,40,Gold);
+    const bool Header=Hover(0,0,W,40);
+    bOver|=Header;
+    const bool HoverGov=Hover(15,0,43,40);
+    if(HoverGov || (Directory.bOpen && Directory.bGovernment))Box(15,0,43,40,Focus);
     Icon(TEXT("crest"),24,7,26,Gold);
-    bOver|=Hover(0,0,W,40);
-    if(Hover(15,0,41,40))
+    if(HoverGov)
     {
-        Tip=TEXT("Government directory    G");
-        if(bClick){bClick=false;OpenDirectory(TEXT("government"));return;}
+        Tip=TEXT("Government directory  \u00b7  G");
+        if(bClick)
+        {
+            bClick=false;
+            if(Directory.bOpen)Directory.bOpen=false;
+            else OpenDirectory(TEXT("government"));
+        }
     }
-    const float Stats=W-674;
-    const auto Area=[&](FString Caption,FString Dest,float Left,float Width,FLinearColor Color)
+    // Resolve names against the actual pointer. The inspector keeps its own pin.
+    if(!bTest && !bReplay && bMapHit && !bOver && !bView && !bMenu && Elapsed>=NextAddress &&
+        Queue.IsEmpty() && !Link.IsBusy() && !Directory.bOpen && !bFirst && !bStroke &&
+        (AddressLabel.IsEmpty() || FVector2D::Distance(Point,HoverAddress)>FMath::Max(3.,Span*.002)))
     {
-        Box(Left,12,1,16,Line);
-        bool Hot=Hover(Left,0,Width,40);
-        if(Hot)Box(Left,0,Width,39,Focus);
-        Label(Caption,Left+11,12,14,Color,Width-19);
-        if(Hot&&bClick){bClick=false;Point=Centre;OpenDirectory(Dest);}
+        NextAddress=Elapsed+.17;
+        Action(TEXT("location"));
+    }
+    const bool AtPointer=!AddressLabel.IsEmpty() && bMapHit && !Header &&
+        FVector2D::Distance(Point,HoverAddress)<=FMath::Max(3.,Span*.02);
+    TArray<FString> Parts;
+    (AtPointer?AddressLabel:County.Location).ParseIntoArray(Parts,TEXT("|"),false);
+    while(Parts.Num()<5)Parts.Add(TEXT(""));
+    float X=60;
+    const FString Title=County.MapTitle.ToUpper();
+    const float TitleW=TextWidth(Title,17,true)+15;
+    const float StateW=Parts[0].IsEmpty()?0:TextWidth(Parts[0],13,true)+24;
+    if(TitleW+StateW+260<=Stats-X)
+    {
+        Label(Title,X,11,17,Paper,TitleW-6,true);
+        X+=TitleW;
+    }
+    const auto Area=[&](const FString& Caption,FString Dest,float Width,FLinearColor Color,bool Bold,bool Pin)
+    {
+        bool Hot=Hover(X,0,Width,40);
+        if(!Pin)Box(X,12,1,16,Line);
+        if(Hot)
+        {
+            Box(X+2,0,Width-4,39,Focus);
+            Tip=Pin?TEXT("Open city details"):Bold?TEXT("Open state government"):TEXT("Open county details");
+        }
+        if(Pin)Icon(TEXT("pin"),X,12,16,Gold);
+        const float Pad=Pin?21:10;
+        Label(Caption,X+Pad,13,13,Color,Width-Pad-4,Bold);
+        if(Hot && bClick && !Dest.IsEmpty())
+        {
+            bClick=false;
+            const auto Old=Point;Point=Centre;OpenDirectory(Dest);Point=Old;
+        }
+        X+=Width;
     };
-    TArray<FString> Parts;County.Location.ParseIntoArray(Parts,TEXT("|"),false);
-    while(Parts.Num()<3)Parts.Add(TEXT(""));
-    const float NameW=FMath::Min(165.f,(Stats-60)*.27f);
-    Label(County.Name.ToUpper(),60,10,17,Paper,NameW-6);
-    float Start=60+NameW;
-    float Column=(Stats-Start)/(Parts[0].IsEmpty()?2:3);
-    if(!Parts[0].IsEmpty()){Area(Parts[0],TEXT("government"),Start,Column,FLinearColor(.35,.76,1));Start+=Column;}
-    Area(Parts[1].IsEmpty()?TEXT("Open territory"):Parts[1],TEXT("county"),Start,Column,Quiet);
-    Start+=Column;
-    Icon(TEXT("pin"),Start+6,12,16,Gold);
-    Area(Parts[2].IsEmpty()?County.Region:Parts[2],TEXT("town"),Start+22,Column-22,Paper);
-    Icon(TEXT("money"),Stats+12,12,16,Gold);Label(TEXT("Unlimited"),Stats+37,12,14,Paper);
-    Box(Stats,0,1,40,Control);Box(Stats+118,0,1,40,Control);
-    Icon(TEXT("people"),Stats+131,12,16,Gold);
-    Label(FText::AsNumber(County.Population).ToString(),Stats+156,12,14,Paper,77);
-    if(Hover(Stats,0,238,40))
-        Tip=FString::Printf(TEXT("Jobs  %d     Towns  %d     Farms  %d     Roads  %d"),County.Jobs,County.Towns,County.Farms,County.Roads);
+    if(StateW>0)Area(Parts[0],Parts[3].IsEmpty()?TEXT("government"):TEXT("state/")+Parts[3],StateW,FLinearColor(.35,.76,1),true,false);
+    const FString Name=Parts[1].IsEmpty()?TEXT("Outside county limits"):Parts[1];
+    Area(Name,Parts[1].IsEmpty()?TEXT(""):TEXT("county"),FMath::Min(TextWidth(Name,13)+28,(Stats-X)*.5f),Quiet,false,false);
+    if(!Parts[2].IsEmpty())Area(Parts[2],TEXT("town"),FMath::Min(Stats-X,204.f),Paper,false,true);
+    for(float Left:{Stats,Stats+120,Stats+238,W-241,W-96,W-48})Box(Left,0,1,40,Line);
+    Icon(TEXT("money"),Stats+13,11,18,Gold);Label(TEXT("Unlimited"),Stats+39,13,14,Paper,78,true);
+    Icon(TEXT("people"),Stats+133,11,18,Gold);
+    Label(FText::AsNumber(County.Population).ToString(),Stats+159,13,14,Paper,77,true);
+    if(Hover(Stats,0,120,40))Tip=TEXT("Treasury  \u00b7  No spending limit in the workshop");
+    if(Hover(Stats+120,0,118,40))Tip=TEXT("Estimated residents  \u00b7  House or farm 3  \u00b7  Duplex 6  \u00b7  Apartment 24  \u00b7  Tower 120");
     const int Rates[]={0,1,3,5,10};
-    if(bReplay||bLabPaused||Guest)Label(bReplay?TEXT("REPLAY   /   Paused"):Guest?TEXT("Host controls speed"):TEXT("BLOCK LAB   /   Paused"),W-423,12,14,Gold);
+    if(bReplay||bLabPaused)Label(bReplay?TEXT("REPLAY   /   Paused"):TEXT("BLOCK LAB   /   Paused"),W-423,12,14,Gold);
     else for(int I=0;I<5;++I)
     {
-        float X=W-430+I*37;
-        if(Segment(I?FString::FromInt(Rates[I])+TEXT("x"):FString(),I?TEXT(""):TEXT("pause"),X,6,34,28,Speed==Rates[I]))
-            Speed=I?Rates[I]:Speed?0:ResumeSpeed;
-        if(Hover(X,6,34,28))Tip=FString::Printf(TEXT("Pause or resume    Space     /     Session  %02d:%02d:%02d"),
-            int(County.Seconds)/3600,int(County.Seconds/60)%60,int(County.Seconds)%60);
+        const float SX=W-429+I*37;
+        const bool Hot=Hover(SX,6,34,28);
+        const bool Selected=(Guest?County.Speed:Speed)==Rates[I];
+        if(Selected||Hot)Box(SX,6,34,28,Selected?Gold:Focus);
+        if(!I)Icon(TEXT("pause"),SX+10,13,14,Selected?Ink:Paper);
+        else
+        {
+            const FString Rate=FString::FromInt(Rates[I])+TEXT("\u00d7");
+            Label(Rate,SX+(34-TextWidth(Rate,13,true))*.5f,13,13,Selected?Ink:Paper,32,true);
+        }
+        if(Hot)
+        {
+            Tip=Guest?TEXT("Host controls speed"):I?FString::FromInt(Rates[I])+TEXT("\u00d7 speed"):TEXT("Pause or resume  \u00b7  Space");
+            Tip+=FString::Printf(TEXT("  \u00b7  Session  %02d:%02d:%02d"),int(County.Seconds)/3600,int(County.Seconds/60)%60,int(County.Seconds)%60);
+            if(bClick&&!Guest)
+            {
+                bClick=false;
+                if(bStroke){bStroke=false;Action(TEXT("finishbrush"));}
+                Speed=I?Rates[I]:Speed?0:ResumeSpeed;
+            }
+        }
+    }
+    if(bReplay)return;
+    const float Left=W-241;
+    if(Layers.bOpen)
+    {
+        Box(Left,0,145,40,FLinearColor::FromSRGBColor(FColor(81,64,40)));
+        Box(Left,37,145,3,Gold);
+    }
+    if(Hover(Left,0,145,40))
+    {
+        Tip=TEXT("Map overlays  \u00b7  O");
+        if(bClick)
+        {
+            bClick=false;Layers.bOpen=!Layers.bOpen;Layers.Category=-1;
+            bMenu=bExpandedMap=bNetworkOpen=false;Editing=0;
+        }
+    }
+    Icon(TEXT("layers"),Left+11,11,18,Gold);
+    Label(TEXT("OVERLAYS"),Left+36,13,13,Layers.bOpen?Gold:Paper,75,true);
+    const int32 ActiveCount=Layers.Count()+int32(bInspector && (SurveyPage==1 || SurveyPage==2));
+    if(ActiveCount)Label(FString::FromInt(ActiveCount),Left+110,14,12,Gold,20,true);
+    Icon(Layers.bOpen?TEXT("arrowUp"):TEXT("arrowDown"),Left+125,13,14,Paper);
+    if(Segment(TEXT(""),TEXT("people"),W-96,0,48,40,bNetworkOpen||!County.Network.IsEmpty()))
+    {
+        if(bStroke){bStroke=false;Action(TEXT("finishbrush"));}
+        bNetworkOpen=!bNetworkOpen;bMenu=bExpandedMap=Layers.bOpen=false;Editing=0;
+    }
+    if(Segment(TEXT(""),bMenu?TEXT("close"):TEXT("menu"),W-48,0,48,40,bMenu))
+    {bMenu=!bMenu;bDebug=bQuality=Layers.bOpen=bExpandedMap=bNetworkOpen=false;Editing=0;}
+    if(Hover(W-96,0,48,40))Tip=TEXT("Multiplayer");
+    if(Hover(W-48,0,48,40))Tip=TEXT("Workshop menu");
+}
+
+void ACountyHUD::NetworkPanel()
+{
+    const float X=ScreenW-324,Y=56;
+    FrameBox(X-10,Y-8,318,166);
+    Label(TEXT("MULTIPLAYER"),X,Y+4,13,Gold,255,true);
+    if(Segment(TEXT(""),TEXT("close"),X+272,Y-3,28,28)){bNetworkOpen=false;Editing=0;return;}
+    Label(TEXT("Host address"),X,Y+26,13,Quiet);
+    Label(TEXT("Port"),X+221,Y+26,13,Quiet);
+    if(Button(Address+(Editing==3?TEXT("|"):TEXT("")),X,Y+44,212,24,Editing==3))Editing=3;
+    if(Button(Port+(Editing==4?TEXT("|"):TEXT("")),X+221,Y+44,72,24,Editing==4))Editing=4;
+    if(!County.Network.IsEmpty())
+    {
+        if(Button(County.Network.StartsWith(TEXT("Guest"))?TEXT("Disconnect"):TEXT("Stop hosting"),X,Y+79,293,28))
+        {Editing=0;Action(TEXT("disconnect"));}
+    }
+    else
+    {
+        const bool Host=Button(TEXT("Host map"),X,Y+79,141,28),Join=Button(TEXT("Join map"),X+151,Y+79,142,28);
+        if(Host||Join)
+        {
+            Editing=0;
+            const int Number=FCString::Atoi(*Port);
+            if(!Port.IsNumeric() || Number<1 || Number>65535 || (Join&&Address.TrimStartAndEnd().IsEmpty()))
+            {Message=TEXT("Enter the host address and a port from 1 to 65535.");ShowUntil=Elapsed+5;bFail=true;}
+            else Action(Host?TEXT("host"):TEXT("join"),TEXT(""),Number,Join?Address:FString());
+        }
+    }
+    Paragraph(bFail&&ShowUntil>Elapsed?Message:County.Network.IsEmpty()?FString(TEXT("Offline. Save before joining a shared map.")):County.Network,
+        X,Y+115,293,2,12);
+}
+
+void ACountyHUD::SignalHUD()
+{
+    const float W=ScreenW,H=ScreenH;
+    Tip.Empty();
+    if(Panel==9){LabTools();return;}
+    if(Directory.bOpen&&!Directory.bGovernment){bOver=true;DirectoryTools();return;}
+    Dashboard();
+    if(!Directory.bOpen)
+    {
+        if((bInspector && Panel==0)||(bTray && (Tray==4 || (Tray==3 && Panel!=5 && Tool!=TEXT("countryhome") && Tool!=TEXT("tower")))))SurveyTools();
+        else if(bViewSettings || Panel==5 || Panel>=8)Tools();
     }
     if(!bReplay)
     {
-        const FString Count=Layers.Count()?FString::Printf(TEXT("  %d"),Layers.Count()):FString();
-        if(Segment(TEXT("OVERLAYS")+Count,TEXT("layers"),W-241,0,145,39,Layers.bOpen))
-        {Layers.bOpen=!Layers.bOpen;bMenu=bExpandedMap=false;}
-        if(Segment(TEXT(""),TEXT("people"),W-96,0,48,39,Panel==8||!County.Network.IsEmpty()))
-        {const bool Open=Panel!=8;ChooseTray(-1);if(Open)SwitchPanel(8);}
-        if(Segment(TEXT(""),bMenu?TEXT("close"):TEXT("menu"),W-48,0,48,39,bMenu))
-        {bMenu=!bMenu;bDebug=bQuality=Layers.bOpen=false;}
-    }
-    if(bInspector || bViewSettings || Panel==5 || Panel>=8)Tools();
-    if(Panel==0 && bInspector && Segment(TEXT("Government directory"),TEXT("crest"),12,557,273,32))
-        OpenDirectory(TEXT("local"));
-    if(!bReplay)
-    {
-        if(!bMenu)DrawNavigation();
+        if(!bMenu && Panel!=9)DrawNavigation();
         if(Panel!=9)
         {
             const TCHAR* Names[]={TEXT("TERRAIN"),TEXT("ROADS"),TEXT("WATER"),TEXT("CITIES"),TEXT("FARMS"),TEXT("MEASURE")};
             const TCHAR* Icons[]={TEXT("terrain"),TEXT("roads"),TEXT("water"),TEXT("cities"),TEXT("farms"),TEXT("ruler")};
-            const float X=(W-612)*.5f;
+            const float X=FMath::RoundToFloat((W-600)*.5f);
+            FrameBox(X,H-52,600,36);
             for(int I=0;I<6;++I)
-                if(Segment(Names[I],Icons[I],X+102*I,H-52,102,36,bTray&&Tray==I))
+                if(Segment(Names[I],Icons[I],X+100*I,H-52,100,36,bTray&&Tray==I))
                     ChooseTray(bTray&&Tray==I?-1:I);
             if(bTray)ContextTray();
         }
         if(Layers.bOpen)OverlayTools();
         if(bMenu)MenuTools();
+        if(bNetworkOpen)NetworkPanel();
     }
+    if(Directory.bOpen && Directory.bGovernment)DirectoryTools();
     FString Status=Tip;
     if(Link.IsBusy() && Elapsed-LastRequest>.8)Status=TEXT("Working on ")+Link.Pending+TEXT("...");
     else if(Status.IsEmpty() && ShowUntil>Elapsed)Status=Message;
-    if(!Status.IsEmpty()&&!bMenu)
+    if(Status.IsEmpty()&&!Directory.bOpen)Status=ToolHelp();
+    if(!Status.IsEmpty()&&!bMenu && Panel!=9)
     {
-        const float Width=FMath::Min(610.f,30.f+7.f*Status.Len());
-        const float Y=H-(bTray?(Tray==1?240.f:174.f):87.f);
-        Box((W-Width)*.5f,Y,Width,27,PanelBg);
-        Label(Status,(W-Width)*.5f+10,Y+6,13,bFail&&Tip.IsEmpty()?Alert:Paper,Width-20);
+        const float Width=FMath::Min(530.f,28.f+TextWidth(Status,13));
+        const float Y=TrayTop()-33;
+        const bool Over=bOver;
+        FrameBox((W-Width)*.5f,Y,Width,28);
+        if(Tray==4 || !bTray)bOver=Over;
+        Label(Status,(W-Width)*.5f+14,Y+7,13,bFail&&Status==Message?Alert:Paper,Width-24);
     }
-    if(!Directory.bOpen&&!bSaveWindow&&!Setup.bOpen)HandleMap();
+    if(!Directory.bOpen&&!bSaveWindow&&!Setup.bOpen&&!bMenu&&!bNetworkOpen)HandleMap();
+}
+
+float ACountyHUD::MiniWidth() const
+{
+    return FMath::Clamp(FMath::RoundToFloat(ScreenW*.11f),146.f,186.f);
+}
+float ACountyHUD::TrayTop() const
+{
+    if(!bTray)return ScreenH-52;
+    if(Tray==1)return ScreenH-132-FMath::RoundToFloat(FMath::Clamp(FMath::RoundToFloat(ScreenW*.071f),104.f,116.f)/1.55f);
+    if((Tray==0&&Tool!=TEXT("inspect")) || (Tray==3&&Tool==TEXT("countryhome")))return ScreenH-126;
+    return ScreenH-89;
+}
+FString ACountyHUD::ToolHelp() const
+{
+    if(!bTray || bReplay || Panel==5)return FString();
+    if(Tray==0 && Tool!=TEXT("inspect"))return Tool==TEXT("sample")?TEXT("Click the ground to sample elevation"):
+        TEXT("Drag to sculpt  \u00b7  Shift reverses raise and lower  \u00b7  Ctrl+Z undoes a stroke");
+    if(Tray==1)
+    {
+        if(Tool==TEXT("demolish"))return TEXT("Click a road to remove it  \u00b7  Esc cancels");
+        if(RoadStyle==4)return bFirst?TEXT("Choose a side for the parallel road"):TEXT("Select a road to follow");
+        if(!bFirst)return TEXT("Click a starting point  \u00b7  Hold Shift to continue the road");
+        if(RoadStyle==5&&!bBend)return TEXT("Click to set the bend  \u00b7  Esc cancels");
+        return TEXT("Click the endpoint to build  \u00b7  Esc cancels");
+    }
+    if(Tool==TEXT("water"))return Speed?TEXT("Hold left mouse to pour water"):TEXT("Resume the simulation to pour water");
+    if(Tray==3)
+    {
+        if(Tool==TEXT("inspect"))return TEXT("Move over the map to compare desirability  \u00b7  Select a settlement to visit it");
+        if(Tool==TEXT("town"))return TEXT("Click dry ground to start a city  \u00b7  A street is added if needed");
+        if(Tool==TEXT("countryhome"))return TEXT("Click beside a rural road or on the outskirts of town");
+        if(Tool==TEXT("tower"))return TEXT("Find a level 84 \u00d7 84 m site beside a local road  \u00b7  Esc cancels");
+        return TEXT("Click beside a street on the side you want to build  \u00b7  Esc cancels");
+    }
+    if(Tray==4)return Tool==TEXT("operator")?TEXT("Select another farm on the map or use Next farm"):
+        SurveyPin.IsSet()?TEXT("Click a field to inspect it  \u00b7  Esc clears the pin"):TEXT("Click a farm to pin it or use Visit farm");
+    if(Tray==5)
+    {
+        if(bMeasured)return Tool==TEXT("area")?TEXT("Drag a new area  \u00b7  Esc clears"):TEXT("Click to start a new line  \u00b7  Esc clears");
+        if(Tool==TEXT("area"))return TEXT("Drag between opposite corners  \u00b7  Sides run east-west and north-south");
+        return bFirst?TEXT("Click again to pin the reading  \u00b7  Esc cancels"):TEXT("Click a starting point, then move the mouse to measure");
+    }
+    return FString();
 }
 
 void ACountyHUD::ContextTray()
 {
-    const float W=ScreenW,Y=ScreenH-93;
+    const float W=ScreenW,Y=ScreenH-89;
+    const bool Guest=County.Network.StartsWith(TEXT("Guest"));
     auto Slider=[&](float X,float Row,float Width,double Value,double Min,double Max)
     {
         bool Hot=Hover(X,Row,Width,32);bOver|=Hot;
         if(Hot && GetOwningPlayerController()->IsInputKeyDown(EKeys::LeftMouseButton))
-            Value=Min+(Max-Min)*FMath::Clamp((Mouse.X-X)/Width,0.,1.);
-        const float Percent=float((Value-Min)/(Max-Min));
-        Box(X,Row+15,Width,3,Line);Box(X,Row+15,Width*Percent,3,Gold);
-        Box(X+Width*Percent-3,Row+9,6,15,Hot?Paper:Gold);
+            Value=Min+(Max-Min)*FMath::Clamp((Mouse.X-X-5)/(Width-10),0.,1.);
+        const float Offset=float((Value-Min)/(Max-Min))*(Width-10);
+        Box(X+5,Row+14,Width-10,4,Line);Box(X+5,Row+14,Offset,4,Gold);
+        Box(X+Offset,Row+10,10,12,Hot?Paper:Gold);
         return Value;
     };
     auto Cell=[&](FString Text,FString Id,float X,float Width,FString Kind=TEXT(""))
     {
-        if(Segment(Text,TEXT(""),X,Y,Width,34,Tool==Id&&ToolKind==Kind))
+        if(Segment(Text,TEXT(""),X,Y,Width,32,Tool==Id&&ToolKind==Kind))
         {
-            if(bInspector && Panel==0 && Tray!=5)ChooseTray(Tray);
-            Select(Id,Kind);bInspector=false;
+            if(Panel==5 || bInspector)ChooseTray(Tray);
+            Select(Id,Kind);bInspector=bViewSettings=Sidebar.bClosed=false;
         }
     };
     if(Tray==0)
     {
-        const float X=(W-626)*.5f;
+        const float X=(W-500)*.5f;
+        FrameBox(X,Y,500,32);
         const TCHAR* ActionsT[]={TEXT("Explore"),TEXT("Raise"),TEXT("Lower"),TEXT("Smooth"),TEXT("Flatten")};
         const TCHAR* ToolsT[]={TEXT("inspect"),TEXT("raise"),TEXT("lower"),TEXT("smooth"),TEXT("flatten")};
         for(int I=0;I<5;++I)Cell(ActionsT[I],ToolsT[I],X+I*84,84);
-        if(Segment(TEXT(""),TEXT("undo"),X+420,Y,40,34))Action(TEXT("undo"));
-        if(Segment(TEXT(""),TEXT("redo"),X+460,Y,40,34))Action(TEXT("redo"));
-        if(Segment(TEXT("View & light"),TEXT("sun"),X+500,Y,126,34,bViewSettings))
+        if(Hover(X+420,Y,40,32))Tip=TEXT("Undo terrain  \u00b7  Ctrl+Z");
+        if(Hover(X+460,Y,40,32))Tip=TEXT("Redo terrain  \u00b7  Ctrl+Y");
+        if(Segment(TEXT(""),TEXT("undo"),X+420,Y,40,32)&&!Guest&&County.CanUndo)Action(TEXT("undo"));
+        if(Segment(TEXT(""),TEXT("redo"),X+460,Y,40,32)&&!Guest&&County.CanRedo)Action(TEXT("redo"));
+        // Keep the Unreal-specific Landscape and lighting controls reachable without changing the six tabs.
+        if(Hover(X+505,Y,34,32))Tip=TEXT("View & light  \u00b7  Native Landscape and overlooks");
+        if(Segment(TEXT(""),TEXT("sun"),X+505,Y,34,32,bViewSettings))
         {Panel=3;bViewSettings=!bViewSettings;Select(TEXT("inspect"));bInspector=false;}
         if(Tool!=TEXT("inspect"))
         {
-            const float T=Y-39;
-            Box(X,T,626,34,PanelBg);bOver|=Hover(X,T,626,34);
-            Label(TEXT("Radius"),X+10,T+9,13,Quiet);
-            Brush=Slider(X+61,T,93,Brush,24,1600);
-            Label(FString::Printf(TEXT("%.0f m"),Brush),X+162,T+9,13,Gold,55);
-            Label(TEXT("Strength"),X+218,T+9,13,Quiet);
-            BrushStrength=Slider(X+283,T,76,BrushStrength,.05,1);
-            Label(FString::Printf(TEXT("%.0f%%"),BrushStrength*100),X+368,T+9,13,Gold);
-            if(Tool==TEXT("flatten")||Tool==TEXT("sample"))
+            const bool Target=Tool==TEXT("flatten")||Tool==TEXT("sample");
+            const float T=Y-37,Width=Target?632:412,L=(W-Width)*.5f;
+            FrameBox(L,T,Width,32);
+            Label(TEXT("Radius"),L+11,T+9,13,Paper);
+            Brush=Slider(L+60,T,87,Brush,24,1600);
+            Label(FString::Printf(TEXT("%.0f m"),Brush),L+153,T+10,12,Gold,51,true);
+            Box(L+205,T+1,1,30,Line);
+            Label(TEXT("Strength"),L+216,T+9,13,Paper);
+            BrushStrength=Slider(L+275,T,84,BrushStrength,.05,1);
+            Label(FString::Printf(TEXT("%.0f%%"),BrushStrength*100),L+365,T+10,12,Gold,45,true);
+            if(Target)
             {
-                if(Button(Editing==7?HeightText+TEXT("|"):bLevel?FString::Printf(TEXT("%.1f m"),FlattenLevel):TEXT("Set height"),X+419,T+2,105,30))
+                Box(L+411,T+1,1,30,Line);Label(TEXT("Target"),L+422,T+9,13,Paper);
+                if(Button(Editing==7?HeightText+TEXT("|"):bLevel?FString::Printf(TEXT("%.1f"),FlattenLevel):TEXT("Auto"),L+470,T+4,66,24))
                 {HeightText=TEXT("");Editing=7;}
-                if(Segment(bLevel?TEXT("Unlock"):TEXT("Sample"),TEXT(""),X+526,T,100,34,Tool==TEXT("sample")))
-                {if(bLevel){bLevel=false;Select(TEXT("flatten"));}else Select(TEXT("sample"));}
+                Label(TEXT("m"),L+540,T+10,12,Quiet);
+                if(Segment(TEXT("Sample"),TEXT(""),L+557,T,75,32,Tool==TEXT("sample")))
+                    Select(Tool==TEXT("sample")?TEXT("flatten"):TEXT("sample"));
             }
-            else Label(TEXT("Hold to sculpt    /    Shift reverses"),X+417,T+9,12,Quiet,203);
         }
     }
     if(Tray==1)
     {
         const TCHAR* RoadNames[]={TEXT("LOCAL STREET"),TEXT("ARTERIAL"),TEXT("COLLECTOR"),TEXT("NARROW LANE"),TEXT("RURAL GRAVEL"),TEXT("HIGHWAY"),TEXT("INTERSTATE")};
         const int32 Order[]={5,2,3,6,4,1,0};
-        const float CellW=FMath::Clamp((W-430.f)/7.f,104.f,116.f);
-        const float X=(W-7*CellW)*.5f,B=Y-58,T=B-40;
-        Box(X-4,B-4,7*CellW+8,99,PanelBg);bOver|=Hover(X-4,B-4,7*CellW+8,99);
+        const double Feet[]={28,66,30,12,24,32,76+12/.3048};
+        const float CellW=FMath::Clamp(FMath::RoundToFloat(W*.071f),104.f,116.f);
+        const float T=TrayTop(),B=T+40,Width=7*(CellW+3)+7,X=FMath::RoundToFloat((W-Width)*.5f),H=ScreenH-58-B;
+        FrameBox(X,B,Width,H);
         for(int I=0;I<7;++I)
         {
-            float A=X+I*CellW;const FString Id=FString::FromInt(Order[I]);
-            bool Active=Tool==TEXT("road")&&ToolKind==Id,Hot=Hover(A,B,CellW,91);
-            Box(A,B,CellW-2,91,Active?FLinearColor::FromSRGBColor(FColor(81,64,40)):Hot?Focus:Control);
-            Image(FString::Printf(TEXT("surface%d"),I),A+2,B+3,CellW-6,60,FLinearColor::White);
-            Label(RoadNames[I],A+7,B+69,12,Active?Gold:Paper,CellW-10);
-            if(Active)Box(A,B+89,CellW-2,2,Gold);
+            const float A=X+5+I*(CellW+3);
+            const FString Id=FString::FromInt(Order[I]);
+            bool Active=Tool==TEXT("road")&&ToolKind==Id,Hot=Hover(A,B+5,CellW,H-10);
+            float Pad=Active?1:0;
+            Box(A-Pad,B+5-Pad,CellW+2*Pad,H-10+2*Pad,Active?Gold:Line);
+            Box(A+1,B+6,CellW-2,H-36,Active?FLinearColor::FromSRGBColor(FColor(81,64,40)):Hot?Focus:PanelBg);
+            Image(FString::Printf(TEXT("surface%d"),I),A+1,B+6,CellW-2,H-36,FLinearColor::White);
+            if(!Active)Box(A+1,B+H-29,CellW-2,23,PanelBg);
+            Label(RoadNames[I],A+(CellW-TextWidth(RoadNames[I],12,true))*.5f,B+H-23,12,Active?Ink:Paper,CellW-3,true);
+            if(Active){Box(A,B+5,17,17,Gold);Icon(TEXT("check"),A,B+5,17,Ink);}
+            if(Hot)Tip=FString::Printf(TEXT("%s  \u00b7  %.1f m wide  \u00b7  %.0f ft"),RoadNames[I],Feet[I]*.3048,Feet[I]);
             if(Hot&&bClick){bClick=false;Select(TEXT("road"),Id);}
         }
         const TCHAR* Modes[]={TEXT("Auto"),TEXT("Surface"),TEXT("Bridge"),TEXT("Tunnel")};
-        for(int I=0;I<4;++I)if(Segment(Modes[I],TEXT(""),X+I*61,T,61,34,StructMode==I))
-        {StructMode=I;Guide=FCountyFrame();GuideEnd=FVector2D::ZeroVector;}
+        FrameBox(X,T,244,35);
+        for(int I=0;I<4;++I)if(Segment(Modes[I],TEXT(""),X+I*61,T,61,35,StructMode==I))
+        {StructMode=I;Guide=FCountyFrame();GuideEnd=FVector2D::ZeroVector;++GuideSequence;}
         if(StructMode>=2)
         {
             double& Value=StructMode==2?BridgeHeight:TunnelDepth;
-            if(Segment(TEXT("-"),TEXT(""),X+249,T,30,34))Value=FMath::Max(StructMode==2?3.:8.,Value-1.);
-            Box(X+279,T,62,34,PanelBg);Label(FString::Printf(TEXT("%.0f m"),Value),X+289,T+9,13,Gold);
-            if(Segment(TEXT("+"),TEXT(""),X+341,T,30,34))Value=FMath::Min(60.,Value+1.);
+            FrameBox(X+249,T,145,35);
+            if(Segment(TEXT(""),TEXT("minus"),X+249,T,29,35))Value=FMath::Max(StructMode==2?3.:8.,Value-1.);
+            Label(FString::Printf(TEXT("%+.0f m"),StructMode==2?Value:-Value),X+299,T+11,13,Gold,65,true);
+            if(Segment(TEXT(""),TEXT("plus"),X+365,T,29,35))Value=FMath::Min(60.,Value+1.);
         }
-        float R=X+CellW*7;
+        const float R=X+Width;
         if(RoadStyle==4)
         {
-            Box(R-347,T,160,34,PanelBg);
-            RoadSpacing=Slider(R-335,T,82,RoadSpacing,5,220);
-            Label(FString::Printf(TEXT("%.0f m"),RoadSpacing),R-242,T+9,13,Gold);
+            FrameBox(R-351,T,166,35);
+            Label(TEXT("Spacing"),R-344,T+11,12,Paper);
+            RoadSpacing=FMath::RoundToFloat(Slider(R-292,T+1,53,RoadSpacing,5,220));
+            Label(FString::Printf(TEXT("%.0f m"),RoadSpacing),R-236,T+11,12,Gold,51,true);
         }
-        if(Segment(TEXT(""),TEXT("demolish"),R-182,T,40,34,Tool==TEXT("demolish")))Select(TEXT("demolish"));
+        if(Segment(TEXT(""),TEXT("demolish"),R-180,T,40,35,Tool==TEXT("demolish")))Select(TEXT("demolish"));
         const TCHAR* Pic[]={TEXT("straight"),TEXT("curved"),TEXT("parallel")};
-        const TCHAR* Hint[]={TEXT("Straight  /  Select the start and end"),TEXT("Curved  /  Select start, bend and end"),TEXT("Parallel  /  Select a road and side")};
+        const TCHAR* Hint[]={TEXT("Straight  \u00b7  Select the start and end"),TEXT("Curved  \u00b7  Select start, bend and end"),TEXT("Parallel  \u00b7  Select a road and side")};
         const int ModesIndex[]={0,5,4};
         for(int I=0;I<3;++I)
         {
             const float SX=R-135+I*45;
-            if(Hover(SX,T,45,34))Tip=Hint[I];
-            if(Segment(TEXT(""),Pic[I],SX,T,45,34,RoadStyle==ModesIndex[I]&&Tool!=TEXT("demolish")))
+            if(Hover(SX,T,45,35))Tip=Hint[I];
+            if(Segment(TEXT(""),Pic[I],SX,T,45,35,RoadStyle==ModesIndex[I]&&Tool!=TEXT("demolish")))
             {
                 RoadStyle=ModesIndex[I];
                 Select(TEXT("road"),Tool==TEXT("road")?ToolKind:TEXT("5"));
@@ -337,94 +516,67 @@ void ACountyHUD::ContextTray()
     }
     if(Tray==2)
     {
-        const float X=(W-535)*.5f;
+        const bool Pour=Tool==TEXT("water");
+        const float Width=Pour?524:282,X=(W-Width)*.5f;
+        FrameBox(X,Y,Width,32);
         Cell(TEXT("Explore"),TEXT("inspect"),X,94);
         Cell(TEXT("Add water"),TEXT("water"),X+94,94);
-        if(Segment(TEXT("Test wake"),TEXT(""),X+188,Y,94,34))Action(TEXT("wake"));
-        Box(X+282,Y,253,34,PanelBg);
-        Label(TEXT("Flow"),X+294,Y+9,13,Paper);
-        WaterRate=Slider(X+333,Y,93,WaterRate,300,15000);
-        Label(FString::Printf(TEXT("%.0f m3/s"),WaterRate),X+438,Y+9,13,Gold,92);
-        bOver|=Hover(X+282,Y,253,34);
+        if(Segment(TEXT("Test wake"),TEXT(""),X+188,Y,94,32))Action(TEXT("wake"));
+        if(Pour)
+        {
+            Box(X+282,Y+1,1,30,Line);
+            Label(TEXT("Flow"),X+293,Y+9,13,Paper);
+            WaterRate=Slider(X+332,Y,93,WaterRate,300,15000);
+            Label(FText::AsNumber(FMath::RoundToInt(WaterRate)).ToString()+TEXT(" m\u00b3/s"),X+433,Y+10,12,Gold,89,true);
+        }
     }
     if(Tray==3)
     {
-        const float X=(W-784)*.5f;
-        if(Segment(TEXT("City directory"),TEXT(""),X,Y,106,34))OpenDirectory(TEXT("cities"));
-        Cell(TEXT("Place city"),TEXT("town"),X+106,86);
-        Cell(TEXT("Food processor"),TEXT("factory"),X+192,116);
-        Cell(TEXT("Processing hub"),TEXT("plaza"),X+308,116);
-        Cell(TEXT("Grocery store"),TEXT("grocery"),X+424,103);
-        if(Segment(TEXT("Rural homes"),TEXT(""),X+527,Y,99,34,Tool==TEXT("countryhome")))
-            Select(TEXT("countryhome"),TEXT("Deep"));
-        Cell(TEXT("One World Trade Center"),TEXT("tower"),X+626,158);
+        const float X=FMath::Min((W-918)*.5f,W-16-MiniWidth()-35-6-918);
+        FrameBox(X,Y,918,32);
+        if(Segment(TEXT("City directory"),TEXT(""),X,Y,125,32,Tool==TEXT("inspect")&&Panel==2))
+        {ChooseTray(3);Sidebar.bClosed=false;}
+        Cell(TEXT("Place city"),TEXT("town"),X+125,125);
+        Cell(TEXT("Food processor"),TEXT("factory"),X+250,125);
+        Cell(TEXT("Processing hub"),TEXT("plaza"),X+375,125);
+        Cell(TEXT("Grocery store"),TEXT("grocery"),X+500,125);
+        if(Segment(TEXT("Rural homes"),TEXT(""),X+625,Y,125,32,Tool==TEXT("countryhome")))
+        {if(Panel==5)ChooseTray(3);Select(TEXT("countryhome"),TEXT("Deep"));}
+        Cell(TEXT("One World Trade Center"),TEXT("tower"),X+750,168);
         if(Tool==TEXT("countryhome"))
         {
+            const float L=(W-625)*.5f;
+            FrameBox(L,Y-37,625,32);
             const TCHAR* LotNames[]={TEXT("Roadside"),TEXT("Deep lot"),TEXT("Rear lot"),TEXT("Two homes")};
             const TCHAR* LotTypes[]={TEXT("Roadside"),TEXT("Deep"),TEXT("Rear"),TEXT("Pair")};
-            for(int I=0;I<4;++I)if(Segment(LotNames[I],TEXT(""),X+80+114*I,Y-39,114,34,ToolKind==LotTypes[I]))
+            for(int I=0;I<4;++I)if(Segment(LotNames[I],TEXT(""),L+114*I,Y-37,114,32,ToolKind==LotTypes[I]))
                 Select(TEXT("countryhome"),LotTypes[I]);
-            if(Segment(TEXT("Automatic homes"),TEXT(""),X+536,Y-39,169,34,County.Rural))Action(TEXT("rural"),TEXT(""),County.Rural?0:1);
-        }
-        else
-        {
-            if(Segment(TEXT("County seats"),TEXT("pin"),X+154,Y-39,148,34))OpenDirectory(TEXT("seats"));
-            if(Segment(TEXT("Government directory"),TEXT("crest"),X+302,Y-39,182,34))OpenDirectory(TEXT("government"));
-            if(Segment(TEXT("Council"),TEXT("cities"),X+484,Y-39,145,34,Panel==5))
-            {const bool Open=Panel!=5;SwitchPanel(Open?5:2);}
+            if(Segment(TEXT("Automatic homes"),County.Rural?TEXT("check"):TEXT(""),L+456,Y-37,169,32,County.Rural)&&!Guest)
+                Action(TEXT("rural"),TEXT(""),County.Rural?0:1);
         }
     }
     if(Tray==4)
     {
-        const float X=(W-738)*.5f;
-        Cell(TEXT("Inspect"),TEXT("inspect"),X,85);
-        if(Segment(TEXT("Farm parcels"),TEXT(""),X+85,Y,119,34,Layers.Active.Contains(TEXT("parcels"))))
+        const float X=(W-388)*.5f;
+        FrameBox(X,Y,388,32);
+        if(Segment(TEXT("Inspect"),TEXT(""),X,Y,100,32,!Sidebar.bClosed))
+        {Sidebar=FCountySidebar();SurveyPin.Reset();Select(TEXT("inspect"));}
+        const bool Parcels=Layers.Active.Contains(TEXT("parcels"));
+        if(Segment(TEXT("Farm parcels"),Parcels?TEXT("check"):TEXT(""),X+100,Y,128,32,Parcels))
         {
-            if(!Layers.Active.Remove(TEXT("parcels")))Layers.Active.Add(TEXT("parcels"));bView=true;
+            if(!Layers.Active.Remove(TEXT("parcels")))Layers.Active.Add(TEXT("parcels"));
+            bView=true;
         }
-        if(County.Network.StartsWith(TEXT("Guest")))
-        {
-            Box(X+204,Y,534,34,PanelBg);
-            Label(TEXT("The host manages farms"),X+224,Y+9,13,Quiet);
-            bOver|=Hover(X+204,Y,534,34);
-        }
-        else
-        {
-            if(Segment(TEXT("Automatic farms"),TEXT(""),X+204,Y,134,34,County.AutoFarms))Action(TEXT("autofarms"),TEXT(""),County.AutoFarms?0:1);
-            Cell(TEXT("Found farm"),TEXT("farm"),X+338,99);
-            Cell(TEXT("Divide field"),TEXT("divide"),X+437,91);
-            Cell(TEXT("Manage together"),TEXT("operator"),X+528,130,TEXT("join"));
-            Cell(TEXT("Separate"),TEXT("operator"),X+658,80,TEXT("split"));
-        }
-        if(Segment(TEXT("Visit farm"),TEXT("farms"),X,Y-39,126,34))OpenDirectory(TEXT("farms"));
-        if(Segment(TEXT("Remote farm"),TEXT(""),X+126,Y-39,126,34))OpenDirectory(TEXT("remote"));
-        if(Segment(TEXT("Farm details"),TEXT(""),X+252,Y-39,126,34))OpenDirectory(TEXT("farm"));
-        if(FarmReview.IsSet())
-        {
-            const TCHAR* Confirm=Tool==TEXT("divide")?TEXT("Confirm division"):
-                ToolKind==TEXT("join")?TEXT("Confirm joint management"):TEXT("Confirm separation");
-            if(Segment(Confirm,TEXT(""),X+385,Y-39,230,34,true))
-            {
-                const FVector2D Cursor=Point;
-                Point=FarmReview.GetValue();
-                Action(Tool,ToolKind);
-                Point=Cursor;
-                Select(TEXT("inspect"));
-            }
-            if(Segment(TEXT("Cancel"),TEXT(""),X+615,Y-39,123,34))Select(TEXT("inspect"));
-            if(!County.Detail.IsEmpty())Tip=County.Detail;
-        }
-        else if(Tool==TEXT("operator") || Tool==TEXT("divide"))
-            Tip=Tool==TEXT("divide")?TEXT("Choose a field to divide into a new farm."):
-                ToolKind==TEXT("split")?TEXT("Select the farm that will operate independently."):
-                bFirst?TEXT("Choose the farm whose operator will manage both holdings."):TEXT("Choose the first farm to manage.");
+        if(Segment(TEXT("Automatic farms"),County.AutoFarms?TEXT("check"):TEXT(""),X+228,Y,160,32,County.AutoFarms)&&!Guest)
+            Action(TEXT("autofarms"),TEXT(""),County.AutoFarms?0:1);
     }
     if(Tray==5)
     {
-        const float X=(W-350)*.5f;
-        Cell(TEXT("Distance"),TEXT("measure"),X,120);Cell(TEXT("Area"),TEXT("area"),X+120,120);
-        if(Segment(TEXT("Clear"),TEXT(""),X+240,Y,110,34)){bFirst=bMeasured=false;Message.Empty();}
-        if(bMeasured&&!County.Detail.IsEmpty())Tip=County.Detail;
+        const float X=(W-280)*.5f;
+        FrameBox(X,Y,280,32);
+        if(Segment(TEXT("Distance"),TEXT(""),X,Y,100,32,Tool==TEXT("measure")) && Tool!=TEXT("measure"))Select(TEXT("measure"));
+        if(Segment(TEXT("Area"),TEXT(""),X+100,Y,100,32,Tool==TEXT("area")) && Tool!=TEXT("area"))Select(TEXT("area"));
+        if(Segment(TEXT("Clear"),TEXT(""),X+200,Y,80,32)){bFirst=bMeasured=false;Message.Empty();ShowUntil=0;}
     }
 }
 

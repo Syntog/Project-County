@@ -73,6 +73,9 @@ namespace ProjectCounty.Foundation
             public string roadStatus;
             public JurisdictionMap.Definition jurisdictions;
             public string worldCode;
+#if COUNTY_UNREAL
+            public bool legacyUnrealSurvey;
+#endif
             public TownRecord town;
             public TownRecord[] towns;
             public IndustryKind industry;
@@ -171,7 +174,11 @@ namespace ProjectCounty.Foundation
         readonly Queue<byte[]> deferredRoadMessages=new();
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
+#if COUNTY_UNREAL
+        const int ProtocolVersion=49; // Reset includes the settlement survey used by the host.
+#else
         const int ProtocolVersion=48; // Surveyed subdivision lots and permanent parcel assignments.
+#endif
         readonly DebugAction[] debugHistory=new DebugAction[4096];
         readonly (long id,long queuedAt)[] pendingTerrainEdits=new (long,long)[512];
         // Keep IDs exact in JSON readers which represent numbers as doubles.
@@ -504,7 +511,11 @@ namespace ProjectCounty.Foundation
                     if(!TerrainMap.ValidFounding(message.foundingCursor,message.foundingWait))
                         throw new ArgumentException("Invalid settlement progress.");
                     var rural=ReadRuralProgress(message);
+#if COUNTY_UNREAL
+                    var world=map.ResolveWorld(message.worldCode,message.legacyUnrealSurvey);
+#else
                     var world=map.ResolveWorld(message.worldCode);
+#endif
                     var jurisdictions=world?.Counties??new JurisdictionMap(message.jurisdictions);
                     worldRevision=message.worldRevision;
                     Clock.Restore(message.simulationSeconds,message.speed);
@@ -1212,6 +1223,9 @@ namespace ProjectCounty.Foundation
         {
             var rural=map.Towns.ExportRural();
             peer.Send(Encode(new Message{kind="reset",worldRevision=worldRevision,worldCode=map.World?.Recipe.Code,
+#if COUNTY_UNREAL
+                legacyUnrealSurvey=map.World?.Recipe.LegacyUnrealSurvey==true,
+#endif
                 jurisdictions=map.IsProcedural?null:map.BaseJurisdictions.Export(),
                 simulationSeconds=Clock.Seconds,speed=SimulationSpeed,
                 foundingCursor=map.Towns.FoundingCursor,foundingWait=map.Towns.FoundingWait,

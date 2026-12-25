@@ -168,7 +168,7 @@ public sealed partial class CountyController
             double score=Row(b*side+a)*(1-(z-b))+Row((b+1)*side+a)*(z-b);
             double t=Math.Clamp(score*.04,0,4);
             int stop=Math.Min((int)t,3);
-            pixels[at]=Blend(ScoreRamp[stop],ScoreRamp[stop+1],t-stop);
+            pixels[at]=Blend(s.colors[at],Blend(ScoreRamp[stop],ScoreRamp[stop+1],t-stop),.5);
         }
         return pixels;
     }

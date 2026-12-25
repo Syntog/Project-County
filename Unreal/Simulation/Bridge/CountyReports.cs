@@ -108,6 +108,16 @@ public sealed partial class CountyController
                     JsonSerializer.Serialize(stream,value,new JsonSerializerOptions{WriteIndented=true});
                 }
                 Write("report.json",meta);
+                if(blockReport!=null&&sourceBlock!=null)
+                {
+                    var lab=LabReport(new Order{kind=sourceBlock.Face.Key.ToString("X8")});
+                    if(lab.ok)
+                    {
+                        using var entry=zip.CreateEntry("block-lab.json").Open();
+                        using var writer=new StreamWriter(entry);
+                        writer.Write(lab.detail);
+                    }
+                }
                 Write("city-development.json",Map.Towns.Towns.Values.Select(t=>new {
                     t.Id,stage=t.Stage.ToString(),t.Residents,t.HouseholdCount,t.HouseholdTarget,
                     roads=t.Roads.Count,t.Restricted,t.Claimed,t.Deferred,proposedParcels=t.Proposal?.Length??0
@@ -128,6 +138,6 @@ public sealed partial class CountyController
             File.Move(temp,target);
         }
         finally {File.Delete(temp);}
-        response.status="Saved CountyReport.zip in Reports / "+order.kind[..8]+"...  Open Tools to view reports.";
+        response.status="Saved CountyReport.zip in Reports / "+order.kind[..8]+"...  Press F7 to view reports.";
     }
 }

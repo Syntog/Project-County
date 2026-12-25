@@ -47,34 +47,21 @@ void ACountyHUD::Box(float X,float Y,float W,float H,FLinearColor Color)
 {
     DrawRect(Color,X*Unit,Y*Unit,W*Unit,H*Unit);
 }
-void ACountyHUD::Label(const FString& Text,float X,float Y,float Size,FLinearColor Color,float Limit)
+void ACountyHUD::FrameBox(float X,float Y,float W,float H)
 {
-    UFont* Face=GEngine->GetLargeFont();
-    float W,H; GetTextSize(TEXT("Ag"),W,H,Face);
-    float K=Unit*Size/FMath::Max(H,1.f);
-    FString Display=Text;
-    if(Limit>0)
-    {
-        GetTextSize(Text,W,H,Face,K);
-        if(W>Limit*Unit)
-        {
-            int32 Count=FMath::Clamp(int32(Text.Len()*Limit*Unit/W)-2,1,Text.Len());
-            do { Display=Text.Left(Count--)+TEXT("...");GetTextSize(Display,W,H,Face,K); } while(W>Limit*Unit && Count>0);
-        }
-    }
-    DrawText(Display,Color,X*Unit,Y*Unit,Face,K,false);
+    Box(X-1,Y+2,W+2,H+1,FLinearColor(0,0,0,.22f));
+    Box(X,Y,W,H,FLinearColor::FromSRGBColor(FColor(83,88,97)));
+    Box(X+1,Y+1,W-2,H-2,PanelBg);
+    bOver|=Hover(X,Y,W,H);
 }
 void ACountyHUD::Paragraph(const FString& Text,float X,float Y,float MaxWidth,int32 Lines,float Size)
 {
     TArray<FString> Words; Text.ParseIntoArrayWS(Words);
     FString Row;
-    float Width,H;GetTextSize(TEXT("Ag"),Width,H,GEngine->GetLargeFont());
-    float Scale=Size/FMath::Max(H,1.f);
     for(const auto& Word:Words)
     {
         FString Try=Row.IsEmpty()?Word:Row+TEXT(" ")+Word;
-        GetTextSize(Try,Width,H,GEngine->GetLargeFont(),Scale);
-        if(Width>MaxWidth && !Row.IsEmpty())
+        if(TextWidth(Try,Size)>MaxWidth && !Row.IsEmpty())
         {
             Label(Row,X,Y,Size,Paper,MaxWidth);
             if(--Lines<=0)return;
@@ -92,7 +79,7 @@ bool ACountyHUD::Button(const FString& Text,float X,float Y,float W,float H,bool
 {
     const bool Hot=Hover(X,Y,W,H);
     Box(X,Y,W,H,Active?Gold:(Hot?Focus:Control));
-    Label(Text,X+10,Y+(H-14)*.5f,14,Active?Ink:Paper,W-18);
+    Label(Text,X+10,Y+(H-14)*.5f,14,Active?Ink:Paper,W-18,Active);
     bOver|=Hot;
     if(Hot && bClick){bClick=false;return true;}
     return false;
@@ -101,9 +88,10 @@ void ACountyHUD::TextEntry()
 {
     auto* PC=GetOwningPlayerController();
     if(bSaveWindow&&PC->WasInputKeyJustPressed(EKeys::Escape)){CloseModal();return;}
-    FString& S=Editing==1?Code:Editing==2?Slot:Editing==3?Address:Editing==6?Note:Editing==7?HeightText:Port;
+    FString& S=Editing==1?Code:Editing==2?Slot:Editing==3?Address:Editing==6?Note:Editing==7?HeightText:Editing==8?Lab.FileName:Port;
     if(PC->WasInputKeyJustPressed(EKeys::Escape)||PC->WasInputKeyJustPressed(EKeys::Enter))
     {
+        if(Editing==7 && HeightText.IsEmpty() && PC->WasInputKeyJustPressed(EKeys::Enter))bLevel=false;
         if(Editing==7 && HeightText.IsNumeric() && PC->WasInputKeyJustPressed(EKeys::Enter))
         {
             FlattenLevel=FMath::Clamp(FCString::Atod(*HeightText),-10000.,15000.);bLevel=true;
@@ -116,9 +104,9 @@ void ACountyHUD::TextEntry()
     if(PC->WasInputKeyJustPressed(EKeys::BackSpace) && !S.IsEmpty())S.LeftChopInline(1);
     auto Add=[this,&S](TCHAR Ch)
     {
-        if(S.Len()>=(Editing==4?5:Editing==2?40:96))return;
+        if(S.Len()>=(Editing==6?600:Editing==4?5:(Editing==2||Editing==8)?40:96))return;
         if((Editing==7 && (Ch=='.'||Ch=='-')) || FChar::IsDigit(Ch) || (Editing==6&&Ch>=32&&Ch<127) || (Editing!=4 && (FChar::IsAlpha(Ch)||Ch=='-'||
-           (Editing==2&&(Ch==' '||Ch=='_')) || (Editing==3&&(Ch=='.'||Ch==':'))))) S.AppendChar(Ch);
+           ((Editing==2||Editing==8)&&(Ch==' '||Ch=='_')) || (Editing==3&&(Ch=='.'||Ch==':'))))) S.AppendChar(Ch);
     };
     if(Ctrl && PC->WasInputKeyJustPressed(EKeys::V))
     {
@@ -151,13 +139,8 @@ void ACountyHUD::Tools()
     {
         if(Button(Name,X,Y,Width,32,Tool==Id && ToolKind==Kind))Select(Id,Kind);
     };
-    auto Edit=[this](int Num,const FString& Str,float Y)
-    {
-        if(Button(Str+(Editing==Num?TEXT("|"):TEXT("")),26,Y,245,32,Editing==Num))Editing=Editing==Num?0:Num;
-    };
     switch(Panel)
     {
-    case 0: SurveyTools(); break;
     case 3: TerrainSettings();break;
     case 5:
         Label(TEXT("MUNICIPAL POLICY"),L,138,12,Gold);
@@ -183,20 +166,6 @@ void ACountyHUD::Tools()
         else Paragraph(TEXT("Choose a policy and click inside the town. Survey shows municipal details."),L,372,All,5);
         if(Button(TEXT("Show county boundaries"),L,496,All,32)) {Overlay=TEXT("county");bView=true;}
         break;
-    case 8:
-        Label(TEXT("DIRECT CONNECTION"),L,140,12,Gold);
-        Label(TEXT("Host address"),L,172,14,Quiet); Edit(3,Address,195);
-        Label(TEXT("Port"),L,238,14,Quiet); Edit(4,Port,260);
-        if(County.Network.IsEmpty())
-        {
-            if(Button(TEXT("Host"),L,309,W,32))Action(TEXT("host"),TEXT(""),FCString::Atoi(*Port));
-            if(Button(TEXT("Join"),R,309,W,32))Action(TEXT("join"),TEXT(""),FCString::Atoi(*Port),Address);
-        }
-        else if(Button(TEXT("Disconnect"),L,309,All,32))Action(TEXT("disconnect"));
-        Paragraph(County.Network.IsEmpty()?TEXT("Offline. Host only on a trusted network. Save before joining another county."):County.Network,L,360,All,6);
-        break;
-
-    case 9: LabTools(); break;
     case 10: DiagnosticTools(); break;
     }
 }
@@ -278,7 +247,7 @@ void ACountyHUD::HandleMap()
     else if(Tool==TEXT("divide") || Tool==TEXT("operator"))
     {
         // The user reviews the actual map selections before ownership changes.
-        if(FarmReview.IsSet())return;
+        if(FarmReview.IsSet() && Tool!=TEXT("operator"))return;
         Action(TEXT("inspect"));
         if(ToolKind==TEXT("join") && !bFirst){First=Point;bFirst=true;}
         else FarmReview=Point;
@@ -292,10 +261,22 @@ void ACountyHUD::HandleMap()
         Action(Tool==TEXT("raise")?TEXT("lower"):TEXT("raise"));
     else
     {
-        if(Tool==TEXT("inspect") && !bViewSettings && (Panel==0 || (bTray && Panel!=5)))
+        if(Tool==TEXT("inspect") && bTray && (Tray==4 || Tray==3) && Panel!=5)
         {
-            bInspector=true;
-            if(Panel!=0 || Overlay.IsEmpty())SurveyPage=0;
+            Sidebar.bClosed=false;
+            Sidebar.Refresh=0;
+        }
+        else if(Tool==TEXT("inspect") && !bViewSettings && (Panel==0 || (bTray && Panel!=5)))
+        {
+            // A property click opens the same pinned government view as the
+            // directory. A pin placed in Land survey keeps its heatmap mode.
+            if(!bInspector)
+            {
+                if(bTray)ChooseTray(-1);
+                SurveyPage=2;
+                bInspector=true;
+            }
+            Sidebar.Refresh=0;
             Panel=0;
         }
         Action(Tool,ToolKind,ToolKind==TEXT("Approve")?ParcelMask:0);
@@ -317,14 +298,14 @@ void ACountyHUD::JumpToMap(double U,double V)
 
 void ACountyHUD::DrawNavigation()
 {
-    const float Width=bExpandedMap?456.f:164.f,Height=bExpandedMap?306.f:134.f;
-    const float X=ScreenW-Width-16,Y=ScreenH-Height-(bExpandedMap?210:16);
+    const float Width=bExpandedMap?456.f:MiniWidth(),Height=bExpandedMap?306.f:FMath::RoundToFloat(Width/1.24f);
+    const float X=ScreenW-Width-16,Y=(bExpandedMap?TrayTop()-44:ScreenH-16)-Height;
     const float Left=X+4,Top=Y+4,Bottom=Top+Height-8,Size=Width-8,MapH=Height-8;
     bOver|=Hover(X-36,Y,Width+36,Height);
     Box(X-1,Y-1,Width+2,Height+2,Line);
     Box(X,Y,Width,Height,PanelBg);
     bool Hot=Hover(Left,Top,Size,MapH);
-    if(Hover(X+Width-31,Y+4,27,26)||Hover(X+4,Y+4,27,26))Hot=false;
+    if(Hover(X+Width-30,Y+7,23,23)||Hover(X+9,Y+8,28,40))Hot=false;
     if(MiniMap)
     {
         DrawTexture(MiniMap.Get(),Left*Unit,Top*Unit,Size*Unit,MapH*Unit,0,0,1,1,FLinearColor::White,BLEND_Opaque);
@@ -371,9 +352,17 @@ void ACountyHUD::DrawNavigation()
         Box(Left,Top,Size,MapH,Control);
         Label(TEXT("Mapping the region..."),Left+15,Top+Size*.5f-8,14,Paper);
     }
-    if(Segment(TEXT(""),TEXT("expand"),X+Width-31,Y+4,27,26))
+    if(Segment(TEXT(""),bExpandedMap?TEXT("close"):TEXT("expand"),X+Width-30,Y+7,23,23))
     { bExpandedMap=!bExpandedMap;Layers.bOpen=false; }
-    if(Segment(TEXT("N"),TEXT(""),X+4,Y+4,27,26))FitMap();
+    if(Hover(X+9,Y+8,28,40))
+    {
+        Tip=TEXT("Fit the full region (Home)");
+        Box(X+9,Y+8,28,40,FLinearColor(0,0,0,.32f));
+        if(bClick){bClick=false;FitMap();}
+    }
+    Label(TEXT("N"),X+19,Y+11,12,Ink,20,true);
+    Label(TEXT("N"),X+19,Y+10,12,Paper,20,true);
+    Image(TEXT("north"),X+14,Y+25,18,21,Ink);Image(TEXT("north"),X+14,Y+24,18,21,Paper);
     if(Segment(TEXT(""),TEXT("plus"),X-35,Bottom-86,30,28))Zoom(.72);
     if(Segment(TEXT(""),TEXT("minus"),X-35,Bottom-57,30,28))Zoom(1.0/.72);
     if(Segment(TEXT(""),TEXT("target"),X-35,Bottom-28,30,28))
@@ -420,7 +409,7 @@ void ACountyHUD::DrawHUD()
         Label(TEXT("Preparing your world..."),W*.5f-112,H*.5f-10,19,Paper);
         return;
     }
-    if(bExitConfirm || bReplaceConfirm)
+    if(bExitConfirm || (bReplaceConfirm && !bSaveWindow))
     {
         Box(0,0,W,H,FLinearColor(0,0,0,.6f));
         float X=W*.5f-208,Y=H*.5f-98;
@@ -456,6 +445,7 @@ void ACountyHUD::DrawHUD()
     }
     if(bSaveWindow){bOver=true;SaveBrowser();return;}
     if(bTitle){bOver=true;TitleScreen();return;}
+    if(bReportOpen){ReportOptions();return;}
     DrawWake();DrawMeasure();
     if(bHidden && !CapturePhase){HandleMap();return;}
     SignalHUD();

@@ -4,8 +4,9 @@
 
 Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
-extracts the player. Choose **Cedar Works** on the Project County title screen
-for the starter town or **New world** to preview and select a starting location.
+extracts the player. Choose **New world → Presets → Cedar Works → Create world**
+for the starter town. **Cedar Coast** on the title screen starts a classic map.
+Use **New world** to preview a region and select a county seat.
 Choose **Load game** and **Show Unity originals** to open a supported county
 read-only. Use **Ctrl + S** and **New save** to keep an Unreal copy. See the
 [Unreal guide](Unreal/README.md) for controls, save compatibility, build

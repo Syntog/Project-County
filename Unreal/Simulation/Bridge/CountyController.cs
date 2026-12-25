@@ -19,6 +19,7 @@ public sealed partial class CountyController : IDisposable
         public MapPoint Focus;
         public double Span=2400, Seconds, Yaw, Pitch=60;
         public string Name, Message;
+        public bool Starter;
         public int GroundRevision, WaterRevision;
         public County(TerrainMap map, string name)
         {
@@ -57,6 +58,7 @@ public sealed partial class CountyController : IDisposable
     public void Dispose()
     {
         if(disposed)return;
+        CancelDraftRegion();
         game?.Dispose();
         offline?.Dispose();
         disposed=true;
@@ -69,6 +71,9 @@ public sealed partial class CountyController : IDisposable
         string action=(o.action??"").Trim().ToLowerInvariant();
         if(action=="worldpreview")return WorldPreview(o);
         if(game!=null && action=="directory")return DirectoryQuery(o);
+        if(game!=null && action=="sidebar")return SidebarQuery(o);
+        if(game!=null && action=="labreport")return LabReport(o);
+        if(game!=null && action=="location")return LocationAt(o);
         if(game!=null && action=="roadguide")return RoadGuide(o);
         // The phase legend follows the pointer without moving a pinned survey.
         if(game!=null && action=="phasehover")
@@ -95,8 +100,9 @@ public sealed partial class CountyController : IDisposable
             }
             UnityEngine.Time.frameCount++;
             if(action is not ("sync" or "tick" or "view" or "save" or "refresh" or "unitysaves" or "report" or "record" or "stoprecord"))ClearPlan();
-            if(action is "new" or "load" or "regionalroads")
+            if(action is "new" or "regionalroads")
                 Require(game==null||(!Session.IsHost&&offline==null),"Disconnect before changing worlds.");
+            if(action=="load")Require(offline==null,"Only the host can load the shared game.");
             if(action=="new")NewGame(o,result);
             else if(action=="load")Load(o,result);
             else
@@ -182,10 +188,9 @@ public sealed partial class CountyController : IDisposable
         if(starter||kind=="classic")map=new TerrainMap(manualRoadsOnly:true);
         else
         {
-            var world=WorldForCreation(Recipe(o));
-            map=FarmSimulation.BuildRegion(world,CancellationToken.None,null);
+            map=MapForCreation(Recipe(o));
         }
-        var next=new County(map,starter?"Cedar Works":map.World?.Recipe.TypeName??"Cedar Coast");
+        var next=new County(map,starter?"Cedar Works":map.World?.Recipe.TypeName??"Cedar Coast"){Starter=starter};
         try
         {
             if(o.span>0&&double.IsFinite(o.span))next.Span=Math.Clamp(o.span,28,map.ExtentMetres);
@@ -300,9 +305,9 @@ public sealed partial class CountyController : IDisposable
     const string PreviousPrefix="Previous: ", DamagedPrefix="Unreadable: ";
     void RefreshSaves()
     {
-        var items=Imports(true).Concat(saves.List()).Concat(Imports(false)).Take(4096).ToArray();
+        var items=Imports(true).Concat(saves.List().Concat(Imports(false)).OrderByDescending(v=>v.Saved)).Take(4096).ToArray();
         saveNames=items.Select(v=>(v.Unreadable?DamagedPrefix:v.Backup?PreviousPrefix:"")+v.Name).ToArray();
-        saveDetails=items.Select(v=>v.Unreadable?v.Details:$"{v.Saved.ToLocalTime():MMM d, yyyy   HH:mm}   /   {v.Details}").ToArray();
+        saveDetails=items.Select(v=>v.Unreadable?v.Details:$"{v.Saved.ToLocalTime():MMM d, yyyy   HH:mm:ss}   /   {v.Details}").ToArray();
     }
 
     static bool IsQuick(string name)=>string.IsNullOrWhiteSpace(name)||
@@ -322,14 +327,16 @@ public sealed partial class CountyController : IDisposable
         bool quick=IsQuick(o.name);
         var target=quick?null:Slot(o.name);
         string name=quick?"Quicksave":o.name.Trim();
-        WriteArchive(saves,name,target,quick,o.layers);
+        WriteArchive(saves,name,target,quick,o.layers,o.speed,o.resumeSpeed);
         RefreshSaves();
         r.status="Saved "+name;
     }
 
-    void WriteArchive(GameSaves destination,string name,GameSaves.Entry target=null,bool quick=false,string layers="")
+    void WriteArchive(GameSaves destination,string name,GameSaves.Entry target=null,bool quick=false,string layers="",
+        int speed=0,int resumeSpeed=1)
     {
-        var state=new GameState{seconds=game.Seconds,speed=0,focusX=game.Focus.X,focusZ=game.Focus.Z,
+        Require(speed is 0 or 1 or 3 or 5 or 10 && resumeSpeed is 1 or 3 or 5 or 10,"Invalid simulation speed.");
+        var state=new GameState{starterMarket=game.Starter,seconds=game.Seconds,speed=speed,resumeSpeed=resumeSpeed,focusX=game.Focus.X,focusZ=game.Focus.Z,
             range=(float)game.Span,heading=(float)game.Yaw,pitch=(float)game.Pitch};
         SaveLayers(state,layers);
         Session.CloseStroke();
@@ -352,13 +359,19 @@ public sealed partial class CountyController : IDisposable
             o.name.StartsWith(PreviousPrefix)?saves.List().FirstOrDefault(v=>v.Backup&&!v.Unreadable&&PreviousPrefix+v.Name==o.name):Slot(o.name);
         Require(slot!=null,"No matching save found.");
         var file=importing?saves.ReadUnity(slot,game?.Map):saves.Read(slot,game?.Map);
-        var next=new County(new TerrainMap(manualRoadsOnly:true),slot.Name);
+        // All files are validated above. Retain the live session while hosting:
+        // TerrainSession.LoadSave publishes a full reset to every connected peer.
+        bool hosting=game?.Session.IsHost==true;
+        var next=hosting?game:new County(new TerrainMap(manualRoadsOnly:true),slot.Name);
         try
         {
             next.Session.LoadSave(file);
             r.layers=o.layers=LoadLayers(file.game);
             next.Seconds=file.game.seconds;
-            next.Session.Clock.Restore(next.Seconds,0);
+            r.speed=file.game.speed;
+            r.resumeSpeed=file.game.resumeSpeed;
+            next.Name=slot.Name;
+            next.Starter=file.game.starterMarket;
             next.Focus=new MapPoint(file.game.focusX,file.game.focusZ);
             // Unity stores eye-to-focus distance and clockwise degrees from
             // north. Unreal stores the sampled tile width and yaw from east.
@@ -366,8 +379,14 @@ public sealed partial class CountyController : IDisposable
             next.Yaw=importing?(file.game.heading-90f)%360f:file.game.heading;
             next.Pitch=file.game.pitch;
         }
-        catch {next.Dispose();throw;}
-        Replace(next);
+        catch {if(!hosting)next.Dispose();throw;}
+        if(hosting)
+        {
+            lastDetail="";
+            inspection=null;
+            next.Message=null;
+        }
+        else Replace(next);
         r.status=importing?"Imported read-only. Save under a new name.":"Loaded "+slot.Name;
     }
 

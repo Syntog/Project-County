@@ -1,5 +1,4 @@
 #include "CountyGame.h"
-#include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Misc/ConfigCacheIni.h"
@@ -11,8 +10,11 @@ namespace
         // Preserve the window mode and monitor resolution.
         if(auto* Settings=UGameUserSettings::GetGameUserSettings())
         {
-            static constexpr int32 Levels[]={0,2,3};
+            // Unity offers six steps. Keep Low cheaper than Medium within UE's
+            // second preset, and reserve the cinematic preset for Ultra.
+            static constexpr int32 Levels[]={0,1,1,2,3,4};
             Settings->SetOverallScalabilityLevel(Levels[Index]);
+            if(Index==1){Settings->SetShadowQuality(0);Settings->SetFoliageQuality(0);}
             Settings->ApplyNonResolutionSettings();
             if(Save)Settings->SaveSettings();
         }
@@ -21,11 +23,12 @@ namespace
 
 void ACountyHUD::SetQuality(int32 Preset)
 {
-    DetailPreset=FMath::Clamp(Preset,0,2);
-    ApplyGraphics(DetailPreset,!bTest);
+    GraphicsLevel=FMath::Clamp(Preset,0,5);
+    DetailPreset=GraphicsLevel/2;
+    ApplyGraphics(GraphicsLevel,!bTest);
     if(!bTest)
     {
-        GConfig->SetInt(TEXT("County"),TEXT("Quality"),DetailPreset,GGameUserSettingsIni);
+        GConfig->SetInt(TEXT("County"),TEXT("GraphicsLevel"),GraphicsLevel,GGameUserSettingsIni);
         GConfig->Flush(false,GGameUserSettingsIni);
     }
     if(bReady)
@@ -41,13 +44,8 @@ void ACountyHUD::TitleScreen()
     if(!bTitleQualityLoaded&&bReady&&!bTest)
     {
         bTitleQualityLoaded=true;
-        int32 Saved=1;
-        if(GConfig->GetInt(TEXT("County"),TEXT("Quality"),Saved,GGameUserSettingsIni))
-        {
-            DetailPreset=FMath::Clamp(Saved,0,2);
-            ApplyGraphics(DetailPreset,false);
-            Landscape.SetDetail(DetailPreset==0?1024:2048,County);
-        }
+        ApplyGraphics(GraphicsLevel,false);
+        Landscape.SetDetail(DetailPreset==0?1024:2048,County);
     }
     const auto White=FLinearColor::White;
     const auto Ink=FLinearColor::FromSRGBColor(FColor(20,23,28));
@@ -81,24 +79,24 @@ void ACountyHUD::TitleScreen()
         const float X=Left+Offset*Scale,W=Width*Scale,H=43*Scale;
         const bool Hot=Hover(X,Y,W,H)&&!bExitConfirm;
         Box(X,Y,W,H,Hot||Selected?Gold:Line);
-        float TW,TH;
-        GetTextSize(Caption,TW,TH,GEngine->GetLargeFont());
-        const float Size=FMath::Min(15*Scale,(W-12*Scale)*TH/FMath::Max(TW,1.f));
-        Label(Caption,X+(W-TW*Size/FMath::Max(TH,1.f))*.5f,Y+(H-Size)*.5f,Size,Hot||Selected?Ink:White);
+        const float Size=FMath::Min(13/Unit,17*Scale);
+        const float TW=TextWidth(Caption,Size,true);
+        Label(Caption,X+FMath::Max(3*Scale,(W-TW)*.5f),Y+(H-Size)*.5f,Size,Hot||Selected?Ink:White,W-6*Scale,true);
         if(!Hot||!bClick)return false;
         bClick=false;
         return true;
     };
-    static const TCHAR* const Levels[]={TEXT("Light"),TEXT("High"),TEXT("Ultra")};
+    static const TCHAR* const Levels[]={TEXT("Very Low"),TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Very High"),TEXT("Ultra")};
     if(bQuality)
     {
-        for(int32 I=0;I<3;++I)
-            if(Choice(Levels[I],187.5f*I,182.5f,I==DetailPreset))
+        constexpr float Step=750.f/7;
+        for(int32 I=0;I<6;++I)
+            if(Choice(Levels[I],Step*I,Step-5,I==GraphicsLevel))
             {
                 SetQuality(I);
                 bQuality=false;
             }
-        if(Choice(TEXT("Back"),562.5f,182.5f))bQuality=false;
+        if(Choice(TEXT("Back"),6*Step,Step-5))bQuality=false;
         return;
     }
     auto Launch=[&](const TCHAR* Kind)
@@ -119,9 +117,7 @@ void ACountyHUD::TitleScreen()
         bBackToTitle=true;
         OpenSaves(false);
     }
-    if(Choice(FString(TEXT("Graphics   /   "))+Levels[DetailPreset],570,180))bQuality=true;
-    if(Choice(TEXT("Cedar Works"),760,180))Launch(TEXT("starter"));
-    if(Choice(TEXT("Exit"),950,96))bExitConfirm=true;
+    if(Choice(FString(TEXT("Graphics  \u00b7  "))+Levels[GraphicsLevel],570,180))bQuality=true;
     if(!Link.Ready() || !bReady)
         Label(Link.Issue.IsEmpty()?TEXT("Preparing Cedar Works..."):Link.Issue,Left,Y+49*Scale,
             14*Scale,Gold,ScreenW-2*Left);

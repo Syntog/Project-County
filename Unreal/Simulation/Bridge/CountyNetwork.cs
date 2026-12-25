@@ -61,6 +61,7 @@ public sealed partial class CountyController
             return true;
         }
 
+        var previous=Map.BaseJurisdictions;
         Session.Pump();
         if(!Session.IsGuest)
         {
@@ -68,6 +69,14 @@ public sealed partial class CountyController
             result.ok=false;
             ReturnOffline();
             return true;
+        }
+        if(!ReferenceEquals(previous,Map.BaseJurisdictions)||!Session.Ready)
+        {
+            positioned=false;
+            inspection=null;
+            lastDetail="";
+            ClearPlan();
+            game.Focus=Map.StartingPoint;
         }
         if(!positioned&&Session.Ready)
         {

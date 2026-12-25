@@ -52,7 +52,7 @@ namespace CountyOverlayUI
         {4,TEXT("contours"),TEXT("Contour lines"),TEXT(""),{{0x515f44,TEXT("Elevation")},{0x354036,TEXT("Every fifth line")}}},
         {4,TEXT("fertility"),TEXT("Fertility"),TEXT("Select a site for a soil score out of 100."),
             {{0xb77442,TEXT("Low fertility")},{0x358441,TEXT("High fertility")}}},
-        {4,TEXT("survey"),TEXT("Land survey"),TEXT("Select a site to read elevation, slope, soil and drainage.")},
+        {4,TEXT("survey"),TEXT("Land survey  \u00b7  L"),TEXT("Select a site to read elevation, slope, soil and drainage.")},
         {5,TEXT("blocks"),TEXT("Block identification"),TEXT("Pastel fills identify closed road blocks."),
             {{0x54ff9c,TEXT("Junction")},{0xffd44f,TEXT("Near miss")}}},
         {5,TEXT("properties"),TEXT("Planned properties"),TEXT("Zoom to 12 km or closer for property outlines."),
@@ -102,7 +102,7 @@ void FCountyOverlays::Decode(const FString& Encoded)
     Encoded.ParseIntoArray(Ids,TEXT(","),true);
     for(const FString& Id:Ids)
         for(const auto& Item:CountyOverlayUI::Items)
-            if(Id==Item.Id){Active.AddUnique(Id);break;}
+            if(Id==Item.Id && Id!=TEXT("survey")){Active.AddUnique(Id);break;}
 }
 
 void ACountyHUD::OverlayTools()
@@ -111,8 +111,10 @@ void ACountyHUD::OverlayTools()
     static const auto Surface=Swatch(0x1c1f24),Well=Swatch(0x262a31),Line=Swatch(0x444950);
     static const auto Accent=Swatch(0xffbe40),Muted=Swatch(0xb9c2cc),TextColor=FLinearColor::White;
     constexpr int32 GroupsCount=UE_ARRAY_COUNT(Groups);
-    constexpr float Row=27.f,Top=44.f,Height=36.f,Width=334.f;
-    const float Right=ScreenW-12.f;
+    constexpr float Top=48.f,Height=36.f;
+    const float Width=Layers.Category==2?346.f:(Layers.Category==5||Layers.Category==7)?312.f:Layers.Category==3?286.f:244.f;
+    const float Right=ScreenW-16.f;
+    const bool Survey=bInspector && (SurveyPage==1 || SurveyPage==2);
     const float Step=FMath::Min(121.f,(ScreenW-24.f)/GroupsCount);
     const float Left=Right-Step*GroupsCount;
     auto Hit=[this](float X,float Y,float W,float H)
@@ -133,7 +135,7 @@ void ACountyHUD::OverlayTools()
     for(int32 I=0;I<GroupsCount;I++)
     {
         const float X=Left+Step*I;
-        bool bEnabled=false;
+        bool bEnabled=I==4 && Survey;
         for(const auto& Item:Items)
             if(Item.Group==I&&Layers.Active.Contains(Item.Id)){bEnabled=true;break;}
         if(Hit(X,Top,Step,Height))Layers.Category=Layers.Category==I?-1:I;
@@ -142,7 +144,7 @@ void ACountyHUD::OverlayTools()
         if(I)Box(X,Top+1,1,Height-2,Line);
         if(bSelected||Hover(X,Top,Step,Height))Box(X+1,Top+1,Step-1,Height-2,bSelected?Accent:Well);
         Icon(Groups[I].Glyph,X+8,Top+10,16,bSelected?Surface:Muted);
-        Label(Groups[I].Name,X+30,Top+10,13,Tint,Step-43);
+        Label(Groups[I].Name,X+30,Top+10,13,Tint,Step-39,true);
         if(bEnabled)Box(X+Step-10,Top+16,5,5,bSelected?Surface:Accent);
     }
     if(Layers.Category<0||Layers.Category>=GroupsCount)return;
@@ -168,13 +170,15 @@ void ACountyHUD::OverlayTools()
         PhasePoint=Point;NextPhaseRead=Elapsed+.15;Action(TEXT("phasehover"));
     }
     const bool ReadPointer=Follow && !PhaseReading.IsEmpty();
-    const bool bReading=ReadPointer || (Legend && Last==Layers.Count()-1 && Overlay.IsEmpty() && !County.Detail.IsEmpty());
+    const bool bReading=ReadPointer || (Legend && SurveyPin.IsSet() && Last==Layers.Count()-1 && Overlay.IsEmpty() && !County.Detail.IsEmpty());
     const float LegendHeight=!Legend?36.f:!Layers.bLegend?32.f:
         66.f+19.f*((Entries+1)/2)+(bReading?53.f:0.f);
+    const float Available=ScreenH-MiniWidth()-36-Y-67-LegendHeight;
+    const float Row=FMath::Clamp(Available/FMath::Max(1,Rows),24.f,30.f);
     const float Total=33.f+Rows*Row+LegendHeight+34.f;
     Frame(X,Y,Width,Total);
     Box(X+1,Y+1,Width-2,31,Well);
-    Label(Groups[Layers.Category].Title,X+13,Y+9,13,Accent);
+    Label(Groups[Layers.Category].Title,X+13,Y+9,13,Accent,Width-46,true);
     if(Hover(Right-32,Y+2,28,28))Box(Right-32,Y+2,28,28,Line);
     Icon(TEXT("close"),Right-25,Y+9,14,TextColor);
     if(Hit(Right-32,Y+2,28,28)){Layers.Category=-1;return;}
@@ -182,17 +186,23 @@ void ACountyHUD::OverlayTools()
     for(const auto& Item:Items)
     {
         if(Item.Group!=Layers.Category)continue;
-        const bool bActive=Layers.Active.Contains(Item.Id);
+        const bool IsSurvey=FCString::Strcmp(Item.Id,TEXT("survey"))==0;
+        const bool bActive=IsSurvey?Survey:Layers.Active.Contains(Item.Id);
         if(Hover(X,Cursor,Width,Row))Box(X+1,Cursor,Width-2,Row,Well);
         Box(X+1,Cursor,Width-2,1,Line);
         if(Item.Key[0].Name)Box(X+13,Cursor+12,14,4,Swatch(Item.Key[0].RGB));
-        Label(Item.Name,X+35,Cursor+6,13,TextColor,Width-72);
+        Label(Item.Name,X+35,Cursor+(Row-15)*.5f,13,TextColor,Width-68);
         Box(Right-28,Cursor+7,14,14,bActive?Accent:Muted);
         if(bActive)Icon(TEXT("check"),Right-27,Cursor+8,12,Surface);
         else Box(Right-27,Cursor+8,12,12,Surface);
         if(Hit(X,Cursor,Width,Row))
         {
-            if(bActive)Layers.Active.Remove(FString(Item.Id));
+            if(IsSurvey)
+            {
+                ChooseTray(-1);
+                if(!Survey){bInspector=true;SurveyPage=1;Overlay=TEXT("agriculture");}
+            }
+            else if(bActive)Layers.Active.Remove(FString(Item.Id));
             else Layers.Active.Add(FString(Item.Id));
             bView=true;
             return;
@@ -201,7 +211,7 @@ void ACountyHUD::OverlayTools()
     }
     Box(X+1,Cursor,Width-2,1,Line);
     if(!Legend)
-        Label(TEXT("Choose one or more layers to inspect the map."),X+13,Cursor+10,12,Muted,Width-26);
+        Label(TEXT("Choose layers to inspect the map."),X+13,Cursor+10,12,Muted,Width-26);
     else
     {
         Icon(Layers.bLegend?TEXT("arrowUp"):TEXT("arrowDown"),X+13,Cursor+9,14,Accent);
@@ -231,9 +241,9 @@ void ACountyHUD::OverlayTools()
         {
             for(int32 I=0;I<Entries;I++)
             {
-                const float KX=X+14+(I%2)*154,KY=Cursor+(I/2)*19;
+                const float KX=X+14+(I%2)*(Width-22)*.5f,KY=Cursor+(I/2)*19;
                 Box(KX,KY+3,10,10,Swatch(Legend->Key[I].RGB));
-                Label(Legend->Key[I].Name,KX+17,KY+1,12,TextColor,135);
+                Label(Legend->Key[I].Name,KX+17,KY+1,12,TextColor,(Width-22)*.5f-18);
             }
             Cursor+=19*((Entries+1)/2);
             FString Hint=Legend->Hint;
@@ -250,7 +260,12 @@ void ACountyHUD::OverlayTools()
     const float Footer=Y+Total-34;
     Box(X+1,Footer,Width-2,1,Line);
     if(Hover(X,Footer+1,Width,32))Box(X+1,Footer+1,Width-2,32,Well);
-    Label(TEXT("Clear all overlays"),X+13,Footer+9,13,Layers.Count()?Accent:Muted);
-    Label(FString::Printf(TEXT("%d active"),Layers.Count()),Right-74,Footer+9,12,Muted,65);
-    if(Hit(X,Footer+1,Width,32)){Layers.Active.Reset();Overlay.Reset();SurveyPage=0;bView=true;}
+    const FString Clear=TEXT("Clear all overlays");
+    Label(Clear,X+(Width-TextWidth(Clear,12,true))*.5f,Footer+9,12,Layers.Count()||Survey?Accent:Muted,Width-4,true);
+    if(Hit(X,Footer+1,Width,32))
+    {
+        if(Survey)ChooseTray(-1);
+        Layers.Active.Reset();Overlay.Reset();SurveyPage=0;bView=true;
+    }
+
 }
