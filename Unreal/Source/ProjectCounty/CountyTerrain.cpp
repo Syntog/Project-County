@@ -78,10 +78,14 @@ void ACountyHUD::TerrainSettings()
         const FString Path=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("Counties/Landscapes"));
         if(IFileManager::Get().MakeDirectory(*Path,true))FPlatformProcess::ExploreFolder(*Path);
     }
-    if(County.Seed==AlpineRecipe())
+    if(County.Seed==AlpineRecipe() || InNarrows())
     {
         if(Button(TEXT("Back"),26,498,83,32))bViewSettings=false;
-        if(Button(TEXT("Next overlook"),114,498,157,32))AlpineVista(VistaIndex+1);
+        if(Button(TEXT("Next overlook"),114,498,157,32))
+        {
+            if(InNarrows())CrossingVista(VistaIndex+1);
+            else AlpineVista(VistaIndex+1);
+        }
     }
     else if(Button(TEXT("Back to terrain tools"),26,498,245,32))bViewSettings=false;
 }

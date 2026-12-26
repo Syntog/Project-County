@@ -21,6 +21,11 @@ void Highway(const FCountyShape& S)
     // Yaw marks junction interiors (1), crosswalk ends (2,4) and cul-de-sacs (8).
     const int32 Flags=River ? 0 : FMath::RoundToInt(S.Yaw);
     const bool Crossing=(Flags&1)!=0;
+    const bool Access=(Flags&64)!=0,Approach=(Flags&128)!=0;
+    const double Grading=River || Access?0.:Bridge || (Approach && F.Span<5200.)?1.:
+        FMath::Clamp(FMath::Min((12.-Step)/6.,(5200.-F.Span)/2100.),0.,1.);
+    const double Median=Kind==0?6.:(Kind==8?1.8288:0.);
+    FGeometry* Surface=Gravel?Loose:Hard;
     const double Walk=Urban && Detail ? 5.*.3048 : 0.;
     const double Paved=W-Walk;
     const int32 Asphalt=Gravel ? 0xa48e70 : 0x41464a;
@@ -28,7 +33,12 @@ void Highway(const FCountyShape& S)
 
     // Neighbouring stations share the bisector of their edge normals. This
     // keeps the curb continuous without overlapping rectangles on curves.
-    auto EdgeAxis=[&](int32 Delta)
+    // Bring the crown to zero at flat deck seats and intersections. Gravel
+    // stops just below asphalt where two surveyed surfaces share a junction.
+    const double BaseFall=Bridge || Tunnel || Crossing?0.:(Gravel?.035:.02);
+    double FallA=BaseFall,FallB=BaseFall;
+    double RecessA=Gravel && Crossing?.06:0.,RecessB=RecessA;
+    auto EdgeAxis=[&](int32 Delta,double& Fall,double& Recess)
     {
         const int32 Other=int32(&S-F.Shapes.GetData())+Delta;
         if(River || !F.Shapes.IsValidIndex(Other))return Across;
@@ -36,18 +46,30 @@ void Highway(const FCountyShape& S)
         if(Next.Width!=S.Width || Next.Depth!=S.Depth)return Across;
         if(Delta>0 ? (Next.Height<=0. || Next.X!=S.X2 || Next.Y!=S.Y2)
                    : (S.Height<=0. || Next.X2!=S.X || Next.Y2!=S.Y))return Across;
+        if(Next.Type==TEXT("bridge") || Next.Type==TEXT("tunnel") || (int32(Next.Yaw)&1))Fall=0.;
+        if(Gravel && (int32(Next.Yaw)&1))Recess=.06;
         const Vec Dir=Vec(Next.X2-Next.X,Next.Y2-Next.Y,0).GetSafeNormal2D();
         const double Cos=Forward.Dot(Dir);
         return Cos>.45 ? (Across+Vec(-Dir.Y,Dir.X,0))/(1.+Cos) : Across;
     };
-    const Vec LeftAxis=EdgeAxis(-1),RightAxis=EdgeAxis(1);
+    const Vec LeftAxis=EdgeAxis(-1,FallA,RecessA),RightAxis=EdgeAxis(1,FallB,RecessB);
+    if(Bridge || Tunnel)RoadStructure(S,Start,End,LeftAxis,RightAxis,W,Raise,Flags);
+    if(Tunnel)return;
     auto Point=[&](double Along,double Offset,double Lift)
     {
         // Crossing stripes can extend beyond a short station at a portal.
         // Continue along its tangent, never extrapolate the bend normal.
         const double T=FMath::Clamp(Along/Len,0.,1.);
         Vec P=FMath::Lerp(Start,End,T)+Forward*(Along-T*Len)+FMath::Lerp(LeftAxis,RightAxis,T)*Offset;
-        if(!Bridge && !River)P.Z=GroundAt(P);
+        if(!River)
+        {
+            // Share one design elevation across the section. Normal crossfall
+            // drains to the shoulders. A bridge keeps the rail-seat elevation.
+            const double Crown=FMath::Lerp(FallA,FallB,T);
+            const double Fall=FMath::Max(0.,FMath::Abs(Offset)-Median)*Crown;
+            const double Design=P.Z-Fall-FMath::Lerp(RecessA,RecessB,T);
+            P.Z=Grading>=1.?Design:FMath::Lerp(GroundAt(P),Design,Grading);
+        }
         P.Z+=Raise+Lift;
         return P;
     };
@@ -56,16 +78,10 @@ void Highway(const FCountyShape& S)
     for(int32 I=0;I<Parts;++I)
     {
         const double L=Len*I/Parts,R=Len*(I+1)/Parts;
-        if(Tunnel)
-        {
-            if((FMath::FloorToInt((S.Height+L)/8.)&1)==0)
-                G.Quad(Point(L,-W*.42,.05),Point(R,-W*.42,.05),Point(R,W*.42,.05),Point(L,W*.42,.05),Paint(0x9c8570));
-            continue;
-        }
         if(!Detail)
         {
             G.Quad(Point(L,-W,0.),Point(R,-W,0.),Point(R,W,0.),Point(L,W,0.),Paint(River?0x438a93:Asphalt));
-            if(!Bridge)continue;
+            continue;
         }
         else
         {
@@ -74,7 +90,12 @@ void Highway(const FCountyShape& S)
             const Vec A[3]={Point(L,-Paved,0),Point(L,0,0),Point(L,Paved,0)};
             const Vec B[3]={Point(R,-Paved,0),Point(R,0,0),Point(R,Paved,0)};
             for(int32 Lane=0;Lane<2;++Lane)
-                G.Quad(A[Lane],B[Lane],B[Lane+1],A[Lane+1],Paint(Asphalt));
+            {
+                if(Surface && Surface->Count()<125000)
+                    Pavement::Strip(*Surface,A[Lane],B[Lane],B[Lane+1],A[Lane+1],
+                        S.Height+L,R-L,Paved*(Lane-1),Paved*Lane,Gravel);
+                else G.Quad(A[Lane],B[Lane],B[Lane+1],A[Lane+1],Paint(Asphalt));
+            }
             auto Deck=[&](double U,double Offset,double Lift)
             {
                 const int32 Lane=Offset<0.?0:1;
@@ -97,7 +118,6 @@ void Highway(const FCountyShape& S)
             };
             if(!Crossing)
             {
-                const double Median=Kind==0?6.:(Kind==8?1.8288:0.);
                 const double Shoulder=Kind==0?3.048:(Kind==8||Kind==1?1.2192:(Kind==7?.9144:0.));
                 if(Divided)Band(L,R,-Median,Median,0x708052,.026);
                 for(int32 Sign:{-1,1})
@@ -126,22 +146,52 @@ void Highway(const FCountyShape& S)
                             G.Quad(OuterB,OuterA,OuterA-Vec(0,0,.38),OuterB-Vec(0,0,.38),Paint(0x756f64));
                         }
                     }
-                    else if(!Bridge && Kind!=6)
+                    else if(!Bridge)
                     {
-                        const double Edge=W+(Gravel?.38:.6);
-                        const Vec OuterA=Point(L,Edge*Side,-.03),OuterB=Point(R,Edge*Side,-.03);
-                        const auto Tint=Paint(Gravel?0x8a785a:0x726e65);
-                        if(Sign>0)G.Quad(InnerA,InnerB,OuterB,OuterA,Tint);
-                        else G.Quad(OuterA,OuterB,InnerB,InnerA,Tint);
+                        // A compacted apron meets the actual terrain samples,
+                        // with a second crushed-stone slope into the cut/fill.
+                        const double Lip=W+(Gravel?.23:.34),Toe=Lip+(Gravel?.48:1.08);
+                        auto Foot=[&](double U)
+                        {
+                            Vec V=Point(U,Toe*Side,0.);
+                            V.Z=GroundAt(V)-.035;
+                            return V;
+                        };
+                        const Vec LipA=Point(L,Lip*Side,-.07),LipB=Point(R,Lip*Side,-.07);
+                        const Vec FootA=Foot(L),FootB=Foot(R);
+                        auto Slope=[&](Vec P,Vec Q,Vec U,Vec V,FColor Tint)
+                        {
+                            if(Sign>0)G.Quad(P,Q,V,U,Tint);
+                            else G.Quad(U,V,Q,P,Tint);
+                        };
+                        Slope(InnerA,InnerB,LipA,LipB,Paint(Gravel?0x957c59:0x736e65));
+                        const bool Cut=FootA.Z>InnerA.Z || FootB.Z>InnerB.Z;
+                        Slope(LipA,LipB,FootA,FootB,Paint(Cut?0x827463:0x908465,.92+.073*FMath::Sin((S.Height+L)*.51)));
+                        if(Near && !Access && (Shoulder>0. || Gravel))
+                        {
+                            // Reflectors remain fixed to surveyed distances through changing LOD.
+                            constexpr double Pitch=25.;
+                            const double At=Pitch*FMath::CeilToDouble((S.Height+L)/Pitch)-S.Height;
+                            if(At<R)
+                            {
+                                Vec Base=Point(At,Side*Lip,0.);
+                                const double Yaw=FMath::RadiansToDegrees(FMath::Atan2(Forward.Y,Forward.X));
+                                FSite Post(G,Base,Yaw);
+                                Post.Box(0,0,-.47,.09,.125,1.20,0xd3cfc0);
+                                Post.Box(0,0,.73,.094,.132,.19,0x282d30);
+                                Post.Box(0,0,.78,.105,.093,.07,Sign<0?0xffc84b:0xf7f3de);
+                                Post.Box(0,0,.92,.09,.125,.075,0xd3cfc0);
+                            }
+                        }
                     }
-                    if(Near && !Divided && Kind!=2 && W>2.5)
+                    if(Near && !Divided && Kind!=2 && W>2.5 && !Access)
                     {
                         // Slight changes in aggregate tone along the wheel paths.
                         const double Centre=(Paved-Shoulder)*.5;
                         for(double Delta:{-.72,.72})
                         {
                             const double Track=Side*(Centre+Delta);
-                            Band(L,R,Track-.17,Track+.17,Gravel?0xb59e7b:0x3a3e42,.016);
+                            Band(L,R,Track-.14,Track+.14,Gravel?0xb29c77:0x404447,.016);
                         }
                     }
                     if(Shoulder>0.)
@@ -169,34 +219,6 @@ void Highway(const FCountyShape& S)
                     Band(L,R,.055,.19,Yellow);
                 }
                 if(Kind==5)Dashes(0.,0xc8ad70);
-            }
-        }
-        if(Bridge)
-        {
-            for(double Sign:{-1.,1.})
-            {
-                const double Edge=W*Sign;
-                Vec From=Point(L,Edge,-1.25),To=Point(R,Edge,-1.25);
-                if(Sign>0)Swap(From,To);
-                const Vec Rise(0,0,1.95);
-                G.Quad(From,To,To+Rise,From+Rise,Paint(0x8e8c84));
-                if(Detail)
-                {
-                    G.Quad(Point(L,Edge-.18,.7),Point(R,Edge-.18,.7),
-                           Point(R,Edge+.18,.7),Point(L,Edge+.18,.7),Paint(0xbcbab3));
-                    G.Quad(To+Vec(0,0,1.24),From+Vec(0,0,1.24),From+Rise,To+Rise,Paint(0xa7a69f));
-                }
-            }
-            for(double U=32.*FMath::CeilToDouble((S.Height+L)/32.)-S.Height;U<R;U+=32.)
-            {
-                const Vec Mid=Point(U,0.,0.);
-                const double Bottom=GroundAt(Mid)-.7;
-                if(Mid.Z>Bottom+1.5)
-                {
-                    FSite Pier(G,Vec(Mid.X,Mid.Y,Bottom),FMath::RadiansToDegrees(FMath::Atan2(Forward.Y,Forward.X)));
-                    Pier.Box(0,0,0,1.7,W*1.24,Mid.Z-Bottom-.45,0x968f82);
-                    Pier.Box(0,0,Mid.Z-Bottom-1.1,2.45,W*1.95,1.,0xaaa598);
-                }
             }
         }
         if(G.Count()>=MaxFeatureVertices)return;
@@ -228,7 +250,7 @@ void Highway(const FCountyShape& S)
         auto Rim=[&](double Angle,double Distance,double Lift)
         {
             Vec P=End+(Forward*FMath::Cos(Angle)+Across*FMath::Sin(Angle))*Distance;
-            P.Z=GroundAt(P)+Raise+Lift;
+            P.Z=FMath::Lerp(GroundAt(P),End.Z,Grading)+Raise+Lift;
             return P;
         };
         constexpr int32 N=32;

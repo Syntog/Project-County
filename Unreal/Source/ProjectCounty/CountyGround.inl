@@ -52,7 +52,7 @@ namespace GroundDetail
 
     // CPU mip chains allow grazing views to use anisotropic filtering. Never
     // keep a reference to CPU image storage on the rendering thread.
-    UTexture2D* Texture(TArray<FColor>& Pixels,int32 Size,bool Normal,UTexture2D* Existing=nullptr)
+    UTexture2D* Texture(TArray<FColor>& Pixels,int32 Size,bool Normal,UTexture2D* Existing=nullptr,bool Wrap=false)
     {
         const bool Reuse=Existing && Existing->GetSizeX()==Size && Existing->GetSizeY()==Size &&
             Existing->NeverStream && !Existing->IsCurrentlyVirtualTextured() &&
@@ -65,7 +65,7 @@ namespace GroundDetail
             Tile->NeverStream=true;
             Tile->LODGroup=Normal?TEXTUREGROUP_WorldNormalMap:TEXTUREGROUP_World;
             Tile->Filter=TF_Trilinear;
-            Tile->AddressX=TA_Clamp; Tile->AddressY=TA_Clamp;
+            Tile->AddressX=Wrap?TA_Wrap:TA_Clamp; Tile->AddressY=Wrap?TA_Wrap:TA_Clamp;
         }
         auto& Mips=Tile->GetPlatformData()->Mips;
         for(int32 Side=Size,Level=0;Side>0;Side/=2,Level++)
@@ -83,7 +83,7 @@ namespace GroundDetail
                         return uint8((P[0]+P[4]+P[4*Width]+P[4*Width+4]+2)/4);
                     };
                     const uint8 B=Average(0),G=Average(1),R=Average(2);
-                    Pixels[Y*Side+X]=FColor(R,G,B,255);
+                    Pixels[Y*Side+X]=FColor(R,G,B,Wrap?Average(3):255);
                 }
                 if(!Reuse)
                 {

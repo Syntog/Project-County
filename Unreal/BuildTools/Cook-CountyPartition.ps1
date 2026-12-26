@@ -137,6 +137,10 @@ try {
         Invoke-CountyEditorStep 'Material' @('-run=CountySurface','-NullRHI')
     }
     Assert-CountyPackage $surface
+    if(!(Test-Path -LiteralPath "$base\Content\CountyPavement.uasset")){
+        Invoke-CountyEditorStep 'Pavement' @('-run=CountySurface','-RoadSurface','-NullRHI')
+    }
+    Assert-CountyPackage "$base\Content\CountyPavement.uasset"
     if(!$imported){
         Invoke-CountyEditorStep 'Import' @('-run=CountyLandscapeImport','-CountyShipping',
             ('-CountySource="{0}"' -f $source),'-AllowCommandletRendering','-RenderOffscreen','-d3d12')
@@ -148,6 +152,7 @@ try {
         '-Map=/Engine/Maps/Entry+/Game/County/AlpinePass',('-CookDir="{0}\Content"' -f $base),
         ('-OutputDir="{0}\[Platform]"' -f $run),'-SkipZenStore','-unversioned','-CrashForUAT')
     $count=Confirm-CountyPartitionCook "$run\Windows"
+    Assert-CountyPackage "$run\Windows\ProjectCounty\Content\CountyPavement.uasset" -Cooked
     Set-Content -LiteralPath "$run\partition.txt" -Value @('/Game/County/AlpinePass',"cells=$count") -Encoding Ascii
     Set-Content -LiteralPath "$run\success.txt" -Value $id -Encoding Ascii
     Write-Host "SUCCESS - Verified Windows partition cook in $run\Windows"

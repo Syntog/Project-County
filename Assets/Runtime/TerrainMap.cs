@@ -21,7 +21,7 @@ namespace ProjectCounty.Foundation
         public double seconds,focusX,focusZ;
         public int speed,resumeSpeed=1;
 #if COUNTY_UNREAL
-        public bool starterMarket;
+        public bool starterMarket,graniteNarrows;
 #endif
         public float range,heading,pitch;
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
@@ -127,6 +127,11 @@ namespace ProjectCounty.Foundation
         public LandConversion ConversionPolicy=>World?.Recipe.conversion??LandConversion.Organic;
         public bool AutomaticFarmsEnabled {get;internal set;}
         internal bool ManualRoadsOnly {get;set;}
+#if COUNTY_UNREAL
+        // Identifies the sculpted Cedar Coast preset independently of the slot
+        // name, including after the player removes all eight starting roads.
+        internal bool GraniteNarrows {get;set;}
+#endif
         internal bool StarterRoadsInitialized {get;set;}
         public JurisdictionMap Jurisdictions {get;private set;}
         internal JurisdictionMap BaseJurisdictions {get;private set;}
@@ -701,6 +706,9 @@ namespace ProjectCounty.Foundation
         {
             if(file?.validatedJurisdictions==null)throw new InvalidDataException("The map save was not validated.");
             SetWorld(file.validatedWorld);
+#if COUNTY_UNREAL
+            GraniteNarrows=!IsProcedural&&file.game?.graniteNarrows==true;
+#endif
             active=null;
             undo.Clear();redo.Clear();edits.Clear();
             foreach(var sample in file.samples)edits.Add(Key(sample.x,sample.z),sample.height);

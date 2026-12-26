@@ -7,9 +7,9 @@
 namespace
 {
     const TCHAR* const Codes[]={TEXT("starter"),TEXT("classic"),TEXT("CO"),TEXT("PL"),TEXT("MT"),
-        TEXT("RH"),TEXT("GL"),TEXT("RV"),TEXT("AR"),TEXT("MX"),TEXT("alpine")};
+        TEXT("RH"),TEXT("GL"),TEXT("RV"),TEXT("AR"),TEXT("MX"),TEXT("alpine"),TEXT("crossing")};
     const TCHAR* const Names[]={TEXT("Cedar Works"),TEXT("Classic"),TEXT("Coastal"),TEXT("Plains"),TEXT("Mountains"),
-        TEXT("Rolling hills"),TEXT("Great Lakes"),TEXT("River valley"),TEXT("Archipelago"),TEXT("Mixed"),TEXT("Alpine Pass")};
+        TEXT("Rolling hills"),TEXT("Great Lakes"),TEXT("River valley"),TEXT("Archipelago"),TEXT("Mixed"),TEXT("Alpine Pass"),TEXT("Granite Narrows")};
     const TCHAR* const Tuners[]={TEXT("Rivers"),TEXT("Lakes"),TEXT("Hills"),TEXT("Ocean"),TEXT("Relief"),
         TEXT("Ruggedness"),TEXT("Erosion"),TEXT("Moisture"),TEXT("Forest cover"),TEXT("Wetlands"),TEXT("Coast complexity")};
     bool Digits(const FString& Value)
@@ -23,7 +23,7 @@ namespace
 
 FString FCountyDraft::Code() const
 {
-    if(Preset<2)return Codes[Preset];
+    if(Preset<2 || Preset==11)return Codes[Preset];
     if(!Legacy.IsEmpty())return Legacy;
     FString Result=FString::Printf(TEXT("PCW20-%s-%06d"),Codes[Preset],FCString::Atoi(*Seed));
     auto Amount=[&](int32 Index){return (Index==3||Index==10)&&!Coastal()?50:Factors[Index];};
@@ -44,11 +44,18 @@ FString FCountyDraft::Code() const
 bool FCountyDraft::Read(const FString& Value)
 {
     const FString Raw=Value.TrimStartAndEnd().ToUpper();
+    for(int32 Fixed:{0,1,11})
+    {
+        if(!Raw.Equals(Codes[Fixed],ESearchCase::IgnoreCase))continue;
+        *this=FCountyDraft();
+        Preset=Fixed;
+        return true;
+    }
     if(Digits(Raw)&&Raw.Len()<=6)
     {
         Seed=FString::Printf(TEXT("%06d"),FCString::Atoi(*Raw));
         Legacy.Empty();
-        if(Preset<2||Preset==10)Preset=2;
+        if(Preset<2||Preset>=10)Preset=2;
         return true;
     }
     TArray<FString> Parts;
@@ -314,7 +321,7 @@ void ACountyHUD::WorldSetup()
             UI.ProgressText=TEXT("Checking settlements and river crossings.");
             return;
         }
-        const bool Custom=UI.bStart&&D.Preset!=0;
+        const bool Custom=UI.bStart&&D.Preset!=0&&D.Preset!=11;
         Action(TEXT("new"),D.Preset==10&&Custom?TEXT("MT"):Codes[D.Preset]);
         if(Queue.IsEmpty()||Queue.Last().Action!=TEXT("new")){Tell(TEXT("Wait for the current request."));return;}
         auto& Request=Queue.Last();
@@ -420,7 +427,7 @@ void ACountyHUD::WorldSetup()
     };
     Icon(TEXT("crest"),L,19,38,Accent);
     Label(TEXT("New world"),L+50,16,24,Paper,W-50,true);
-    const float Miles=UI.Current?UI.Current->Extent/1609.344:(D.Preset<2?1000.f:500.f);
+    const float Miles=UI.Current?UI.Current->Extent/1609.344:(D.Preset<2||D.Preset==11?1000.f:500.f);
     Label(FString::Printf(TEXT("%.0f x %.0f miles"),Miles,Miles),L+50,43,15,Muted);
     if(LinkButton(UI.bPresets?TEXT("Close"):TEXT("Presets"),L+W,17,64))UI.bPresets=!UI.bPresets;
     float Y=77+Gap;
@@ -473,8 +480,8 @@ void ACountyHUD::WorldSetup()
     if(UI.bPresets)
     {
         Section(TEXT("QUICK START"),L,Y,W);
-        const int32 Presets[]={0,1,10};
-        for(int32 I=0;I<3;++I)
+        const int32 Presets[]={0,1,10,11};
+        for(int32 I=0;I<UE_ARRAY_COUNT(Presets);++I)
         {
             const int32 Id=Presets[I];
             if(PressButton(Names[Id],L,Y+33+I*42,W,36,D.Preset==Id))
@@ -483,7 +490,7 @@ void ACountyHUD::WorldSetup()
                 D.Preset=Id;UI.Text=D.Seed;UI.Entry=0;UI.bPresets=UI.bAdvanced=false;Changed();Fit();
             }
         }
-        Paragraph(TEXT("Cedar Works includes a starter market. Classic opens Cedar Coast. Alpine Pass opens above a mountain river."),L,Y+168,W,5,14);
+        Paragraph(TEXT("Explore the bridge, twin tunnel entrances and mountain highway in Granite Narrows."),L,Y+211,W,5,14);
     }
     else
     {
@@ -569,7 +576,9 @@ void ACountyHUD::WorldSetup()
     else
     {
         Label(Names[D.Preset],L,Y+34,17,Warm,W,true);
-        Label(TEXT("Choose a landscape to edit its recipe."),L,Y+66,14,Muted,W);
+        if(D.Preset==11)
+            Paragraph(TEXT("Start above the bridge. Use Next overlook to visit the tunnel and winding roads."),L,Y+63,W,4,14);
+        else Label(TEXT("Choose a landscape to edit its recipe."),L,Y+66,14,Muted,W);
     }
     Label(TEXT("World overview"),R,17,22,Paper,RW-36,true);
     Label(FText::AsNumber(FMath::RoundToInt(Miles*Miles)).ToString()+TEXT(" sq mi total"),R,43,15,Muted);
@@ -596,7 +605,7 @@ void ACountyHUD::WorldSetup()
         Fact(TEXT("Lakes and rivers"),FString::Printf(TEXT("%.1f%%"),100*Fresh),Water);
         Y+=5;
         Fact(TEXT("Highest peak"),FText::AsNumber(FMath::RoundToInt(Survey.Z)).ToString()+TEXT(" m"),Paper);
-        Fact(TEXT("Mean fertility"),D.Preset<2?FString(TEXT("No survey")):FString::Printf(TEXT("%.0f / 100"),Survey.X2),Paper);
+        Fact(TEXT("Mean fertility"),(D.Preset<2||D.Preset==11)?FString(TEXT("No survey")):FString::Printf(TEXT("%.0f / 100"),Survey.X2),Paper);
     }
     else {Box(R,Y,RW,7,Well);Label(UI.Error.IsEmpty()?TEXT("Surveying land and water."):TEXT("Survey unavailable"),R,Y+21,15,Muted);Y+=21+5*FH;}
     auto Total=[&](int32 Col,FString Name,int32 Count,FLinearColor Color)
@@ -643,7 +652,7 @@ void ACountyHUD::WorldSetup()
             ClampView();
         }
     };
-    if(!UI.Pinned && UI.Current && D.Preset>=2)
+    if(!UI.Pinned && UI.Current && D.Preset>=2 && D.Preset!=11)
     {
         Section(TEXT("COUNTY FINDER"),R,Y,RW-70);
         if(LinkButton(TEXT("Pin map"),R+RW,Y,68)){UI.Pinned=UI.Current;UI.Split=.5;UI.Entry=0;}
@@ -727,7 +736,7 @@ void ACountyHUD::WorldSetup()
         Label(UI.StartLabel,R,Y+62,14,Warm,RW-54,true);
         if(LinkButton(TEXT("Reset"),R+RW,Y+57,52))UI.bStart=false;
     }
-    else Label(D.Preset>=2&&UI.bCounties&&!UI.Pinned?TEXT("Click land to start at its county seat."):TEXT("Click a site to start there."),R,Y+62,14,Muted,RW);
+    else Label(D.Preset==11?TEXT("Starts at the highway bridge."):D.Preset>=2&&UI.bCounties&&!UI.Pinned?TEXT("Click land to start at its county seat."):TEXT("Click a site to start there."),R,Y+62,14,Muted,RW);
     Box(R,Bottom-16,RW,1,Line);
     if(PressButton(TEXT("Locate starting point"),R,Bottom,RW,40,false,UI.Current.IsValid()))
     {
@@ -793,13 +802,13 @@ void ACountyHUD::WorldSetup()
                 Description+=Active?TEXT("   /   Click to start here"):TEXT("   /   Pinned map");
                 if(Pick)
                 {
-                    if(Active&&D.Preset!=0)Choose(Location,Title,false);
+                    if(Active&&D.Preset!=0&&D.Preset!=11)Choose(Location,Title,false);
                     UI.Center=Location/Atlas.Extent;UI.Zoom=16;
                     if(UI.Pinned)UI.Split=Active?.15:.85;
                     ClampView();
                 }
             }
-            else if(Active&&D.Preset>=2)
+            else if(Active&&D.Preset>=2&&D.Preset!=11)
             {
                 const bool CustomStart=Pick&&(Held(EKeys::LeftShift)||Held(EKeys::RightShift));
                 const bool RequestSeat=Pick&&!CustomStart&&!UI.Pinned&&UI.bCounties;

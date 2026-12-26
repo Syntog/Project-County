@@ -22,8 +22,8 @@ public sealed partial class CountyController
     readonly record struct Window(double West,double South,double East,double North)
     {
         public bool Contains(MapPoint p,double pad=0)=>p.X>=West-pad&&p.Z>=South-pad&&p.X<=East+pad&&p.Z<=North+pad;
-        public bool Crosses(MapPoint a,MapPoint b)=>Math.Min(a.X,b.X)<=East&&Math.Max(a.X,b.X)>=West&&
-            Math.Min(a.Z,b.Z)<=North&&Math.Max(a.Z,b.Z)>=South;
+        public bool Crosses(MapPoint a,MapPoint b,double pad=0)=>Math.Min(a.X,b.X)<=East+pad&&Math.Max(a.X,b.X)>=West-pad&&
+            Math.Min(a.Z,b.Z)<=North+pad&&Math.Max(a.Z,b.Z)>=South-pad;
     }
 
     // The camera remains in the player's coordinates. Only the sampled frame
@@ -82,7 +82,7 @@ public sealed partial class CountyController
         output.saves=saveNames;
         output.saveDetails=saveDetails;
         output.location=LocationNames(game.Focus);
-        output.mapTitle=Map.World?.Recipe.TypeName??(game.Starter?"Cedar Works":"Cedar Coast");
+        output.mapTitle=Map.World?.Recipe.TypeName??(game.Starter?"Cedar Works":IsCrossing()?"Granite Narrows":"Cedar Coast");
         output.undo=Map.CanUndo;
         output.redo=Map.CanRedo;
         output.rural=Map.Towns.RuralEnabled;
@@ -138,6 +138,7 @@ public sealed partial class CountyController
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
                 heights[j*n+i]=Map.Height(p,sampled);
             }
+            RefineRoadGrades(heights,n,area,step);
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {

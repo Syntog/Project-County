@@ -6,6 +6,7 @@ class AActor;
 class UProceduralMeshComponent;
 class UExponentialHeightFogComponent;
 class UDirectionalLightComponent;
+class UPointLightComponent;
 class USkyLightComponent;
 class UMaterialInterface;
 class UTexture2D;
@@ -22,6 +23,8 @@ public:
     void SetSun(int32 Preset);
     void SetCoverage(uint64 Coverage);
     void SetDetail(int32 Size,const FCountyFrame& Frame);
+    bool HasPavement() const {return bPavement;}
+    int32 RoadVertices() const {return SurfaceVertices;}
     bool HasGroundMaps() const { return bTextured; }
     int32 DetailSize() const { return Resolution; }
 
@@ -36,11 +39,15 @@ private:
     TWeakObjectPtr<UMaterialInterface> TerrainBase;
     TWeakObjectPtr<UTexture2D> TileDiffuse,TileRelief;
     TWeakObjectPtr<UDirectionalLightComponent> SunKey, SkyFill;
+    TArray<TWeakObjectPtr<UPointLightComponent>> PortalLights;
     TWeakObjectPtr<USkyLightComponent> SkyLight;
     int32 Resolution=2048;
     bool bTextured=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
     TWeakObjectPtr<UProceduralMeshComponent> Features;
+    TWeakObjectPtr<UProceduralMeshComponent> Asphalt,Gravel;
+    bool bPavement=false;
+    int32 SurfaceVertices=0;
     TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
     TArray<float> Elevations;
     double CentreX = 0.0;

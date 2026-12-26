@@ -5,6 +5,45 @@ Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPl
 folder holds the package and its manifest. The preview includes its own .NET runtime.
 It does not launch Unity, the benchmark program or either engine editor.
 
+## Phase 4 · Roads and crossings
+
+Choose **New world → Presets → Granite Narrows → Create world**. This optional
+map starts above a lake crossing on a hand-shaped reach of Cedar Coast. Its eight
+roads are ordinary simulation roads. Try removing the bridge, editing the banks
+or saving a copy. Creating a new world replaces the current session, so save
+any work first.
+
+![Granite Narrows in the Windows player](Docs/Narrows.png)
+
+Close the tool trays and click **Next overlook** under the top bar on the left.
+The six stops cycle through the lake, bridge deck, west portal, gravel junction,
+east portal and western approach. Use **Tab** to hide the interface. Open
+**Terrain → View & light** to change the sun angle.
+
+![Steel and concrete highway bridge](Docs/Span.png)
+
+The same renderer runs on player-built and generated roads. Pavement markings,
+surface grain, guardrail posts and reflectors follow distances along the route.
+Roads crown toward the center and flatten into junctions. At close range the
+terrain, Landscape collision and heightmap export share a finer roadbed sampled
+from the road survey. The extra detail leaves the saved elevations and drainage
+simulation intact. The ground stays beneath the bridge and above the tunnel.
+
+![Lit west tunnel entrance and road cut](Docs/Portal.png)
+
+Bridge supports use surveyed positions and skip conflicting roads. The camera
+follows the deck over deep water. Tunnels have recessed entrances, retaining
+walls, cut rock and warm lights. This first pass leaves the interior closed
+behind each entrance. There is no traversable bore or vehicle collision deck.
+
+![Paved and gravel roads at the county junction](Docs/Junction.png)
+
+The Windows preview uses the existing lit material with generated asphalt and
+gravel textures. The separate pavement material adds normal and roughness inputs
+when included in a fresh native cook. The preview does not require this asset.
+The `-Roads` gameplay test creates the map through the preset menu, captures the
+six views, checks the deck and portal geometry, then saves and reloads the map.
+
 ## Phase 3 · Signal interface
 
 ![Title screen](Docs/Title.png)
@@ -340,7 +379,7 @@ $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
-.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Signal -Workshop -Terrain -Partition
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Roads -Signal -Workshop -Terrain -Partition
 ```
 
 The package test verifies all player files and the loaded material, renders

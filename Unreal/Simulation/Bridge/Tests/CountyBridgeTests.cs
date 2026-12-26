@@ -43,6 +43,8 @@ try
         resumed.yaw==starter.yaw&&resumed.seconds==starter.seconds&&resumed.detail==detail,"Minimap moved the camera or reset inspection");
     foreach(string mode in new[]{"elevation","slope","forest","fertility","water","county"})
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
+    GradingChecks.Run(root.FullName);
+    CrossingChecks.Run(root.FullName,args.Contains("--loopback"));
     SurveyChecks.Run(player, root.FullName, starter);
     WorkshopChecks.Run(player,root.FullName,starter);
     HorizonChecks.Run(player,starter);

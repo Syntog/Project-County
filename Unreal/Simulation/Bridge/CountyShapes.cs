@@ -36,7 +36,7 @@ public sealed partial class CountyController
                 var b=lane.points[i].Point;
                 if(!view.Crosses(a,b))continue;
                 shapes.Add(new Shape{type="road",x=a.X,y=a.Z,z=Map.Height(a),x2=b.X,y2=b.Z,z2=Map.Height(b),
-                    width=lane.width,depth=4,color=0xa5987d});
+                    width=lane.width,depth=4,yaw=64,color=0xa5987d});
             }
         }
         foreach(var farm in Map.Farms.Farms.Values)
@@ -84,14 +84,16 @@ public sealed partial class CountyController
         const double u=TerrainMap.Spacing;
         // Road shapes use height for metres along the alignment and yaw for the
         // piece flags in CountyRoads.inl. Keep curb and paint out of real junctions.
-        const int junction=1,entry=2,exit=4,bulb=8;
+        const int junction=1,entry=2,exit=4,bulb=8,spanIn=16,spanOut=32,approach=128;
         bool detail=span<5200;
         var cuts=new List<(float from,float to,bool crossing)>();
+        var piers=new List<Shape>();
         foreach(var path in Map.Roads.Roads.Values)
         {
             var b=path.Area;
             if(b.MaxX*u<view.West||b.MaxZ*u<view.South||b.MinX*u>view.East||b.MinZ*u>view.North)continue;
             int id=(int)path.Road.type;
+            if(detail&&path.Road.structure==RoadStructure.Bridge)BridgePiers(path,view,piers);
             cuts.Clear();
             if(detail)
             {
@@ -110,8 +112,12 @@ public sealed partial class CountyController
             for(int i=1;i<path.Stations.Length;i++)
             {
                 var end=path.Stations[i];
-                if(i<path.Stations.Length-1&&end.Distance-a.Distance<span/1100&&path.OnSpan(a.Distance)==path.OnSpan(end.Distance))continue;
-                if(view.Crosses(a.Point,end.Point))
+                // Station thinning must not erase a short span during a regional zoom.
+                bool CrossesLimit(float travel)=>a.Distance<travel-.001f&&end.Distance>=travel-.001f;
+                if(i<path.Stations.Length-1&&end.Distance-a.Distance<span/1100&&
+                   !(path.Structured&&(CrossesLimit(path.SpanStart)||CrossesLimit(path.SpanEnd))))continue;
+                var margin=path.Structured?path.Profile.HalfWidth+26:path.Profile.HalfWidth;
+                if(view.Crosses(a.Point,end.Point,margin))
                 {
                     var left=a;
                     while(left.Distance<end.Distance)
@@ -137,8 +143,28 @@ public sealed partial class CountyController
                                 if(path.Road.turnaround&&right.Distance==path.Length)flags|=bulb;
                             }
                         }
-                        string type=path.OnSpan((left.Distance+right.Distance)*.5f)
-                            ?path.Road.structure==RoadStructure.Bridge?"bridge":"tunnel":"road";
+                        string type="road";
+                        if(path.Structured)
+                        {
+                            // Generated spans are fractions of the path length. Either
+                            // boundary can fall between two sampled stations. Keep
+                            // flags on the structure, never on a clipped viewport edge.
+                            // Recover exact stations after the normalized fraction
+                            // was serialized as a float. Sub-millimetre fragments
+                            // would otherwise absorb the only portal flag.
+                            float Snap(float value)=>Math.Abs(value-left.Distance)<.001f?left.Distance:
+                                Math.Abs(value-right.Distance)<.001f?right.Distance:value;
+                            float start=Snap(path.SpanStart),finish=Snap(path.SpanEnd);
+                            if(left.Distance<start&&right.Distance>start)right=path.At(start);
+                            else if(left.Distance<finish&&right.Distance>finish)right=path.At(finish);
+                            if(left.Distance>=start&&right.Distance<=finish)
+                            {
+                                type=path.Road.structure==RoadStructure.Bridge?"bridge":"tunnel";
+                                if(left.Distance==start)flags|=spanIn;
+                                if(right.Distance==finish)flags|=spanOut;
+                            }
+                            else flags|=approach;
+                        }
                         shapes.Add(new Shape{type=type,x=left.Point.X,y=left.Point.Z,z=left.Height,
                             x2=right.Point.X,y2=right.Point.Z,z2=right.Height,width=path.Profile.HalfWidth*2,
                             height=left.Distance,yaw=flags,depth=id,color=path.Profile.Gravel?0xb3a185:0x505357});
@@ -146,6 +172,32 @@ public sealed partial class CountyController
                     }
                 }
                 a=end;
+            }
+        }
+        // Keep neighboring deck shapes contiguous for shared edge tangents.
+        shapes.AddRange(piers);
+    }
+
+    void BridgePiers(RoadNetwork.Path path,Window view,List<Shape> piers)
+    {
+        double length=path.SpanEnd-path.SpanStart;
+        int count=Math.Max(1,(int)Math.Ceiling(length/42));
+        float w=path.Profile.HalfWidth;
+        for(int i=1;i<count;i++)
+        {
+            var station=path.At((float)(path.SpanStart+length*i/count));
+            if(!view.Contains(station.Point,w+4))continue;
+            if(w>8){Support(-.53f*w);Support(.53f*w);}
+            else Support(0);
+
+            void Support(float offset)
+            {
+                var site=station.Offset(offset);
+                if(!Map.Roads.PierClear(site,path,3))return;
+                float floor=Map.Height(site);
+                if(station.Height-floor<2) return;
+                piers.Add(new Shape{type="pier",x=station.Point.X,y=station.Point.Z,z=station.Height,
+                    x2=station.Direction.x,y2=station.Direction.y,width=w*2,depth=floor,height=offset,yaw=w>8?1:0});
             }
         }
     }
@@ -171,6 +223,7 @@ public sealed partial class CountyController
     bool MarketGroves(MapPoint p,float height,out float density)
     {
         density=0;
+        if(IsCrossing())return NarrowsGroves(p,height,out density);
         var sites=Map.Towns.Workplaces;
         double x=p.X-MarketCenter.X,y=p.Z-MarketCenter.Z;
         if(Map.IsProcedural||x*x+y*y>950*950||Math.Abs(height-100)>1.3||sites.Count<2||

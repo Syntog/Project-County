@@ -14,6 +14,7 @@ param(
     [switch]$SkipTour,
     [switch]$Workshop,
     [switch]$Signal,
+    [switch]$Roads,
     [switch]$Partition,
     [switch]$Terrain
 )
@@ -23,7 +24,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal){throw 'Select a gameplay test.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal -and !$Roads){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -34,6 +35,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $mode='-CountyTour'
     $result='tour.txt'
     $captures=@('Starter','Mountains','Regional','Navigation','Overview')
+    if($name -eq 'Roads'){
+        $mode='-CountyRoadTest'
+        $result='roads.txt'
+        $captures=@('GraniteSetup','Narrows','Span','Portal','Junction','EastPortal','Approach')
+    }
     if($name -eq 'Signal'){
         $mode='-CountySignalTest'
         $result='signal.txt'
@@ -199,6 +205,7 @@ $oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldLocal=$env:LOCALAPPDATA;$oldNet=$env:DOT
 try {
     if(Test-Path -LiteralPath "$bin\Simulation\runtime\dotnet.exe"){$env:DOTNET_ROOT="$bin\Simulation\runtime"}
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
+    if($Roads){Invoke-CountyScenario 'Roads' ''}
     if($Signal){Invoke-CountyScenario 'Signal' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}

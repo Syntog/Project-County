@@ -92,7 +92,7 @@ public sealed partial class CountyController
                     jobs=ready?1:0,status=plan.Label,seconds=ready?1:plan.Progress};
             }
             CancelDraftRegion();
-            bool fixedMap=o.kind is "starter" or "classic";
+            bool fixedMap=o.kind is "starter" or "classic" or "crossing";
             if(fixedMap)draftWorld=null;
             else
             {
@@ -105,7 +105,8 @@ public sealed partial class CountyController
             }
             var world=fixedMap?null:draftWorld;
             var classic=fixedMap?new TerrainMap(manualRoadsOnly:true):null;
-            var start=o.kind=="starter"?MarketCenter:world?.Start??classic.StartingPoint;
+            var start=o.kind=="starter"?MarketCenter:o.kind=="crossing"?new MapPoint(NarrowsX,NarrowsZ):
+                world?.Start??classic.StartingPoint;
             var survey=world?.Counties??classic.Jurisdictions;
             double extent=world?.ExtentMetres??classic.ExtentMetres;
             double zoom=Math.Clamp(double.IsFinite(o.value)?o.value:1,1,16);

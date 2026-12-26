@@ -172,6 +172,12 @@ private:
     int32 VistaIndex=0;
     bool bAlpine=false,bOpeningAlpine=false;
     void TestTerrain();
+    bool bRoadTest=false;
+    TArray<int32> BridgeShapes;
+    void TestCrossing();
+    void CrossingVista(int32 Index);
+    bool InNarrows() const {return County.MapTitle==TEXT("Granite Narrows");}
+    double SightHeight(const FVector2D& P) const;
     bool bPartitionAvailable=false,bPartitionCounty=false,bPartitionTest=false,bNativeEnabled=true;
     bool bNativeActive=false;
     int32 ProxyCount=0;

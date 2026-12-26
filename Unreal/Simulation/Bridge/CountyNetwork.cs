@@ -80,7 +80,8 @@ public sealed partial class CountyController
         }
         if(!positioned&&Session.Ready)
         {
-            game.Focus=Map.Towns.Towns.TryGetValue(1,out var town)?town.Center:Map.StartingPoint;
+            if(IsCrossing())NarrowsCamera(game);
+            else game.Focus=Map.Towns.Towns.TryGetValue(1,out var town)?town.Center:Map.StartingPoint;
             positioned=true;
         }
         game.Seconds=Session.Clock.Seconds;

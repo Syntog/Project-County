@@ -74,7 +74,7 @@ namespace ProjectCounty.Foundation
             public JurisdictionMap.Definition jurisdictions;
             public string worldCode;
 #if COUNTY_UNREAL
-            public bool legacyUnrealSurvey;
+            public bool legacyUnrealSurvey,graniteNarrows;
 #endif
             public TownRecord town;
             public TownRecord[] towns;
@@ -523,6 +523,9 @@ namespace ProjectCounty.Foundation
                     generatedRoads.Cancel();deferredRoadMessages.Clear();receivedNetwork=null;incomingTown=null;incomingPlan=null;
                     map.ReplaceRemote(jurisdictions,message.automaticFarmsOff,message.starterRoadsInitialized,world,
                         message.simulationSeconds,message.foundingCursor,message.foundingWait,rural);
+#if COUNTY_UNREAL
+                    map.GraniteNarrows=world==null&&message.graniteNarrows;
+#endif
                     water?.Replace(null);
                     RecordAction("map.snapshot","received");
                 }
@@ -1225,6 +1228,7 @@ namespace ProjectCounty.Foundation
             peer.Send(Encode(new Message{kind="reset",worldRevision=worldRevision,worldCode=map.World?.Recipe.Code,
 #if COUNTY_UNREAL
                 legacyUnrealSurvey=map.World?.Recipe.LegacyUnrealSurvey==true,
+                graniteNarrows=map.GraniteNarrows,
 #endif
                 jurisdictions=map.IsProcedural?null:map.BaseJurisdictions.Export(),
                 simulationSeconds=Clock.Seconds,speed=SimulationSpeed,

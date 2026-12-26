@@ -381,7 +381,7 @@ void ACountyHUD::DrawHUD()
     const float H=ScreenH,W=ScreenW;
     if(CapturePhase==3)return;
     bClick=!CapturePhase && !bTest && GetOwningPlayerController()->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-    if(bSignalTest && SignalClick.IsSet())
+    if((bSignalTest||bRoadTest) && SignalClick.IsSet())
     {
         Mouse=SignalClick.GetValue();
         SignalClick.Reset();

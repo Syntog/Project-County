@@ -133,7 +133,7 @@ void ACountyHUD::MenuTools()
     if(Row(TEXT("save"),TEXT("Save game"),TEXT("Ctrl+S"),!Guest))OpenSaves(true);
     if(Row(TEXT("load"),TEXT("Load game"),TEXT("Ctrl+L"),!Guest))OpenSaves(false);
     if(Row(TEXT("target"),County.Seed.StartsWith(TEXT("PCW"))?TEXT("Return to start"):TEXT("Return to coast")))
-    {Centre=Origin;Span=InitialSpan;Heading=-90;Tilt=54;bView=true;}
+    {if(InNarrows())CrossingVista(0);else {Centre=Origin;Span=InitialSpan;Heading=-90;Tilt=54;bView=true;}}
     if(Row(TEXT("map"),TEXT("Full region"),TEXT("Home")))FitMap();
     if(Row(TEXT("undo"),TEXT("Undo terrain"),TEXT("Ctrl+Z"),!Guest&&County.CanUndo))Action(TEXT("undo"));
     if(Row(TEXT("redo"),TEXT("Redo terrain"),TEXT("Ctrl+Y"),!Guest&&County.CanRedo))Action(TEXT("redo"));
@@ -320,6 +320,12 @@ void ACountyHUD::SignalHUD()
     if(!bReplay)
     {
         if(!bMenu && Panel!=9)DrawNavigation();
+        if(InNarrows() && !bMenu && !bTray && Panel==0 && !bInspector && !Layers.bOpen &&
+            !bExpandedMap && !bNetworkOpen && !Directory.bOpen)
+        {
+            FrameBox(16,56,182,35);
+            if(Segment(TEXT("Next overlook"),TEXT("target"),17,57,180,33))CrossingVista(VistaIndex+1);
+        }
         if(Panel!=9)
         {
             const TCHAR* Names[]={TEXT("TERRAIN"),TEXT("ROADS"),TEXT("WATER"),TEXT("CITIES"),TEXT("FARMS"),TEXT("MEASURE")};

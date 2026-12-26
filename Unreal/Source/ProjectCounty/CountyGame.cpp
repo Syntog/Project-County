@@ -43,7 +43,8 @@ void ACountyHUD::BeginPlay()
     bPartitionAvailable=PartitionReady();
     bTest=bPartitionTest||bTerrainTest||bToolsTest||bTour||bMigrationTest||FParse::Param(FCommandLine::Get(),TEXT("CountyTest"));
     bSignalTest=FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest"));
-    bTest|=bSignalTest;bTitle=!bTest;Speed=0;
+    bRoadTest=FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest"));
+    bTest|=bSignalTest||bRoadTest;bTitle=!bTest;Speed=0;
     LoadArt();
     int32 Quality=1;
     if(!bTest && GConfig->GetInt(TEXT("County"),TEXT("Quality"),Quality,GGameUserSettingsIni))
@@ -105,7 +106,7 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     if(ActionName==TEXT("tick")) { O.Dt=Value; O.Value=Speed; }
     if(ActionName==TEXT("new")||ActionName==TEXT("load"))
     {
-        if(ActionName==TEXT("new") && Kind!=TEXT("starter") && Kind!=TEXT("classic")) O.Seed=Recipe();
+        if(ActionName==TEXT("new") && Kind!=TEXT("starter") && Kind!=TEXT("classic") && Kind!=TEXT("crossing")) O.Seed=Recipe();
         if(Link.IsBusy() && (Link.Pending==TEXT("new") || Link.Pending==TEXT("load"))) return;
         bOpeningAlpine=ActionName==TEXT("new") && Kind==TEXT("alpine");
         if(bOpeningAlpine){ O.Kind=TEXT("MT");O.Seed=AlpineRecipe(); }
@@ -249,7 +250,8 @@ void ACountyHUD::Pump(float Dt)
         if(Incoming.Grid>=3)
         {
             bool Reset=!bReady || (Incoming.Ok && (Finished==TEXT("new")||Finished==TEXT("load")||Finished==TEXT("disconnect"))) ||
-                (Incoming.Network.StartsWith(TEXT("Guest")) && (Incoming.Seed!=County.Seed || Incoming.Extent!=County.Extent)) ||
+                (Incoming.Network.StartsWith(TEXT("Guest")) && (Incoming.Seed!=County.Seed || Incoming.Extent!=County.Extent ||
+                    Incoming.MapTitle!=County.MapTitle)) ||
                 County.Network.StartsWith(TEXT("Guest"))!=Incoming.Network.StartsWith(TEXT("Guest")) ||
                 (Incoming.Network.StartsWith(TEXT("Guest")) && Incoming.Network.Contains(TEXT("Connected")) && !County.Network.Contains(TEXT("Connected")));
             bool bReviewFrame=Incoming.Ok && (Finished==TEXT("replay")||Finished==TEXT("step")||Finished==TEXT("live"));
@@ -259,6 +261,9 @@ void ACountyHUD::Pump(float Dt)
             }
             else if(Incoming.Ok && (Finished==TEXT("road") || Finished==TEXT("demolish"))) OverviewRoads=-1;
             County=MoveTemp(Incoming);
+            BridgeShapes.Reset();
+            for(int32 I=0;I<County.Shapes.Num();++I)
+                if(County.Shapes[I].Type==TEXT("bridge"))BridgeShapes.Add(I);
             if(Reset)
             {
                 Layers.Reset();
@@ -274,11 +279,17 @@ void ACountyHUD::Pump(float Dt)
                 Origin=Centre=FVector2D(County.CameraX,County.CameraY);
                 LastCameraRequest=Centre;
                 Span=InitialSpan=County.CameraSpan;
-                Heading=Finished==TEXT("load")?County.Yaw:-90;
-                Tilt=Finished==TEXT("load")?FMath::Clamp(County.Pitch,21.,89.):54;
+                VistaIndex=0;
+                const bool KeepView=Finished==TEXT("load") || InNarrows();
+                Heading=KeepView?County.Yaw:-90;
+                Tilt=KeepView?FMath::Clamp(County.Pitch,18.,89.):54;
                 bReady=true; bFirst=false; bView=false;
                 if(!bTest) {Panel=0; Select(TEXT("inspect")); Message=County.Status; bFail=!County.Ok;}
-                if(Finished==TEXT("new") && bOpeningAlpine && County.Seed==AlpineRecipe())
+                if(Finished==TEXT("new") && InNarrows())
+                {
+                    LightPreset=1;Landscape.SetSun(LightPreset);CrossingVista(0);
+                }
+                else if(Finished==TEXT("new") && bOpeningAlpine && County.Seed==AlpineRecipe())
                 {
                     bOpeningAlpine=false;
                     LightPreset=1;Landscape.SetSun(1);
@@ -365,6 +376,7 @@ void ACountyHUD::SetView()
     if(GetOwningPlayerController()->GetViewTarget()!=Viewer.Get())GetOwningPlayerController()->SetViewTarget(Viewer.Get());
     FRotator R(-Tilt,Heading,0);
     FVector Aim=GamePosition(Centre,1.0);
+    Aim.Z=100.*(SightHeight(Centre)+1.);
     FVector Eye=Aim-R.Vector()*Span*31.;
     Eye.Z=FMath::Max(Eye.Z,100.*(Landscape.Height(Eye.X*.01+County.CX,County.CY-Eye.Y*.01)+4.));
     Viewer->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
@@ -489,7 +501,7 @@ void ACountyHUD::MoveView(double Dt)
     if(Held(EKeys::RightMouseButton))
     {
         Heading+=D.X*.32;
-        Tilt=FMath::Clamp(Tilt+D.Y*.34,21.,89.);
+        Tilt=FMath::Clamp(Tilt+D.Y*.34,18.,89.);
     }
     Heading+=Dt*55.*(int(Held(EKeys::E))-int(Held(EKeys::Q)));
     const double A=FMath::DegreesToRadians(Heading);
@@ -547,6 +559,7 @@ void ACountyHUD::RunTest()
         return;
     }
     if(!bReady||!bFresh||Link.IsBusy()||Queue.Num()||Elapsed<3||Elapsed<TestWait)return;
+    if(bRoadTest){TestCrossing();return;}
     if(bSignalTest){TestSignal();return;}
     if(bToolsTest){if(!CapturePhase)TestTools();return;}
     if(bPartitionTest){TestPartition();return;}

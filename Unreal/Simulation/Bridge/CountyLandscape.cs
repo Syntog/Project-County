@@ -30,9 +30,10 @@ public sealed partial class CountyController
                 float h=Map.Height(p,samples);
                 Require(float.IsFinite(h),"Terrain contains an invalid elevation.");
                 heights[y*side+x]=h;
-                min=Math.Min(h,min);max=Math.Max(h,max);
             }
         }
+        RefineRoadGrades(heights,side,new Window(east-half,north-half,east+half,north+half),spacing,northFirst:true);
+        foreach(float h in heights){min=Math.Min(h,min);max=Math.Max(h,max);}
         // Mid-gray is the actor origin. One unit of Landscape height at
         // ScaleZ=1 is 1/128 cm. Reserve a little headroom for editor sculpting.
         double center=(min+max)*.5;

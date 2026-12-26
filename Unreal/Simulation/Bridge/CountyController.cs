@@ -183,6 +183,12 @@ public sealed partial class CountyController : IDisposable
     void NewGame(Order o,Snapshot r)
     {
         string kind=(o.kind??"").Trim().ToLowerInvariant();
+        if(kind=="crossing")
+        {
+            Replace(GraniteNarrows());
+            r.status="Granite Narrows ready";
+            return;
+        }
         bool starter=kind is "" or "starter";
         TerrainMap map;
         if(starter||kind=="classic")map=new TerrainMap(manualRoadsOnly:true);
@@ -336,7 +342,7 @@ public sealed partial class CountyController : IDisposable
         int speed=0,int resumeSpeed=1)
     {
         Require(speed is 0 or 1 or 3 or 5 or 10 && resumeSpeed is 1 or 3 or 5 or 10,"Invalid simulation speed.");
-        var state=new GameState{starterMarket=game.Starter,seconds=game.Seconds,speed=speed,resumeSpeed=resumeSpeed,focusX=game.Focus.X,focusZ=game.Focus.Z,
+        var state=new GameState{starterMarket=game.Starter,graniteNarrows=Map.GraniteNarrows,seconds=game.Seconds,speed=speed,resumeSpeed=resumeSpeed,focusX=game.Focus.X,focusZ=game.Focus.Z,
             range=(float)game.Span,heading=(float)game.Yaw,pitch=(float)game.Pitch};
         SaveLayers(state,layers);
         Session.CloseStroke();

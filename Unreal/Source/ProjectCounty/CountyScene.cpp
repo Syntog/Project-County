@@ -2,6 +2,7 @@
 
 #include "CountyFrame.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -375,6 +376,7 @@ struct FSite
 };
 
 #include "CountyGround.inl"
+#include "CountyPavement.inl"
 
 void BuildRelief(const FCountyFrame& F, FGeometry& Land)
 {
@@ -467,6 +469,9 @@ struct FDetails
     FGeometry& G;
     double Step;
     TArray<const FCountyShape*> AccessRoads;
+    FGeometry* Hard=nullptr;
+    FGeometry* Loose=nullptr;
+    TArray<Vec>* Lamps=nullptr;
 
     double GroundAt(const Vec& P) const { return Scene.Height(P.X+F.CX,P.Y+F.CY); }
 
@@ -514,6 +519,7 @@ struct FDetails
         }
     }
 
+#include "CountyStructures.inl"
 #include "CountyRoads.inl"
 
     // Intersect each crop triangle with the two ground triangles beneath each
@@ -629,7 +635,8 @@ struct FDetails
     {
         for (const auto& S : F.Shapes)
         {
-            if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") || S.Type==TEXT("river"))
+            if (S.Type==TEXT("pier"))BridgePier(S);
+            else if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") || S.Type==TEXT("river"))
             {
                 Highway(S);
                 if (F.Span<3200. && S.Type==TEXT("road") && AccessRoads.Num()<1600) AccessRoads.Add(&S);
@@ -638,7 +645,7 @@ struct FDetails
         for (const auto& S : F.Shapes)
         {
             if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") ||
-                S.Type==TEXT("river") || S.Type==TEXT("tree") || S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
+                S.Type==TEXT("river") || S.Type==TEXT("pier") || S.Type==TEXT("tree") || S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
             Place(S);
         }
         for (const auto& S : F.Shapes)
@@ -678,7 +685,7 @@ void FCountyScene::Initialize(AActor* Owner)
         UE_LOG(LogTemp,Warning,TEXT("CountySurface not loaded. Using engine colour fallback."));
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
-    if(FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
         FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")) ||
         FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest")))
     {
@@ -728,6 +735,15 @@ void FCountyScene::Initialize(AActor* Owner)
     }
     Water=Create(false,false);
     Features=Create(false,true);
+    Asphalt=Create(false,true);
+    Gravel=Create(false,true);
+    if(!Palette)
+    {
+        auto* Dedicated=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CountyPavement.CountyPavement"),nullptr,LOAD_NoWarn);
+        auto* Source=Dedicated?Dedicated:TerrainBase.Get();
+        bPavement=CountyLandscape::Pavement::Bind(Source,Asphalt.Get(),false,Dedicated!=nullptr)
+            && CountyLandscape::Pavement::Bind(Source,Gravel.Get(),true,Dedicated!=nullptr);
+    }
 
     if (auto* Sun=World->SpawnActor<ADirectionalLight>())
     {
@@ -815,6 +831,7 @@ void FCountyScene::SetSun(int32 Preset)
     SunKey->SetIntensity(Morning?4.3f:Late?4.65f:4.15f);
     SunKey->SetLightColor(Morning?FLinearColor(1.f,.78f,.52f):Late?FLinearColor(1.f,.585f,.29f):FLinearColor(1.f,.94f,.81f));
     SkyFill->SetLightColor(Morning?FLinearColor(.63f,.81f,1.f):Late?FLinearColor(.60f,.64f,1.f):FLinearColor(.68f,.80f,1.f));
+    SkyFill->GetOwner()->SetActorRotation(Morning?FRotator(-36.,-29.,0.):FRotator(-43.,135.,0.));
     SkyFill->SetIntensity(Morning?1.28f:Late?.94f:1.04f);
     if(Fog.IsValid())
     {
@@ -965,9 +982,41 @@ void FCountyScene::Apply(const FCountyFrame& F)
     if (Rebuild || DetailHash!=FeatureKey)
     {
         FeatureKey=DetailHash;
-        CountyLandscape::FGeometry Lots;
+        CountyLandscape::FGeometry Lots,Hard,Loose;
+        TArray<FVector> Lamps;
         FDetails Details{F,*this,Lots,Span/(Side-1),{}};
+        Details.Lamps=&Lamps;
+        if(bPavement){Details.Hard=&Hard;Details.Loose=&Loose;}
         Details.Build();
+        // A pair of warm lights per nearby bore. Reuse the components when
+        // the camera moves and extinguish them when the crossing is removed.
+        AActor* Scene=Features->GetOwner();
+        while(PortalLights.Num()<Lamps.Num())
+        {
+            auto* Lamp=NewObject<UPointLightComponent>(Scene);
+            Scene->AddInstanceComponent(Lamp);
+            Lamp->SetupAttachment(Scene->GetRootComponent());
+            Lamp->SetMobility(EComponentMobility::Movable);
+            Lamp->SetCastShadows(false);
+            Lamp->SetIntensityUnits(ELightUnits::Candelas);
+            Lamp->SetIntensity(34.f);
+            Lamp->SetAttenuationRadius(625.f);
+            Lamp->SetSourceRadius(15.f);
+            Lamp->SetLightColor(FLinearColor(1.f,.56f,.19f));
+            Lamp->RegisterComponent();
+            PortalLights.Add(Lamp);
+        }
+        for(int32 I=0;I<PortalLights.Num();++I)
+        {
+            if(auto* Light=PortalLights[I].Get())
+            {
+                if(Lamps.IsValidIndex(I))Light->SetRelativeLocation(Lamps[I]*FVector(100.,-100.,100.));
+                Light->SetVisibility(Lamps.IsValidIndex(I));
+            }
+        }
+        SurfaceVertices=Hard.Count()+Loose.Count();
+        Hard.Upload(Asphalt.Get());
+        Loose.Upload(Gravel.Get());
         Lots.Upload(Features.Get());
     }
     if(Rebuild || TreeHash!=ForestKey)
