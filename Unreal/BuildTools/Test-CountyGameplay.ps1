@@ -38,7 +38,8 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Roads'){
         $mode='-CountyRoadTest'
         $result='roads.txt'
-        $captures=@('GraniteSetup','Narrows','Span','Portal','Junction','EastPortal','Approach')
+        $captures=@('GraniteSetup','Narrows','Span','Portal','Junction','EastPortal','Approach',
+            'BridgeRide','Entrance','Tunnel','Daylight')
     }
     if($name -eq 'Signal'){
         $mode='-CountySignalTest'
@@ -112,6 +113,22 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     } finally { $process.Dispose() }
     if(Test-Path -LiteralPath "$screens\result.txt"){throw (Get-Content -LiteralPath "$screens\result.txt" -Raw)}
     $status=(Get-Content -LiteralPath "$screens\$result" -Raw).Trim()
+    if($name -eq 'Roads'){
+        foreach($surface in 'asphalt','gravel','worn'){
+            $binding=Get-Content -LiteralPath "$screens\$surface.txt" -Raw
+            if($binding -notmatch '^PASS color=1 normal=1 roughness=1 .*mips=10 '){throw "Missing pavement inputs on $surface"}
+        }
+        $regular=[Drawing.Bitmap]::new("$screens\BridgeRide.png")
+        $neutral=[Drawing.Bitmap]::new("$screens\FlatSurface.png")
+        try {
+            $change=0
+            for($y=676;$y -lt 896;$y+=3){for($x=570;$x -lt 1040;$x+=3){
+                if([math]::Abs([int]$regular.GetPixel($x,$y).G-[int]$neutral.GetPixel($x,$y).G) -gt 4){$change++}
+            }}
+            Write-Host "Pavement normal comparison changed $change samples on the deck."
+            if($change -lt 120){throw 'Pavement normal map had no visible effect.'}
+        } finally {$regular.Dispose();$neutral.Dispose()}
+    }
     if($status -notmatch '^PASS roads=\d+ farms=\d+ (shapes|residents)=\d+$'){throw "Unexpected test result $status"}
     if($source) {
         foreach($file in $fixture,$item.FullName) {

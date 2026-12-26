@@ -8,6 +8,8 @@ extracts the player. Choose **New world → Presets → Cedar Works → Create w
 for the starter town. **Cedar Coast** on the title screen starts a classic map.
 For a mountain highway, select **New world → Presets → Granite Narrows → Create world**.
 Use **Next overlook** in the upper left to tour the bridge, tunnel and approaches.
+At the bridge or a tunnel entrance use **Inspect bridge** or **Inspect tunnel**
+for a road-level trip. Press **Space** to pause and **Esc** to return to the map.
 Use **New world** to preview a region and select a county seat.
 Choose **Load game** and **Show Unity originals** to open a supported county
 read-only. Use **Ctrl + S** and **New save** to keep an Unreal copy. See the

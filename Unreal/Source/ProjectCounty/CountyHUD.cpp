@@ -446,6 +446,7 @@ void ACountyHUD::DrawHUD()
     if(bSaveWindow){bOver=true;SaveBrowser();return;}
     if(bTitle){bOver=true;TitleScreen();return;}
     if(bReportOpen){ReportOptions();return;}
+    if(Ride.Active()){if(!bHidden)DrawRoadView();return;}
     DrawWake();DrawMeasure();
     if(bHidden && !CapturePhase){HandleMap();return;}
     SignalHUD();

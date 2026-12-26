@@ -7,6 +7,7 @@
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
 #include "LandscapeComponent.h"
+#include "LandscapeHeightfieldCollisionComponent.h"
 #include "LandscapeStreamingProxy.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -105,7 +106,10 @@ void ACountyHUD::UpdatePartition()
                 Bits|=uint64(1)<<(Base.Y/63*8+Base.X/63);
             }
         }
-        bool Visible=Bits!=0 && Proxy->LandscapeComponents.Num()==4 && FMath::CountBits(Bits)==4;
+        // A single-valued Landscape cannot represent an opening under rock.
+        // Use the matching cut mesh for only those proxies intersecting a cut.
+        bool Visible=Bits!=0 && !(Bits&Landscape.ExcavatedCells()) &&
+            Proxy->LandscapeComponents.Num()==4 && FMath::CountBits(Bits)==4;
         if(Visible && !NativeProxies.Contains(Proxy))
         {
             // Only refresh a complete proxy. Its four components must agree
@@ -135,6 +139,17 @@ void ACountyHUD::UpdatePartition()
         if(!Visible)NativeProxies.Remove(Proxy);
         if(Proxy->IsHidden()==Visible)Proxy->SetActorHiddenInGame(!Visible);
         if(Proxy->GetActorEnableCollision()!=Visible)Proxy->SetActorEnableCollision(Visible);
+        if(!Visible)
+        {
+            // Landscape builds its Chaos heightfield directly. Turning off the
+            // actor alone can leave the old tile in suspension queries after a
+            // rebase. Retire the shapes, keeping cooked samples for the next
+            // CountyNativeCollision::Update when the proxy becomes visible.
+            for(ULandscapeHeightfieldCollisionComponent* Component:Proxy->CollisionComponents)
+                if(IsValid(Component) && Component->IsPhysicsStateCreated() &&
+                   !Component->IsAsyncCreatePhysicsStateRunning() && !Component->IsAsyncDestroyPhysicsStateRunning())
+                    Component->DestroyPhysicsState();
+        }
         if(Visible){Mask|=Bits;++ProxyCount;}
     }
     NativeCoverage=Mask;

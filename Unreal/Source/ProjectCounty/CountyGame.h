@@ -174,6 +174,23 @@ private:
     void TestTerrain();
     bool bRoadTest=false;
     TArray<int32> BridgeShapes;
+    TArray<int32> TunnelShapes;
+    // Road inspection follows surveyed distances, including over streamed edges.
+    struct FRoadView
+    {
+        int32 Road=INDEX_NONE,Direction=1;
+        double Station=0,First=0,Last=0,PreviousSpan=0;
+        FVector2D PreviousCentre=FVector2D::ZeroVector;
+        bool Moving=false,Tunnel=true;
+        TArray<int32> Sections;
+        bool Active() const {return Road!=INDEX_NONE;}
+    } Ride;
+    bool StartRoadView(bool Tunnel);
+    bool RefreshRoadView();
+    void ExitRoadView();
+    FVector RoadEye(double Station) const;
+    void MoveRoadView(double Dt);
+    void DrawRoadView();
     void TestCrossing();
     void CrossingVista(int32 Index);
     bool InNarrows() const {return County.MapTitle==TEXT("Granite Narrows");}

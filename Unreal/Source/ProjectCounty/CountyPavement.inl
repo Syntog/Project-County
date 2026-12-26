@@ -15,7 +15,7 @@ namespace Pavement
                            FMath::Lerp(Value(A,D),Value(C,D),TX),TY);
     }
 
-    bool Bind(UMaterialInterface* Base,UProceduralMeshComponent* Mesh,bool Loose,bool Packed)
+    bool Bind(UMaterialInterface* Base,UProceduralMeshComponent* Mesh,bool Loose,bool Packed,bool Worn,bool FlatTest)
     {
         if(!Base||!Mesh)return false;
         auto* Material=UMaterialInstanceDynamic::Create(Base,Mesh);
@@ -23,11 +23,14 @@ namespace Pavement
         constexpr int32 N=512;
         TArray<FColor> Pixels,Normals;
         Pixels.SetNumUninitialized(N*N);
-        if(Packed)Normals.SetNumUninitialized(N*N);
+        Normals.SetNumUninitialized(N*N);
+        TArray<float> Relief;
+        Relief.SetNumUninitialized(N*N);
         // The standard cook has a lit texture input. The dedicated pavement
         // graph additionally takes the tint from vertices and roughness from A.
-        const FVector3f Color=Packed?FVector3f(196,196,196):
-            Loose?FVector3f(166,144,110):FVector3f(68,72,75);
+        const float Roughness=Loose?.94f:Worn?.56f:.74f;
+        const FVector3f Color=(Packed?FVector3f(196,196,196):
+            Loose?FVector3f(166,144,110):FVector3f(68,72,75))*(Worn?.94f:1.f);
         ParallelFor(N,[&](int32 Y)
         {
             auto Byte=[](float X){return uint8(FMath::Clamp(X+.5f,0.f,255.f));};
@@ -45,28 +48,51 @@ namespace Pavement
                 const float Seam=Smooth((.014f-FMath::Min(U,1.f-U))*90.f);
                 const float Factor=Loose?1.f+1.24f*Texture:
                     1.f+Texture-.39f*Repair-.135f*Seam+.13f*FMath::Max(0.f,Stone);
-                const float Shine=Loose?.93f:.79f+.08f*Fine-.21f*Repair+.03f*Stone;
+                const float Shine=Roughness+.055f*Fine-.21f*Repair+.03f*Stone;
                 Pixels[Y*N+X]=FColor(Byte(Color.X*Factor),Byte(Color.Y*Factor),Byte(Color.Z*Factor),Byte(255*Shine));
-                if(Packed)
-                {
-                    float Scale=Loose?38.f:21.f;
-                    Normals[Y*N+X]=FColor(Byte(128+Scale*(Fleck-Stone)),Byte(128+Scale*(Fine+Stone)),255,255);
-                }
+                // Height in texture space. Derive both tangent components
+                // from the same stones and cracks that affect surface color.
+                Relief[Y*N+X]=(Loose?.70f:.32f)*Fleck+(Loose?1.32f:.55f)*Stone
+                    +.31f*Fine+.25f*Streak-.44f*Seam-(Loose?0.f:1.8f*Repair);
+            }
+        });
+        ParallelFor(N,[&](int32 Y)
+        {
+            auto Sample=[&](int X,int Row){return Relief[((Row+N)%N)*N+(X+N)%N];};
+            for(int32 X=0;X<N;++X)
+            {
+                const float Dx=Sample(X-1,Y)-Sample(X+1,Y);
+                const float Dy=Sample(X,Y-1)-Sample(X,Y+1);
+                const float Wear=Worn?.62f:1.f;
+                const auto Unit=FVector3f(.28f*Dx*Wear,.135f*Dy*Wear,1.f).GetSafeNormal();
+                auto Pack=[](float A){return uint8(127.5f*(1.f+A)+.5f);};
+                Normals[Y*N+X]=FColor(Pack(Unit.X),Pack(Unit.Y),Pack(Unit.Z),255);
             }
         });
         auto* Pattern=Texture(Pixels,N,false,nullptr,true);
         if(!Pattern)return false;
         Material->SetTextureParameterValue(TEXT("BaseColorTexture"),Pattern);
-        if(Packed)
+        if(FlatTest)Normals.Init(FColor(128,128,255,255),N*N);
+        auto* Normal=Texture(Normals,N,true,nullptr,true);
+        if(!Normal)return false;
+        Material->SetTextureParameterValue(TEXT("NormalTexture"),Normal);
+        if(!Packed)
         {
-            auto* Normal=Texture(Normals,N,true,nullptr,true);
-            if(!Normal)return false;
-            Material->SetTextureParameterValue(TEXT("NormalTexture"),Normal);
+            Material->SetScalarParameterValue(TEXT("SpecularConst"),Loose?.17f:.36f);
+            Material->SetScalarParameterValue(TEXT("RoughnessConst"),Roughness);
         }
-        else
+        UTexture *ColorMap=nullptr,*Bump=nullptr;
+        float Rough=0.f;
+        const bool ColorOK=Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseColorTexture")),ColorMap) && ColorMap==Pattern;
+        const bool BumpOK=Material->GetTextureParameterValue(FMaterialParameterInfo(TEXT("NormalTexture")),Bump) && Bump==Normal;
+        const bool RoughOK=Packed || (Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("RoughnessConst")),Rough)
+            && FMath::IsNearlyEqual(Rough,Roughness));
+        if(FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest")))
         {
-            Material->SetScalarParameterValue(TEXT("SpecularConst"),Loose?.13f:.25f);
-            Material->SetScalarParameterValue(TEXT("RoughnessConst"),Loose?.94f:.81f);
+            const FString File=FPaths::ProjectSavedDir()/TEXT("CountyTests")/(Loose?TEXT("gravel.txt"):Worn?TEXT("worn.txt"):TEXT("asphalt.txt"));
+            FFileHelper::SaveStringToFile(FString::Printf(TEXT("%s color=%d normal=%d roughness=%d scalar=%.2f mips=%d source=%s"),
+                ColorOK && BumpOK && RoughOK?TEXT("PASS"):TEXT("FAIL"),ColorOK,BumpOK,RoughOK,Rough,
+                Normal->GetPlatformData()->Mips.Num(),*Base->GetPathName()),*File);
         }
         Mesh->SetMaterial(0,Material);
         return true;

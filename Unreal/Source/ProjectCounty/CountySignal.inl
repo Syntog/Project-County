@@ -320,11 +320,19 @@ void ACountyHUD::SignalHUD()
     if(!bReplay)
     {
         if(!bMenu && Panel!=9)DrawNavigation();
-        if(InNarrows() && !bMenu && !bTray && Panel==0 && !bInspector && !Layers.bOpen &&
+        if(!bMenu && !bTray && Panel==0 && !bInspector && !Layers.bOpen &&
             !bExpandedMap && !bNetworkOpen && !Directory.bOpen)
         {
-            FrameBox(16,56,182,35);
-            if(Segment(TEXT("Next overlook"),TEXT("target"),17,57,180,33))CrossingVista(VistaIndex+1);
+            float X=16;
+            auto Inspect=[&](const TCHAR* Caption,const TCHAR* Pic)
+            {
+                FrameBox(X,56,170,35);
+                X+=176;
+                return Segment(Caption,Pic,X-175,57,168,33);
+            };
+            if(InNarrows() && Inspect(TEXT("Next overlook"),TEXT("target")))CrossingVista(VistaIndex+1);
+            if(Span<=2200. && !TunnelShapes.IsEmpty() && Inspect(TEXT("Inspect tunnel"),TEXT("roads")))StartRoadView(true);
+            if(Span<=2200. && !BridgeShapes.IsEmpty() && Inspect(TEXT("Inspect bridge"),TEXT("roads")))StartRoadView(false);
         }
         if(Panel!=9)
         {

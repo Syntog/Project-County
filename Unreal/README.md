@@ -31,18 +31,50 @@ simulation intact. The ground stays beneath the bridge and above the tunnel.
 
 ![Lit west tunnel entrance and road cut](Docs/Portal.png)
 
-Bridge supports use surveyed positions and skip conflicting roads. The camera
-follows the deck over deep water. Tunnels have recessed entrances, retaining
-walls, cut rock and warm lights. This first pass leaves the interior closed
-behind each entrance. There is no traversable bore or vehicle collision deck.
+Bridge supports use surveyed positions and skip conflicting roads. A separate
+Chaos collision mesh follows the deck, guardrails, underside and piers. The
+same mesh carries the tunnel pavement, walkways and curved vault through both
+portals. It blocks vehicle bodies and suspension traces while leaving terrain
+tools free to select the land. Collision streams with detailed geometry inside
+the local road window, which must be less than 5.2 km across.
+
+![The highway at road level](Docs/BridgeRide.png)
+
+At the lake or bridge deck stop, choose **Inspect bridge** in the upper left.
+Choose **Next overlook** twice from the opening view to reach the west portal,
+then **Inspect tunnel**. The same controls appear near crossings on other maps.
+Close tool trays and zoom to a view width of 2.2 km or less. Inspection follows
+the closest visible crossing and returns to the previous camera on exit.
+
+| Control | Road inspection |
+|---|---|
+| Space | Pause or resume automatic travel |
+| W / S | Move forward or back manually |
+| Hold Shift | Travel faster |
+| Tab | Hide or restore controls |
+| Esc | Return to the map |
+
+![Approaching the west portal](Docs/Entrance.png)
+
+The inspection camera rides at eye height. It creates no simulated traffic.
+Divided highways have separate bores. The walls follow surveyed elevations,
+with recessed fixtures, emergency cabinets, raised walkways and regular
+overhead lights. At the openings, a cut mesh replaces only the affected
+Landscape proxies. The hillside above remains continuous.
+
+![Inside the Granite Narrows tunnel](Docs/Tunnel.png)
 
 ![Paved and gravel roads at the county junction](Docs/Junction.png)
 
-The Windows preview uses the existing lit material with generated asphalt and
-gravel textures. The separate pavement material adds normal and roughness inputs
-when included in a fresh native cook. The preview does not require this asset.
-The `-Roads` gameplay test creates the map through the preset menu, captures the
-six views, checks the deck and portal geometry, then saves and reloads the map.
+The packaged Unreal material uses generated color and tangent-space normal maps,
+with separate roughness values for asphalt (0.74), polished tire paths (0.56)
+and gravel (0.94). A fresh cook with CountyPavement can also sample roughness
+per pixel from the color texture's alpha channel.
+
+The `-Roads` gameplay test opens the preset menu and captures the six overlooks
+and four road-level views. It checks wheel contact and vehicle clearance through
+both approaches, tests the open space below the bridge, compares pavement
+with and without normal detail, then saves and reloads the county.
 
 ## Phase 3 · Signal interface
 

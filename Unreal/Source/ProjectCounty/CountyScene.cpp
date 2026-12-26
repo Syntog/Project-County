@@ -1,6 +1,7 @@
 #include "CountyScene.h"
 
 #include "CountyFrame.h"
+#include "CountyBoreProfile.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -377,8 +378,9 @@ struct FSite
 
 #include "CountyGround.inl"
 #include "CountyPavement.inl"
+#include "CountyExcavation.inl"
 
-void BuildRelief(const FCountyFrame& F, FGeometry& Land)
+void BuildRelief(const FCountyFrame& F, FGeometry& Land,const TBitArray<>& Openings)
 {
     const int32 N=F.Grid;
     const double Step=F.Span/(N-1);
@@ -402,7 +404,7 @@ void BuildRelief(const FCountyFrame& F, FGeometry& Land)
             Land.Add(A,Vec(-GX,-GY,1.).GetSafeNormal(),Paint(HasColors ? F.Colors[I] : 0x7d9559,Value));
             Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5+GroundDetail::Interior*(double(X)/(N-1)-.5),
                 .5+GroundDetail::Interior*(double(Y)/(N-1)-.5));
-            if (Y>0 && X>0)
+            if (Y>0 && X>0 && (Openings.IsEmpty() || !Openings[I]))
             {
                 Land.Index(I-N-1,I-N,I);
                 Land.Index(I-N-1,I,I-1);
@@ -461,6 +463,7 @@ void BuildWater(const FCountyFrame& F,FGeometry& Sea)
 }
 
 #include "CountyTrees.inl"
+#include "CountyRoadCollision.inl"
 
 struct FDetails
 {
@@ -471,7 +474,9 @@ struct FDetails
     TArray<const FCountyShape*> AccessRoads;
     FGeometry* Hard=nullptr;
     FGeometry* Loose=nullptr;
+    FGeometry* Tracks=nullptr;
     TArray<Vec>* Lamps=nullptr;
+    FRoadCollision* Collision=nullptr;
 
     double GroundAt(const Vec& P) const { return Scene.Height(P.X+F.CX,P.Y+F.CY); }
 
@@ -662,6 +667,15 @@ template<class T> uint32 HashBuffer(const TArray<T>& Values, uint32 CRC)
 }
 }
 
+void FCountyScene::BindPavement(bool FlatTest)
+{
+    auto* Dedicated=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CountyPavement.CountyPavement"),nullptr,LOAD_NoWarn);
+    auto* Source=Dedicated?Dedicated:TerrainBase.Get();
+    bPavement=CountyLandscape::Pavement::Bind(Source,Asphalt.Get(),false,Dedicated!=nullptr,false,FlatTest)
+        && CountyLandscape::Pavement::Bind(Source,Gravel.Get(),true,Dedicated!=nullptr,false,FlatTest)
+        && CountyLandscape::Pavement::Bind(Source,WheelPaths.Get(),false,Dedicated!=nullptr,true,FlatTest);
+}
+
 void FCountyScene::Initialize(AActor* Owner)
 {
     if (!Owner || !Owner->GetWorld() || Ground.IsValid()) return;
@@ -723,7 +737,7 @@ void FCountyScene::Initialize(AActor* Owner)
         return Mesh;
     };
     Ground=Create(true,true);
-    Background=Create(false,false);
+    Background=Create(true,true);
     Horizon=Create(false,false);
     Forest=Create(false,true);
     FarForest=Create(false,false);
@@ -737,13 +751,8 @@ void FCountyScene::Initialize(AActor* Owner)
     Features=Create(false,true);
     Asphalt=Create(false,true);
     Gravel=Create(false,true);
-    if(!Palette)
-    {
-        auto* Dedicated=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CountyPavement.CountyPavement"),nullptr,LOAD_NoWarn);
-        auto* Source=Dedicated?Dedicated:TerrainBase.Get();
-        bPavement=CountyLandscape::Pavement::Bind(Source,Asphalt.Get(),false,Dedicated!=nullptr)
-            && CountyLandscape::Pavement::Bind(Source,Gravel.Get(),true,Dedicated!=nullptr);
-    }
+    WheelPaths=Create(false,false);
+    if(!Palette)BindPavement();
 
     if (auto* Sun=World->SpawnActor<ADirectionalLight>())
     {
@@ -873,6 +882,7 @@ void FCountyScene::SetCoverage(uint64 Coverage)
             if(Y==0)continue;
             for(int32 X=1;X<=Quads;++X)
             {
+                if(!Openings.IsEmpty() && Openings[At+X])continue;
                 const int32 I=Start+Y*Row+X;
                 Filler.Index(I-Row-1,I-Row,I);Filler.Index(I-Row-1,I,I-1);
             }
@@ -880,7 +890,13 @@ void FCountyScene::SetCoverage(uint64 Coverage)
     }
     Filler.Section.SectionLocalBox=Mesh->SectionLocalBox;
     Background->SetMaterial(0,Ground->GetMaterial(0));
-    Filler.Upload(Background.Get());
+    if(CutMask)
+    {
+        // The cut pieces must shade like the uncut Landscape on their borders.
+        if(auto* Native=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/County/M_AlpinePass.M_AlpinePass"),nullptr,LOAD_NoWarn))
+            Background->SetMaterial(0,Native);
+    }
+    Filler.Upload(Background.Get(),CutMask!=0);
 }
 
 void FCountyScene::SetDetail(int32 Size,const FCountyFrame& Frame)
@@ -909,7 +925,7 @@ void FCountyScene::Apply(const FCountyFrame& F)
     using namespace CountyLandscape;
     if (!Ground.IsValid() || F.Grid<2 || F.Grid>2049 || F.Heights.Num()!=F.Grid*F.Grid || F.Span<=0.) return;
     const bool Moved=F.Grid!=Side || F.Span!=Span || F.CX!=CentreX || F.CY!=CentreY;
-    const uint32 SurfaceHash=HashBuffer(F.HorizonHeights,HashBuffer(F.Heights,GetTypeHash(F.HorizonScale)));
+    const uint32 SurfaceHash=HashBuffer(F.HorizonHeights,HashBuffer(F.Heights,ExcavationKey(F)));
     const uint32 LandHash=HashBuffer(F.HorizonGroves,HashBuffer(F.HorizonColors,HashBuffer(F.Colors,HashCombineFast(SurfaceHash,F.NaturalView?1u:0u))));
     const uint32 WaterHash=HashBuffer(F.HorizonWater,HashBuffer(F.Water,SurfaceHash));
     const bool Rebuild=Moved || LandHash!=GroundKey;
@@ -925,7 +941,8 @@ void FCountyScene::Apply(const FCountyFrame& F)
         Elevations=F.Heights;
         GroundKey=LandHash;
         CountyLandscape::FGeometry Land;
-        BuildRelief(F,Land);
+        CutMask=CutPortals(F,Openings);
+        BuildRelief(F,Land,Openings);
         if(F.HorizonHeights.Num())
         {
             FarLand.Section.ProcVertexBuffer=Land.Section.ProcVertexBuffer;
@@ -982,14 +999,22 @@ void FCountyScene::Apply(const FCountyFrame& F)
     if (Rebuild || DetailHash!=FeatureKey)
     {
         FeatureKey=DetailHash;
-        CountyLandscape::FGeometry Lots,Hard,Loose;
+        CountyLandscape::FGeometry Lots,Hard,Loose,Tracks;
+        CountyLandscape::FRoadCollision Collision;
         TArray<FVector> Lamps;
         FDetails Details{F,*this,Lots,Span/(Side-1),{}};
         Details.Lamps=&Lamps;
-        if(bPavement){Details.Hard=&Hard;Details.Loose=&Loose;}
+        Details.Collision=&Collision;
+        if(bPavement){Details.Hard=&Hard;Details.Loose=&Loose;Details.Tracks=&Tracks;}
         Details.Build();
-        // A pair of warm lights per nearby bore. Reuse the components when
-        // the camera moves and extinguish them when the crossing is removed.
+        Collision.Publish(Features->GetOwner(),RoadBody,F);
+        if(Lamps.Num()>40)
+        {
+            Lamps.Sort([](const FVector& A,const FVector& B){return A.SizeSquared2D()<B.SizeSquared2D();});
+            Lamps.SetNum(40);
+        }
+        // Pool the closest overhead fixtures and portal lights. Reuse the
+        // components on camera moves and extinguish them on demolition.
         AActor* Scene=Features->GetOwner();
         while(PortalLights.Num()<Lamps.Num())
         {
@@ -999,8 +1024,8 @@ void FCountyScene::Apply(const FCountyFrame& F)
             Lamp->SetMobility(EComponentMobility::Movable);
             Lamp->SetCastShadows(false);
             Lamp->SetIntensityUnits(ELightUnits::Candelas);
-            Lamp->SetIntensity(34.f);
-            Lamp->SetAttenuationRadius(625.f);
+            Lamp->SetIntensity(90.f);
+            Lamp->SetAttenuationRadius(1240.f);
             Lamp->SetSourceRadius(15.f);
             Lamp->SetLightColor(FLinearColor(1.f,.56f,.19f));
             Lamp->RegisterComponent();
@@ -1017,6 +1042,7 @@ void FCountyScene::Apply(const FCountyFrame& F)
         SurfaceVertices=Hard.Count()+Loose.Count();
         Hard.Upload(Asphalt.Get());
         Loose.Upload(Gravel.Get());
+        Tracks.Upload(WheelPaths.Get());
         Lots.Upload(Features.Get());
     }
     if(Rebuild || TreeHash!=ForestKey)
@@ -1024,11 +1050,28 @@ void FCountyScene::Apply(const FCountyFrame& F)
         ForestKey=TreeHash;
         CountyLandscape::FGeometry Woods;
         FDetails Trees{F,*this,Woods,Span/(Side-1),{}};
+        // Keep tree crowns clear of the portal and the projecting wing walls.
+        // Vegetation on top of the tunnel remains in the forest.
+        TArray<FVector> Entrances;
+        for(const auto& S:F.Shapes)
+        {
+            if(S.Type!=TEXT("tunnel"))continue;
+            const FVector2D D=FVector2D(S.X2-S.X,S.Y2-S.Y).GetSafeNormal()*FCountyBoreProfile::Extension;
+            if(int32(S.Yaw)&16)Entrances.Emplace(S.X-D.X,S.Y-D.Y,S.Width*.5);
+            if(int32(S.Yaw)&32)Entrances.Emplace(S.X2+D.X,S.Y2+D.Y,S.Width*.5);
+        }
         for(const auto& S:F.Shapes)
         {
             if(Woods.Count()>=MaxFeatureVertices)break;
-            if(S.Type==TEXT("tree"))Trees.Place(S);
+            if(S.Type!=TEXT("tree"))continue;
+            if(Entrances.ContainsByPredicate([&](const FVector& P)
+            {
+                return FMath::Square(S.X-P.X)+FMath::Square(S.Y-P.Y)<FMath::Square(P.Z+S.Width*.84+3.);
+            }))continue;
+            Trees.Place(S);
         }
         Woods.Upload(Forest.Get());
     }
 }
+
+#include "CountyRoadCollisionTest.inl"

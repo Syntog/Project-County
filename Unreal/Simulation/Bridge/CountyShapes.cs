@@ -167,7 +167,10 @@ public sealed partial class CountyController
                         }
                         shapes.Add(new Shape{type=type,x=left.Point.X,y=left.Point.Z,z=left.Height,
                             x2=right.Point.X,y2=right.Point.Z,z2=right.Height,width=path.Profile.HalfWidth*2,
-                            height=left.Distance,yaw=flags,depth=id,color=path.Profile.Gravel?0xb3a185:0x505357});
+                            // Structured road paint comes from the class in depth.
+                            // Carry the owning ID to follow a span through streaming.
+                            height=left.Distance,yaw=flags,depth=id,
+                            color=path.Structured?path.Road.id:path.Profile.Gravel?0xb3a185:0x505357});
                         left=right;
                     }
                 }

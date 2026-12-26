@@ -98,7 +98,7 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
         }
     }
     O.Yaw=Heading; O.Pitch=Tilt;
-    O.Grid=DetailPreset==2?257:129;
+    O.Grid=DetailPreset==2 || Ride.Active()?257:129;
     // The reset response initializes the camera before requesting a window.
     O.Partition=bPartitionCounty && bNativeEnabled && !bReplay &&
         ActionName!=TEXT("new") && ActionName!=TEXT("load") &&
@@ -262,8 +262,12 @@ void ACountyHUD::Pump(float Dt)
             else if(Incoming.Ok && (Finished==TEXT("road") || Finished==TEXT("demolish"))) OverviewRoads=-1;
             County=MoveTemp(Incoming);
             BridgeShapes.Reset();
+            TunnelShapes.Reset();
             for(int32 I=0;I<County.Shapes.Num();++I)
                 if(County.Shapes[I].Type==TEXT("bridge"))BridgeShapes.Add(I);
+                else if(County.Shapes[I].Type==TEXT("tunnel"))TunnelShapes.Add(I);
+            if(Reset || bReviewFrame){Ride=FRoadView();}
+            else if(Ride.Active() && !RefreshRoadView())ExitRoadView();
             if(Reset)
             {
                 Layers.Reset();
@@ -374,6 +378,13 @@ void ACountyHUD::SetView()
 {
     if(!Viewer.IsValid())return;
     if(GetOwningPlayerController()->GetViewTarget()!=Viewer.Get())GetOwningPlayerController()->SetViewTarget(Viewer.Get());
+    if(Ride.Active())
+    {
+        const FVector Eye=RoadEye(Ride.Station);
+        const FVector Forward=RoadEye(Ride.Station+Ride.Direction*7.)-RoadEye(Ride.Station-Ride.Direction*1.2);
+        Viewer->SetActorLocationAndRotation(Eye,Forward.Rotation());
+        return;
+    }
     FRotator R(-Tilt,Heading,0);
     FVector Aim=GamePosition(Centre,1.0);
     Aim.Z=100.*(SightHeight(Centre)+1.);
@@ -403,6 +414,7 @@ void ACountyHUD::MoveView(double Dt)
     if(!PC->GetMousePosition(X,Y)) { bMapHit=false; return; }
     Previous=Mouse;
     Mouse=FVector2D(X,Y)/Unit;
+    if(Ride.Active()){MoveRoadView(Dt);return;}
     if(Setup.bOpen || (Directory.bOpen && (!Directory.bGovernment || Directory.bTyping)) || ChangingWorld())return;
     if(bSaveWindow && (Link.Pending==TEXT("save") ||
         Queue.ContainsByPredicate([](const FCountyOrder& O){return O.Action==TEXT("save");})))return;

@@ -2,7 +2,6 @@
 // as CountyShapes.Roads and the same class IDs as RoadNetwork.RoadProfile.
 void Highway(const FCountyShape& S)
 {
-    if(G.Count()>=MaxFeatureVertices)return;
     const bool Bridge=S.Type==TEXT("bridge"), Tunnel=S.Type==TEXT("tunnel");
     const bool River=S.Type==TEXT("river");
     const Vec Start(S.X-F.CX,S.Y-F.CY,S.Z),End(S.X2-F.CX,S.Y2-F.CY,S.Z2);
@@ -13,7 +12,7 @@ void Highway(const FCountyShape& S)
     const int32 Kind=FMath::RoundToInt(S.Depth);
     const bool Divided=Kind==0 || Kind==8, Gravel=Kind==4;
     const bool Urban=Kind==2 || Kind==3 || Kind==5;
-    const bool Detail=F.Span<5200. && !River && !Tunnel && G.Count()<300000;
+    const bool Detail=F.Span<5200. && !River && G.Count()<300000;
     const bool Near=Detail && F.Span<2000. && G.Count()<180000;
     const double W=.5*FMath::Max(S.Width,F.Span*.00125);
     const double Raise=FMath::Clamp(F.Span*.00004,.086,6.);
@@ -22,11 +21,12 @@ void Highway(const FCountyShape& S)
     const int32 Flags=River ? 0 : FMath::RoundToInt(S.Yaw);
     const bool Crossing=(Flags&1)!=0;
     const bool Access=(Flags&64)!=0,Approach=(Flags&128)!=0;
-    const double Grading=River || Access?0.:Bridge || (Approach && F.Span<5200.)?1.:
+    if(G.Count()>=MaxFeatureVertices && !(Bridge||Tunnel||Approach))return;
+    const double Grading=River || Access?0.:Bridge || Tunnel || (Approach && F.Span<5200.)?1.:
         FMath::Clamp(FMath::Min((12.-Step)/6.,(5200.-F.Span)/2100.),0.,1.);
     const double Median=Kind==0?6.:(Kind==8?1.8288:0.);
     FGeometry* Surface=Gravel?Loose:Hard;
-    const double Walk=Urban && Detail ? 5.*.3048 : 0.;
+    const double Walk=Urban && Detail && !Tunnel ? 5.*.3048 : 0.;
     const double Paved=W-Walk;
     const int32 Asphalt=Gravel ? 0xa48e70 : 0x41464a;
     constexpr int32 White=0xd4d1c5, Yellow=0xdfad55;
@@ -54,7 +54,6 @@ void Highway(const FCountyShape& S)
     };
     const Vec LeftAxis=EdgeAxis(-1,FallA,RecessA),RightAxis=EdgeAxis(1,FallB,RecessB);
     if(Bridge || Tunnel)RoadStructure(S,Start,End,LeftAxis,RightAxis,W,Raise,Flags);
-    if(Tunnel)return;
     auto Point=[&](double Along,double Offset,double Lift)
     {
         // Crossing stripes can extend beyond a short station at a portal.
@@ -73,6 +72,9 @@ void Highway(const FCountyShape& S)
         P.Z+=Raise+Lift;
         return P;
     };
+    if(Collision && (Bridge || Tunnel || Approach) && F.Span<5200.)
+        Collision->Section(F,S,Point,Len,W,LeftAxis,RightAxis);
+    if(G.Count()>=MaxFeatureVertices || (Tunnel && F.Span>=5200.))return;
     const double Interval=Detail ? FMath::Clamp(Step*.65,2.,9.) : FMath::Max(4.,Step*.75);
     const int32 Parts=FMath::Clamp(FMath::CeilToInt(Len/Interval),1,160);
     for(int32 I=0;I<Parts;++I)
@@ -105,7 +107,7 @@ void Highway(const FCountyShape& S)
                                  : (1.-V)*A[Lane]+(V-T)*A[Lane+1]+T*B[Lane+1];
                 return P+Vec(0,0,Lift);
             };
-            auto Band=[&](double From,double To,double Low,double High,int32 Color,double Lift=.048)
+            auto Band=[&](double From,double To,double Low,double High,int32 Color,double Lift=.018)
             {
                 G.Quad(Deck(From,Low,Lift),Deck(To,Low,Lift),Deck(To,High,Lift),Deck(From,High,Lift),Paint(Color));
             };
@@ -146,7 +148,7 @@ void Highway(const FCountyShape& S)
                             G.Quad(OuterB,OuterA,OuterA-Vec(0,0,.38),OuterB-Vec(0,0,.38),Paint(0x756f64));
                         }
                     }
-                    else if(!Bridge)
+                    else if(!Bridge && !Tunnel)
                     {
                         // A compacted apron meets the actual terrain samples,
                         // with a second crushed-stone slope into the cut/fill.
@@ -191,13 +193,20 @@ void Highway(const FCountyShape& S)
                         for(double Delta:{-.72,.72})
                         {
                             const double Track=Side*(Centre+Delta);
-                            Band(L,R,Track-.14,Track+.14,Gravel?0xb29c77:0x404447,.016);
+                            if(Tracks && !Gravel && Tracks->Count()<90000)
+                            {
+                                // Polished asphalt uses the same UVs as the aggregate below.
+                                const double Lo=Track-.175,Hi=Track+.175;
+                                Pavement::Strip(*Tracks,Deck(L,Lo,.005),Deck(R,Lo,.005),
+                                    Deck(R,Hi,.005),Deck(L,Hi,.005),S.Height+L,R-L,Lo,Hi,false);
+                            }
+                            else if(Gravel)Band(L,R,Track-.14,Track+.14,0xb29c77,.008);
                         }
                     }
                     if(Shoulder>0.)
                     {
                         const double Edge=Side*(W-Shoulder);
-                        Band(L,R,FMath::Min(Edge,W*Side),FMath::Max(Edge,W*Side),0x515254,.021);
+                        Band(L,R,FMath::Min(Edge,W*Side),FMath::Max(Edge,W*Side),0x515254,.008);
                         Band(L,R,Edge-.075,Edge+.075,White);
                     }
                     if(Divided)

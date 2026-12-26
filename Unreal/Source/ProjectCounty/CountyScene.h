@@ -24,7 +24,10 @@ public:
     void SetCoverage(uint64 Coverage);
     void SetDetail(int32 Size,const FCountyFrame& Frame);
     bool HasPavement() const {return bPavement;}
+    void BindPavement(bool FlatTest=false);
     int32 RoadVertices() const {return SurfaceVertices;}
+    bool CheckRoadCollision(const FCountyFrame& Frame,bool Tunnel,FString& Error) const;
+    uint64 ExcavatedCells() const {return CutMask;}
     bool HasGroundMaps() const { return bTextured; }
     int32 DetailSize() const { return Resolution; }
 
@@ -32,6 +35,8 @@ private:
     TWeakObjectPtr<UProceduralMeshComponent> Ground;
     TWeakObjectPtr<UProceduralMeshComponent> Background;
     uint64 Covered=0;
+    uint64 CutMask=0;
+    TBitArray<> Openings;
     TWeakObjectPtr<UProceduralMeshComponent> Horizon;
     TWeakObjectPtr<UProceduralMeshComponent> Forest;
     TWeakObjectPtr<UProceduralMeshComponent> FarForest;
@@ -45,7 +50,8 @@ private:
     bool bTextured=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
     TWeakObjectPtr<UProceduralMeshComponent> Features;
-    TWeakObjectPtr<UProceduralMeshComponent> Asphalt,Gravel;
+    TWeakObjectPtr<UProceduralMeshComponent> Asphalt,Gravel,WheelPaths;
+    TWeakObjectPtr<UProceduralMeshComponent> RoadBody;
     bool bPavement=false;
     int32 SurfaceVertices=0;
     TWeakObjectPtr<UExponentialHeightFogComponent> Fog;

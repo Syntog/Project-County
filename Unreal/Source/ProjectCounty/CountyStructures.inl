@@ -90,37 +90,32 @@ void PortalRock(const FSite& Site,double Verge,double Side)
     }
 }
 
-// Extend the shell into the hillside, but keep the recessed mouth on the
-// excavated approach. No holes are required in the collision heightfield.
-void TunnelMouth(const Vec& Boundary,const Vec& Into,double Slope,double W,int32 Kind)
+#include "CountyTunnelLining.inl"
+
+// The portal's dressed stone ring faces the approach. The lining sweeps
+// continuously back to the first protected underground station.
+void TunnelMouth(const Vec& Boundary,const Vec& Into,const Vec& Miter,double Slope,const FCountyBoreProfile& Profile)
 {
     const bool Close=F.Span<2300. && G.Count()<330000;
-    const bool Split=Kind==0 || Kind==8;
-    const double Median=Kind==0?6.:1.8288;
-    const double Half=Split?(W-Median)*.5+.46:W+.46;
-    const double Spring=4.65,Rise=FMath::Clamp(Half*.54,1.58,2.65);
-    const int Count=Close?25:11;
+    const bool Split=Profile.Count==2;
+    const double Half=Profile.Half,Spring=Profile.Spring,Rise=Profile.Rise,Rim=Profile.Wall;
+    const int Count=F.Span<2300.?Profile.Segments:11;
     const double Grade=FMath::Clamp(Slope,-.48,.48);
-    const Vec Mouth=Boundary-6.*(Into+Vec(0,0,Grade));
+    const Vec Mouth=Boundary-Profile.Extension*(Into+Vec(0,0,Grade));
     FSite Site(G,Mouth,FMath::RadiansToDegrees(FMath::Atan2(Into.Y,Into.X)));
-    for(int Bore=0;Bore<(Split?2:1);++Bore)
+    TunnelLining(Mouth,Boundary,Site.AxisY,Miter,Profile,0.,Profile.Extension,true);
+    for(int Bore=0;Bore<Profile.Count;++Bore)
     {
-        const double Shift=Split?(Bore?1.:-1.)*(W+Median)*.5:0.;
+        const double Shift=Profile.Center(Bore);
         auto P=[&](double X,double Y,double Z){return Site.P(X,Shift+Y,Z+Grade*X);};
-        auto Arch=[&](double Angle,double Pad,double X,double Drop=0.)
+        auto Arch=[&](double Angle,double Pad,double X)
         {
-            return P(X,FMath::Cos(Angle)*(Half+Pad),Spring+FMath::Sin(Angle)*(Rise+Pad)-Drop);
+            return P(X,FMath::Cos(Angle)*(Half+Pad),Spring+FMath::Sin(Angle)*(Rise+Pad));
         };
-        constexpr double Recess=4.55,Back=16.,Rim=1.08;
-        // The rear edge drops under the protected ground at the crown.
         for(int I=0;I<Count;++I)
         {
             const double A=UE_DOUBLE_PI*I/Count,B=UE_DOUBLE_PI*(I+1)/Count;
             G.Quad(Arch(A,0.,0.),Arch(B,0.,0.),Arch(B,Rim,0.),Arch(A,Rim,0.),Paint(0xb0b1a8,I%2?.98:.91));
-            G.Quad(Arch(A,Rim,0.),Arch(B,Rim,0.),Arch(B,Rim,Back,2.55),Arch(A,Rim,Back,2.55),Paint(0x858e8d));
-            G.Quad(Arch(B,0.,0.),Arch(A,0.,0.),Arch(A,0.,Recess),Arch(B,0.,Recess),Paint(0x313941));
-            G.Tri(P(Recess,0,Spring),Arch(B,0.,Recess),Arch(A,0.,Recess),Paint(0x080e14));
-            G.Tri(P(Back,0,-1.),Arch(A,Rim,Back,2.55),Arch(B,Rim,Back,2.55),Paint(0x555e60));
             if(!Close)continue;
             // A projecting stone archivolt with mortared joints and a deeper keystone.
             const double Lip=I==Count/2?-.40:-.23;
@@ -133,17 +128,13 @@ void TunnelMouth(const Vec& Boundary,const Vec& Into,double Slope,double W,int32
             G.Quad(Arch(U,.04,Lip),Arch(U,.84,Lip),Arch(U,.84,0.),Arch(U,.04,0.),Paint(0x737876));
             G.Quad(Arch(V,.84,Lip),Arch(V,.04,Lip),Arch(V,.04,0.),Arch(V,.84,0.),Paint(0x737876));
         }
-        G.Quad(P(Recess,-Half,-1.),P(Recess,-Half,Spring),P(Recess,Half,Spring),P(Recess,Half,-1.),Paint(0x080e14));
-        G.Quad(P(.01,-Half,.12),P(Recess,-Half,.12),P(Recess,Half,.12),P(.01,Half,.12),Paint(0x2b3035));
         for(double Side:{-1.,1.})
         {
             const double Outer=Side*(Half+Rim);
             const double Wall=Side*Half;
             const double Edge=Shift+Side*(Half+Rim*.5);
-            G.Quad(P(0.,Outer,-1.),P(0.,Outer,Spring),P(Back,Outer,Spring-2.55),P(Back,Outer,-1.),Paint(0x929995));
-            G.Quad(P(0.,Wall,-1.),P(0.,Wall,Spring),P(Recess,Wall,Spring),P(Recess,Wall,-1.),Paint(0x3c4347));
-            Site.Box(0.,Edge,-1.1,.7,Rim,Spring+1.1,0xaaa99e);
-            Site.Box(-.16,Edge,Spring-.33,.96,Rim+.28,.36,0xd6d0bd);
+            Site.Box(-.18,Edge,-1.1,.36,Rim,Spring+1.1,0xaaa99e);
+            Site.Box(-.24,Edge,Spring-.33,.81,Rim+.28,.36,0xd6d0bd);
             // Retaining cheeks taper and flare away from the cut.
             const bool Middle=Split && Side*Shift<0.;
             if(!Middle && Close && F.Span<1500. && GroundAt(P(14.,Outer,0.))>Mouth.Z+3.)
@@ -162,10 +153,7 @@ void TunnelMouth(const Vec& Boundary,const Vec& Into,double Slope,double W,int32
             Site.Box(-.43,Shift+Side*(Half-.18),-.28,.16,.1,.73,0x434e55);
             Site.Box(-.34,Edge,Spring-.89,.22,.48,.34,0x3a4041);
             Site.Box(-.48,Edge,Spring-.82,.10,.32,.20,0xffc260);
-            const double Lane=Side*(Half-.72);
-            if(Lamps && F.Span<1250. && Lamps->Num()<8)
-                Lamps->Add(P(.59,Side*(Half-.49),Spring-.89));
-            G.Quad(P(0,Lane-.08,.145),P(Recess,Lane-.08,.145),P(Recess,Lane+.08,.145),P(0,Lane+.08,.145),Paint(0x938d70));
+            if(Lamps)Lamps->Add(P(.59,Side*(Half-.49),Spring-.89));
             for(double X:{.62,2.32,3.92})
             {
                 Site.Box(X,Shift+Side*(Half-.125),Spring-.6+X*Grade,.69,.26,.17,0x575b58);
@@ -185,6 +173,15 @@ void RoadStructure(const FCountyShape& S,const Vec& Start,const Vec& End,const V
     const int32 Index=int32(&S-F.Shapes.GetData());
     if(S.Type==TEXT("tunnel"))
     {
+        const FCountyBoreProfile Profile(.5*S.Width,int32(S.Depth));
+        double Travel=Len;
+        if(F.Shapes.IsValidIndex(Index+1))
+        {
+            const auto& Next=F.Shapes[Index+1];
+            if(Next.X==S.X2 && Next.Y==S.Y2 && Next.Height>S.Height && Next.Height-S.Height<Len*1.2)
+                Travel=Next.Height-S.Height;
+        }
+        TunnelLining(Start+Lift,End+Lift,LeftAxis,RightAxis,Profile,S.Height,Travel);
         // Base the portal slope on the real approach instead of extrapolating
         // the level portion of a long tunnel into the descending cut.
         for(int32 Side:{-1,1})
@@ -204,7 +201,7 @@ void RoadStructure(const FCountyShape& S,const Vec& Start,const Vec& End,const V
                     Slope=Tangent.Z/Tangent.Size2D();
                 }
             }
-            TunnelMouth(At+Lift,In,Slope,W,int32(S.Depth));
+            TunnelMouth(At+Lift,In,Side<0?LeftAxis:-RightAxis,Slope,Profile);
         }
         return;
     }
