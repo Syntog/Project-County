@@ -296,9 +296,16 @@ void ACountyHUD::DirectoryTools()
         }
         else if(D.Layer==TEXT("city"))
         {
-            if(Segment(D.bDeveloped?TEXT("City details"):TEXT("Surveyed site details"),TEXT("cities"),SL,Foot+4,332,31))
+            if(Segment(D.bDeveloped?TEXT("City details"):TEXT("Surveyed site details"),TEXT("cities"),SL,Foot+4,D.bDeveloped?164:332,31))
             {
                 D.bGovernment=false;D.bDirty=true;D.Refresh=0;Route.Page=0;
+            }
+            if(D.bDeveloped&&Segment(TEXT("City council"),TEXT("crest"),SL+168,Foot+4,164,31)&&Ready)
+            {
+                const auto Target=D.Target;
+                ChooseTray(-1);OpenCouncil(Target);
+                Centre=Target;Span=D.Width;Tilt=D.Pitch;Heading=-90;bView=true;
+                return;
             }
         }
         else Label(TEXT("Click the map to inspect local government"),SL+35,Foot+12,13,Muted,296);
@@ -343,11 +350,12 @@ void ACountyHUD::DirectoryTools()
             D.bOpen=false;
             ChooseTray(-1);
             if(Manage&&Farm)ChooseTray(4);
-            else if(Manage&&Town)SwitchPanel(5);
+            else if(Manage&&Town)OpenCouncil(D.Target);
             else{SwitchPanel(0);bInspector=true;}
             Heading=-90;Tilt=D.Pitch;Span=D.Width;Centre=D.Target;Point=D.Target;
             bExpandedMap=false;Overlay=Manage?FString():D.Layer;
-            SurveyPage=Farm?4:2;bView=true;Action(TEXT("inspect"));
+            SurveyPage=Farm?4:2;bView=true;
+            if(!Manage||!Town)Action(TEXT("inspect"));
             return;
         }
     }

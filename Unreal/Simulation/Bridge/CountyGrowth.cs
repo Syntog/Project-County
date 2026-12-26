@@ -8,7 +8,30 @@ public sealed partial class CountyController
     static readonly int[] ProjectInk=[0xb9a1ff,0x4daeff,0xffc34b,0x5aee9d,0x3bbcbc,0xff7676];
     static int PressureInk(int count)=>count switch {0=>0x68a8d4,<4=>0x6bd7ac,<9=>0xffc95e,_=>0xff6c53};
 
-    string GrowthSurvey(Snapshot s,Window view,MapPoint point,string mode)
+    static string DistrictReading(TownSimulation.Town town,NeighborhoodPlan d,TownSimulation.NeighborhoodArea area)=>
+        $"{town.Name} | N{d.id} | {area.developedAcres:N1} ac\n"+
+        $"{d.homes+d.ruralHomes} buildings | {d.households} households\n"+
+        $"{d.jobs} job-supported homes | {d.forecast} forecast\n"+
+        $"{d.committed} queued | {d.pressure} lots needed\n"+
+        $"Phase {d.minimumLot:0.##}-{d.maximumLot:0.##} ac | Target {d.lotAcres:0.##} ac\n"+
+        $"{area.vacant} vacant | {area.planned} planned | {area.blocked} unavailable";
+
+    static string ProjectReading(TownSimulation.Town town,SubdivisionPlan project,MapPoint point)
+    {
+        string text=$"{town.Name} | N{project.district} | Subdivision {project.id}\n"+
+            $"{project.stage} | {project.occupied}/{project.capacity} lots occupied | {project.acres:N2} ac\n"+
+            $"Survey range {project.minimumLot:0.##}-{project.maximumLot:0.##} ac | Target {project.lotAcres:0.##} ac";
+        if(project.capacity>0)text+=$"\nAverage {project.acres/project.capacity:0.##} ac per lot";
+        var lot=Array.Find(project.lots,l=>FarmPlotGeometry.Contains(l.Shape,point));
+        if(lot==null)return text;
+        string state=!project.Built?project.stage.ToString():lot.occupied?"Occupied":
+            string.IsNullOrEmpty(lot.unavailable)?"Vacant":"Unavailable";
+        text+=$"\nLot {lot.site.parcel.lotId} | {lot.acres:N2} ac | {state}";
+        string reason=string.IsNullOrEmpty(lot.unavailable)?lot.exception:lot.unavailable;
+        return string.IsNullOrEmpty(reason)?text:text+"\n"+reason;
+    }
+
+    string GrowthSurvey(Snapshot s,Window view,MapPoint point,string mode,bool readingOnly=false)
     {
         var current=Map.Towns.At(point);
         string report=null;
@@ -16,6 +39,7 @@ public sealed partial class CountyController
         double nearest=Math.Pow(Math.Max(12,s.span*.012),2);
         foreach(var town in Map.Towns.Towns.Values)
         {
+            if(readingOnly && town!=current && mode is not ("arterials" or "widening"))continue;
             var limits=town.Limits;
             if(town!=current&&(limits.minX>view.East+600||limits.maxX<view.West-600||
                 limits.minZ>view.North+600||limits.maxZ<view.South-600))continue;
@@ -27,9 +51,8 @@ public sealed partial class CountyController
                 {
                     var d=city.districts.Find(a=>a.id==area.neighborhood);
                     if(d==null)continue;
-                    if(area.Contains(point))
-                        report=$"{town.Name} | N{d.id} | {area.developedAcres:N1} acres | {d.households} households | "+
-                            $"{d.jobs} jobs | {d.forecast} forecast | {d.committed} queued | {d.pressure} lots needed";
+                    if(area.Contains(point))report=DistrictReading(town,d,area);
+                    if(readingOnly)continue;
                     var box=area.Bounds;
                     if(!Visible(box))continue;
                     int color=mode=="pressure"?PressureInk(d.pressure):DistrictInk[(d.id-1)%DistrictInk.Length];
@@ -42,19 +65,8 @@ public sealed partial class CountyController
                 foreach(var project in city.subdivisions)
                 {
                     if(project.stage==SubdivisionStage.Deferred)continue;
-                    if(project.Contains(point))
-                    {
-                        report=$"{town.Name} | N{project.district} | Subdivision {project.id} | {project.stage} | "+
-                            $"{project.occupied}/{project.capacity} lots occupied | {project.acres:N1} acres";
-                        var lot=Array.Find(project.lots,l=>FarmPlotGeometry.Contains(l.Shape,point));
-                        if(lot!=null)
-                        {
-                            string state=!project.Built?project.stage.ToString():lot.occupied?"Occupied":
-                                string.IsNullOrEmpty(lot.unavailable)?"Vacant":lot.unavailable;
-                            report+=$" | Lot {lot.site.parcel.lotId} | {lot.acres:N2} ac | {state}";
-                        }
-                    }
-                    if(mode=="streets"||!Visible(FarmPlotGeometry.Bounds(project.Shape)))continue;
+                    if(project.Contains(point))report=ProjectReading(town,project,point);
+                    if(readingOnly||mode=="streets"||!Visible(project.Bounds))continue;
                     marks++;
                     if(!project.Built||s.span>3200||project.lots.Length==0)
                         DrawLand(project.Shape,ProjectInk[(int)project.stage],s.shapes);
@@ -83,10 +95,11 @@ public sealed partial class CountyController
                     if(x*x+z*z<nearest)
                     {
                         nearest=x*x+z*z;
-                        report=$"{town.Name} | {line.type} | {corridor.stage} | {corridor.purpose}";
-                        if(line.width>0)report+=$" | {line.width:N1} m corridor";
+                        report=$"{town.Name} | {line.type} | {corridor.stage}\n{corridor.purpose}";
+                        report+=line.width>0&&corridor.stage is CorridorStage.Established or CorridorStage.Reserved?
+                            $"\n{line.width:N1} m corridor":"\nLong-range guidance only";
                     }
-                    if(view.Crosses(a,b))
+                    if(!readingOnly&&view.Crosses(a,b))
                     {
                         double width=Math.Max(4,s.span*.0016);
                         if(open || widen)
@@ -105,7 +118,13 @@ public sealed partial class CountyController
                 if(visible)marks++;
             }
         }
+        if(report==null && current?.Development!=null && mode is "subdivisions" or "streets")
+            foreach(var area in Map.Towns.NeighborhoodAreas(current))
+                if(area.Contains(point)&&current.Development.districts.Find(d=>d.id==area.neighborhood) is {} district)
+                    return DistrictReading(current,district,area);
         if(report!=null)return report;
+        if(readingOnly)return mode is "arterials" or "widening"?"Point to a planned or existing corridor.":
+            "Point to a developed district to read its lot sizes and housing demand.";
         string count=mode=="streets"?"Select a project to see lot details.":
             marks==0?"No matching plans in view.":$"{marks} in view. Select a colored area or route.";
         return current==null?count:$"{MunicipalReport(current)} | {count}";

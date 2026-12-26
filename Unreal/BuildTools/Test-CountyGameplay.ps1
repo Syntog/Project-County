@@ -15,6 +15,7 @@ param(
     [switch]$Workshop,
     [switch]$Signal,
     [switch]$Roads,
+    [switch]$Settlements,
     [switch]$Partition,
     [switch]$Terrain
 )
@@ -24,7 +25,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal -and !$Roads){throw 'Select a gameplay test.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -40,6 +41,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
         $result='roads.txt'
         $captures=@('GraniteSetup','Narrows','Span','Portal','Junction','EastPortal','Approach',
             'BridgeRide','Entrance','Tunnel','Daylight')
+    }
+    if($name -eq 'Settlements'){
+        $mode='-CountySettlementTest'
+        $result='settlements.txt'
+        $captures=@('LocalMarkets','Neighborhood','Grocery','Processor','Fields','Farmstead','Campus','TradeAreas','Council','Annexation')
     }
     if($name -eq 'Signal'){
         $mode='-CountySignalTest'
@@ -224,6 +230,7 @@ try {
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
     if($Roads){Invoke-CountyScenario 'Roads' ''}
     if($Signal){Invoke-CountyScenario 'Signal' ''}
+    if($Settlements){Invoke-CountyScenario 'Settlements' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}
     if($Partition){Invoke-CountyScenario 'Partition' ''}

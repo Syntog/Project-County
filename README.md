@@ -6,6 +6,12 @@ Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
 extracts the player. Choose **New world → Presets → Cedar Works → Create world**
 for the starter town. **Cedar Coast** on the title screen starts a classic map.
+Close the active tool tray and choose **Local markets** in the upper left.
+Use **Neighborhood** to visit the homes or **Visit** to see a business.
+For land decisions, open the government directory with **G**, select a
+developed town and choose **City council**. See the [Unreal guide](Unreal/README.md)
+for the Phase 5 controls and settlement examples.
+
 For a mountain highway, select **New world → Presets → Granite Narrows → Create world**.
 Use **Next overlook** in the upper left to tour the bridge, tunnel and approaches.
 At the bridge or a tunnel entrance use **Inspect bridge** or **Inspect tunnel**

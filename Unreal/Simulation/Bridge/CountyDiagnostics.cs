@@ -58,12 +58,7 @@ public sealed partial class CountyController
             }
             case "parcels":
             {
-                if(s.span<=45000)
-                foreach(var plot in Map.Farms.PlotsIn(view.West,view.South,view.East,view.North))
-                {
-                    int color=(int)(Hash(plot.Owner.Id,113)&0xffffff);
-                    DrawLand(plot.Paths,Blend(color,0xd3d78c,.36),s.shapes);
-                }
+                AgricultureParcels(s,view,point);
                 var farm=Map.Farms.At(point);
                 if(farm!=null)return Inspect(point);
                 return $"{s.farms:N0} farms | "+(s.span>45000?"Zoom in for parcel boundaries.":"Select a farm to see its operator and acreage.");

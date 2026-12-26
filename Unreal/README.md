@@ -5,6 +5,75 @@ Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPl
 folder holds the package and its manifest. The preview includes its own .NET runtime.
 It does not launch Unity, the benchmark program or either engine editor.
 
+## Phase 5 · Towns, farms and local markets
+
+Choose **New world → Presets → Cedar Works → Create world** to start with
+a processor, grocery and working neighborhood. Save an existing game before
+replacing it. Close the active tool tray to see **Local markets** in the
+upper left. The report opens on existing saves too.
+
+![Homes, driveways and yards on a Cedar Works street](Docs/Neighborhood.png)
+
+### Follow a market
+
+**Visit** takes the camera to a business. **Neighborhood**, **Rural home**
+and **Farmstead** appear when the corresponding destinations exist. **Esc**
+returns to the map without moving the camera.
+
+Businesses in the same numbered area share a connected road network. Each
+business shows the area's household count, so count it once per area. The
+nearest network appears first. Area numbers can change when you move.
+
+| Monthly figure | How to read it |
+| --- | --- |
+| Retail sales | Purchases at grocery stores. Processor sales include wholesale and export revenue and appear on their own rows. |
+| Payroll and net profit | Totals across all listed employers. Each firm's profit equals sales less wages, inputs and overhead. |
+| Local units | Goods bought locally by stores. Both sides show the transfer, but the total counts it once. |
+| Imports and exports | Stores import to fill shortfalls. Processors can use an outside contract for capacity left after local sales. |
+
+![Connected stores and an isolated processing campus after a reload](Docs/TradeAreas.png)
+
+Try placing a processing campus on a separate road and check the household
+count and exports. Connect the road to the town and reopen the report.
+The simulation uses the existing starter economy and job-driven housing
+demand. Vehicles at the docks are parked scenery. Individual farm deliveries
+and freight trips are outside this model.
+
+### Review town growth
+
+Press **G**, choose a developed town and open **City council**. The target
+button fits the limits on screen. The council shows population, housing
+target and growth constraints. Use the growth overlays and point at a
+site to read local planning information.
+
+* **Claim city** lets you review expansion. **Survey new land** requests
+  candidate parcels. Click a numbered area or its row to include or exclude
+  it. Check the land, potential homes and affected properties before approving.
+* **Defer** saves the decision for later. **Block requests** allows building
+  inside existing limits while restricting expansion.
+* **Expand city** lets you draw an adjoining area. Check the preview acreage
+  before applying it. A changed city or proposal invalidates an old selection.
+
+![Five parcels selected while South farm remains outside the proposal](Docs/Annexation.png)
+
+### Inspect a farm
+
+Use **Farms** to place a farm beside a suitable road. Open the survey and
+select the farmhouse or an individual field to check acreage, operator
+and access. The parcels overlay groups holdings by operator. Crop rows,
+fences, orchards, barns and equipment become visible as you zoom in.
+The buildings are procedural Unreal models fitted to the simulated parcels.
+
+![Farmhouse, equipment and barn beside a field](Docs/Farmstead.png)
+
+### Verify the player
+
+The `-Settlements` gameplay check uses isolated saves. It opens the market
+report, visits a neighborhood, renders the businesses, builds a farm and
+an isolated campus, reloads the save, claims a town and approves a partial
+annexation. It checks the resulting area against the selected parcels.
+Look in the run's `Settlements/Saved/CountyTests` folder for ten screenshots.
+
 ## Phase 4 · Roads and crossings
 
 Choose **New world → Presets → Granite Narrows → Create world**. This optional
@@ -411,7 +480,7 @@ $game = Start-Process -FilePath '..\Play Windows\MilCaminos.exe' -ArgumentList @
 if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
-.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Roads -Signal -Workshop -Terrain -Partition
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Roads -Signal -Workshop -Terrain -Partition -Settlements
 ```
 
 The package test verifies all player files and the loaded material, renders

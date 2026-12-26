@@ -140,6 +140,7 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     J->SetNumberField(TEXT("speed"),O.Speed);J->SetNumberField(TEXT("resumeSpeed"),O.ResumeSpeed);
     J->SetNumberField(TEXT("lift"),O.Lift);J->SetNumberField(TEXT("spacing"),O.Spacing);
     J->SetNumberField(TEXT("continuation"),O.Continuation);J->SetBoolField(TEXT("dragging"),O.Dragging);
+    J->SetNumberField(TEXT("townId"),O.TownId);J->SetNumberField(TEXT("municipalRevision"),O.MunicipalRevision);
     J->SetBoolField(TEXT("horizon"),O.Action!=TEXT("overview"));
     J->SetBoolField(TEXT("partition"),O.Partition);
     J->SetNumberField(TEXT("grid"),O.Grid); J->SetNumberField(TEXT("span"),O.Span);

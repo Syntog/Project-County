@@ -15,6 +15,7 @@ namespace ProjectCounty.Foundation
         public string layers="";
         public double lift,spacing;
         public int continuation;
+        public int townId,municipalRevision;
         public bool dragging;
     }
 

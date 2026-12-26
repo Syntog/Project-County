@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class AActor;
+class UInstancedStaticMeshComponent;
 class UProceduralMeshComponent;
 class UExponentialHeightFogComponent;
 class UDirectionalLightComponent;
@@ -25,6 +26,8 @@ public:
     void SetDetail(int32 Size,const FCountyFrame& Frame);
     bool HasPavement() const {return bPavement;}
     void BindPavement(bool FlatTest=false);
+    bool InstancedProps() const {return bInstanceProps;}
+    int32 PropCount() const {return PlacedProps;}
     int32 RoadVertices() const {return SurfaceVertices;}
     bool CheckRoadCollision(const FCountyFrame& Frame,bool Tunnel,FString& Error) const;
     uint64 ExcavatedCells() const {return CutMask;}
@@ -49,7 +52,10 @@ private:
     int32 Resolution=2048;
     bool bTextured=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
-    TWeakObjectPtr<UProceduralMeshComponent> Features;
+    TWeakObjectPtr<UProceduralMeshComponent> Features,Parcels;
+    TMap<int32,TWeakObjectPtr<UInstancedStaticMeshComponent>> PropBatches;
+    int32 PlacedProps=0;
+    bool bInstanceProps=false;
     TWeakObjectPtr<UProceduralMeshComponent> Asphalt,Gravel,WheelPaths;
     TWeakObjectPtr<UProceduralMeshComponent> RoadBody;
     bool bPavement=false;

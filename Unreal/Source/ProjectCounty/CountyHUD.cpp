@@ -21,7 +21,6 @@ namespace CountyStyle
     const FLinearColor Alert(1.f,.36f,.22f,1);
     const TCHAR* Tabs[]={TEXT("Survey"),TEXT("Roads"),TEXT("Cities"),TEXT("Terrain"),TEXT("Farms"),TEXT("Council"),TEXT("Saves"),TEXT("New map"),TEXT("Network"),TEXT("Blocks"),TEXT("Tools")};
     const TCHAR* RegionIds[]={TEXT("starter"),TEXT("classic"),TEXT("CO"),TEXT("PL"),TEXT("MT"),TEXT("RH"),TEXT("GL"),TEXT("RV"),TEXT("AR"),TEXT("MX")};
-    const TCHAR* Actions[]={TEXT("Claim"),TEXT("Release"),TEXT("Restrict"),TEXT("Allow"),TEXT("Request"),TEXT("Defer"),TEXT("Reject"),TEXT("Approve")};
 }
 using namespace CountyStyle;
 FString ACountyHUD::Recipe() const
@@ -129,43 +128,16 @@ void ACountyHUD::TextEntry()
 
 void ACountyHUD::Tools()
 {
-    constexpr float L=26, R=151, W=120, All=245;
+    if(Panel==5){CouncilTools();return;}
+    constexpr float L=26;
     Box(12,78,273,478,Line);Box(13,79,271,476,PanelBg);
     bOver|=Hover(12,78,273,478);
     Label(FString(Tabs[Panel]).ToUpper(),L,93,15,Gold);
     if(Segment(TEXT(""),TEXT("close"),247,85,30,30)){ChooseTray(-1);return;}
     Box(12,121,273,1,Line);
-    auto ToolButton=[this](const TCHAR* Name,const TCHAR* Id,float X,float Y,float Width=120.f,FString Kind=TEXT(""))
-    {
-        if(Button(Name,X,Y,Width,32,Tool==Id && ToolKind==Kind))Select(Id,Kind);
-    };
     switch(Panel)
     {
     case 3: TerrainSettings();break;
-    case 5:
-        Label(TEXT("MUNICIPAL POLICY"),L,138,12,Gold);
-        for(int32 I=0;I<8;++I) ToolButton(Actions[I],TEXT("municipal"),I%2?R:L,162+(I/2)*38,W,Actions[I]);
-        ToolButton(TEXT("Draw annexation"),TEXT("municipal"),L,323,All,TEXT("ManualExpansion"));
-        if(ToolKind==TEXT("ManualExpansion"))
-        {
-            Paragraph(bTownPicked?TEXT("Mark the boundary in order. Include at least three points. Esc cancels."):TEXT("First, click inside the municipality that should acquire the land."),L,368,All,4);
-            if(Button(TEXT("Undo point"),L,444,W,30)&&Boundary.Num())Boundary.Pop();
-            if(Button(TEXT("Submit"),R,444,W,30)&&Boundary.Num()>=3)
-            {
-                Action(Tool,ToolKind); Boundary.Reset(); bTownPicked=false;
-            }
-        }
-        else if(ToolKind==TEXT("Approve"))
-        {
-            Label(TEXT("SELECT PARCELS    /    NONE = ALL"),L,366,12,Gold);
-            const TCHAR* Lots[]={TEXT("Cyan"),TEXT("Gold"),TEXT("Green"),TEXT("Red"),TEXT("Violet"),TEXT("Blue")};
-            for(int32 N=0;N<6;++N)
-                if(Button(Lots[N],L+(N%3)*83,389+(N/3)*36,79,30,(ParcelMask&(1<<N))!=0)) ParcelMask^=(1<<N);
-            Label(TEXT("Click inside the town to approve."),L,465,13,Paper);
-        }
-        else Paragraph(TEXT("Choose a policy and click inside the town. Survey shows municipal details."),L,372,All,5);
-        if(Button(TEXT("Show county boundaries"),L,496,All,32)) {Overlay=TEXT("county");bView=true;}
-        break;
     case 10: DiagnosticTools(); break;
     }
 }
@@ -192,16 +164,6 @@ void ACountyHUD::HandleMap()
         }
     }
     if(bFirst && Tool==TEXT("road"))RoadCursor();
-    if(bTownPicked && Boundary.Num())
-    {
-        FVector2D From,To;
-        for(int I=0;I<Boundary.Num();++I)
-        {
-            FVector2D End=I+1<Boundary.Num()?Boundary[I+1]:Point;
-            if(PC->ProjectWorldLocationToScreen(GamePosition(Boundary[I],1),From)&&PC->ProjectWorldLocationToScreen(GamePosition(End,1),To))
-                DrawLine(From.X,From.Y,To.X,To.Y,Gold,2*Unit);
-        }
-    }
     bool bSurvey=Tool==TEXT("measure") || Tool==TEXT("area");
     const bool Dragged=bSurvey && bFirst && PC->WasInputKeyJustReleased(EKeys::LeftMouseButton) &&
         FVector2D::Distance(PressAt,Mouse)>4.;
@@ -222,12 +184,7 @@ void ACountyHUD::HandleMap()
         Centre=Point; Zoom(.25); return;
     }
     if(BrushTool)bStroke=true;
-    if(ToolKind==TEXT("ManualExpansion"))
-    {
-        if(!bTownPicked){Municipality=Point;bTownPicked=true;}
-        else if(Boundary.Num()<64)Boundary.Add(Point);
-        return;
-    }
+    if(Panel==5){CouncilPick();return;}
     if(Tool==TEXT("road") || bSurvey)
     {
         if(!bFirst){First=Point;bFirst=true;PressAt=Mouse;bMeasured=false;return;}
@@ -279,7 +236,7 @@ void ACountyHUD::HandleMap()
             Sidebar.Refresh=0;
             Panel=0;
         }
-        Action(Tool,ToolKind,ToolKind==TEXT("Approve")?ParcelMask:0);
+        Action(Tool,ToolKind);
     }
 }
 
@@ -290,7 +247,7 @@ void ACountyHUD::JumpToMap(double U,double V)
     const double Radius=Span*.5;
     Centre=FVector2D(FMath::Clamp(U*County.Extent,Radius,County.Extent-Radius),
         FMath::Clamp((1.-V)*County.Extent,Radius,County.Extent-Radius));
-    if(Panel==9)SwitchPanel(0);
+    if(Panel==9 || Panel==5)SwitchPanel(0);
     else Select(TEXT("inspect"));
     Message=TEXT("Moved to the selected area.");
     Tilt=57.; bView=true; bExpandedMap=false;
@@ -381,7 +338,7 @@ void ACountyHUD::DrawHUD()
     const float H=ScreenH,W=ScreenW;
     if(CapturePhase==3)return;
     bClick=!CapturePhase && !bTest && GetOwningPlayerController()->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-    if((bSignalTest||bRoadTest) && SignalClick.IsSet())
+    if((bSignalTest||bRoadTest||bSettlementTest) && SignalClick.IsSet())
     {
         Mouse=SignalClick.GetValue();
         SignalClick.Reset();
@@ -447,6 +404,7 @@ void ACountyHUD::DrawHUD()
     if(bTitle){bOver=true;TitleScreen();return;}
     if(bReportOpen){ReportOptions();return;}
     if(Ride.Active()){if(!bHidden)DrawRoadView();return;}
+    if(bMarket){DrawMarket();return;}
     DrawWake();DrawMeasure();
     if(bHidden && !CapturePhase){HandleMap();return;}
     SignalHUD();
@@ -454,3 +412,4 @@ void ACountyHUD::DrawHUD()
 }
 
 #include "CountySignal.inl"
+#include "CountyMarket.inl"

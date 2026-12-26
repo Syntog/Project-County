@@ -1,4 +1,6 @@
 #include "CountyScene.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 #include "CountyFrame.h"
 #include "CountyBoreProfile.h"
@@ -238,10 +240,17 @@ struct FSite
 
     void ParkedCar(double X,double Y,double Z,int32 Color)
     {
-        Box(X,Y,Z,1.78,4.33,.24,0x364044);
-        Box(X,Y,Z+.24,1.87,4.50,.67,Color);
-        Box(X,Y+.04,Z+.91,1.74,3.,.65,0x325563,Color,1.53,1.93);
-        Box(X,Y-2.26,Z+.48,1.48,.05,.18,0xd4cfc1);
+        Box(X,Y,Z+.16,1.78,4.33,.19,0x303437);
+        Box(X,Y,Z+.34,1.87,4.50,.62,Color);
+        Box(X,Y+.04,Z+.96,1.74,3.,.60,0x325563,Color,1.53,1.93);
+        for(double Side:{-1.,1.})
+        {
+            Box(X+.856*Side,Y+.04,Z+.96,.055,.116,.58,0x303437,0,.055,.116,-Side*.09);
+            for(double End:{-1.,1.})
+                Box(X+Side*.855,Y+End*1.46,Z,.23,.66,.58,0x242528,0x303437,.23,.42);
+            Box(X+Side*.57,Y-2.26,Z+.57,.46,.04,.18,0xece5cf);
+            Box(X+Side*.57,Y+2.26,Z+.57,.46,.04,.18,0xa63228);
+        }
     }
 
     void House(double W,double D,double H,int32 Wall,uint32 Seed,bool Close)
@@ -278,7 +287,7 @@ struct FSite
         }
     }
 
-    void Industry(const FString& Type,double W,double D,double H,int32 Wall,bool Close)
+    void Industry(const FString& Type,double W,double D,double H,int32 Wall)
     {
         const bool Grocery = Type==TEXT("grocery");
         const bool Plaza = Type==TEXT("plaza");
@@ -289,7 +298,6 @@ struct FSite
         Box(-W*.21,D*.20,H*.82+.38,W*.19,D*.20,H*.1,0x6d8080,0x889695);
         if (Grocery)
         {
-            if (Close) Windows(0,-D*.265-.06,.3,RW*.93,H*.52,9,0x2f4b54);
             Box(0,-D*.311,H*.55,RW*.94,D*.11,H*.16,0x2b6852);
             Box(0,-D*.31,H*.65,RW*.26,D*.119,H*.25,0xe6d6a1);
         }
@@ -303,45 +311,7 @@ struct FSite
                 Drum(X,D*.27,H*.82,1.05,.75,H*1.30,0x9c5a44,8);
                 Drum(X,D*.27,H*1.96,.84,.79,H*.09,0xe1d4b1,8);
             }
-            if (Close)
-            {
-                Windows(W*.16,-D*.265-.06,.08,W*.55,H*.51,Plaza ? 7 : 4,0x4b5553);
-                Windows(0,-D*.265-.06,H*.61,RW*.9,H*.14,12);
-            }
         }
-        if (Close)
-        {
-            const double Y=D*.466+.04;
-            for (int32 I=0;I<4;++I)
-            {
-                const double X=(I-1.5)*W*.21;
-                Box(X,Y,H*.11,W*.155,.12,H*.36,0x606962);
-                Box(X,Y+.25,H*.47,W*.17,.78,.29,0x34444b);
-                Box(X,Y,H*.61,W*.172,.13,H*.085,0x325563);
-            }
-            Box(W*.2,D*.14,H*.82+.38,W*.09,D*.1,H*.11,0x706e65,0x9d9c93);
-            Box(W*.34,D*.14,H*.82+.38,W*.09,D*.1,H*.11,0x706e65,0x9d9c93);
-            for (int32 I=0; I<9; ++I)
-            {
-                const double X=(I-4)*W*.108;
-                Box(X,-D*.41,.08,.11,D*.14,.034,0xe6debe);
-                if (I%3==1) ParkedCar(X+W*.055,-D*.405,.09,I==1 ? 0x5f858e : 0xac6047);
-            }
-        }
-    }
-
-    void Homestead(double W,double D,double H,int32 Color,bool Close)
-    {
-        const double RH=H*.61;
-        Box(-W*.105,0,-.4,W*.69,D*.8,RH+.4,Color);
-        Box(-W*.105,0,RH,W*.73,D*.84,H*.39,0x6f7774,0xa7ada5,W*.73,.015);
-        Drum(W*.35,D*.15,-.25,W*.117,W*.117,H*1.38,0xaeb2a4,10);
-        Drum(W*.35,D*.15,H*1.38-.25,W*.128,0,H*.29,0x515658,10);
-        if (!Close) return;
-        Windows(-W*.105,-D*.4-.04,.05,W*.3,RH*.83,1,0x47392c);
-        Box(-W*.105,-D*.405,RH*.83,W*.31,.22,.23,0xf0e1b9);
-        for (int I=1; I<=5; ++I)
-            Drum(W*.35,D*.15,H*.21*I,W*.12,W*.12,.11,0x7e8783,10);
     }
 
     void Landmark(double Width,double H)
@@ -477,55 +447,28 @@ struct FDetails
     FGeometry* Tracks=nullptr;
     TArray<Vec>* Lamps=nullptr;
     FRoadCollision* Collision=nullptr;
+    TMap<int32,TArray<FTransform>>* Props=nullptr;
+    int32 PropCount=0;
+
+    // The cook may omit the instanced variant of the engine material. Keep
+    // identical local dimensions and tint on the procedural fallback.
+    void Repeat(FSite& Lot,double X,double Y,double Z,double W,double D,double H,int32 RGB)
+    {
+        if (W<=0 || D<=0 || H<=0 || PropCount>=24000) return;
+        ++PropCount;
+        if (!Props) {Lot.Box(X,Y,Z,W,D,H,RGB);return;}
+        const Vec P=Lot.P(X,Y,Z+.5*H)*Centimetres;
+        const FQuat Rotation(Vec::UpVector,-FMath::Atan2(Lot.AxisX.Y,Lot.AxisX.X));
+        Props->FindOrAdd(RGB).Emplace(Rotation,Vec(P.X,-P.Y,P.Z),Vec(W,D,H));
+    }
 
     double GroundAt(const Vec& P) const { return Scene.Height(P.X+F.CX,P.Y+F.CY); }
 
-    // Follow the parcel heading to the actual road edge. Short paths remain
-    // attached to their house as the slope is regraded beneath the road.
-    void Driveway(FSite& Lot,double W,double D,uint32 Seed)
-    {
-        const Vec Out=-Lot.AxisY;
-        const double X0=W*.225;
-        const Vec Centre=Lot.Origin+Lot.AxisX*X0;
-        double End=DBL_MAX;
-        for (const auto* Road : AccessRoads)
-        {
-            const Vec A(Road->X-F.CX,Road->Y-F.CY,0.);
-            const Vec B(Road->X2-F.CX,Road->Y2-F.CY,0.);
-            const Vec Along=B-A;
-            const double Den=Out.Cross(Along).Z;
-            if (FMath::Abs(Den)<.001) continue;
-            const double T=(A-Centre).Cross(Along).Z/Den;
-            if (T<D*.52 || T>D*.5+22.) continue;
-            const double Fraction=(A-Centre).Cross(Out).Z/Den;
-            if (Fraction<0. || Fraction>1.) continue;
-            End=FMath::Min(End,T-Road->Width*.5-.2);
-        }
-        const double Start=D*.51;
-        if (End==DBL_MAX || End<Start+.85) return;
-        const double Half=FMath::Min(1.56,W*.18);
-        auto Corner=[&](double T,double DX)
-        {
-            Vec Q=Centre+Out*T+Lot.AxisX*DX;
-            Q.Z=GroundAt(Q)+.052;
-            return Q;
-        };
-        const int32 N=FMath::CeilToInt((End-Start)/3.);
-        for (int32 I=0; I<N; ++I)
-        {
-            const double U=FMath::Lerp(Start,End,double(I)/N);
-            const double V=FMath::Lerp(Start,End,double(I+1)/N);
-            G.Quad(Corner(U,-Half),Corner(V,-Half),Corner(V,Half),Corner(U,Half),Paint(0xadaa9b));
-        }
-        if (End-Start>6. && Seed%3!=2)
-        {
-            const double Y=Start+3.24;
-            Lot.ParkedCar(X0,-Y,Corner(Y,0.).Z-Lot.Origin.Z+.03,Seed%2==0?0x974a39:0x76a7b4);
-        }
-    }
-
 #include "CountyStructures.inl"
 #include "CountyRoads.inl"
+#include "CountyHomes.inl"
+#include "CountyAgriculture.inl"
+#include "CountyIndustry.inl"
 
     // Intersect each crop triangle with the two ground triangles beneath each
     // grid cell. Interpolating just its three heights made distant fields float.
@@ -555,6 +498,7 @@ struct FDetails
             return K;
         };
         const bool Inverted=(B-A).Cross(C-A).Z<0.;
+        const bool Crop=S.Z2==-1000000. && S.Type==TEXT("field"); // CountyAgriculture.cs CropSurface
         auto Patch=[&](Vec U,Vec V,Vec W,double Shade)
         {
             Vec P[12]={A,Inverted?C:B,Inverted?B:C}, Q[12];
@@ -562,6 +506,7 @@ struct FDetails
             N=Clip(Q,N,P,V,W);
             N=Clip(P,N,Q,W,U);
             if (N<3) return;
+            if (Crop) { CultivatedGround(S,Q,N); return; }
             for (int32 I=0; I<N; ++I) Q[I].Z=GroundAt(Q[I])+FMath::Max(.029,F.Span*.000012)*(1.+S.Yaw);
             const auto Tint=Paint(S.Color ? S.Color : 0xb4a85a,Shade);
             for (int32 I=1; I<N-1; ++I) G.Tri(Q[0],Q[I],Q[I+1],Tint);
@@ -581,6 +526,7 @@ struct FDetails
 
     void Place(const FCountyShape& S)
     {
+        if(S.Type==TEXT("farm") || S.Type.StartsWith(TEXT("ag-"))){Agriculture(S);return;}
         const bool Tree=S.Type==TEXT("tree");
         const bool Tower=S.Type==TEXT("tower");
         const bool Close=F.Span<3200. && G.Count()<320000;
@@ -615,25 +561,12 @@ struct FDetails
         Lot.Origin.Z=High;
         if (High-Low>.15) Lot.Box(0.,0.,Low-High-.20,W,D,High-Low+.24,0x948a78);
         if (Tower) Lot.Landmark(W,H);
-        else if (S.Type==TEXT("farm")) Lot.Homestead(W,D,H,S.Color ? S.Color : 0xac4939,Close);
         else if (S.Type==TEXT("factory") || S.Type==TEXT("plaza") || S.Type==TEXT("grocery"))
-            Lot.Industry(S.Type,W,D,H,S.Color ? S.Color : 0xad6448,Close);
-        else if (S.Type==TEXT("house"))
         {
-            Lot.House(W,D,H,S.Color ? S.Color : 0xd0b498,Seed,Close);
-            if (Close) Driveway(Lot,W,D,Seed);
+            if (Close) Workplace(Lot,S,W,D,H);
+            else Lot.Industry(S.Type,W,D,H,S.Color);
         }
-        else
-        {
-            Lot.Box(0,0,-.22,W,D,H+.22,S.Color ? S.Color : 0xbba380,0x868678);
-            Lot.Box(W*.15,0,H,W*.33,D*.42,1.13,0x666c69,0x9d9c93);
-            if (Close)
-            {
-                const int32 Floors=FMath::Clamp(FMath::FloorToInt(H/3.),1,32);
-                for (int32 I=0; I<Floors; ++I)
-                    Lot.Windows(0,-D*.5-.04,.68+H*I/Floors,W*.94,H*.54/Floors,6);
-            }
-        }
+        else if(S.Type==TEXT("house") || S.Type==TEXT("building")) Residence(Lot,S,W,D,H,Seed);
     }
 
     void Build()
@@ -653,6 +586,10 @@ struct FDetails
                 S.Type==TEXT("river") || S.Type==TEXT("pier") || S.Type==TEXT("tree") || S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
             Place(S);
         }
+    }
+
+    void BuildParcels()
+    {
         for (const auto& S : F.Shapes)
         {
             if (G.Count()>=MaxFeatureVertices) break;
@@ -699,7 +636,7 @@ void FCountyScene::Initialize(AActor* Owner)
         UE_LOG(LogTemp,Warning,TEXT("CountySurface not loaded. Using engine colour fallback."));
         Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
-    if(FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountySettlementTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTour")) ||
         FParse::Param(FCommandLine::Get(),TEXT("CountyWorkshopTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyTerrainTest")) ||
         FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest")) || FParse::Param(FCommandLine::Get(),TEXT("CountyPartitionTest")))
     {
@@ -749,6 +686,10 @@ void FCountyScene::Initialize(AActor* Owner)
     }
     Water=Create(false,false);
     Features=Create(false,true);
+    Parcels=Create(false,false);
+    if(auto* Paint=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"),nullptr,LOAD_NoWarn))
+        bInstanceProps=Paint->CheckMaterialUsage_Concurrent(MATUSAGE_InstancedStaticMeshes)
+            && LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"),nullptr,LOAD_NoWarn)!=nullptr;
     Asphalt=Create(false,true);
     Gravel=Create(false,true);
     WheelPaths=Create(false,false);
@@ -1006,7 +947,14 @@ void FCountyScene::Apply(const FCountyFrame& F)
         Details.Lamps=&Lamps;
         Details.Collision=&Collision;
         if(bPavement){Details.Hard=&Hard;Details.Loose=&Loose;Details.Tracks=&Tracks;}
+        TMap<int32,TArray<FTransform>> Props;
+        if(bInstanceProps)Details.Props=&Props;
         Details.Build();
+        PlacedProps=Details.PropCount;
+        CountyLandscape::FGeometry Plots;
+        FDetails Beds{F,*this,Plots,Span/(Side-1),{}};
+        Beds.BuildParcels();
+        Plots.Upload(Parcels.Get());
         Collision.Publish(Features->GetOwner(),RoadBody,F);
         if(Lamps.Num()>40)
         {
@@ -1016,6 +964,31 @@ void FCountyScene::Apply(const FCountyFrame& F)
         // Pool the closest overhead fixtures and portal lights. Reuse the
         // components on camera moves and extinguish them on demolition.
         AActor* Scene=Features->GetOwner();
+        for(auto& Batch:PropBatches)
+            if(auto* Mesh=Batch.Value.Get())Mesh->ClearInstances();
+        for(auto& Batch:Props)
+        {
+            auto& Slot=PropBatches.FindOrAdd(Batch.Key);
+            if(!Slot.IsValid())
+            {
+                auto* Mesh=NewObject<UInstancedStaticMeshComponent>(Scene);
+                Scene->AddInstanceComponent(Mesh);
+                Mesh->SetupAttachment(Scene->GetRootComponent());
+                Mesh->SetMobility(EComponentMobility::Movable);
+                Mesh->SetCanEverAffectNavigation(false);
+                Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
+                auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+                auto* Tint=UMaterialInstanceDynamic::Create(Base,Mesh);
+                const int32 RGB=Batch.Key;
+                Tint->SetVectorParameterValue(TEXT("Color"),FLinearColor::FromSRGBColor(
+                    FColor((RGB>>16)&255,(RGB>>8)&255,RGB&255)));
+                Mesh->SetMaterial(0,Tint);
+                Mesh->RegisterComponent();
+                Slot=Mesh;
+            }
+            Slot->AddInstances(Batch.Value,false,false,false);
+        }
         while(PortalLights.Num()<Lamps.Num())
         {
             auto* Lamp=NewObject<UPointLightComponent>(Scene);

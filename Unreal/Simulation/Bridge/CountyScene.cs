@@ -219,12 +219,7 @@ public sealed partial class CountyController
     string Inspect(MapPoint p)
     {
         var farm=Map.Farms.At(p);
-        if(farm!=null)
-        {
-            var plot=Map.Farms.PlotAt(p);
-            string use=plot==null?"Farmyard":$"{plot.Record.land} | {plot.Acres:N1} ac";
-            return $"Farm {farm.Id} | {farm.HoldingAcres:N1} ac | {farm.Fields.Count} fields | Operator {farm.OperatorId} | {use} | Access road {farm.AccessRoad}";
-        }
+        if(farm!=null)return InspectAgriculture(farm,p);
         foreach(var w in Map.Towns.Workplaces)
         {
             var site=w.site;

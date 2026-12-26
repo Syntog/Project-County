@@ -43,7 +43,7 @@ public sealed partial class CountyController
         {
             if(!view.Contains(farm.Home,20))continue;
             shapes.Add(new Shape{type="farm",x=farm.Home.X,y=farm.Home.Z,z=Map.Height(farm.Home),width=24,
-                depth=18,height=9,yaw=-farm.Heading,color=0xa04a38});
+                depth=18,height=9,yaw=-farm.Heading,z2=farm.Acres,color=0xa04a38});
         }
 
         void Residence(TownHome h)
@@ -66,14 +66,15 @@ public sealed partial class CountyController
                 {
                     triangles=new();
                     int ground=type is "house" or "building"
-                        ?Blend(0x62844d,0xabb55a,(Hash((int)h.x,(int)h.z)%17)/16.0):0x938e79;
+                        ?Blend(0x62844d,0xabb55a,(Hash((int)h.x,(int)h.z)%17)/16.0):type=="tower"?0x938e79:0x758447;
                     DrawLand(FarmPlotGeometry.Paths(h.parcel.boundary),ground,triangles,"yard");
                     yards.Add(h.parcel.boundary,triangles);
                 }
                 shapes.AddRange(triangles);
             }
             shapes.Add(new Shape{type=type,x=h.x,y=h.z,z=Map.Height(h.Point),width=width,
-                depth=depth,height=height,yaw=-h.heading,color=color});
+                depth=depth,height=height,yaw=-h.heading,color=color,
+                x2=h.parcel?.accessX??0,y2=h.parcel?.accessZ??0,z2=(int)h.type|((h.parcel?.ranchId??0)<<2)});
         }
     }
 
@@ -207,16 +208,7 @@ public sealed partial class CountyController
 
     void Farmland(List<Shape> shapes,Window view,double span)
     {
-        if(span>45000||Map.Farms.Farms.Count==0)return;
-        foreach(var plot in Map.Farms.PlotsIn(view.West,view.South,view.East,view.North))
-        {
-            int color=plot.Record.land switch
-            {
-                FarmLand.Woodland=>0x527246,FarmLand.Orchard=>0x748a3e,FarmLand.Pasture=>0x9baf68,
-                FarmLand.Verge=>0x9c9b60,_=>0xc7a852
-            };
-            DrawLand(plot.Paths,color,shapes);
-        }
+        Agriculture(shapes,view,span);
     }
 
     static readonly MapPoint MarketCenter=new(TerrainMap.ShoreX(TerrainMap.Extent*.5)+21500,TerrainMap.Extent*.5+8000);

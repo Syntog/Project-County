@@ -18,7 +18,7 @@ public sealed partial class CountyController : IDisposable
         public readonly WaterWorld Water;
         public MapPoint Focus;
         public double Span=2400, Seconds, Yaw, Pitch=60;
-        public string Name, Message;
+        public string Name, Message,AnnexationNotice;
         public bool Starter;
         public int GroundRevision, WaterRevision;
         public County(TerrainMap map, string name)
@@ -35,6 +35,11 @@ public sealed partial class CountyController : IDisposable
             map.Changed+=_=>GroundRevision++;
             map.Reloaded+=()=>GroundRevision++;
             map.Towns.BoundaryChanged+=()=>GroundRevision++;
+            map.Towns.MunicipalityChanged+=town=>
+            {
+                if(town.Proposal!=null&&!town.Deferred&&Session.CanManageCity(town))
+                    AnnexationNotice=$"{town.Name} requests land. Review it in the city directory.";
+            };
             Water.Changed+=_=>WaterRevision++;
             Water.Reset+=()=>WaterRevision++;
         }
@@ -71,7 +76,9 @@ public sealed partial class CountyController : IDisposable
         string action=(o.action??"").Trim().ToLowerInvariant();
         if(action=="worldpreview")return WorldPreview(o);
         if(game!=null && action=="directory")return DirectoryQuery(o);
+        if(game!=null && action=="market")return MarketReport(o);
         if(game!=null && action=="sidebar")return SidebarQuery(o);
+        if(game!=null && action=="council")return CouncilQuery(o);
         if(game!=null && action=="labreport")return LabReport(o);
         if(game!=null && action=="location")return LocationAt(o);
         if(game!=null && action=="roadguide")return RoadGuide(o);
@@ -81,7 +88,18 @@ public sealed partial class CountyController : IDisposable
             var hover=new Snapshot{grid=3,span=1,extent=Map.ExtentMetres,heights=new float[9],
                 water=new float[9],colors=new int[9]};
             hover.ok=o.x>=0&&o.x<=hover.extent&&o.y>=0&&o.y<=hover.extent;
-            if(hover.ok)hover.detail=PhaseAt(new MapPoint(o.x,o.y));
+            hover.name=o.kind;
+            if(hover.ok)
+            {
+                var at=new MapPoint(o.x,o.y);
+                if(Array.IndexOf(GrowthKeys,o.kind)>=0)
+                {
+                    hover.span=Math.Clamp(game.Span,28,hover.extent);
+                    var around=new Window(o.x-hover.span/2,o.y-hover.span/2,o.x+hover.span/2,o.y+hover.span/2);
+                    hover.detail=GrowthSurvey(hover,around,at,o.kind=="localplans"?"streets":o.kind,true);
+                }
+                else hover.detail=PhaseAt(at);
+            }
             return hover;
         }
         // Minimap reads must not move the player's camera, advance time, or clear a pending lot preview.
@@ -108,7 +126,7 @@ public sealed partial class CountyController : IDisposable
             else
             {
                 if(game==null)NewGame(new Order{kind="starter"},result);
-                game.Message=null;
+                game.Message=game.AnnexationNotice=null;
                 if(o.span>0&&double.IsFinite(o.span))game.Span=Math.Clamp(o.span,28,Map.ExtentMetres);
                 if(double.IsFinite(o.cx)&&double.IsFinite(o.cy)&&(o.cx!=0||o.cy!=0))
                     game.Focus=Bound(new(o.cx,o.cy));
@@ -119,6 +137,8 @@ public sealed partial class CountyController : IDisposable
                     inspection=null;
                 }
                 if(!Network(o,action,result))Execute(o,action,result);
+                if(action is "tick" or "view" or "sync" && string.IsNullOrEmpty(result.status)&&game.AnnexationNotice!=null)
+                    result.status=game.AnnexationNotice;
             }
         }
         catch(Exception e) when (e is not OutOfMemoryException)
@@ -498,6 +518,10 @@ public sealed partial class CountyController : IDisposable
             case "municipal":
                 var municipality=Map.Towns.At(p);
                 Require(municipality!=null,"Choose a site inside the town.");
+                // Never apply an old selection to a replacement proposal or another town.
+                if(o.townId!=0)
+                    Require(municipality.Id==o.townId&&municipality.MunicipalRevision==o.municipalRevision,
+                        "City limits or policy changed. Review the current survey.");
                 Require(Enum.TryParse<MunicipalAction>(o.kind,true,out var decision)&&Enum.IsDefined(decision),
                     "Choose a municipal action.");
                 if(decision==MunicipalAction.ManualExpansion)
@@ -512,8 +536,8 @@ public sealed partial class CountyController : IDisposable
                     if(decision==MunicipalAction.Approve&&municipality.Proposal is {Length:>0} parcels)
                     {
                         int all=(1<<parcels.Length)-1;
-                        Require(o.value>=0&&o.value<=all&&Math.Truncate(o.value)==o.value,
-                            $"Select a parcel mask from 1 to {all}, or use 0 for all.");
+                        Require((o.townId==0?o.value>=0:o.value>0)&&o.value<=all&&Math.Truncate(o.value)==o.value,
+                            "Choose at least one parcel from the current proposal.");
                         mask=o.value==0?all:(int)o.value;
                     }
                     Require(Session.ManageCity(municipality.Id,decision,municipality.MunicipalRevision,mask),

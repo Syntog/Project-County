@@ -163,16 +163,18 @@ void ACountyHUD::OverlayTools()
     }
     int32 Entries=0;
     if(Legend)for(const auto& Key:Legend->Key)if(Key.Name)Entries++;
-    const bool Follow=Legend && Layers.Category==3 && Layers.bLegend && bMapHit && !bOver && !bTest;
+    const bool Growth=Layers.Category==7;
+    const bool Follow=Legend && (Layers.Category==3||Growth) && Layers.bLegend && bMapHit && !bOver && !bTest && Panel!=5;
     if(Follow && Elapsed>=NextPhaseRead && Queue.IsEmpty() && !Link.IsBusy() && !bView &&
-        (PhaseReading.IsEmpty() || FVector2D::Distance(Point,PhasePoint)>1 || Elapsed>=NextPhaseRead+1.))
+        (PhaseReading.IsEmpty() || PhaseReadingKind!=Legend->Id || FVector2D::Distance(Point,PhasePoint)>1 || Elapsed>=NextPhaseRead+1.))
     {
-        PhasePoint=Point;NextPhaseRead=Elapsed+.15;Action(TEXT("phasehover"));
+        PhasePoint=Point;NextPhaseRead=Elapsed+.15;Action(TEXT("phasehover"),Legend->Id);
     }
-    const bool ReadPointer=Follow && !PhaseReading.IsEmpty();
+    const bool ReadPointer=Follow && PhaseReadingKind==Legend->Id && !PhaseReading.IsEmpty();
     const bool bReading=ReadPointer || (Legend && SurveyPin.IsSet() && Last==Layers.Count()-1 && Overlay.IsEmpty() && !County.Detail.IsEmpty());
+    const float ReadingHeight=Growth?116.f:53.f;
     const float LegendHeight=!Legend?36.f:!Layers.bLegend?32.f:
-        66.f+19.f*((Entries+1)/2)+(bReading?53.f:0.f);
+        66.f+19.f*((Entries+1)/2)+(bReading?ReadingHeight:0.f);
     const float Available=ScreenH-MiniWidth()-36-Y-67-LegendHeight;
     const float Row=FMath::Clamp(Available/FMath::Max(1,Rows),24.f,30.f);
     const float Total=33.f+Rows*Row+LegendHeight+34.f;
@@ -252,8 +254,28 @@ void ACountyHUD::OverlayTools()
             Paragraph(Hint,X+13,Cursor+2,Width-26,2,12);
             if(bReading)
             {
-                Box(X+1,Cursor+35,Width-2,51,Well);
-                Paragraph(ReadPointer?PhaseReading:County.Detail,X+13,Cursor+37,Width-26,3,12);
+                Box(X+1,Cursor+35,Width-2,ReadingHeight-2,Well);
+                const auto& Reading=ReadPointer?PhaseReading:County.Detail;
+                if(Growth&&Reading.Contains(TEXT("\n")))
+                {
+                    TArray<FString> Lines;
+                    Reading.ParseIntoArrayLines(Lines,true);
+                    float YLine=Cursor+38;
+                    for(int32 I=0;I<Lines.Num()&&YLine<Cursor+137;++I)
+                    {
+                        if(TextWidth(Lines[I],12)>Width-26&&YLine<Cursor+121)
+                        {
+                            Paragraph(Lines[I],X+13,YLine,Width-26,2,12);
+                            YLine+=32;
+                        }
+                        else
+                        {
+                            Label(Lines[I],X+13,YLine,12,I?TextColor:Accent,Width-26);
+                            YLine+=16;
+                        }
+                    }
+                }
+                else Paragraph(Reading,X+13,Cursor+37,Width-26,Growth?7:3,12);
             }
         }
     }

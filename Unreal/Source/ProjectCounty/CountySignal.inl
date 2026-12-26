@@ -333,6 +333,12 @@ void ACountyHUD::SignalHUD()
             if(InNarrows() && Inspect(TEXT("Next overlook"),TEXT("target")))CrossingVista(VistaIndex+1);
             if(Span<=2200. && !TunnelShapes.IsEmpty() && Inspect(TEXT("Inspect tunnel"),TEXT("roads")))StartRoadView(true);
             if(Span<=2200. && !BridgeShapes.IsEmpty() && Inspect(TEXT("Inspect bridge"),TEXT("roads")))StartRoadView(false);
+            if(!bReplay && Inspect(TEXT("Local markets"),TEXT("cities")))
+            {
+                bMarket=true;Market.Reset();MarketPage=0;
+                NextMarket=Elapsed+2.;
+                Action(TEXT("market"));
+            }
         }
         if(Panel!=9)
         {

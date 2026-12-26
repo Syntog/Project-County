@@ -29,6 +29,8 @@ try
     foreach(var kind in new[]{"factory","grocery","house","road"})
         Require(starter.shapes.Any(s=>s.type==kind),kind+" absent");
     double x=starter.cx,y=starter.cy;
+    MarketChecks.Validate(player,starter);
+    CivicChecks.Run(root);
     var detail=Send(new(){action="inspect",x=x+100,y=y+30}).detail;
     Require(detail.Contains("Payroll")&&detail.Contains("goods"),"Inspect a working processor");
     var mini=Send(new(){action="overview",span=98765,cx=55000,cy=55000,yaw=20,pitch=60});
@@ -107,14 +109,23 @@ try
     Send(new(){action="road",kind="4",x=x-120,y=y-500,x2=x+500,y2=y-500});
     var field=Send(new(){action="farm",x=x+200,y=y-405});
     Require(field.farms>0&&field.shapes.Any(s=>s.type=="field")&&field.shapes.Any(s=>s.type=="farm"),"Farm creation");
+    AgricultureChecks.Validate(player,field);
     Send(new(){action="road",kind="5",x=x-390,y=y+220,x2=x+450,y2=y+220});
     Send(new(){action="plaza",x=x-150,y=y+255});
     Send(new(){action="grocery",x=x-50,y=y+255});
     var expanded=Send(new(){action="factory",x=x+50,y=y+255});
     Require(expanded.jobs>starter.jobs,"New processing jobs");
+    string Accounts()=>Send(new(){action="market",cx=x,cy=y}).detail;
+    string beforeSave=Accounts();
+    using(var summary=JsonDocument.Parse(beforeSave))
+    {
+        var data=summary.RootElement;
+        Console.WriteLine($"Trading areas {data.GetProperty("markets")}, employers {data.GetProperty("rows").GetArrayLength()}, destinations {data.GetProperty("places").GetArrayLength()}");
+    }
     Send(new(){action="save",name="Expanded"});
     var reopened=Send(new(){action="load",name="Expanded"});
     Require(reopened.farms==field.farms&&reopened.jobs==expanded.jobs,"Expanded economy persisted");
+    Require(beforeSave==Accounts(),"Connected trade area or employer balances changed after reload");
     Console.WriteLine("Gameplay, camera, terrain, economy, placements and save checks passed.");
 
     new SidebarChecks((order,accepted)=>Send(order,accepted)).Verify(reopened);
@@ -225,6 +236,16 @@ try
         Send(new(){action="save",name="Region"});
         var restoredRegion=Send(new(){action="load",name="Region"});
         Require(regional.roads==restoredRegion.roads&&regional.farms==restoredRegion.farms,"Regional save round trip");
+        var started=System.Diagnostics.Stopwatch.StartNew();
+        var markets=Send(new(){action="market",cx=restoredRegion.cx,cy=restoredRegion.cy});
+        using(var ledger=JsonDocument.Parse(markets.detail))
+        {
+            var yard=ledger.RootElement.GetProperty("places").EnumerateArray().Single(r=>r.GetProperty("name").GetString()=="Farmstead");
+            var parcel=Send(new(){action="view",cx=yard.GetProperty("x").GetDouble(),cy=yard.GetProperty("y").GetDouble(),span=300});
+            Require(parcel.shapes.Any(s=>s.type=="farm")&&parcel.farms==regional.farms&&parcel.seconds==restoredRegion.seconds,
+                "Regional farm lookup must preserve the clock and holding count");
+            Console.WriteLine($"Regional market and farm visit in {started.ElapsedMilliseconds} ms, {parcel.shapes.Count} shapes");
+        }
         Console.WriteLine($"Regional game restored {regional.roads} roads, {regional.farms} farms and {regional.population} residents.");
     }
 

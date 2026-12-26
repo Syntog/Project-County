@@ -7,6 +7,7 @@
 #include "CountyLink.h"
 #include "CountyLab.h"
 #include "CountyDirectory.h"
+#include "CountyCouncil.h"
 #include "CountyWorldSetup.h"
 #include "CountyOverlays.h"
 #include "CountyGame.generated.h"
@@ -84,7 +85,7 @@ private:
     TOptional<FVector2D> FarmReview;
     TOptional<FVector2D> SignalClick;
     FVector2D PhasePoint=FVector2D::ZeroVector;
-    FString PhaseReading;
+    FString PhaseReading,PhaseReadingKind;
     double NextPhaseRead=0;
     bool ChangingWorld() const;
     FCountyFrame Guide;
@@ -114,7 +115,7 @@ private:
     FVector2D Mouse=FVector2D::ZeroVector, Previous=FVector2D::ZeroVector, Point=FVector2D::ZeroVector;
     double Span=1450, InitialSpan=1450, Brush=80, Heading=-90, Tilt=54, Elapsed=0, LastRequest=0, TicksDue=0;
     float Unit=1, ScreenW=0, ScreenH=0;
-    int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0, ParcelMask=0;
+    int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0;
     bool bClick=false,bOver=false,bFirst=false,bFresh=false,bReady=false,bFail=false,bTest=false,bHidden=false;
     bool bExitConfirm=false,bReplaceConfirm=false,bView=false,bMapHit=false;
     FString Address=TEXT("127.0.0.1"), Port=TEXT("7777");
@@ -148,9 +149,13 @@ private:
     TArray<float> FrameTimes;
     int32 FrameIndex=0;
     FString Recipe() const;
-    TArray<FVector2D> Boundary;
-    FVector2D Municipality=FVector2D::ZeroVector;
-    bool bTownPicked=false;
+    FCountyCouncil Council;
+    int32 CouncilSequence=0;
+    void OpenCouncil(FVector2D Pin);
+    void CouncilTools();
+    void CouncilMap();
+    void CouncilPick();
+    void UpdateSketch();
     UPROPERTY(Transient)
     TObjectPtr<UTexture2D> MiniMap;
     bool bExpandedMap=false;
@@ -173,6 +178,13 @@ private:
     bool bAlpine=false,bOpeningAlpine=false;
     void TestTerrain();
     bool bRoadTest=false;
+    bool bSettlementTest=false,bMarket=false;
+    TSharedPtr<class FJsonObject> Market;
+    double NextMarket=0;
+    int32 MarketPage=0;
+    void DrawMarket();
+    void ReadMarket(const FCountyFrame& Incoming);
+    void TestSettlements();
     TArray<int32> BridgeShapes;
     TArray<int32> TunnelShapes;
     // Road inspection follows surveyed distances, including over streamed edges.
