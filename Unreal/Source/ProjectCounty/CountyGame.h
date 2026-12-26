@@ -16,6 +16,16 @@ class ACameraActor;
 class UTexture2D;
 class ALandscapeStreamingProxy;
 
+// Timings only. Capture no save names, file paths, player identifiers or
+// commands. Frame and wall deltas belong to the tick that did the work.
+struct FCountyFrameSample
+{
+    float FrameMs=0,WallMs=0,PumpMs=0,DecodeMs=0,PrepareMs=0,ApplyMs=0,PartitionMs=0,ReplyMs=0;
+    float Requested=0,Visible=0,Tile=0;
+    int32 Grid=0,Shapes=0,Proxies=0,Layers=0;
+    bool Reading=false,Preparing=false,Rebuilt=false,Natural=false;
+};
+
 UCLASS()
 class ACountyPlayerController : public APlayerController
 {
@@ -114,6 +124,7 @@ private:
     FVector2D Centre=FVector2D::ZeroVector, Origin=FVector2D::ZeroVector, First=FVector2D::ZeroVector;
     FVector2D Mouse=FVector2D::ZeroVector, Previous=FVector2D::ZeroVector, Point=FVector2D::ZeroVector;
     double Span=1450, InitialSpan=1450, Brush=80, Heading=-90, Tilt=54, Elapsed=0, LastRequest=0, TicksDue=0;
+    double ZoomGoal=0,ZoomWidth=0;
     float Unit=1, ScreenW=0, ScreenH=0;
     int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0;
     bool bClick=false,bOver=false,bFirst=false,bFresh=false,bReady=false,bFail=false,bTest=false,bHidden=false;
@@ -146,7 +157,9 @@ private:
     bool bToolsTest=false,bIncludeWorld=false,bPairOnly=false,bRecording=false,bReplay=false;
     FString Note,CaptureFolder,ReportId;
     double CaptureStart=0;
-    TArray<float> FrameTimes;
+    TArray<FCountyFrameSample> FrameTimes;
+    FCountyFrameSample StreamSample;
+    double SampleStart=0;
     int32 FrameIndex=0;
     FString Recipe() const;
     FCountyCouncil Council;
@@ -212,9 +225,8 @@ private:
     int32 ProxyCount=0;
     uint64 NativeCoverage=0,FirstCoverage=0;
     FVector2D LastCameraRequest=FVector2D::ZeroVector;
-    TArray<uint16> NativeSamples;
     TSet<TWeakObjectPtr<ALandscapeStreamingProxy>> NativeProxies;
-    double NativeSpacing=0,NativeUnit=0,NativeOriginZ=0;
+    double NativeSpacing=0;
     uint32 NativeHash=0;
     double TestGround=0;
     void PreparePartition();
@@ -227,6 +239,8 @@ private:
     void Select(FString Id,FString Kind=TEXT(""));
     void MoveView(double Dt);
     void SetView();
+    double VisibleSpan() const;
+    void AdvanceZoom(double Dt);
     void Zoom(double Ratio);
     void Pump(float Dt);
     void RunTest();

@@ -46,6 +46,7 @@ try
     foreach(string mode in new[]{"elevation","slope","forest","fertility","water","county"})
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
     GradingChecks.Run(root.FullName);
+    StreamingChecks.Pan(root.FullName);
     CrossingChecks.Run(root.FullName,args.Contains("--loopback"));
     SurveyChecks.Run(player, root.FullName, starter);
     WorkshopChecks.Run(player,root.FullName,starter);
@@ -137,6 +138,7 @@ try
         // Reuse the existing coastal generation for the preview-to-play test.
         var created=kind=="CO"?signal.LaunchPreview():Send(new(){action="new",kind=kind,seed="360183",span=5600});
         Require(created.seed.StartsWith("PCW20-"+kind+"-360183")&&created.extent==804672,"Generated "+kind);
+        if(kind=="CO")StreamingChecks.Rivers(player,created);
         Console.WriteLine($"{kind}: {created.seed}, elevations {created.heights.Min():N1} to {created.heights.Max():N1} m");
         if(!args.Contains("--landscapes"))continue;
         // Visit the opposite quadrant. Send already checks every height and water sample for finiteness.

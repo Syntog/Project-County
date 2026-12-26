@@ -106,7 +106,7 @@ void ACountyHUD::TestTerrain()
         IFileManager::Get().MakeDirectory(*Dir,true);
         SwitchPanel(3);Span=2700;Tilt=21;Heading=0;Action(TEXT("view"));break;
     case 1:
-        if(!Landscape.HasGroundMaps() || County.HorizonHeights.Num()!=FCountyFrame::HorizonSamples ||
+        if(!Landscape.HasDetailedGround() || County.HorizonHeights.Num()!=FCountyFrame::HorizonSamples ||
             County.Grid!=(bPartitionAvailable?169:129)||County.Shapes.Num()<1200){Fail(TEXT("Missing terrain textures, distant terrain or forest."));break;}
         TestWait=Elapsed+.8;break;
     case 2: Capture(TEXT("CedarVista.png"));break;
@@ -141,17 +141,18 @@ void ACountyHUD::TestTerrain()
         bHidden=false;Panel=3;bViewSettings=true;DetailPreset=0;
         Landscape.SetDetail(1024,County);TestWait=Elapsed+.65;break;
     case 22:
-        if(Landscape.DetailSize()!=1024 || !Landscape.HasGroundMaps()){Fail(TEXT("Light detail failed."));break;}
+        if(Landscape.DetailSize()!=1024 || !Landscape.HasDetailedGround()){Fail(TEXT("Light detail failed."));break;}
         Capture(TEXT("ViewSettings.png"));break;
     case 23:Action(TEXT("heightmap"));break;
     case 24:
         if(!Message.Contains(TEXT("505 x 505"))){Fail(TEXT("Missing heightmap."));break;}
         Overlay=TEXT("slope");Action(TEXT("view"),Overlay);break;
     case 25:
-        if(Landscape.HasGroundMaps()){Fail(TEXT("Analysis obscured by natural terrain."));break;}
+        if(County.NaturalView || !Landscape.HasGroundMaps()){Fail(TEXT("Missing textured analysis surface."));break;}
+        Capture(TEXT("Slope.png"));
         Overlay.Empty();Action(TEXT("view"));break;
     default:
-        if(!Landscape.HasGroundMaps()){Fail(TEXT("Natural terrain was not restored."));break;}
+        if(!County.NaturalView || !Landscape.HasDetailedGround()){Fail(TEXT("Natural terrain was not restored."));break;}
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
             County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("terrain.txt")));
         FPlatformMisc::RequestExit(false);break;

@@ -55,12 +55,12 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'
         $result='partition.txt'
-        $captures=@('Native','Northwest','Southeast','HighLakes','FullMap')
+        $captures=@('Native','Northwest','Southeast','HighLakes','FullMap','SettlementOff','SettlementOn','SettlementRestored')
     }
     if($name -eq 'Terrain'){
         $mode='-CountyTerrainTest'
         $result='terrain.txt'
-        $captures=@('CedarVista','Morning','Dusk','Street','Highlands','Valley','Lake','Bend','ViewSettings')
+        $captures=@('CedarVista','Morning','Dusk','Street','Highlands','Valley','Lake','Bend','ViewSettings','Slope')
     }
     if($name -eq 'Workshop'){
         $mode='-CountyWorkshopTest'
@@ -176,6 +176,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             }
         } finally {$zip.Dispose()}
         $pair=Get-ChildItem -LiteralPath $path -Filter 'Comparison.png' -Recurse -File
+        $timings=Get-Content -LiteralPath (Join-Path $pair.DirectoryName 'frames.csv') -TotalCount 2
+        if($timings.Count -ne 2 -or $timings[0] -notlike 'sample,frame_ms,wall_ms,*' -or
+            $timings[0].Split(',').Length -ne $timings[1].Split(',').Length -or $timings[1] -notlike '0,*'){
+            throw 'Missing or invalid frame timings for the paired capture.'
+        }
         $image=[Drawing.Bitmap]::new($pair.FullName)
         try {
             if($image.Width -ne 3200 -or $image.Height -ne 900){throw 'Wrong size for paired views.'}

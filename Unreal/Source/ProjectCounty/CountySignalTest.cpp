@@ -40,7 +40,8 @@ void ACountyHUD::TestSignal()
     case 9:ChooseTray(-1);Layers.Decode(TEXT("arterials,widening"));Layers.Category=7;Layers.bOpen=true;
         Action(TEXT("view"));break;
     case 10:
-        if(Layers.Count()!=2 || County.NaturalView){Fail(TEXT("Overlays were lost."));return;}
+        if(Layers.Count()!=2 || !County.NaturalView || !Landscape.HasDetailedGround())
+            {Fail(TEXT("Line overlays replaced the terrain."));return;}
         Shot(TEXT("Overlays.png"));break;
     case 11:
         Layers.bOpen=false;Action(TEXT("save"),TEXT(""),0,TEXT("Signal County"));break;

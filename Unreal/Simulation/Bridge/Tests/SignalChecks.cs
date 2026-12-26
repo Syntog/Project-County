@@ -58,17 +58,20 @@ internal sealed class SignalChecks(Func<Order,bool,Snapshot> send)
         const string switches="roadnet,structures,streets,parcels,counties,states,cities,phases,contours,fertility,depth,shoreline";
         const string chosen=switches+",history,access,blocks,widening,pressure,neighborhoods";
         const string restored=switches+",access,history,blocks,pressure,widening,neighborhoods";
-        var natural=Request(new(){action="view"});
+        var natural=Request(new(){action="view",partition=true});
         var pixels=(int[])natural.colors.Clone();
         var stacked=Request(new(){action="view",layers=chosen,partition=true});
         Check(!stacked.naturalView&&stacked.grid==natural.grid&&stacked.heights.SequenceEqual(natural.heights)&&
             !stacked.colors.SequenceEqual(pixels)&&natural.colors.SequenceEqual(pixels),"overlay mutated native terrain or cached colors");
-        Request(new(){action="save",name="Signal layers",layers=chosen});
-        var off=Request(new(){action="view"});
+        var saved=Request(new(){action="save",name="Signal layers",layers=chosen});
+        var off=Request(new(){action="view",partition=true});
         Check(off.naturalView&&off.colors.SequenceEqual(pixels),"clearing overlays did not restore the base terrain");
         var loaded=Request(new(){action="load",name="Signal layers"});
-        Check(loaded.layers==restored&&!loaded.naturalView&&loaded.colors.SequenceEqual(stacked.colors),
+        Check(loaded.layers==restored&&!loaded.naturalView&&loaded.colors.SequenceEqual(saved.colors),
             "stacked overlay save, colors or selected legends changed: "+loaded.layers);
+        var reopened=Request(new(){action="view",partition=true,layers=loaded.layers});
+        Check(reopened.grid==stacked.grid&&reopened.heights.SequenceEqual(stacked.heights)&&
+            reopened.colors.SequenceEqual(stacked.colors),"reloaded overlay changed the streamed window");
         var plain=Request(new(){action="load",name="Expanded"});
         Check(plain.layers==""&&plain.naturalView,"layers leaked into another save");
         Console.WriteLine("Directory pagination, lookup, city and field links, stacked overlays and save legends passed.");

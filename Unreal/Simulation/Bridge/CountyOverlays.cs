@@ -12,6 +12,15 @@ public sealed partial class CountyController
     static readonly string[] PlanKeys=["blocks","properties","utilization","access","validation","compliance","history"];
     static readonly string[] GrowthKeys=["arterials","neighborhoods","subdivisions","localplans","pressure","widening"];
 
+    // Only layers that actually supply a ground raster need a tinted surface.
+    // Boundaries, plans and route diagnostics are draped geometry.
+    static bool KeepsTerrain(string mode,string[] layers)
+    {
+        if(mode is not ("" or "pressure" or "neighborhoods" or "subdivisions" or "arterials" or
+            "widening" or "streets" or "roadnet" or "structures" or "parcels"))return false;
+        return !layers.Any(k=>k is "fertility" or "phases" or "depth" or "shoreline");
+    }
+
     static void SaveLayers(GameState state,string layers)
     {
         var keys=(layers??"").Split(',',StringSplitOptions.RemoveEmptyEntries);
@@ -66,9 +75,8 @@ public sealed partial class CountyController
 
     // Analysis is superimposed on the current survey. Keep all cached terrain
     // and heat map arrays immutable so toggling off a layer restores the view.
-    void ApplyOverlays(Snapshot s,Window view,string layers,string mode)
+    void ApplyOverlays(Snapshot s,Window view,string[] keys,string mode)
     {
-        var keys=layers.Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
         if(keys.Length==0)return;
         var point=inspection??game.Focus;
         var shapes=s.shapes;

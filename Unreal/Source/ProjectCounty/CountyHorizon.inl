@@ -1,15 +1,17 @@
 // Included inside CountyLandscape. The 32 square bands use one row of samples
 // per radius in the same order as CountyHorizon.cs. The first band stitches to
 // every actual editable edge vertex, including when its resolution changes.
-void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry& Groves,bool bBuildLand,bool bBuildWater)
+void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FGeometry& Sea,FGeometry& Groves,
+    bool bBuildWater,bool bBuildGroves)
 {
+    const bool bBuildLand=Near!=nullptr;
     constexpr int32 Side=FCountyFrame::HorizonSides;
     constexpr int32 RowSize=4*Side;
     constexpr int32 Rows=FCountyFrame::HorizonRings;
     constexpr int32 Total=Rows*RowSize;
-    if((!bBuildLand&&!bBuildWater)||F.Grid<3||F.HorizonHeights.Num()!=Total||
+    if((!bBuildLand&&!bBuildWater&&!bBuildGroves)||F.Grid<3||F.HorizonHeights.Num()!=Total||
         F.HorizonColors.Num()!=Total||F.HorizonWater.Num()!=Total||F.Water.Num()!=F.Grid*F.Grid||
-        (bBuildLand&&Land.Count()<F.Grid*F.Grid))return;
+        (bBuildLand&&Near->Count()<F.Grid*F.Grid))return;
 
     struct FRimPoint
     {
@@ -23,7 +25,9 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
     TArray<FRimPoint> Points;
     Points.SetNum(Boundary+Total);
 
-    // Share the near mesh indices, rather than constructing overlapping skirts.
+    // The horizon uses the perimeter only. Copy the exact edge vertices,
+    // including normals and UVs, without duplicating the entire near grid.
+    if(bBuildLand)Land.Section.ProcVertexBuffer.Reserve(2*Boundary+Total);
     const double Step=F.Span/EdgeLength;
     for(int32 I=0;I<Boundary;++I)
     {
@@ -31,10 +35,16 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
         const int32 X=Edge==0?K:Edge==1?EdgeLength:Edge==2?EdgeLength-K:0;
         const int32 Y=Edge==0?0:Edge==1?K:Edge==2?EdgeLength:EdgeLength-K;
         FRimPoint& P=Points[I];
-        P.GroundIndex=Y*F.Grid+X;
-        P.Location=Vec(X*Step-F.Span*.5,Y*Step-F.Span*.5,F.Heights[P.GroundIndex]);
-        P.Level=F.Water[P.GroundIndex];
-        if(bBuildWater&&!P.Wet())
+        const int32 Sample=Y*F.Grid+X;
+        if(bBuildLand)
+        {
+            const auto& Vertex=Near->Section.ProcVertexBuffer[Sample];
+            P.GroundIndex=Land.Section.ProcVertexBuffer.Add(Vertex);
+            Land.Section.SectionLocalBox+=Vertex.Position;
+        }
+        P.Location=Vec(X*Step-F.Span*.5,Y*Step-F.Span*.5,F.Heights[Sample]);
+        P.Level=F.Water[Sample];
+        if((bBuildWater||bBuildGroves)&&!P.Wet())
         {
             // Match the flooded neighbor extension in BuildWater on dry banks.
             double Surface=-9999.;
@@ -61,8 +71,7 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
     }
     if(bBuildLand)
     {
-        Land.Section.ProcVertexBuffer.Reserve(Land.Count()+Total);
-        Land.Section.ProcIndexBuffer.Reserve(Land.Section.ProcIndexBuffer.Num()+6*Total+3*Boundary);
+        Land.Section.ProcIndexBuffer.Reserve(6*Total+9*Boundary);
         for(int32 I=0;I<Total;I++)
         {
             const int32 At=Boundary+I,K=I%RowSize;
@@ -97,7 +106,7 @@ void BuildHorizon(const FCountyFrame& F,FGeometry& Land,FGeometry& Sea,FGeometry
         }
         return P.WaterIndex;
     };
-    const bool bGroves=bBuildLand&&F.NaturalView&&!F.HorizonGroves.IsEmpty();
+    const bool bGroves=bBuildGroves&&F.NaturalView&&!F.HorizonGroves.IsEmpty();
     TArray<FIntVector> GroundFaces;
     if(bGroves)GroundFaces.Reserve(Boundary+2*Total);
     auto Join=[&](int32 I,int32 J,int32 K)

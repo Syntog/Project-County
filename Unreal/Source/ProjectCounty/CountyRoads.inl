@@ -3,7 +3,6 @@
 void Highway(const FCountyShape& S)
 {
     const bool Bridge=S.Type==TEXT("bridge"), Tunnel=S.Type==TEXT("tunnel");
-    const bool River=S.Type==TEXT("river");
     const Vec Start(S.X-F.CX,S.Y-F.CY,S.Z),End(S.X2-F.CX,S.Y2-F.CY,S.Z2);
     const double Len=(End-Start).Size2D();
     if(Len<.001 || S.Width<=0.)return;
@@ -12,17 +11,20 @@ void Highway(const FCountyShape& S)
     const int32 Kind=FMath::RoundToInt(S.Depth);
     const bool Divided=Kind==0 || Kind==8, Gravel=Kind==4;
     const bool Urban=Kind==2 || Kind==3 || Kind==5;
-    const bool Detail=F.Span<5200. && !River && G.Count()<300000;
+    const bool Detail=F.Span<5200. && G.Count()<300000;
     const bool Near=Detail && F.Span<2000. && G.Count()<180000;
-    const double W=.5*FMath::Max(S.Width,F.Span*.00125);
+    // Native windows include a margin around the camera. A minimum based on
+    // the full tile made distant roads several times wider than their symbol.
+    const double FloorWidth=F.Span*(F.Grid==169 || F.Grid==505?.0005:.0008);
+    const double W=.5*FMath::Max(S.Width,F.Span<5200.?F.Span*.00125:FloorWidth);
     const double Raise=FMath::Clamp(F.Span*.00004,.086,6.);
     // On roads, Height is the start station along the original alignment.
     // Yaw marks junction interiors (1), crosswalk ends (2,4) and cul-de-sacs (8).
-    const int32 Flags=River ? 0 : FMath::RoundToInt(S.Yaw);
+    const int32 Flags=FMath::RoundToInt(S.Yaw);
     const bool Crossing=(Flags&1)!=0;
     const bool Access=(Flags&64)!=0,Approach=(Flags&128)!=0;
     if(G.Count()>=MaxFeatureVertices && !(Bridge||Tunnel||Approach))return;
-    const double Grading=River || Access?0.:Bridge || Tunnel || (Approach && F.Span<5200.)?1.:
+    const double Grading=Access?0.:Bridge || Tunnel || (Approach && F.Span<5200.)?1.:
         FMath::Clamp(FMath::Min((12.-Step)/6.,(5200.-F.Span)/2100.),0.,1.);
     const double Median=Kind==0?6.:(Kind==8?1.8288:0.);
     FGeometry* Surface=Gravel?Loose:Hard;
@@ -41,7 +43,7 @@ void Highway(const FCountyShape& S)
     auto EdgeAxis=[&](int32 Delta,double& Fall,double& Recess)
     {
         const int32 Other=int32(&S-F.Shapes.GetData())+Delta;
-        if(River || !F.Shapes.IsValidIndex(Other))return Across;
+        if(!F.Shapes.IsValidIndex(Other))return Across;
         const FCountyShape& Next=F.Shapes[Other];
         if(Next.Width!=S.Width || Next.Depth!=S.Depth)return Across;
         if(Delta>0 ? (Next.Height<=0. || Next.X!=S.X2 || Next.Y!=S.Y2)
@@ -53,6 +55,11 @@ void Highway(const FCountyShape& S)
         return Cos>.45 ? (Across+Vec(-Dir.Y,Dir.X,0))/(1.+Cos) : Across;
     };
     const Vec LeftAxis=EdgeAxis(-1,FallA,RecessA),RightAxis=EdgeAxis(1,FallB,RecessB);
+    if(F.Span>=5200. && !Bridge && !Tunnel)
+    {
+        DrapeStrip(Start-LeftAxis*W,End-RightAxis*W,End+RightAxis*W,Start+LeftAxis*W,Raise,Paint(Asphalt));
+        return;
+    }
     if(Bridge || Tunnel)RoadStructure(S,Start,End,LeftAxis,RightAxis,W,Raise,Flags);
     auto Point=[&](double Along,double Offset,double Lift)
     {
@@ -60,15 +67,12 @@ void Highway(const FCountyShape& S)
         // Continue along its tangent, never extrapolate the bend normal.
         const double T=FMath::Clamp(Along/Len,0.,1.);
         Vec P=FMath::Lerp(Start,End,T)+Forward*(Along-T*Len)+FMath::Lerp(LeftAxis,RightAxis,T)*Offset;
-        if(!River)
-        {
-            // Share one design elevation across the section. Normal crossfall
-            // drains to the shoulders. A bridge keeps the rail-seat elevation.
-            const double Crown=FMath::Lerp(FallA,FallB,T);
-            const double Fall=FMath::Max(0.,FMath::Abs(Offset)-Median)*Crown;
-            const double Design=P.Z-Fall-FMath::Lerp(RecessA,RecessB,T);
-            P.Z=Grading>=1.?Design:FMath::Lerp(GroundAt(P),Design,Grading);
-        }
+        // Share one design elevation across the section. Normal crossfall
+        // drains to the shoulders. A bridge keeps the rail-seat elevation.
+        const double Crown=FMath::Lerp(FallA,FallB,T);
+        const double Fall=FMath::Max(0.,FMath::Abs(Offset)-Median)*Crown;
+        const double Design=P.Z-Fall-FMath::Lerp(RecessA,RecessB,T);
+        P.Z=Grading>=1.?Design:FMath::Lerp(GroundAt(P),Design,Grading);
         P.Z+=Raise+Lift;
         return P;
     };
@@ -82,7 +86,7 @@ void Highway(const FCountyShape& S)
         const double L=Len*I/Parts,R=Len*(I+1)/Parts;
         if(!Detail)
         {
-            G.Quad(Point(L,-W,0.),Point(R,-W,0.),Point(R,W,0.),Point(L,W,0.),Paint(River?0x438a93:Asphalt));
+            G.Quad(Point(L,-W,0.),Point(R,-W,0.),Point(R,W,0.),Point(L,W,0.),Paint(Asphalt));
             continue;
         }
         else

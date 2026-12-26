@@ -15,10 +15,12 @@ public sealed partial class CountyController
 
     // Tile samples are reused across simulation ticks. Terrain and water have independent
     // revisions so an active wave doesn't force resampling the soil and road grades.
-    (TerrainMap map,int revision,int roads,double x,double z,double size,int n,string mode) tile;
+    (TerrainMap map,int revision,int roads,double x,double z,double size,int n,bool market) tile;
+    string colorMode;
     int lastWater;
-    float[] heights=[],water=[];
+    float[] heights=[],water=[],unrefined=[];
     int[] colors=[];
+    List<Shape> tileRoads,treeSites,dryTrees;
     readonly record struct Window(double West,double South,double East,double North)
     {
         public bool Contains(MapPoint p,double pad=0)=>p.X>=West-pad&&p.Z>=South-pad&&p.X<=East+pad&&p.Z<=North+pad;
@@ -28,14 +30,14 @@ public sealed partial class CountyController
 
     // The camera remains in the player's coordinates. Only the sampled frame
     // is snapped, so a save, export or network update never inherits its origin.
-    (double x,double z,double width,int grid) DisplayWindow(Order o,string mode)
+    (double x,double z,double width,int grid) DisplayWindow(Order o)
     {
         var extent=Map.ExtentMetres;
         var span=Math.Clamp(game.Span,28,extent);
         double radius=span*.5;
         var cx=Math.Clamp(game.Focus.X,radius,extent-radius);
         var cy=Math.Clamp(game.Focus.Z,radius,extent-radius);
-        if(!o.partition || mode.Length!=0 || o.action is "new" or "load" or "disconnect")
+        if(!o.partition || o.action is "new" or "load" or "disconnect")
             return (cx,cy,span,Math.Clamp(o.grid>0?o.grid:129,2,513));
 
         // Keep the original Alpine overlook and both corner cameras on the
@@ -59,8 +61,14 @@ public sealed partial class CountyController
     {
         string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
         mode=(mode??"").ToLowerInvariant();
-        bool layered=!string.IsNullOrEmpty(o.layers);
-        var (cx,cy,span,grid)=DisplayWindow(o,layered?"layers":mode);
+        string[] layers=string.IsNullOrEmpty(o.layers)?[]:
+            o.layers.Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        bool layered=layers.Length>0;
+        bool natural=KeepsTerrain(mode,layers);
+        bool scenery=mode=="" && (!layered || layers.All(k=>k is "counties" or "states" or "cities" or "contours"));
+        // Analysis can change the color ramp, never the sampling lattice.
+        // Otherwise streets, grades and river widths jump when a box is checked.
+        var (cx,cy,span,grid)=DisplayWindow(o);
         double radius=span*.5;
         var window=new Window(cx-radius,cy-radius,cx+radius,cy+radius);
         output.cx=cx;output.cy=cy;output.span=span;output.extent=Map.ExtentMetres;
@@ -97,17 +105,25 @@ public sealed partial class CountyController
             surveyedAt=game.Seconds;
         }
         output.detail=lastDetail;
-        Terrain(output,window,mode);
-        output.naturalView=!layered&&mode.Length==0;
+        Terrain(output,window,natural?"":mode);
+        output.naturalView=natural;
         if(o.horizon)Horizon(output);
         bool analysis=SurveyLayer(output,window,mode);
-        Buildings(output.shapes,window,!layered && mode=="" && sourceBlock==null && span<=26000);
-        Roads(output.shapes,window,span);
+        Buildings(output.shapes,window,scenery && sourceBlock==null && span<=26000);
+        if(tileRoads==null)
+        {
+            var roads=new List<Shape>();
+            Roads(roads,window,span);
+            tileRoads=roads;
+        }
+        output.shapes.AddRange(tileRoads);
         if(mode is "roadnet" or "structures")RoadDiagnostic(output,window,mode);
-        if(!layered&&!analysis)Farmland(output.shapes,window,span);
         if(mode=="county")ShowProposals(window,output.shapes);
         if(mode=="streets")ShowStreetPlans(window,output.shapes);
-        if(layered)ApplyOverlays(output,window,o.layers,mode);
+        if(layered)ApplyOverlays(output,window,layers,mode);
+        // Give line overlays first use of the draped mesh budget. Preserve
+        // crops and trees underneath them, including the settlement outlines.
+        if((!layered||scenery)&&!analysis)Farmland(output.shapes,window,span);
         if(sourceBlock!=null)
         {
             if(sourceBlock.Revision!=blockRevision||Map.Roads.Revision!=roadRevision||!Map.Towns.Blocks.Contains(sourceBlock))ClearPlan();
@@ -117,32 +133,81 @@ public sealed partial class CountyController
                 output.detail=planSummary;
             }
         }
-        if(!layered&&!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
+        if((!layered||scenery)&&!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
+        RegionalRivers(output,window);
+    }
+
+    // Match each coordinate exactly. Clamping at the map edge can shift a window
+    // by a fractional cell, and even a one-ulp difference can cross a shore.
+    static int[] SharedAxis(double start,double previous,double step,int n)
+    {
+        int shift=(int)Math.Round((start-previous)/step);
+        var indices=new int[n];
+        for(int i=0;i<n;i++)
+        {
+            int old=i+shift;
+            indices[i]=(uint)old<n && start+i*step==previous+old*step?old:-1;
+        }
+        return indices;
     }
 
     void Terrain(Snapshot s,Window area,string mode)
     {
         int n=s.grid;
         double step=s.span/(n-1);
-        var key=(Map,game.GroundRevision,Map.Roads.Revision,s.cx,s.cy,s.span,n,mode);
+        bool market=!Map.IsProcedural && HasMarketAnchors();
+        var key=(Map,game.GroundRevision,Map.Roads.Revision,s.cx,s.cy,s.span,n,market);
         bool renew=key!=tile;
+        bool recolor=colorMode!=mode;
+        bool cache=n is 169 or 505;
+        bool overlap=renew && cache && tile.map==Map && tile.revision==game.GroundRevision &&
+            tile.roads==Map.Roads.Revision && tile.market==market && tile.n==n &&
+            tile.size==s.span && Math.Abs(tile.x-s.cx)<s.span && Math.Abs(tile.z-s.cy)<s.span;
+        int[] cols=overlap?SharedAxis(area.West,tile.x-tile.size*.5,step,n):null;
+        int[] rows=overlap?SharedAxis(area.South,tile.z-tile.size*.5,step,n):null;
+        int Previous(int i,int j)=>overlap && cols[i]>=0 && rows[j]>=0 ? rows[j]*n+cols[i] : -1;
+        var previousHeights=heights;
         if(renew)
         {
-            heights=new float[n*n];colors=new int[n*n];
+            // These lists depend on exactly the tile inputs above, including
+            // road revision, grades, world identity and starter vegetation.
+            tileRoads=treeSites=null;
+            heights=new float[n*n];
             // At regional zoom adjacent vertices share no source samples.
             // Avoid retaining a million one-use dictionary entries on Ultra.
-            var sampled=step<2*TerrainMap.Spacing?new Dictionary<long,float>(n*n,TerrainMap.SampleKeys):null;
+            int sourceSide=Math.Min(n,2+(int)Math.Ceiling(s.span/TerrainMap.Spacing));
+            var sampled=step<2*TerrainMap.Spacing?new Dictionary<long,float>(sourceSide*sourceSide,TerrainMap.SampleKeys):null;
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {
-                var p=new MapPoint(area.West+i*step,area.South+j*step);
-                heights[j*n+i]=Map.Height(p,sampled);
+                int old=Previous(i,j);
+                heights[j*n+i]=old>=0?unrefined[old]:Map.Height(new MapPoint(area.West+i*step,area.South+j*step),sampled);
             }
+            // The road pass blends with the source. Reapplying it to a finished
+            // tile would deepen every verge on each trip across the same street.
+            unrefined=cache && NeedsRoadGrades(n,step)?(float[])heights.Clone():heights;
             RefineRoadGrades(heights,n,area,step);
+        }
+        // Changing a survey ramp needs new colors, but the same immutable
+        // geometry, road grades, water levels and plant locations.
+        if(renew||recolor)
+        {
+            var previousColors=colors;
+            colors=new int[n*n];
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {
                 int at=j*n+i;
+                int old=recolor?-1:Previous(i,j);
+                // Color depends on both backwards differences. Recompute the new
+                // edges and any pixel whose road grade or neighbors changed.
+                if(old>=0 && i>0 && j>0 && cols[i]>0 && rows[j]>0 &&
+                    heights[at]==previousHeights[old] && heights[at-1]==previousHeights[old-1] &&
+                    heights[at-n]==previousHeights[old-n])
+                {
+                    colors[at]=previousColors[old];
+                    continue;
+                }
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
                 var slope=Math.Max(Math.Abs(heights[at]-heights[i==0?at+1:at-1]),
                     Math.Abs(heights[at]-heights[j==0?at+n:at-n]))/step;
@@ -151,10 +216,14 @@ public sealed partial class CountyController
         }
         if(renew||lastWater!=game.WaterRevision)
         {
+            dryTrees=null;
+            var previousWater=water;
             water=new float[n*n];
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {
+                int old=lastWater==game.WaterRevision?Previous(i,j):-1;
+                if(old>=0){water[j*n+i]=previousWater[old];continue;}
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
                 float level=TerrainSession.SurfaceAt(Map,game.Water.Surfaces,p,true);
                 water[j*n+i]=float.IsFinite(level)?level:-9999f;
@@ -162,6 +231,7 @@ public sealed partial class CountyController
             lastWater=game.WaterRevision;
         }
         tile=key;
+        colorMode=mode;
         s.heights=heights;s.water=water;s.colors=colors;
     }
 

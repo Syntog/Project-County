@@ -50,13 +50,55 @@ namespace GroundDetail
         float Alpine;
     };
 
-    // CPU mip chains allow grazing views to use anisotropic filtering. Never
-    // keep a reference to CPU image storage on the rendering thread.
-    UTexture2D* Texture(TArray<FColor>& Pixels,int32 Size,bool Normal,UTexture2D* Existing=nullptr,bool Wrap=false)
+    // One owner per mip, from CPU preparation through the final RHI update.
+    // The render command can outlive both the incoming snapshot and the HUD.
+    struct FMipChain
     {
+        int32 Size=0;
+        TArray<TArray<FColor>> Levels;
+
+        void Build(TArray<FColor>&& Image,int32 Width,bool Wrap=false)
+        {
+            Size=Width;
+            Levels.Reserve(FMath::FloorLog2(uint32(Size))+1);
+            Levels.Add(MoveTemp(Image));
+            for(int32 Side=Size/2;Side>0;Side/=2)
+            {
+                const FColor* Src=Levels.Last().GetData();
+                auto& Dest=Levels.AddDefaulted_GetRef();
+                Dest.SetNumUninitialized(Side*Side);
+                const int32 Pitch=2*Side;
+                for(int32 Y=0;Y<Side;++Y)
+                for(int32 X=0;X<Side;++X)
+                {
+                    const FColor* Q=Src+2*(X+Y*Pitch);
+                    const auto Average=[Q,Pitch](int32 K)
+                    {
+                        const auto* P=reinterpret_cast<const uint8*>(Q)+K;
+                        return uint8((P[0]+P[4]+P[4*Pitch]+P[4*Pitch+4]+2)/4);
+                    };
+                    Dest[Y*Side+X]=FColor(Average(2),Average(1),Average(0),Wrap?Average(3):255);
+                }
+            }
+        }
+    };
+
+    struct FMipUpload
+    {
+        TArray<FColor> Pixels;
+        FUpdateTextureRegion2D Rect;
+        FMipUpload(TArray<FColor>&& Source,int32 Side)
+            : Pixels(MoveTemp(Source)),Rect(0,0,0,0,Side,Side) {}
+    };
+
+    UTexture2D* UploadTexture(FMipChain& Chain,bool Normal,UTexture2D* Existing,bool Wrap=false)
+    {
+        const int32 Size=Chain.Size;
+        if(!Size)return nullptr;
         const bool Reuse=Existing && Existing->GetSizeX()==Size && Existing->GetSizeY()==Size &&
-            Existing->NeverStream && !Existing->IsCurrentlyVirtualTextured() &&
-            Existing->GetResource() && Existing->GetResource()->GetTexture2DResource();
+            Existing->GetNumMips()==Chain.Levels.Num() && Existing->NeverStream &&
+            !Existing->IsCurrentlyVirtualTextured() && Existing->GetResource() &&
+            Existing->GetResource()->GetTexture2DResource();
         UTexture2D* Tile=Reuse?Existing:UTexture2D::CreateTransient(Size,Size,PF_B8G8R8A8);
         if(!Tile)return nullptr;
         if(!Reuse)
@@ -68,44 +110,21 @@ namespace GroundDetail
             Tile->AddressX=Wrap?TA_Wrap:TA_Clamp; Tile->AddressY=Wrap?TA_Wrap:TA_Clamp;
         }
         auto& Mips=Tile->GetPlatformData()->Mips;
-        for(int32 Side=Size,Level=0;Side>0;Side/=2,Level++)
+        for(int32 Side=Size,Level=0;Side>0;Side/=2,++Level)
         {
-            if(Side<Size)
-            {
-                const int32 Width=Side*2;
-                for(int32 Y=0;Y<Side;++Y)
-                for(int32 X=0;X<Side;++X)
-                {
-                    const FColor* Q=Pixels.GetData()+2*(X+Y*Width);
-                    const auto Average=[Q,Width](int32 K)
-                    {
-                        const auto* P=reinterpret_cast<const uint8*>(Q)+K;
-                        return uint8((P[0]+P[4]+P[4*Width]+P[4*Width+4]+2)/4);
-                    };
-                    const uint8 B=Average(0),G=Average(1),R=Average(2);
-                    Pixels[Y*Side+X]=FColor(R,G,B,Wrap?Average(3):255);
-                }
-                if(!Reuse)
-                {
-                    FTexture2DMipMap* Next=new FTexture2DMipMap();
-                    Next->SizeX=Side;Next->SizeY=Side;Next->SizeZ=1;
-                    Mips.Add(Next);
-                }
-            }
+            auto& Pixels=Chain.Levels[Level];
             if(Reuse)
             {
-                // The render thread consumes each mip after the CPU has
-                // continued downsampling. Give it ownership of a private copy.
-                auto* Copy=static_cast<uint8*>(FMemory::Malloc(Side*Side*sizeof(FColor)));
-                FMemory::Memcpy(Copy,Pixels.GetData(),Side*Side*sizeof(FColor));
-                auto* Rect=new FUpdateTextureRegion2D(0,0,0,0,Side,Side);
-                Tile->UpdateTextureRegions(Level,1,Rect,Side*4,4,Copy,
-                    [](uint8* Data,const FUpdateTextureRegion2D* Region){FMemory::Free(Data);delete Region;});
+                auto Upload=MakeShared<FMipUpload,ESPMode::ThreadSafe>(MoveTemp(Pixels),Side);
+                Tile->UpdateTextureRegions(Level,1,&Upload->Rect,Side*sizeof(FColor),sizeof(FColor),
+                    reinterpret_cast<uint8*>(Upload->Pixels.GetData()),
+                    [Upload](uint8*,const FUpdateTextureRegion2D*){(void)Upload;});
                 continue;
             }
+            if(Level>0)Mips.Add(new FTexture2DMipMap(Side,Side,1));
             auto& Bytes=Mips.Last().BulkData;
             Bytes.Lock(LOCK_READ_WRITE);
-            int64 Count=Side*Side*sizeof(FColor);
+            const int64 Count=Pixels.Num()*sizeof(FColor);
             FMemory::Memcpy(Bytes.Realloc(Count),Pixels.GetData(),Count);
             Bytes.Unlock();
         }
@@ -113,27 +132,37 @@ namespace GroundDetail
         return Tile;
     }
 
-    bool PaintTile(UMaterialInstanceDynamic* Material,const FCountyFrame& F,const FGeometry& Mesh,
-        const FGeometry& Outer,int32 Size,TWeakObjectPtr<UTexture2D>& Diffuse,TWeakObjectPtr<UTexture2D>& Relief)
+    // Startup-only bark, leaves and pavement use the same filter and wrap rules.
+    UTexture2D* Texture(TArray<FColor>& Pixels,int32 Size,bool Normal,UTexture2D* Existing=nullptr,bool Wrap=false)
     {
-        if(!Material||!F.NaturalView||F.Span>65000.||F.Colors.Num()!=F.Grid*F.Grid)return false;
+        FMipChain Chain;
+        Chain.Build(MoveTemp(Pixels),Size,Wrap);
+        return UploadTexture(Chain,Normal,Existing,Wrap);
+    }
+
+    void PaintTile(const FCountyFrame& F,const FGeometry& Mesh,const FGeometry& Outer,int32 Size,
+        FMipChain& Diffuse,FMipChain& Relief)
+    {
+        if(!Size||(F.NaturalView&&F.Span>65000.)||F.Colors.Num()!=F.Grid*F.Grid)return;
         const int32 N=F.Grid;
         TArray<FGroundSample> Samples;
         const int32 Count=N*N;
         constexpr int32 Rows=FCountyFrame::HorizonRings, PerSide=FCountyFrame::HorizonSides, RowSize=4*PerSide;
-        const bool Distant=F.HorizonHeights.Num()==Rows*RowSize&&Outer.Count()>=Count+Rows*RowSize;
+        const int32 Boundary=4*(N-1);
+        const bool Distant=F.HorizonHeights.Num()==Rows*RowSize&&Outer.Count()>=Boundary+Rows*RowSize;
         Samples.SetNumUninitialized(Count+(Distant?Rows*RowSize:0));
         for(int32 I=0;I<Samples.Num();++I)
         {
             const float H=I<Count?F.Heights[I]:F.HorizonHeights[I-Count];
             const int32 C=I<Count?F.Colors[I]:F.HorizonColors[I-Count];
-            const float Slope=1.f-float((I<Count?Mesh:Outer).Section.ProcVertexBuffer[I].Normal.Z);
+            const float Slope=1.f-float(I<Count?Mesh.Section.ProcVertexBuffer[I].Normal.Z:
+                Outer.Section.ProcVertexBuffer[Boundary+I-Count].Normal.Z);
             auto& S=Samples[I];
             S.Color=FVector3f((C>>16)&255,(C>>8)&255,C&255);
             S.Rock=Smooth((Slope-.019f)*7.f);
             S.Beach=Smooth((2.6f-H)*.48f);
             S.Alpine=Smooth((H-1430.f)/780.f);
-            if(N==505 || N==169)
+            if(F.NaturalView && (N==505 || N==169))
             {
                 // Match the cooked material's elevation and slope response
                 // in the distant rings and in unloaded Landscape components.
@@ -150,6 +179,17 @@ namespace GroundDetail
         const double Interval=F.Span/(Size*Interior);
         const float Grain=FMath::Clamp(1.4f-float(Interval)*.28f,0.f,1.f);
         const double Detail=FMath::Min(1.,.64/Interval);
+        const double AnalysisScale=1./FMath::Max(180.,Interval*2.5);
+        // The texture is a power of two. Every pixel on one square ring
+        // has exactly the same radius, including the two negative quadrants.
+        TArray<double> RingFactor;
+        RingFactor.SetNumUninitialized(Size/2);
+        for(int32 K=0;K<Size/2;++K)
+        {
+            const double Radius=(2.*K+1.)/Size;
+            const double At=FMath::Max(0.,(Radius-Interior)/(1.-Interior)*Rows);
+            RingFactor[K]=At>0.?F.Span*.5*FMath::Pow(FMath::Max(1.,F.HorizonScale),At/Rows)/Radius:F.Span*.5/Interior;
+        }
         ParallelFor(Size/8,[&](int32 Batch)
         {
             for(int32 Y=Batch*8;Y<(Batch+1)*8;++Y)
@@ -159,7 +199,7 @@ namespace GroundDetail
                 {
                     const double DX=(2.*X+1.)/Size-1.;
                     const double Radius=FMath::Max(FMath::Abs(DX),FMath::Abs(DY));
-                    double Factor=F.Span*.5/Interior;
+                    const double Factor=RingFactor[int32(Radius*(Size/2))];
                     const double At=FMath::Max(0.,(Radius-Interior)/(1.-Interior)*Rows);
                     const double Divisor=FMath::Max(Radius,Interior);
                     float A,B;
@@ -182,7 +222,6 @@ namespace GroundDetail
                         Id0=Count+R*RowSize+K;Id1=Count+R*RowSize+(K+1)%RowSize;
                         Id2=Id0+RowSize;Id3=Id1+RowSize;
                     }
-                    if(At>0.)Factor=F.Span*.5*FMath::Pow(FMath::Max(1.,F.HorizonScale),At/Rows)/Radius;
                     const double U=F.CX+DX*Factor,V=F.CY+DY*Factor;
                     auto Read=[&](auto Member){
                         return FMath::Lerp(FMath::Lerp(Samples[Id0].*Member,Samples[Id1].*Member,A),
@@ -191,34 +230,58 @@ namespace GroundDetail
                     FVector3f Base=Read(&FGroundSample::Color);
                     const float ScreenEdge=1.f-.55f*Smooth(float(At/Rows));
                     const double P=.8*U+.6*V,Q=.8*V-.6*U;
+                    auto Byte=[](float F0){return uint8(FMath::Clamp(F0+.5f,0.f,255.f));};
+                    if(!F.NaturalView)
+                    {
+                        // Keep the survey hue and legend. Add fine relief to the
+                        // same mip-filtered material, without repainting biomes.
+                        const float BroadShade=Noise(U*AnalysisScale,V*AnalysisScale);
+                        const float GrainShade=Noise(P*.58*Detail,Q*.58*Detail);
+                        const FVector3f Tint=Base*(1.f+ScreenEdge*(.115f*BroadShade+.075f*GrainShade));
+                        Pixels[Y*Size+X]=FColor(Byte(Tint.X),Byte(Tint.Y),Byte(Tint.Z));
+                        Normals[Y*Size+X]=FColor(Byte(128.f+9.f*GrainShade),Byte(128.f+7.f*BroadShade),255);
+                        continue;
+                    }
                     const float Broad=Noise(P*.021,Q*.016);
                     const float Soil=Noise((U+Broad*5.)*.096,V*.115);
                     const float Tuft=Noise(P*.48*Detail,Q*.56*Detail);
                     const float Fine=Noise(U*1.57*Detail,V*1.23*Detail);
-                    const float Fleck=Grain*Noise(Q*3.17,P*3.75)+(1.f-Grain)*Noise(P*.143,Q*.21);
-                    const float Dry=Smooth((Broad+.46f*Soil+.27f*Tuft-.08f)*1.27f);
-                    const float Beach=Read(&FGroundSample::Beach);
+                    const float Fleck=(Grain>0.f?Grain*Noise(Q*3.17,P*3.75):0.f)
+                        +(Grain<1.f?(1.f-Grain)*Noise(P*.143,Q*.21):0.f);
                     const float Alpine=Read(&FGroundSample::Alpine);
                     const float Rock=Smooth((Read(&FGroundSample::Rock)-.13f)*1.72f+.34f*Soil+.48f*Alpine);
-                    FVector3f Color=Base*FVector3f(.84f,.867f,.81f);
-                    Color+=FVector3f(24.f,11.f,-1.f)*Dry;
-                    Color=FMath::Lerp(Color,FVector3f(193.f,177.f,134.f),Beach);
-                    const float Strata=Noise(P*.067*Detail+(Soil+Tuft)*.38,Q*.85*Detail);
-                    Color=FMath::Lerp(Color,FVector3f(115.f,108.f,94.f)*(1.f+.235f*Strata),Rock);
-                    Color=FMath::Lerp(Color,FVector3f(218.f,227.f,233.f),Smooth((Alpine-.56f)*2.55f-.91f*Rock+.18f*Soil+.21f*Broad));
-                    const float Light=1.f+Broad*.094f+Soil*.119f+Tuft*.108f+Fine*.092f+Fleck*.103f;
-                    Color=FMath::Lerp(Base,Color*Light,ScreenEdge);
+                    FVector3f Color;
                     if(N==505)Color=Base*(1.f+.21f*Noise(U/180.,V/180.)+.055f*Broad+.041f*Soil);
-                    auto Byte=[](float F0){return uint8(FMath::Clamp(F0+.5f,0.f,255.f));};
+                    else
+                    {
+                        const float Dry=Smooth((Broad+.46f*Soil+.27f*Tuft-.08f)*1.27f);
+                        const float Beach=Read(&FGroundSample::Beach);
+                        Color=Base*FVector3f(.84f,.867f,.81f);
+                        Color+=FVector3f(24.f,11.f,-1.f)*Dry;
+                        Color=FMath::Lerp(Color,FVector3f(193.f,177.f,134.f),Beach);
+                        const float Strata=Noise(P*.067*Detail+(Soil+Tuft)*.38,Q*.85*Detail);
+                        Color=FMath::Lerp(Color,FVector3f(115.f,108.f,94.f)*(1.f+.235f*Strata),Rock);
+                        Color=FMath::Lerp(Color,FVector3f(218.f,227.f,233.f),Smooth((Alpine-.56f)*2.55f-.91f*Rock+.18f*Soil+.21f*Broad));
+                        const float Light=1.f+Broad*.094f+Soil*.119f+Tuft*.108f+Fine*.092f+Fleck*.103f;
+                        Color=FMath::Lerp(Base,Color*Light,ScreenEdge);
+                    }
                     Pixels[Y*Size+X]=FColor(Byte(Color.X),Byte(Color.Y),Byte(Color.Z));
                     const float Amplitude=ScreenEdge*(11.f+Rock*30.f);
                     Normals[Y*Size+X]=FColor(Byte(128.f+(Tuft-Fine)*Amplitude),
                         Byte(128.f+(Fleck+Soil*.52f)*Amplitude),255,255);
                 }
             }
-        });
-        auto* ColorMap=Texture(Pixels,Size,false,Diffuse.Get());
-        auto* NormalMap=Texture(Normals,Size,true,Relief.Get());
+        },EParallelForFlags::BackgroundPriority);
+        Diffuse.Build(MoveTemp(Pixels),Size);
+        Relief.Build(MoveTemp(Normals),Size);
+    }
+
+    bool BindTile(UMaterialInstanceDynamic* Material,FMipChain& Color,FMipChain& Normal,
+        TWeakObjectPtr<UTexture2D>& Diffuse,TWeakObjectPtr<UTexture2D>& Relief)
+    {
+        if(!Material||!Color.Size||!Normal.Size)return false;
+        auto* ColorMap=UploadTexture(Color,false,Diffuse.Get());
+        auto* NormalMap=UploadTexture(Normal,true,Relief.Get());
         if(!ColorMap||!NormalMap)return false;
         Diffuse=ColorMap;Relief=NormalMap;
         Material->SetTextureParameterValue(TEXT("BaseColorTexture"),ColorMap);

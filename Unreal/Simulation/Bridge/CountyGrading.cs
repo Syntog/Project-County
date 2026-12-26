@@ -11,10 +11,12 @@ public sealed partial class CountyController
     // Reconstruct the foundation from the same station elevations on the
     // display lattice. Landscape collision, the mesh and R16 use this pass.
     // The map, plot heights, drainage calculations and saved edits stay intact.
+    bool NeedsRoadGrades(int side,double step)=>step<12 && step*(side-1)<5200 && Map.Roads.Roads.Count!=0;
+
     void RefineRoadGrades(float[] terrain,int side,Window tileBounds,double step,bool northFirst=false)
     {
+        if(!NeedsRoadGrades(side,step))return;
         double span=step*(side-1);
-        if(step>=12 || span>=5200 || Map.Roads.Roads.Count==0)return;
         double detail=Math.Min(1,Math.Min((12-step)/6,(5200-span)/2100));
         // A cell touching the deck can have one corner a full diagonal away.
         double pad=Math.Max(.4,step*Math.Sqrt(2));

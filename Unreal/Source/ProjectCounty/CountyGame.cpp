@@ -188,8 +188,16 @@ void ACountyHUD::Pump(float Dt)
         TicksDue=FMath::Min(60.,TicksDue+Dt*Speed);
     const FString Finished=Link.Pending;
     FCountyFrame Incoming;
-    if(Link.Receive(Incoming))
+    if(Landscape.IsPreparing() || Link.ReadReply(Incoming))
     {
+        // Keep exactly one reply in flight. While the CPU prepares a terrain
+        // snapshot, the camera and input keep using the last complete frame.
+        TSharedPtr<FCountySceneUpdate> Update;
+        if((Landscape.IsPreparing() || (Incoming.Grid>3 && Finished!=TEXT("worldpreview") && Finished!=TEXT("overview"))) &&
+            !Landscape.Prepare(Incoming,Update))return;
+        StreamSample.DecodeMs=Link.LastDecodeMs();
+        StreamSample.ReplyMs=Link.ReplyAgeMs();
+        Link.Pending.Reset();
         if(Finished==TEXT("worldpreview")){Setup.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("directory")){Directory.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("sidebar")){Sidebar.Receive(Incoming);bFresh=true;return;}
@@ -278,6 +286,9 @@ void ACountyHUD::Pump(float Dt)
             }
             else if(Incoming.Ok && (Finished==TEXT("road") || Finished==TEXT("demolish"))) OverviewRoads=-1;
             County=MoveTemp(Incoming);
+            // A large zoom-in reply can arrive before the eye finishes
+            // easing. Keep the outer rim out of the center of the new view.
+            if(ZoomGoal==Span && ZoomWidth>Span)ZoomWidth=FMath::Min(ZoomWidth,FMath::Max(Span,County.Span));
             BridgeShapes.Reset();
             TunnelShapes.Reset();
             for(int32 I=0;I<County.Shapes.Num();++I)
@@ -285,6 +296,7 @@ void ACountyHUD::Pump(float Dt)
                 else if(County.Shapes[I].Type==TEXT("tunnel"))TunnelShapes.Add(I);
             if(Reset || bReviewFrame){Ride=FRoadView();}
             else if(Ride.Active() && !RefreshRoadView())ExitRoadView();
+            if(Reset || bReviewFrame)ZoomGoal=ZoomWidth=0.;
             if(Reset)
             {
                 bMarket=false;Market.Reset();
@@ -335,9 +347,15 @@ void ACountyHUD::Pump(float Dt)
                 Span=County.CameraSpan; Heading=County.Yaw; Tilt=County.Pitch;
                 Panel=10; bView=false;
             }
-            Landscape.Apply(County);
+            const double ApplyStart=FPlatformTime::Seconds();
+            Landscape.Apply(County,MoveTemp(Update));
+            const double PartitionStart=FPlatformTime::Seconds();
+            StreamSample.ApplyMs=float((PartitionStart-ApplyStart)*1000.);
+            StreamSample.PrepareMs=Landscape.LastPrepareMs();
+            StreamSample.Rebuilt=Landscape.RebuiltGround();
             PreparePartition();
             UpdatePartition();
+            StreamSample.PartitionMs=float((FPlatformTime::Seconds()-PartitionStart)*1000.);
             SetView();
         }
         if(bTest && bFail) TestPhase=-1;
@@ -381,12 +399,40 @@ void ACountyHUD::Pump(float Dt)
 void ACountyHUD::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if(FrameTimes.Num()<1800)FrameTimes.Add(DeltaSeconds*1000.f);
-    else {FrameTimes[FrameIndex]=DeltaSeconds*1000.f;FrameIndex=(FrameIndex+1)%FrameTimes.Num();}
+    // The next tick gives us the interval that contained the prior update.
+    // Freeze the ring during screenshot encoding so it cannot swamp a hitch.
+    constexpr int32 Capacity=16384;
+    const double Now=FPlatformTime::Seconds();
+    if(SampleStart>0.)
+    {
+        StreamSample.FrameMs=DeltaSeconds*1000.f;
+        StreamSample.WallMs=float((Now-SampleStart)*1000.);
+        if(FrameTimes.IsEmpty())FrameTimes.Reserve(Capacity);
+        if(FrameTimes.Num()<Capacity)FrameTimes.Add(StreamSample);
+        else {FrameTimes[FrameIndex]=StreamSample;FrameIndex=(FrameIndex+1)%Capacity;}
+    }
+    StreamSample={};
+    SampleStart=CapturePhase?0.:Now;
     if(CapturePhase)UpdateCapture();
     Pump(DeltaSeconds);
+    StreamSample.PumpMs=float((FPlatformTime::Seconds()-Now)*1000.);
     if(bReady && !bTest && !CapturePhase)MoveView(DeltaSeconds);
-    if(bPartitionAvailable)UpdatePartition();
+    if(bPartitionAvailable)
+    {
+        const double Start=FPlatformTime::Seconds();
+        UpdatePartition();
+        StreamSample.PartitionMs+=float((FPlatformTime::Seconds()-Start)*1000.);
+    }
+    StreamSample.Requested=float(Span);
+    StreamSample.Visible=float(VisibleSpan());
+    StreamSample.Tile=float(County.Span);
+    StreamSample.Grid=County.Grid;
+    StreamSample.Shapes=County.Shapes.Num();
+    StreamSample.Proxies=ProxyCount;
+    StreamSample.Layers=Layers.Count();
+    StreamSample.Reading=Link.IsReading();
+    StreamSample.Preparing=Landscape.IsPreparing();
+    StreamSample.Natural=County.NaturalView;
 }
 FVector ACountyHUD::GamePosition(const FVector2D& P,double Up) const
 {
@@ -406,13 +452,44 @@ void ACountyHUD::SetView()
     FRotator R(-Tilt,Heading,0);
     FVector Aim=GamePosition(Centre,1.0);
     Aim.Z=100.*(SightHeight(Centre)+1.);
-    FVector Eye=Aim-R.Vector()*Span*31.;
+    FVector Eye=Aim-R.Vector()*VisibleSpan()*31.;
     Eye.Z=FMath::Max(Eye.Z,100.*(Landscape.Height(Eye.X*.01+County.CX,County.CY-Eye.Y*.01)+4.));
     Viewer->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
 }
+double ACountyHUD::VisibleSpan() const
+{
+    return ZoomGoal==Span && ZoomWidth>0. && !Ride.Active()?ZoomWidth:Span;
+}
+
+void ACountyHUD::AdvanceZoom(double Dt)
+{
+    if(ZoomWidth<=0. || ZoomGoal!=Span || Ride.Active())
+    {
+        ZoomGoal=ZoomWidth=0.;
+        return;
+    }
+    // Span is the requested view, also used for saves. Let the simulation
+    // start on the final zoom immediately. Ease the eye in log space and
+    // avoid pulling the outer, coarse horizon into the middle of the screen
+    // while waiting for the larger sampled window.
+    const double Offset=FMath::Max(FMath::Abs(Centre.X-County.CX),FMath::Abs(Centre.Y-County.CY));
+    const double Available=FMath::Max(County.CameraSpan,County.Span-2.*Offset);
+    // Limit magnification of a coarse tile during a burst of wheel input.
+    // Reversing the wheel always takes effect, even with a reply in flight.
+    const double Target=FMath::Clamp(Span,FMath::Min(ZoomWidth,County.CameraSpan*.5),
+        FMath::Max(ZoomWidth,Available));
+    const double Delta=FMath::Loge(Target/ZoomWidth);
+    const double Step=FMath::Clamp(Dt,0.,.05);
+    ZoomWidth*=FMath::Exp(FMath::Clamp(Delta*(1.-FMath::Exp(-17.*Step)),-4.8*Step,4.8*Step));
+    if(FMath::Abs(ZoomWidth-Span)<.001*Span)ZoomGoal=ZoomWidth=0.;
+}
+
 void ACountyHUD::Zoom(double Ratio)
 {
-    Span=FMath::Clamp(Span*Ratio,64.,County.Extent);
+    const double Next=FMath::Clamp(Span*Ratio,64.,County.Extent);
+    if(Next==Span)return;
+    ZoomWidth=VisibleSpan();
+    ZoomGoal=Span=Next;
     bView=true;
 }
 bool ACountyHUD::ChangingWorld() const
@@ -532,6 +609,7 @@ void ACountyHUD::MoveView(double Dt)
         if(Press(EKeys::MouseScrollUp))Zoom(.78);
         if(Press(EKeys::MouseScrollDown))Zoom(1./.78);
     }
+    AdvanceZoom(Dt);
     const FVector2D D=Mouse-Previous;
     if(Held(EKeys::RightMouseButton))
     {
@@ -541,9 +619,10 @@ void ACountyHUD::MoveView(double Dt)
     Heading+=Dt*55.*(int(Held(EKeys::E))-int(Held(EKeys::Q)));
     const double A=FMath::DegreesToRadians(Heading);
     const FVector2D Forward(FMath::Cos(A),-FMath::Sin(A)),Right(Forward.Y,-Forward.X);
-    const double Rate=FMath::Min(.1,Dt)*Span*(Shift?.58:.16);
+    const double Width=VisibleSpan();
+    const double Rate=FMath::Min(.1,Dt)*Width*(Shift?.58:.16);
     Centre+=Rate*((int(Held(EKeys::W))-int(Held(EKeys::S)))*Forward+(int(Held(EKeys::D))-int(Held(EKeys::A)))*Right);
-    if(Held(EKeys::MiddleMouseButton)) Centre+=(Forward*D.Y-Right*D.X)*Span*.00034;
+    if(Held(EKeys::MiddleMouseButton)) Centre+=(Forward*D.Y-Right*D.X)*Width*.00034;
     const double R=.5*Span;
     Centre.X=FMath::Clamp(Centre.X,R,County.Extent-R);
     Centre.Y=FMath::Clamp(Centre.Y,R,County.Extent-R);
@@ -560,7 +639,7 @@ void ACountyHUD::MoveView(double Dt)
         double Low=0,High=0;
         for(int32 I=1;I<=96;++I)
         {
-            High=Span*150.*I/96.;
+            High=Width*150.*I/96.;
             const FVector T=Eye+Dir*High;
             if(T.Z<=Landscape.Height(County.CX+T.X*.01,County.CY-T.Y*.01)*100.)
             {

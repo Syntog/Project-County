@@ -10,7 +10,8 @@
 double ACountyHUD::SightHeight(const FVector2D& P) const
 {
     const double Terrain=Landscape.Height(P.X,P.Y);
-    if(Span>2200. || County.Roads<=0)return Terrain;
+    const double Width=VisibleSpan();
+    if(Width>2200. || County.Roads<=0)return Terrain;
     double Height=Terrain;
     for(const int32 I:BridgeShapes)
     {
@@ -18,7 +19,7 @@ double ACountyHUD::SightHeight(const FVector2D& P) const
         FVector2D A(S.X,S.Y),D(S.X2-S.X,S.Y2-S.Y);
         const double T=FMath::Clamp((P-A).Dot(D)/FMath::Max(.0001,D.SizeSquared()),0.,1.);
         const double Distance=FVector2D::Distance(P,A+D*T)-.5*S.Width;
-        const double Taper=FMath::SmoothStep(0.,FMath::Max(20.,Span*.14),Distance);
+        const double Taper=FMath::SmoothStep(0.,FMath::Max(20.,Width*.14),Distance);
         Height=FMath::Max(Height,FMath::Lerp(FMath::Lerp(S.Z,S.Z2,T),Terrain,Taper));
     }
     return Height;

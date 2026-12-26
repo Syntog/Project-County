@@ -16,12 +16,16 @@ namespace
         R<<Magic;
         if (Magic!=0x4D435505) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
-        auto Str=[&R](FString& Text)
+        auto Str=[&R,&Bytes](FString& Text)
         {
             int32 N=0; R<<N;
             if(R.IsError() || N<0 || N>65536 || N>R.TotalSize()-R.Tell()){ R.SetError(); return; }
-            TArray<ANSICHAR> Utf; Utf.SetNumZeroed(N+1);
-            R.Serialize(Utf.GetData(),N); Text=UTF8_TO_TCHAR(Utf.GetData());
+            if(!N){Text.Reset();return;}
+            // Decode the validated range in place. A separate zero-filled
+            // allocation per tree, road and river segment is unnecessary.
+            const auto Utf=StringCast<TCHAR>(reinterpret_cast<const UTF8CHAR*>(Bytes.GetData()+R.Tell()),N);
+            Text=FString(Utf.Length(),Utf.Get());
+            R.Seek(R.Tell()+N);
         };
         Out.Ok=Flag(); Out.AutoFarms=Flag(); Out.Rural=Flag();
         Str(Out.Status); Str(Out.Detail); Str(Out.Seed); Str(Out.Name); Str(Out.Region);
@@ -124,6 +128,9 @@ void FCountyLink::Stop()
 {
     if(Host.IsValid())
     {
+        // The host removes this session directory on exit. Close the file
+        // first. Normal gameplay only ever polls this task.
+        if(Reading.IsValid()){Reading.Wait();Reading={};}
         FFileHelper::SaveStringToFile(TEXT("stop"),*(Directory/TEXT("stop")));
         FPlatformProcess::CloseProc(Host);
         Host.Reset();
@@ -163,7 +170,7 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     SentAt=FPlatformTime::Seconds();
     return true;
 }
-bool FCountyLink::Receive(FCountyFrame& Result)
+bool FCountyLink::ReadReply(FCountyFrame& Result)
 {
     if(!Ready()) return false;
     if(!FPlatformProcess::IsProcRunning(Host))
@@ -172,26 +179,59 @@ bool FCountyLink::Receive(FCountyFrame& Result)
         return false;
     }
     if(!IsBusy())return false;
-    const FString Path=Directory/TEXT("frame.bin");
-    const int64 Len=IFileManager::Get().FileSize(*Path);
-    if(Len<0)
+    FReadResult Reply;
+    if(Reading.IsValid())
     {
-        if(FPlatformTime::Seconds()-SentAt>300.)Issue=TEXT("The simulation did not respond within five minutes.");
-        return false;
+        if(!Reading.IsCompleted())return false;
+        Reply=MoveTemp(Reading.GetResult());
+        Reading={};
     }
-    TArray<uint8> Bytes;
-    if(Len<=64*1024*1024 && (!FFileHelper::LoadFileToArray(Bytes,*Path) || !IFileManager::Get().Delete(*Path)))
+    else
+    {
+        const FString Path=Directory/TEXT("frame.bin");
+        const int64 Len=IFileManager::Get().FileSize(*Path);
+        if(Len<0)
+        {
+            if(FPlatformTime::Seconds()-SentAt>300.)Issue=TEXT("The simulation did not respond within five minutes.");
+            return false;
+        }
+        if(Len>64*1024*1024)
+        {
+            Issue=TEXT("Invalid simulation response. Restart the game before continuing.");
+            return false;
+        }
+        auto Read=[Path]()
+        {
+            const double Started=FPlatformTime::Seconds();
+            FReadResult Response;
+            TArray<uint8> Bytes;
+            if(FFileHelper::LoadFileToArray(Bytes,*Path) && IFileManager::Get().Delete(*Path))
+                Response.State=Decode(Bytes,Response.Frame)?FReadResult::EState::Decoded:FReadResult::EState::Invalid;
+            Response.DecodeMs=float(1000.*(FPlatformTime::Seconds()-Started));
+            return Response;
+        };
+        // Keep small pointer and menu replies immediate. File I/O, array
+        // decoding and thousands of shape strings for map views run off-thread.
+        if(Len>=128*1024)
+        {
+            Reading=UE::Tasks::Launch(UE_SOURCE_LOCATION,MoveTemp(Read));
+            return false;
+        }
+        Reply=Read();
+    }
+    if(Reply.State==FReadResult::EState::Retry)
     {
         // Windows can briefly report the frame name while the rename handle
         // is still open. Retry this same reply next tick, never replay a command.
         if(FPlatformTime::Seconds()-SentAt>300.)Issue=TEXT("Unable to read the simulation response. Check access to the game save folder.");
         return false;
     }
-    if(Len>64*1024*1024 || !Decode(Bytes,Result))
+    if(Reply.State!=FReadResult::EState::Decoded)
     {
         Issue=TEXT("Invalid simulation response. Restart the game before continuing.");
         return false;
     }
-    Pending.Reset();
+    Result=MoveTemp(Reply.Frame);
+    DecodeMs=Reply.DecodeMs;
     return true;
 }

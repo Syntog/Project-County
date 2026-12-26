@@ -1,5 +1,6 @@
 #pragma once
 #include "CountyFrame.h"
+#include "Tasks/Task.h"
 
 struct FCountyOrder
 {
@@ -22,12 +23,25 @@ public:
     bool Start(bool bTesting);
     void Stop();
     bool Dispatch(const FCountyOrder& Order);
-    bool Receive(FCountyFrame& Result);
+    // Leave Pending set until the HUD has the corresponding scene ready.
+    bool ReadReply(FCountyFrame& Result);
     FString Issue,Pending;
     bool IsBusy() const { return !Pending.IsEmpty(); }
+    bool IsReading() const { return Reading.IsValid(); }
+    float LastDecodeMs() const { return DecodeMs; }
+    float ReplyAgeMs() const { return float(1000.*(FPlatformTime::Seconds()-SentAt)); }
     bool Ready() const { return Host.IsValid() && Issue.IsEmpty(); }
 private:
+    struct FReadResult
+    {
+        enum class EState { Retry, Invalid, Decoded };
+        EState State=EState::Retry;
+        FCountyFrame Frame;
+        float DecodeMs=0;
+    };
+    UE::Tasks::TTask<FReadResult> Reading;
     FProcHandle Host;
     FString Directory;
     double SentAt=0;
+    float DecodeMs=0;
 };

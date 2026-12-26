@@ -244,7 +244,7 @@ void ACountyHUD::DiagnosticTools()
         return;
     }
     if(Button(TEXT("Report options   Shift+F9"),26,169,245,32,true))OpenReportOptions();
-    Paragraph(TEXT("A report contains both screen views, timings and town data. Review names, notes and map data before sharing."),26,222,245,5,13);
+    Paragraph(TEXT("Both captures include frame timings. A ZIP also includes town data. Review names, notes and map data before sharing."),26,222,245,5,13);
     if(Button(TEXT("Capture ZIP"),26,316,120,32,true)){Note.Reset();bIncludeWorld=false;BeginCapture(false);}
     if(Button(TEXT("Pair    F10"),151,316,120,32))BeginCapture(true);
     if(Button(TEXT("Open reports folder"),26,354,245,30))
@@ -304,19 +304,38 @@ void ACountyHUD::UpdateCapture()
     }
     if(!FPaths::FileExists(Scene))return;
     CapturePhase=0;
+    // Include the lead-up to F9 and F10. Preserve the two original columns.
+    // Worker intervals are reported on the reply tick and overlap other frames.
+    FString CSV=TEXT("sample,frame_ms,wall_ms,pump_ms,decode_ms,prepare_ms,apply_ms,partition_ms,reply_ms,")
+        TEXT("requested_m,visible_m,tile_m,grid,shapes,proxies,layers,reading,preparing,rebuilt,natural\n");
+    int32 FirstSample=FrameTimes.Num();
+    double Duration=0.;
+    while(FirstSample>0 && Duration<60000.)
+    {
+        --FirstSample;
+        Duration+=FrameTimes[(FrameIndex+FirstSample)%FrameTimes.Num()].WallMs;
+    }
+    CSV.Reserve(256+130*(FrameTimes.Num()-FirstSample));
+    for(int32 I=FirstSample;I<FrameTimes.Num();++I)
+    {
+        const auto& S=FrameTimes[(FrameIndex+I)%FrameTimes.Num()];
+        CSV.Appendf(TEXT("%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d\n"),
+            I-FirstSample,S.FrameMs,S.WallMs,S.PumpMs,S.DecodeMs,S.PrepareMs,S.ApplyMs,S.PartitionMs,S.ReplyMs,
+            S.Requested,S.Visible,S.Tile,S.Grid,S.Shapes,S.Proxies,S.Layers,
+            int32(S.Reading),int32(S.Preparing),int32(S.Rebuilt),int32(S.Natural));
+    }
+    const bool Saved=FFileHelper::SaveStringToFile(CSV,*(CaptureFolder/TEXT("frames.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     if(bPairOnly)
     {
         if(!JoinImages(CaptureFolder)){Abort(TEXT("Capture size changed or image write failed. Original views retained."));return;}
-        Message=TEXT("Comparison.png saved in Reports / ")+ReportId.Left(8)+TEXT("...  Press F7 to view.");
+        if(!Saved){Abort(TEXT("Saved the comparison, but could not write frame timings."));return;}
+        Message=TEXT("Comparison.png and frames.csv saved in Reports / ")+ReportId.Left(8)+TEXT("...  Press F7 to view.");
+        ShowUntil=Elapsed+4;
         return;
     }
-    FString CSV=TEXT("sample,frame_ms\n");
-    for(int32 I=0;I<FrameTimes.Num();++I)
-        CSV+=FString::Printf(TEXT("%d,%.3f\n"),I,FrameTimes[(FrameIndex+I)%FrameTimes.Num()]);
     const FString Info=FString::Printf(TEXT("tool=%s\npanel=%d\nspeed=%d\nbrushStrength=%.2f\nlayout=%s\nresidents=%d\njobs=%d\n"),
         *Tool,Panel,Speed,BrushStrength,*Lab.Settings(),County.Population,County.Jobs);
-    if(!FFileHelper::SaveStringToFile(CSV,*(CaptureFolder/TEXT("frames.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
-        || !FFileHelper::SaveStringToFile(Info,*(CaptureFolder/TEXT("workshop.txt")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    if(!Saved || !FFileHelper::SaveStringToFile(Info,*(CaptureFolder/TEXT("workshop.txt")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
         Abort(TEXT("Could not write the capture data."));return;
     }

@@ -43,6 +43,8 @@ namespace ProjectCounty.Foundation
         public double roadX,roadY;
         public int roadId;
         public float[] heights=[],water=[];
+        internal float[] riverDisplay;
+        public float[] RenderWater=>riverDisplay??water;
         public int[] colors=[];
         public bool naturalView;
         public double horizonScale;

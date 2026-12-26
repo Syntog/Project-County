@@ -74,8 +74,14 @@ void ACountyHUD::TestTools()
         if(!FPaths::FileExists(CaptureFolder/TEXT("CountyReport.zip"))){Fail(TEXT("Missing ZIP report."));break;}
         BeginCapture(true);break;
     default:
+    {
         if(!FPaths::FileExists(CaptureFolder/TEXT("Comparison.png"))){Fail(TEXT("Missing paired capture."));break;}
+        FString Samples;
+        if(!FFileHelper::LoadFileToString(Samples,*(CaptureFolder/TEXT("frames.csv"))) ||
+            !Samples.StartsWith(TEXT("sample,frame_ms,wall_ms,")) || !Samples.Contains(TEXT("\n0,")))
+            {Fail(TEXT("Missing frame history for F10."));break;}
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("workshop.txt")));
         FPlatformMisc::RequestExit(false);break;
+    }
     }
 }

@@ -1,4 +1,6 @@
 #include "CountyNativeHeights.h"
+#include "CountyFrame.h"
+#include "Misc/Crc.h"
 
 #include "Engine/Texture2D.h"
 #include "LandscapeComponent.h"
@@ -27,7 +29,7 @@ namespace
                       uint8(FMath::RoundToInt((N.Y+1.)*127.5)));
     }
 
-    bool Fill(ULandscapeComponent* C,TArrayView<const uint16> Data,const FVector& Scale)
+    bool Fill(ULandscapeComponent* C,const FGrid& Data)
     {
         const FIntPoint Base=C->GetSectionBase();
         UTexture2D* Map=C->GetHeightmap();
@@ -49,14 +51,12 @@ namespace
         }
 
         int32 Low=65535,High=0;
-        FColor Pixels[Side*Side];
         for(int32 Y=0;Y<Side;++Y)
         for(int32 X=0;X<Side;++X)
         {
-            const int32 H=Data[(Base.Y+Y)*Grid+Base.X+X];
+            const int32 H=Data.Samples[(Base.Y+Y)*Grid+Base.X+X];
             Low=FMath::Min(Low,H);
             High=FMath::Max(High,H);
-            Pixels[Y*Side+X]=Texel(Data,Base.X+X,Base.Y+Y,Scale);
         }
 
         for(int32 Size=Side,Level=0;Size>0;Size/=2,++Level)
@@ -76,7 +76,11 @@ namespace
             }
             // Preserve endpoints on every drawable mip. Filtering packed
             // height bytes independently would introduce errors at carries.
-            if(Level==0)FMemory::Memcpy(Dest,Pixels,Bytes);
+            if(Level==0)
+            {
+                for(int32 Y=0;Y<Side;++Y)
+                    FMemory::Memcpy(Dest+Y*Side,Data.Pixels.GetData()+(Base.Y+Y)*Grid+Base.X,Side*sizeof(FColor));
+            }
             else
             {
                 auto Coord=[Size](int32 P)
@@ -84,7 +88,7 @@ namespace
                     return Size==1?Side/2:(P*Quads+(Size-1)/2)/(Size-1);
                 };
                 for(int32 Y=0;Y<Size;++Y)
-                for(int32 X=0;X<Size;++X)Dest[Y*Size+X]=Pixels[Coord(Y)*Side+Coord(X)];
+                for(int32 X=0;X<Size;++X)Dest[Y*Size+X]=Data.Pixels[(Base.Y+Coord(Y))*Grid+Base.X+Coord(X)];
             }
             if(Reuse)
             {
@@ -112,9 +116,47 @@ namespace
     }
 }
 
-bool Update(ALandscapeStreamingProxy* Proxy,TArrayView<const uint16> Heights)
+void FGrid::Prepare(const FCountyFrame& Frame)
 {
-    if(!IsInGameThread() || !Proxy || Heights.Num()!=Grid*Grid || Proxy->LandscapeComponents.Num()!=4)return false;
+    if(!Frame.NaturalView || (Frame.Grid!=169 && Frame.Grid!=505) || Frame.Span<=0 ||
+        Frame.Heights.Num()!=Frame.Grid*Frame.Grid)return;
+    Hash=FCrc::MemCrc32(Frame.Heights.GetData(),Frame.Heights.Num()*sizeof(float));
+    Spacing=Frame.Span*100./504.;
+    double Low=DBL_MAX,High=-DBL_MAX;
+    for(float H:Frame.Heights)
+    {
+        if(!FMath::IsFinite(H))return;
+        Low=FMath::Min(Low,double(H));
+        High=FMath::Max(High,double(H));
+    }
+    OriginZ=(High+Low)*50.;
+    Unit=FMath::Max(.1,(High-Low)*100./62000.);
+    Samples.SetNumUninitialized(505*505);
+    // The 3x subdivision must stay on the same planes as the source
+    // triangles, including on a saddle where opposite diagonals disagree.
+    const int32 N=Frame.Grid,Step=504/(N-1);
+    for(int32 Y=0;Y<=504;++Y)
+    for(int32 X=0;X<=504;++X)
+    {
+        const int32 I=FMath::Min(X/Step,N-2),J=FMath::Min(Y/Step,N-2);
+        const int32 Index=J*N+I;
+        const double A=double(X-I*Step)/Step,B=double(Y-J*Step)/Step;
+        const float* P=Frame.Heights.GetData()+Index;
+        const double H=TriangleHeight(P,N,A,B);
+        Samples[(504-Y)*505+X]=uint16(FMath::Clamp(
+            FMath::RoundToInt((H*100.-OriginZ)/Unit)+32768,0,65535));
+    }
+    // Build normals once across the whole window, including shared borders.
+    const FVector Scale(Spacing,Spacing,Unit*128.);
+    Pixels.SetNumUninitialized(Grid*Grid);
+    for(int32 Y=0;Y<Grid;++Y)
+    for(int32 X=0;X<Grid;++X)Pixels[Y*Grid+X]=Texel(Samples,X,Y,Scale);
+}
+
+bool Update(ALandscapeStreamingProxy* Proxy,const FGrid& Data)
+{
+    if(!IsInGameThread() || !Proxy || Data.Samples.Num()!=Grid*Grid || Data.Pixels.Num()!=Grid*Grid ||
+       Proxy->LandscapeComponents.Num()!=4)return false;
     const FVector Scale=Proxy->GetActorScale3D();
     if(Scale.ContainsNaN() || Scale.GetMin()<=0.)return false;
     for(const ULandscapeComponent* C:Proxy->LandscapeComponents)
@@ -124,7 +166,7 @@ bool Update(ALandscapeStreamingProxy* Proxy,TArrayView<const uint16> Heights)
         if(Base.X<0 || Base.Y<0 || Base.X>Last-Quads || Base.Y>Last-Quads || Base.X%Quads || Base.Y%Quads)return false;
     }
     for(ULandscapeComponent* C:Proxy->LandscapeComponents)
-        if(!Fill(C,Heights,Scale))return false;
+        if(!Fill(C,Data))return false;
     return true;
 }
 }

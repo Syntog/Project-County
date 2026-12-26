@@ -2,7 +2,6 @@
 #include "CountyNativeCollision.h"
 #include "CountyNativeHeights.h"
 #include "Components/SceneComponent.h"
-#include "Misc/Crc.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
@@ -43,40 +42,12 @@ bool ACountyHUD::PartitionReady() const
 // elevation data, when the window moves to another part of the county.
 void ACountyHUD::PreparePartition()
 {
-    bNativeActive=bPartitionCounty && bNativeEnabled && County.NaturalView &&
-        (County.Grid==169 || County.Grid==505) && County.Span>0 &&
-        County.Heights.Num()==County.Grid*County.Grid;
-    if(!bNativeActive)return;
-    const uint32 Hash=FCrc::MemCrc32(County.Heights.GetData(),County.Heights.Num()*sizeof(float));
-    const double Spacing=County.Span*100./504.;
-    if(NativeHash==Hash && NativeSpacing==Spacing && !NativeSamples.IsEmpty())return;
+    const auto& Grid=Landscape.NativeGrid();
+    bNativeActive=bPartitionCounty && bNativeEnabled && County.NaturalView && Grid.Samples.Num()==505*505;
+    if(!bNativeActive || (NativeHash==Grid.Hash && NativeSpacing==Grid.Spacing))return;
     NativeProxies.Reset();
-    NativeSpacing=Spacing;
-    NativeHash=Hash;
-    double Low=DBL_MAX,High=-DBL_MAX;
-    for(float H:County.Heights)
-    {
-        if(!FMath::IsFinite(H)){NativeSamples.Reset();bNativeActive=false;return;}
-        Low=FMath::Min(Low,double(H));
-        High=FMath::Max(High,double(H));
-    }
-    NativeOriginZ=(High+Low)*50.;
-    NativeUnit=FMath::Max(.1,(High-Low)*100./62000.);
-    NativeSamples.SetNumUninitialized(505*505);
-    // Simulation rows start in the south. Match the planar triangles used
-    // by picking and fill meshes, including their SW-to-NE diagonal.
-    const int32 N=County.Grid,Step=504/(N-1);
-    for(int32 Y=0;Y<=504;++Y)
-    for(int32 X=0;X<=504;++X)
-    {
-        const int32 I=FMath::Min(X/Step,N-2),J=FMath::Min(Y/Step,N-2);
-        const int32 Index=J*N+I;
-        const double A=double(X-I*Step)/Step,B=double(Y-J*Step)/Step;
-        const float* P=County.Heights.GetData()+Index;
-        const double H=A>=B?(1.-A)*P[0]+(A-B)*P[1]+B*P[N+1]:(1.-B)*P[0]+(B-A)*P[N]+A*P[N+1];
-        NativeSamples[(504-Y)*505+X]=uint16(FMath::Clamp(
-            FMath::RoundToInt((H*100.-NativeOriginZ)/NativeUnit)+32768,0,65535));
-    }
+    NativeSpacing=Grid.Spacing;
+    NativeHash=Grid.Hash;
 }
 
 void ACountyHUD::UpdatePartition()
@@ -84,6 +55,7 @@ void ACountyHUD::UpdatePartition()
     if(!bPartitionAvailable)return;
     auto* PC=Cast<ACountyPlayerController>(GetOwningPlayerController());
     if(!PC)return;
+    const auto& Grid=Landscape.NativeGrid();
     const double ReferenceScale=bNativeActive?10000./County.Span:1.;
     PC->FocusLocation=FVector((Centre.X-County.CX)*100.*ReferenceScale,
         (County.CY-Centre.Y)*100.*ReferenceScale,0.);
@@ -115,8 +87,8 @@ void ACountyHUD::UpdatePartition()
             // Only refresh a complete proxy. Its four components must agree
             // before the matching pieces of the fallback surface are retired.
             const FIntPoint Offset=Proxy->GetSectionBase();
-            const FVector Location((Offset.X-252)*NativeSpacing,(Offset.Y-252)*NativeSpacing,NativeOriginZ);
-            const FVector Scale(NativeSpacing,NativeSpacing,NativeUnit*128.);
+            const FVector Location((Offset.X-252)*NativeSpacing,(Offset.Y-252)*NativeSpacing,Grid.OriginZ);
+            const FVector Scale(NativeSpacing,NativeSpacing,Grid.Unit*128.);
             auto* Root=Proxy->GetRootComponent();
             if(!Root || Root->GetAttachParent())Visible=false;
             else
@@ -131,8 +103,8 @@ void ACountyHUD::UpdatePartition()
                     Root->UpdateComponentToWorld(EUpdateTransformFlags::SkipPhysicsUpdate,ETeleportType::TeleportPhysics);
                 }
                 Proxy->SetActorEnableCollision(true);
-                Visible=CountyNativeCollision::Update(Proxy,NativeSamples) &&
-                    CountyNativeHeights::Update(Proxy,NativeSamples);
+                Visible=CountyNativeCollision::Update(Proxy,Grid.Samples) &&
+                    CountyNativeHeights::Update(Proxy,Grid);
                 if(Visible)NativeProxies.Add(Proxy);
             }
         }
@@ -236,7 +208,8 @@ void ACountyHUD::TestPartition()
         if(!Settled || NativeCoverage!=MAX_uint64)return;
         Record(TEXT("return"));Overlay=TEXT("slope");Action(TEXT("view"),Overlay);break;
     case 12:
-        if(bNativeActive || NativeCoverage || Landscape.HasGroundMaps()){Fail(TEXT("Native surface covered the overlay."));return;}
+        if(bNativeActive || NativeCoverage || County.NaturalView || !Landscape.HasGroundMaps())
+            {Fail(TEXT("Analysis needs a visible textured survey surface."));return;}
         Overlay.Empty();Action(TEXT("view"));break;
     case 13:
         if(!Settled||NativeCoverage!=MAX_uint64)return;
@@ -295,11 +268,37 @@ void ACountyHUD::TestPartition()
         Record(TEXT("town"));
         First=Centre+FVector2D(-300,160);Point=Centre+FVector2D(300,160);bFirst=true;
         Action(TEXT("road"),TEXT("5"));bFirst=false;break;
-    default:
+    case 30:
         if(!Settled)return;
         if(!bNativeActive || !ProxyCount || County.Roads<5 || !Probe(20.))
             {Fail(TEXT("Road building lost native collision."));return;}
         Record(TEXT("road"));
+        // Include the town perimeter, beyond the starter street camera.
+        Span=2400;Tilt=60;Layers.Reset();Action(TEXT("view"));TestWait=Elapsed+.6;break;
+    case 31:
+        if(!Settled || !ProxyCount)return;
+        FirstCoverage=NativeCoverage;
+        TestGround=Landscape.Height(Centre.X,Centre.Y);
+        Capture(TEXT("SettlementOff.png"));break;
+    case 32:
+        Layers.Decode(TEXT("cities"));Action(TEXT("view"));break;
+    case 33:case 35:
+    {
+        if(!Settled)return;
+        const bool TownLines=County.Shapes.ContainsByPredicate([](const FCountyShape& S)
+            {return S.Type==TEXT("field") && S.Color==0x8cfadb;});
+        if(TownLines!=(TestPhase==33)){Fail(TEXT("Settlement outlines did not toggle."));return;}
+        if(!County.NaturalView || !bNativeActive || NativeCoverage!=FirstCoverage || Landscape.RebuiltGround() ||
+            !Landscape.HasDetailedGround() ||
+            Landscape.Height(Centre.X,Centre.Y)!=TestGround || !Probe(20.))
+            {Fail(TEXT("Toggling settlements replaced the ground or changed coverage."));return;}
+        if(TestPhase==33)Capture(TEXT("SettlementOn.png"));
+        else Capture(TEXT("SettlementRestored.png"));
+        break;
+    }
+    case 34:
+        Layers.Reset();Action(TEXT("view"));break;
+    default:
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
             County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("partition.txt")));
         FPlatformMisc::RequestExit(false);return;

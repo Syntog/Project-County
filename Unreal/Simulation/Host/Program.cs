@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using ProjectCounty.Foundation;
@@ -34,9 +35,26 @@ void Transfer(Action operation)
 
 void Text(BinaryWriter w,string? s)
 {
-    byte[] utf8=Encoding.UTF8.GetBytes(s??"");
+    s??="";
+    // Shape types repeat thousands of times. Encode small strings directly
+    // into a bounded buffer without allocating an array for every tree.
+    if(s.Length<=64)
+    {
+        Span<byte> bytes=stackalloc byte[192];
+        int count=Encoding.UTF8.GetBytes(s.AsSpan(),bytes);
+        w.Write(count);
+        w.Write(bytes[..count]);
+        return;
+    }
+    var utf8=Encoding.UTF8.GetBytes(s);
     w.Write(utf8.Length);
     w.Write(utf8);
+}
+static void Plane<T>(BinaryWriter w,T[] values) where T:unmanaged
+{
+    // The frame protocol and the Windows renderer use little-endian planes.
+    if(!BitConverter.IsLittleEndian)throw new PlatformNotSupportedException();
+    w.Write(MemoryMarshal.AsBytes(values.AsSpan()));
 }
 void Send(Snapshot s)
 {
@@ -59,12 +77,12 @@ void Send(Snapshot s)
         w.Write(s.saveDetails.Length);
         foreach(string line in s.saveDetails)Text(w,line);
         int n=s.grid;
-        if(n<0 || n>513 || s.heights.Length!=n*n || s.water.Length!=n*n || s.colors.Length!=n*n)
+        if(n<0 || n>513 || s.heights.Length!=n*n || s.RenderWater.Length!=n*n || s.colors.Length!=n*n)
             throw new InvalidDataException("Invalid map dimensions");
         w.Write(n);
-        foreach(float v in s.heights) w.Write(v);
-        foreach(float v in s.water) w.Write(v);
-        foreach(int v in s.colors) w.Write(v);
+        Plane(w,s.heights);
+        Plane(w,s.RenderWater);
+        Plane(w,s.colors);
         w.Write(s.shapes.Count);
         foreach(var a in s.shapes)
         {
@@ -76,13 +94,13 @@ void Send(Snapshot s)
         if(count is not (0 or 6144)||s.horizonWater.Length!=count||s.horizonColors.Length!=count)
             throw new InvalidDataException("Invalid horizon dimensions");
         w.Write(s.naturalView); w.Write(s.horizonScale); w.Write(count);
-        foreach(float v in s.horizonHeights)w.Write(v);
-        foreach(float v in s.horizonWater)w.Write(v);
-        foreach(int v in s.horizonColors)w.Write(v);
+        Plane(w,s.horizonHeights);
+        Plane(w,s.horizonWater);
+        Plane(w,s.horizonColors);
         int groves=s.horizonGroves.Length;
         if(groves>12000||groves%2!=0)throw new InvalidDataException("Invalid distant canopy");
         w.Write(groves);
-        foreach(float v in s.horizonGroves)w.Write(v);
+        Plane(w,s.horizonGroves);
     }
     Transfer(()=>File.Move(next,answer));
 }

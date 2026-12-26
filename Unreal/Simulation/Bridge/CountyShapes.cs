@@ -212,6 +212,13 @@ public sealed partial class CountyController
     }
 
     static readonly MapPoint MarketCenter=new(TerrainMap.ShoreX(TerrainMap.Extent*.5)+21500,TerrainMap.Extent*.5+8000);
+    bool HasMarketAnchors()
+    {
+        var sites=Map.Towns.Workplaces;
+        return sites.Count>=2&&sites[0].kind==IndustryKind.Grocery&&sites[1].kind==IndustryKind.Factory&&
+            Math.Abs(sites[0].site.x-MarketCenter.X+100)<=5&&Math.Abs(sites[1].site.x-MarketCenter.X-100)<=5;
+    }
+
     // The starter settlement sits on a graded pad. Give that patch a planted edge instead of
     // treating its original earthworks as ongoing player excavation. The two anchor parcels
     // identify the base scene even after a save is renamed or replicated to a LAN guest.
@@ -219,11 +226,8 @@ public sealed partial class CountyController
     {
         density=0;
         if(IsCrossing())return NarrowsGroves(p,height,out density);
-        var sites=Map.Towns.Workplaces;
         double x=p.X-MarketCenter.X,y=p.Z-MarketCenter.Z;
-        if(Map.IsProcedural||x*x+y*y>950*950||Math.Abs(height-100)>1.3||sites.Count<2||
-            sites[0].kind!=IndustryKind.Grocery||sites[1].kind!=IndustryKind.Factory||
-            Math.Abs(sites[0].site.x-MarketCenter.X+100)>5||Math.Abs(sites[1].site.x-MarketCenter.X-100)>5)
+        if(Map.IsProcedural||x*x+y*y>950*950||Math.Abs(height-100)>1.3||!HasMarketAnchors())
             return false;
         // Break up the graded clearing with fingers of woodland and a lighter
         // verge alongside the main street. The original terrain stays editable.
@@ -236,6 +240,28 @@ public sealed partial class CountyController
 
     void Forest(List<Shape> shapes,Window view,double span)
     {
+        // Reuse the deterministic planting lattice, without freezing live
+        // parcels. A new house, cleared plot or flood can still remove a tree.
+        treeSites??=PlantingSites(view,span);
+        if(dryTrees==null)
+        {
+            var visible=new List<Shape>(treeSites.Count);
+            foreach(var tree in treeSites)
+                if(!Session.WaterCover(new MapPoint(tree.x,tree.y)))visible.Add(tree);
+            dryTrees=visible;
+        }
+        foreach(var tree in dryTrees)
+        {
+            var p=new MapPoint(tree.x,tree.y);
+            if(Map.Towns.ClearsTrees(p))continue;
+            if(Map.Farms.At(p)!=null && Map.Farms.PlotAt(p)?.Wooded!=true)continue;
+            shapes.Add(tree);
+        }
+    }
+
+    List<Shape> PlantingSites(Window view,double span)
+    {
+        var shapes=new List<Shape>();
         // Use the same tree from each group of four when zooming out. Thin
         // the other three gradually instead of reseeding an entire forest.
         const double spacing=8.5;
@@ -271,9 +297,7 @@ public sealed partial class CountyController
             // Small gaps, stands and glades sit inside the larger biome mask.
             double stand=.50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
             double cover=Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
-            if(cover*256<=(hash&255)||Map.Roads.ClearsTrees(p)||Map.Towns.ClearsTrees(p)||Session.WaterCover(p))continue;
-            var farm=Map.Farms.At(p);
-            if(farm!=null&&Map.Farms.PlotAt(p)?.Wooded!=true)continue;
+            if(cover*256<=(hash&255)||Map.Roads.ClearsTrees(p))continue;
             uint traits=Hash(i-233,j+71);
             double height=7+(hash>>24)/22d+stand*4;
             double width=height*(.51+.26*(traits&255)/255)*spread;
@@ -281,5 +305,6 @@ public sealed partial class CountyController
             shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=Map.IsProcedural?Map.Height(p):ground,
                 height=height,width=width,depth=width,yaw=(traits>>16)%360,color=Blend(0x30583b,0x849845,tint)});
         }
+        return shapes;
     }
 }

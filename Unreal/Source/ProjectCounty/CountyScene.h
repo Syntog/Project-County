@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
+#include "CountyNativeHeights.h"
 
 class AActor;
 class UInstancedStaticMeshComponent;
@@ -12,6 +14,8 @@ class USkyLightComponent;
 class UMaterialInterface;
 class UTexture2D;
 struct FCountyFrame;
+struct FCountySceneUpdate;
+namespace CountyLandscape { struct FGeometry; }
 
 // World space in the simulation is absolute (metres). Each snapshot moves the
 // rendered origin beneath the camera to retain precision at street level.
@@ -19,7 +23,11 @@ class FCountyScene
 {
 public:
     void Initialize(AActor* Owner);
-    void Apply(const FCountyFrame& Frame);
+    bool IsPreparing() const { return Preparing.IsValid(); }
+    float LastPrepareMs() const { return PrepareMs; }
+    bool RebuiltGround() const { return bRebuiltGround; }
+    bool Prepare(FCountyFrame& Frame,TSharedPtr<FCountySceneUpdate>& Update);
+    void Apply(const FCountyFrame& Frame,TSharedPtr<FCountySceneUpdate> Update=nullptr);
     double Height(double X, double Y) const;
     void SetSun(int32 Preset);
     void SetCoverage(uint64 Coverage);
@@ -32,11 +40,21 @@ public:
     bool CheckRoadCollision(const FCountyFrame& Frame,bool Tunnel,FString& Error) const;
     uint64 ExcavatedCells() const {return CutMask;}
     bool HasGroundMaps() const { return bTextured; }
+    bool HasDetailedGround() const { return bTextured || bUsesNativeMaterial; }
+    const CountyNativeHeights::FGrid& NativeGrid() const { return Native; }
     int32 DetailSize() const { return Resolution; }
 
 private:
+    UE::Tasks::TTask<TSharedPtr<FCountySceneUpdate>> Preparing;
+    TSharedPtr<FCountySceneUpdate> CreateUpdate(const FCountyFrame& Frame) const;
+    uint64 Revision=0;
+    float PrepareMs=0;
+    bool bRebuiltGround=false;
+    CountyNativeHeights::FGrid Native;
     TWeakObjectPtr<UProceduralMeshComponent> Ground;
     TWeakObjectPtr<UProceduralMeshComponent> Background;
+    TSharedPtr<CountyLandscape::FGeometry> StandbyGround;
+    bool bCoverageDirty=false;
     uint64 Covered=0;
     uint64 CutMask=0;
     TBitArray<> Openings;
@@ -45,12 +63,14 @@ private:
     TWeakObjectPtr<UProceduralMeshComponent> FarForest;
     TWeakObjectPtr<UMaterialInterface> SurfaceMaterial;
     TWeakObjectPtr<UMaterialInterface> TerrainBase;
+    TWeakObjectPtr<UMaterialInterface> NativeMaterial;
     TWeakObjectPtr<UTexture2D> TileDiffuse,TileRelief;
     TWeakObjectPtr<UDirectionalLightComponent> SunKey, SkyFill;
     TArray<TWeakObjectPtr<UPointLightComponent>> PortalLights;
     TWeakObjectPtr<USkyLightComponent> SkyLight;
     int32 Resolution=2048;
     bool bTextured=false;
+    bool bUsesNativeMaterial=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
     TWeakObjectPtr<UProceduralMeshComponent> Features,Parcels;
     TMap<int32,TWeakObjectPtr<UInstancedStaticMeshComponent>> PropBatches;
@@ -69,5 +89,7 @@ private:
     uint32 GroundKey = 0;
     uint32 WaterKey = 0;
     uint32 FeatureKey = 0;
+    uint32 ParcelKey = 0;
     uint32 ForestKey = 0;
+    uint32 GroveKey = 0;
 };

@@ -126,11 +126,8 @@ struct FRoadCollision
         Ring(-1.48,1.15,Head,-1.08,1.15,Head);
     }
 
-    void Publish(AActor* Owner,TWeakObjectPtr<UProceduralMeshComponent>& Body,const FCountyFrame& F)
+    void Publish(AActor* Owner,TWeakObjectPtr<UProceduralMeshComponent>& Body)
     {
-        if(F.Span<5200.)
-            for(const auto& S:F.Shapes)
-                if(S.Type==TEXT("pier"))Pier(F,S);
         if(!Mesh.Count())
         {
             if(Body.IsValid() && Body->GetNumSections())Body->ClearAllMeshSections();

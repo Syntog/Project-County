@@ -87,6 +87,20 @@ namespace ProjectCounty.Foundation
 
         int Bin(float x)=>Math.Clamp((int)(x/(2*cell)),0,Bins-1);
 
+        // Share the existing bank index with regional rendering. A bend
+        // spanning multiple bins must appear only once in the output.
+        internal void CollectReaches(double west,double south,double east,double north,HashSet<int> result)
+        {
+            int left=Bin((float)west),right=Bin((float)east);
+            int bottom=Bin((float)south),top=Bin((float)north);
+            for(int z=bottom;z<=top;z++)
+            for(int x=left;x<=right;x++)
+            {
+                int bin=z*Bins+x;
+                for(int j=offsets[bin];j<offsets[bin+1];j++)result.Add(indices[j]);
+            }
+        }
+
         internal RiverValleys(WorldAtlas atlas,List<int> channels,Func<int,Knot> knot,
             Func<int,int> previous,WorldAtlas.Noise noise)
         {

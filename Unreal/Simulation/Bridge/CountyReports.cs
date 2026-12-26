@@ -28,7 +28,7 @@ public sealed partial class CountyController
     {
         const long budget=48L<<20;
         long bytes=2048L+(frame.grid*frame.grid+frame.horizonHeights.Length)*12L+
-            frame.horizonGroves.Length*4L+frame.shapes.Count*144L;
+            frame.horizonGroves.Length*4L+frame.shapes.Count*144L+(frame.riverDisplay?.Length??0)*4L;
         if(bytes>budget)return;
         while(history.Count>=180||historyBytes+bytes>budget)
         {
