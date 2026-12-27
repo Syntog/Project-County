@@ -25,7 +25,7 @@ FString FCountyDraft::Code() const
 {
     if(Preset<2 || Preset==11)return Codes[Preset];
     if(!Legacy.IsEmpty())return Legacy;
-    FString Result=FString::Printf(TEXT("PCW20-%s-%06d"),Codes[Preset],FCString::Atoi(*Seed));
+    FString Result=FString::Printf(TEXT("PCW%d-%s-%06d"),Version,Codes[Preset],FCString::Atoi(*Seed));
     auto Amount=[&](int32 Index){return (Index==3||Index==10)&&!Coastal()?50:Factors[Index];};
     for(int32 I=0;I<4;++I)Result+=FString::Printf(TEXT("-%02d"),Amount(I));
     FString Extra;
@@ -54,15 +54,17 @@ bool FCountyDraft::Read(const FString& Value)
     if(Digits(Raw)&&Raw.Len()<=6)
     {
         Seed=FString::Printf(TEXT("%06d"),FCString::Atoi(*Raw));
-        Legacy.Empty();
+        UseCurrent();
         if(Preset<2||Preset>=10)Preset=2;
         return true;
     }
     TArray<FString> Parts;
     Raw.ParseIntoArray(Parts,TEXT("-"),false);
-    if(Parts.Num()<7||Raw.Len()>64||!Parts[0].StartsWith(TEXT("PCW"))||
+    if(Parts.Num()<7||Raw.Len()>64||!Parts[0].StartsWith(TEXT("PCW"))||Parts[0].Len()>5||
         !Digits(Parts[0].Mid(3))||!Digits(Parts[2])||Parts[2].Len()!=6)return false;
     FCountyDraft Parsed;
+    Parsed.Version=FCString::Atoi(*Parts[0].Mid(3));
+    if(Parsed.Version<1||Parsed.Version>CurrentVersion||Parts[0][3]=='0')return false;
     Parsed.Seed=Parts[2];
     for(Parsed.Preset=2;Parsed.Preset<10 && Parts[1]!=Codes[Parsed.Preset];++Parsed.Preset){}
     if(Parsed.Preset==10)return false;
@@ -77,7 +79,7 @@ bool FCountyDraft::Read(const FString& Value)
         if(!Digits(Number)||Number.Len()>3||FCString::Atoi(*Number)>100)return false;
         Parsed.Factors[I]=FCString::Atoi(*Number);
     }
-    if(Parts[0]==TEXT("PCW20"))
+    if(Parsed.Version>=20)
     {
         if(Parts.Num()==8 && Parts[7].StartsWith(TEXT("A"))&&Parts[7].Len()==22&&Digits(Parts[7].Mid(1)))
             for(int32 I=0;I<7;++I)Parsed.Factors[4+I]=FCString::Atoi(*Parts[7].Mid(1+3*I,3));
@@ -294,6 +296,13 @@ void ACountyHUD::WorldSetup()
         UI.ProbeToken.Reset();UI.ProbeLabel.Reset();UI.Probe=FVector2D(-1,-1);UI.bPicking=false;
         UI.Current.Reset();UI.Pending.Empty();UI.Error.Empty();UI.Match=0;UI.Due=Elapsed+.38;
     };
+    auto Retune=[&](bool KeepStart=false)
+    {
+        // PCW20 and PCW21 both support every tuner. Older survey codes
+        // need a fresh recipe and a new starting point when edited.
+        if(!D.Legacy.IsEmpty()){D.UseCurrent();KeepStart=false;}
+        Changed(KeepStart);
+    };
     auto Cancel=[&]()
     {
         // Discard the potentially large generated atlas in the simulation
@@ -427,7 +436,7 @@ void ACountyHUD::WorldSetup()
     };
     Icon(TEXT("crest"),L,19,38,Accent);
     Label(TEXT("New world"),L+50,16,24,Paper,W-50,true);
-    const float Miles=UI.Current?UI.Current->Extent/1609.344:(D.Preset<2||D.Preset==11?1000.f:500.f);
+    const float Miles=UI.Current?UI.Current->Extent/1609.344:D.Miles();
     Label(FString::Printf(TEXT("%.0f x %.0f miles"),Miles,Miles),L+50,43,15,Muted);
     if(LinkButton(UI.bPresets?TEXT("Close"):TEXT("Presets"),L+W,17,64))UI.bPresets=!UI.bPresets;
     float Y=77+Gap;
@@ -445,7 +454,7 @@ void ACountyHUD::WorldSetup()
         FPlatformApplicationMisc::ClipboardCopy(*RecipeCode());Tell(TEXT("World code copied"));
     }
     FString Hint=PendingSeed?UI.Text:RecipeCode();
-    if(PendingSeed&&!Hint.StartsWith(TEXT("PCW")))Hint=TEXT("Apply six digits or a PCW1-PCW20 code.");
+    if(PendingSeed&&!Hint.StartsWith(TEXT("PCW")))Hint=FString::Printf(TEXT("Apply six digits or a PCW1-PCW%d code."),FCountyDraft::CurrentVersion);
     if(UI.NoticeUntil>Elapsed)Hint=UI.Notice;
     if(TextWidth(Hint,13)>W)
     {
@@ -470,7 +479,7 @@ void ACountyHUD::WorldSetup()
         if(UI.Slider==Index)
         {
             const int32 Update=FMath::Clamp(FMath::RoundToInt32((Mouse.X-X)*100/Track),0,100);
-            if(Update!=Value){Value=Update;D.Legacy.Empty();Changed();}
+            if(Update!=Value){Value=Update;Retune();}
         }
         float Fill=Track*Value/100;
         Box(X,Row+14,Track,3,Line);Box(X,Row+14,Fill,3,Accent);Box(X+Track*.5,Row+11,1,10,Muted);
@@ -508,7 +517,7 @@ void ACountyHUD::WorldSetup()
                 if(Chosen)Box(PX,PY,Col-6,28,Signal(50,45,37));
                 if(!Chosen&&Hit(PX,PY,Col-6,28))
                 {
-                    D.Preset=I+2;D.Legacy.Empty();for(int32& Amount:D.Factors)Amount=50;
+                    D.Preset=I+2;D.UseCurrent();for(int32& Amount:D.Factors)Amount=50;
                     UI.Text=D.Seed;UI.Entry=0;Changed();
                 }
                 Box(PX+7,PY+8,12,12,Chosen?Accent:Border);Box(PX+9,PY+10,8,8,Surface);
@@ -520,7 +529,7 @@ void ACountyHUD::WorldSetup()
             if(LinkButton(TEXT("Reset all"),L+W,TerrainY,70)&&Editable)
             {
                 for(int32& Amount:D.Factors)Amount=50;
-                D.Legacy.Empty();Changed();
+                Retune();
             }
             for(int32 I=0;I<4;++I)Tune(Tuners[I],I,TerrainY+27+I*30);
         }
@@ -546,7 +555,7 @@ void ACountyHUD::WorldSetup()
             int32 Selected=UI.AdvancedIndex+4;
             float Row=Y+215+Gap;
             Section(FString(Tuners[Selected]).ToUpper(),L,Row,W-56);
-            if(LinkButton(TEXT("Reset"),L+W,Row,48)&&Editable){D.Factors[Selected]=50;D.Legacy.Empty();Changed();}
+            if(LinkButton(TEXT("Reset"),L+W,Row,48)&&Editable){D.Factors[Selected]=50;Retune();}
             Tune(TEXT("Strength"),Selected,Row+24);
             Label(Effects[UI.AdvancedIndex],L,Row+54,14,Paper,W);Label(Hints[UI.AdvancedIndex],L,Row+73,14,Muted,W);
         }
@@ -555,9 +564,12 @@ void ACountyHUD::WorldSetup()
     Section(TEXT("WORLD SETTINGS"),L,Y,W);
     if(Editable)
     {
-        if(!D.Legacy.IsEmpty())
+        if(D.Version<FCountyDraft::CurrentVersion)
         {
-            if(LinkButton(TEXT("Use PCW20"),L+W,Y+29,115)){D.Legacy.Empty();Changed();}
+            if(LinkButton(FString::Printf(TEXT("Use PCW%d"),FCountyDraft::CurrentVersion),L+W,Y+29,115))
+            {
+                D.UseCurrent();Changed();
+            }
             Label(TEXT("Legacy landscape"),L,Y+34,14,Muted);
         }
         else Label(TEXT("Dry land sets state and county counts."),L,Y+34,14,Muted,W);
@@ -569,8 +581,8 @@ void ACountyHUD::WorldSetup()
             bool Right=Choice(B,X+SpanW*.45f,Row,SpanW*.55f,30,!FirstActive);
             return !PendingSeed&&(FirstActive?Right:Left);
         };
-        if(Option(TEXT("Roads"),TEXT("Regional"),TEXT("No roads"),D.Roads,Y+68)){D.Roads=!D.Roads;D.Legacy.Empty();Changed(true);}
-        if(Option(TEXT("Farmland"),TEXT("Organic"),TEXT("Unrestricted"),!D.Unrestricted,Y+107)){D.Unrestricted=!D.Unrestricted;D.Legacy.Empty();Changed(true);}
+        if(Option(TEXT("Roads"),TEXT("Regional"),TEXT("No roads"),D.Roads,Y+68)){D.Roads=!D.Roads;Retune(true);}
+        if(Option(TEXT("Farmland"),TEXT("Organic"),TEXT("Unrestricted"),!D.Unrestricted,Y+107)){D.Unrestricted=!D.Unrestricted;Retune(true);}
         Label(D.Unrestricted?TEXT("Soil has little effect on urban growth."):TEXT("Growth favors vacant lots and poorer soil."),L,Y+144,14,Muted,W);
     }
     else

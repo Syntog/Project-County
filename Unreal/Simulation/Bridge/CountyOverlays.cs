@@ -167,7 +167,7 @@ public sealed partial class CountyController
                 continue;
             }
             var p=Bound(new(view.West+i*step,view.South+j*step));
-            if(soil)pixels[at]=ColorAt(p,heights[at],0,"fertility");
+            if(soil)pixels[at]=ColorAt(p,heights[at],0,"fertility",labPoints?[at]);
             if(phases&&Map.Jurisdictions.CityAt(p) is {} city)
             {
                 float t=Math.Clamp(city.SettlementPhase(p),0,1)*4;

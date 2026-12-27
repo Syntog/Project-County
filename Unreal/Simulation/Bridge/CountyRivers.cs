@@ -18,7 +18,9 @@ public sealed partial class CountyController
     {
         double step=s.span/(s.grid-1);
         var shores=Map.Atlas?.Shores;
-        if(s.span<5200 || step<18 || shores?.Valleys==null)
+        // TL8 keeps narrow channels connected in its pitched bed and stage.
+        // Draping the old atlas strips here would draw a second river.
+        if(Map.Atlas?.Lab!=null || s.span<5200 || step<18 || shores?.Valleys==null)
         {
             if(riverSource!=null)
             {

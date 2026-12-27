@@ -16,6 +16,19 @@ namespace ProjectCounty.Foundation
         public readonly double CellSize;
         readonly double extent,texelsPerMetre;
 
+#if COUNTY_UNREAL
+        readonly LabTerrainField lab;
+        internal WorldShorelines(WorldAtlas atlas,LabTerrainField field,ParallelOptions options)
+        {
+            lab=field;
+            extent=atlas.ExtentMetres;
+            texelsPerMetre=Resolution/extent;
+            CellSize=atlas.CellSize;
+            Basins(atlas,Distance,options);
+            field.DrawChannels(Distance);
+        }
+#endif
+
         internal WorldShorelines(WorldAtlas atlas,RiverCurves curves,ParallelOptions workers)
         {
             extent=atlas.ExtentMetres;
@@ -169,6 +182,12 @@ namespace ProjectCounty.Foundation
         public float Signed(double x,double z)
         {
             float margin=MainBank(x,z);
+#if COUNTY_UNREAL
+            // Preserve distance for search and ranking. The wet/dry decision
+            // comes from the physical channel even below raster resolution.
+            if(lab!=null && lab.IsWet(x,z)!=(margin>=0))
+                return margin>=0?-.001f:.001f;
+#endif
             if(Streams!=null&&Streams.Sample(x,z,out var creek))
                 margin=Math.Max(margin,creek.Margin/(float)CellSize);
             return margin;

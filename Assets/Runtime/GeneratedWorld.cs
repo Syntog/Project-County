@@ -318,6 +318,15 @@ namespace ProjectCounty.Foundation
         // A read-only view of the same local head and bend used by the bed.
         internal RiverValleys.Section BankAt(double x,double z,out float level)
         {
+#if COUNTY_UNREAL
+            // The lab has already carved its channels. It has no second
+            // RiverValleys cross-section to superimpose on the sampled bank.
+            if(Atlas.Lab!=null)
+            {
+                WaterAt(x,z,out level);
+                return default;
+            }
+#endif
             Grid(x,z,out int i,out float u,out float v);
             Hydrology(x,z,i,u,v,out level,out _,out _,out _,out var section,out _);
             return section;
@@ -325,12 +334,22 @@ namespace ProjectCounty.Foundation
 
         internal byte WaterAt(double x,double z,out float level)
         {
+#if COUNTY_UNREAL
+            if(Atlas.Lab is {} lab)return lab.WaterAt(x,z,out level,out _);
+#endif
             Grid(x,z,out int i,out float u,out float v);
             return Hydrology(x,z,i,u,v,out level,out _,out _,out _,out _,out _);
         }
 
         internal float ShoreSample(double x,double z,out float level)
         {
+#if COUNTY_UNREAL
+            if(Atlas.Lab!=null)
+            {
+                WaterAt(x,z,out level);
+                return Math.Clamp(Shores.Signed(x,z),-.5f,.5f);
+            }
+#endif
             Grid(x,z,out int i,out float u,out float v);
             Hydrology(x,z,i,u,v,out level,out _,out _,out float margin,out _,out _);
             return Shores==null?margin:Math.Clamp(margin,-.5f,.5f);
@@ -345,6 +364,9 @@ namespace ProjectCounty.Foundation
         }
         internal static float StreamGrade(WorldAtlas atlas,float x,float z)
         {
+#if COUNTY_UNREAL
+            if(atlas.Lab is {} lab)return lab.Surface(x,z);
+#endif
             Grid(atlas,x,z,out int i,out float u,out float v);
             var g=atlas.Surface;
             float h=Lerp(Lerp(g[i],g[i+1],u),Lerp(g[i+N],g[i+N+1],u),v);
@@ -361,6 +383,9 @@ namespace ProjectCounty.Foundation
 
         internal static float ChannelGrade(WorldAtlas atlas,float x,float z,float radius)
         {
+#if COUNTY_UNREAL
+            if(atlas.Lab is {} lab)return lab.Surface(x,z);
+#endif
             float h=StreamGrade(atlas,x,z)+2;
             float cut=1.8f+Math.Min(4,radius*.11f);
             return Math.Max(WaterFlow.SeaLevel,h+Math.Min(0,Detail(atlas,x,z,h))*Clamp(h/10)-cut);
@@ -471,6 +496,11 @@ namespace ProjectCounty.Foundation
 
         public float Height(double x,double z)
         {
+#if COUNTY_UNREAL
+            // PCW21 uses the final bed in physical metres, including local
+            // relief. The atlas remains a coarse survey for regional planning.
+            if(Atlas.Lab is {} lab)return lab.Height(x,z);
+#endif
             Grid(x,z,out int i,out float u,out float v);
             // Carve the bed once at the curved channel. The old gridded bed
             // would otherwise remain visible as a trench on the dry side.
@@ -525,12 +555,26 @@ namespace ProjectCounty.Foundation
         }
         public float Fertility(double x,double z)
         {
+#if COUNTY_UNREAL
+            if(Atlas.Lab is {} lab)
+            {
+                var point=lab.Sample(x,z);
+                return point.Water==0?100*Clamp(point.Fertility):-1;
+            }
+#endif
             Grid(x,z,out int i,out float u,out float v);
             if(Shores!=null?Shores.Signed(x,z)>=0:Water(i,u,v,out _,out _,out _)!=0)return -1;
             return Math.Clamp(Field(Atlas.Fertility,i,u,v)+5*Noise(x,z,514,997)+2*Noise(x,z,103,998),0,100);
         }
         public float Woodland(double x,double z)
         {
+#if COUNTY_UNREAL
+            if(Atlas.Lab is {} lab)
+            {
+                var point=lab.Sample(x,z);
+                return point.Water==0?Clamp(point.Cover):0;
+            }
+#endif
             Grid(x,z,out int i,out float u,out float v);
             return Clamp(.01f*Field(Atlas.Forest,i,u,v)+.24f*Noise(x,z,465,776)+.12f*Noise(x,z,139,774));
         }
@@ -540,6 +584,9 @@ namespace ProjectCounty.Foundation
         // The survey and farm simulation keep their original Woodland values.
         internal float ForestCover(double x,double z)
         {
+#if COUNTY_UNREAL
+            if(Atlas.Lab!=null)return Woodland(x,z);
+#endif
             Grid(x,z,out int i,out float u,out float v);
             var water=Atlas.Water;
             var trees=Atlas.Forest;

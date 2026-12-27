@@ -8,7 +8,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$UE='E:\Unreal Engine\UE_5.7',
+    [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.7'}),
     [switch]$CheckOnly,
     [string]$NativeCook
 )
@@ -127,7 +127,9 @@ $run="$base\Local\NativeCook\$id"
 New-Item -ItemType Directory -Path $run | Out-Null
 Write-Host "Alpine Pass logs and Windows output will go to $run"
 $oldDotnet=$env:DOTNET_CLI_HOME
+$oldUE=$env:UE_ROOT
 try {
+    $env:UE_ROOT=$UE
     $env:DOTNET_CLI_HOME="$base\Local\Dotnet"
     Write-Host 'Generating the Alpine Pass heightmap and checking all 255,025 samples...'
     & dotnet run --project $generator -c Release -p:UseSharedCompilation=false *> "$run\Heightmap.log"
@@ -158,4 +160,5 @@ try {
     Write-Host "SUCCESS - Verified Windows partition cook in $run\Windows"
 } finally {
     $env:DOTNET_CLI_HOME=$oldDotnet
+    $env:UE_ROOT=$oldUE
 }

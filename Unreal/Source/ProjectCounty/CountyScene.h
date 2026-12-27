@@ -55,6 +55,7 @@ private:
     TWeakObjectPtr<UProceduralMeshComponent> Background;
     TSharedPtr<CountyLandscape::FGeometry> StandbyGround;
     bool bCoverageDirty=false;
+    bool bLabSurface=false;
     uint64 Covered=0;
     uint64 CutMask=0;
     TBitArray<> Openings;

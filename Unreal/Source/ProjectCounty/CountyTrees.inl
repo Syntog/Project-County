@@ -135,13 +135,15 @@ struct FCountyCrown
     }
 };
 
-void BuildCountyTree(FSite& Lot,const FCountyShape& S,uint32 Seed,double Span,int32 VertexCount)
+void BuildCountyTree(FSite& Lot,const FCountyShape& S,uint32 Seed,double Span,int32 VertexCount,bool bLab)
 {
     const double H=FMath::Max(1.,S.Height);
     const double R=FMath::Max(.4,S.Width*.5);
     const double Altitude=Lot.Origin.Z;
-    if(Altitude>1720.+((Seed>>16)&255)*1.55)return;
-    const bool Pine=(Seed%9u)<3u||Altitude>1160.+((Seed>>8)&255)*1.4;
+    if(!bLab && Altitude>1720.+((Seed>>16)&255)*1.55)return;
+    // PCW21 tree shapes carry the TL8 biome in X2. The field already
+    // determined which elevations and slopes can sustain a forest.
+    const bool Pine=bLab?S.X2==2.:(Seed%9u)<3u||Altitude>1160.+((Seed>>8)&255)*1.4;
     const int32 Tint=S.Color?S.Color:0x55773f;
     auto Leaf=FLinearColor::FromSRGBColor(FColor((Tint>>16)&255,(Tint>>8)&255,Tint&255));
     if(Pine)Leaf*=FLinearColor(.55f,.84f,1.08f);

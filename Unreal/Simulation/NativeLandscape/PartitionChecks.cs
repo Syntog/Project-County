@@ -119,7 +119,7 @@ internal static class PartitionChecks
         Snapshot View(double x,double y,double span,int grid=Grid)=>
             Frame(new(){action="view",cx=x,cy=y,span=span,grid=grid,yaw=31,pitch=49});
         var plains=Frame(new(){action="new",kind="PL",seed="171842",span=800});
-        Check(plains.grid==Grid&&plains.span==800&&plains.seed.StartsWith("PCW20-PL-171842"),"new camera reset");
+        Check(plains.grid==Grid&&plains.span==800&&plains.extent==402336&&plains.seed.StartsWith("PCW21-PL-171842"),"new camera reset");
         const double x=100128.75,y=348210.25,zoom=432;
         var first=View(x,y,zoom);
         Moving(first,x,y,zoom);
@@ -149,7 +149,7 @@ internal static class PartitionChecks
         Check(Frame(new(){action="view"}).heights.SequenceEqual(raised.heights),"reload lost edit");
 
         var river=Frame(new(){action="new",kind="RV",seed="762045",span=1000});
-        Check(river.seed.StartsWith("PCW20-RV-762045")&&river.grid==Grid,"second recipe");
+        Check(river.seed.StartsWith("PCW21-RV-762045")&&river.grid==Grid&&river.extent==plains.extent,"second recipe");
         double edge=river.extent;
         Moving(View(14,14,28),14,14,28);
         Moving(View(edge-2000,edge-2000,4000),edge-2000,edge-2000,4000);

@@ -43,4 +43,6 @@
     <Content Include="$(GameAssets)/Resources/Coastline/*.png" Link="Interface/Coastline/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="$(GameAssets)/Resources/CedarCoastSkyline.jpg;$(GameAssets)/Resources/ProjectCountyLogo.png" Link="Interface/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
+  <!-- CityReplay imports this project. All other model runners reference it. -->
+  <Import Project="../../BuildTools/CountyTerrainLab.targets" Condition="'$(OS)' == 'Windows_NT'" />
 </Project>

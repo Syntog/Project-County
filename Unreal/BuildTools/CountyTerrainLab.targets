@@ -1,0 +1,33 @@
+<Project>
+  <PropertyGroup>
+    <CountyEngineRoot Condition="'$(UE_ROOT)' != ''">$(UE_ROOT)</CountyEngineRoot>
+    <CountyEngineRoot Condition="'$(CountyEngineRoot)' == ''">E:\Unreal Engine\UE_5.7</CountyEngineRoot>
+    <CountyMathSource>$(CountyEngineRoot)\Engine\Source\Runtime\Core\Private\Math\UnrealMath.cpp</CountyMathSource>
+    <CountyTerrainBuild>$(MSBuildThisFileDirectory)Build-CountyTerrainLab.ps1</CountyTerrainBuild>
+    <CountyTerrainObj>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', 'TerrainLab'))</CountyTerrainObj>
+  </PropertyGroup>
+  <ItemGroup>
+    <CountyTerrainSource Include="$(MSBuildThisFileDirectory)..\Simulation\TerrainLab\**\*.cpp;$(MSBuildThisFileDirectory)..\Simulation\TerrainLab\**\*.h;$(MSBuildThisFileDirectory)..\Simulation\TerrainLab\**\*.inl" />
+    <!-- Link a generated file, so both build and publish copy the native DLL
+         beside CountyCore in every consuming application. -->
+    <Content Include="$(CountyTerrainObj)\CountyTerrainLab.dll" Link="CountyTerrainLab.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="PrepareCountyTerrainLab">
+    <MakeDir Directories="$(CountyTerrainObj)" />
+    <!-- Changing engine directories or removing an included kernel file must
+         invalidate a previous output even when no input timestamp is newer. -->
+    <WriteLinesToFile File="$(CountyTerrainObj)\inputs.txt" Lines="$(CountyMathSource);@(CountyTerrainSource)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(CountyTerrainObj)\inputs.txt;$(CountyTerrainObj)\CountyNoiseTables.inl;$(CountyTerrainObj)\CountyTerrainLab.*" />
+    </ItemGroup>
+  </Target>
+  <Target Name="BuildCountyTerrainLab" BeforeTargets="CoreCompile" DependsOnTargets="PrepareCountyTerrainLab"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(CountyTerrainObj)\inputs.txt;$(CountyMathSource);$(CountyTerrainBuild);$(MSBuildThisFileFullPath);@(CountyTerrainSource)"
+          Outputs="$(CountyTerrainObj)\CountyTerrainLab.dll;$(CountyTerrainObj)\CountyNoiseTables.inl">
+    <Exec WorkingDirectory="$(CountyTerrainObj)"
+          Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(CountyTerrainBuild)&quot; -MathSource &quot;$(CountyMathSource)&quot;" />
+  </Target>
+</Project>

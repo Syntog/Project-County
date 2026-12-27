@@ -369,6 +369,7 @@ struct FSite
 void BuildRelief(const FCountyFrame& F, FGeometry& Land,const TBitArray<>& Openings)
 {
     const int32 N=F.Grid;
+    const bool bLab=F.UsesLabTerrain();
     const double Step=F.Span/(N-1);
     const double Half=F.Span*.5;
     const bool HasColors=F.Colors.Num()==N*N;
@@ -385,7 +386,7 @@ void BuildRelief(const FCountyFrame& F, FGeometry& Land,const TBitArray<>& Openi
             const Vec A(X*Step-Half,Y*Step-Half,F.Heights[I]);
             // World-anchored variation avoids crawling grain when the viewing square moves.
             const double U=F.CX+A.X, V=F.CY+A.Y;
-            const double Value=.98+.062*FMath::Sin(.073*U+.023*V)+.072*FMath::Sin(.0038*U-.0063*V)
+            const double Value=bLab?1.:.98+.062*FMath::Sin(.073*U+.023*V)+.072*FMath::Sin(.0038*U-.0063*V)
                 +.032*FMath::Sin(.095*U-.089*V);
             Land.Add(A,Vec(-GX,-GY,1.).GetSafeNormal(),Paint(HasColors ? F.Colors[I] : 0x7d9559,Value));
             Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5+GroundDetail::Interior*(double(X)/(N-1)-.5),
@@ -401,6 +402,7 @@ void BuildWater(const FCountyFrame& F,FGeometry& Sea)
 {
     const int32 N=F.Grid;
     if (F.Water.Num()!=N*N) return;
+    const double Lift=F.UsesLabTerrain()?0.:.032;
     const double Step=F.Span/(N-1), Half=F.Span*.5;
     // Reject dry cells. At the shore, extend the adjacent wet sample under
     // higher ground so the depth buffer cuts a sloped coastline.
@@ -425,7 +427,7 @@ void BuildWater(const FCountyFrame& F,FGeometry& Sea)
             const int32 Tint=Depth>15. ? 0x26546a : Depth>3. ? 0x316e82 : Depth>1.?0x40848c:0x65a59b;
             const double U=F.CX+X*Step-Half,V=F.CY+Y*Step-Half;
             const double Waves=FMath::Sin(U*.117+V*.63);
-            WaterIndex[I]=Sea.Add(Vec(U-F.CX,V-F.CY,W+.032),Vec(.002*Waves,.009*Waves,1.).GetSafeNormal(),
+            WaterIndex[I]=Sea.Add(Vec(U-F.CX,V-F.CY,W+Lift),Vec(.002*Waves,.009*Waves,1.).GetSafeNormal(),
                                   Paint(Tint,1.+Waves*.044));
             if (X>0 && Y>0)
             {
@@ -604,7 +606,7 @@ struct FDetails
         FSite Lot(G,P,S.Yaw+(Tree?0.:180.));
         if (Tree)
         {
-            BuildCountyTree(Lot,S,Seed,F.Span,G.Count());
+            BuildCountyTree(Lot,S,Seed,F.Span,G.Count(),F.UsesLabTerrain());
             return;
         }
         if (F.Span>18000. && !Tower)
@@ -863,23 +865,36 @@ void FCountyScene::SetCoverage(uint64 Coverage)
     if(Coverage && (!Mesh||(Side!=505 && Side!=169)||Mesh->ProcVertexBuffer.Num()!=Side*Side))return;
     // Only publish a full mesh and cook its query surface when it is needed.
     // Partial coverage reads the same vertices directly from the CPU buffer.
-    if(!Coverage && StandbyGround)
+    const bool bDrawNative=Coverage && !bLabSurface;
+    if(!bDrawNative && StandbyGround)
     {
-        StandbyGround->Upload(Ground.Get(),true);
+        // Loaded proxies already provide the query surface. Only the
+        // diagnostic renderer splits a tile into many palette sections.
+        StandbyGround->Upload(Ground.Get(),!Coverage || Ground->GetMaterial(1)!=nullptr);
         StandbyGround.Reset();
+        Mesh=Ground->GetProcMeshSection(0);
+    }
+    else if(!Coverage && bLabSurface && Mesh && !Mesh->bEnableCollision)
+    {
+        // The last loaded proxy retired without a new terrain snapshot.
+        auto* Current=Ground->GetProcMeshSection(0);
+        Current->bEnableCollision=true;
+        Ground->SetProcMeshSection(0,*Current);
     }
     else if(Coverage && StandbyGround && Ground->GetNumSections())Ground->ClearAllMeshSections();
     bCoverageDirty=false;
     Covered=Coverage;
-    Ground->SetVisibility(Coverage==0);
+    Ground->SetVisibility(!bDrawNative);
     Ground->SetCollisionEnabled(Coverage?ECollisionEnabled::NoCollision:ECollisionEnabled::QueryOnly);
     // The cooked Landscape material uses world position and surface normals.
     // Use it on the adjoining rings and holes to keep the noise scale continuous.
-    if(Coverage && !NativeMaterial.IsValid() && SurfaceMaterial.IsValid())
+    if(bDrawNative && !NativeMaterial.IsValid() && SurfaceMaterial.IsValid())
         NativeMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/County/M_AlpinePass.M_AlpinePass"),nullptr,LOAD_NoWarn);
-    auto* Surface=Coverage && NativeMaterial.IsValid()?NativeMaterial.Get():Ground->GetMaterial(0);
+    auto* Surface=bDrawNative && NativeMaterial.IsValid()?NativeMaterial.Get():Ground->GetMaterial(0);
     if(SurfaceMaterial.IsValid())Horizon->SetMaterial(0,Surface);
-    if(!Coverage || Coverage==MAX_uint64)
+    // A TL8 surface is already visible in full. Only excavations still
+    // need the partial query mesh where a Landscape proxy was retired.
+    if(!Coverage || Coverage==MAX_uint64 || (bLabSurface && (!CutMask || !Mesh || Mesh->ProcVertexBuffer.Num()!=Side*Side)))
     {
         if(Background->GetNumSections())Background->ClearAllMeshSections();
         return;
@@ -910,6 +925,7 @@ void FCountyScene::SetCoverage(uint64 Coverage)
         }
     }
     Filler.Section.SectionLocalBox=Mesh->SectionLocalBox;
+    Background->SetVisibility(!bLabSurface);
     Background->SetMaterial(0,Surface);
     Filler.Upload(Background.Get(),CutMask!=0);
 }
@@ -1097,14 +1113,15 @@ TSharedPtr<FCountySceneUpdate> FCountyScene::CreateUpdate(const FCountyFrame& Fr
         Frame.Heights.Num()!=Frame.Grid*Frame.Grid || Frame.Span<=0.)return nullptr;
     auto Update=MakeShared<FCountySceneUpdate>();
     Update->Revision=Revision;
-    Update->Moved=Frame.Grid!=Side || Frame.Span!=Span || Frame.CX!=CentreX || Frame.CY!=CentreY;
+    Update->Moved=Frame.Grid!=Side || Frame.Span!=Span || Frame.CX!=CentreX || Frame.CY!=CentreY ||
+        Frame.UsesLabTerrain()!=bLabSurface;
     Update->GroundKey=GroundKey;
     Update->WaterKey=WaterKey;
     Update->FeatureKey=FeatureKey;
     Update->ParcelKey=ParcelKey;
     Update->ForestKey=ForestKey;
     Update->GroveKey=GroveKey;
-    Update->UseNativeMaterial=Covered && Frame.NaturalView && (Frame.Grid==169 || Frame.Grid==505) &&
+    Update->UseNativeMaterial=Covered && Frame.NaturalView && !Frame.UsesLabTerrain() && (Frame.Grid==169 || Frame.Grid==505) &&
         NativeMaterial.IsValid();
     Update->Resolution=SurfaceMaterial.IsValid() && !Update->UseNativeMaterial?Resolution:0;
     Update->UsePavement=bPavement;
@@ -1158,6 +1175,7 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
         Side=F.Grid;
         Elevations=F.Heights;
         Native=MoveTemp(Update->Native);
+        bLabSurface=F.UsesLabTerrain();
         GroundKey=Update->GroundKey;
         CutMask=Update->CutMask;
         Openings=MoveTemp(Update->Openings);

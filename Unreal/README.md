@@ -177,7 +177,7 @@ the tool away. Save with **Ctrl + S** before replacing a county.
 
 Open **New world**, choose **Coastal**, enter seed `360183` and click **Apply**.
 Select **Regional** roads for the network. The eight generated landscapes cover
-500 × 500 miles. The Landscape and Advanced panels adjust eleven features.
+250 × 250 miles in PCW21. The Landscape and Advanced panels adjust eleven features.
 You can also paste a complete PCW code. Cedar Works and Classic are fixed maps.
 
 Use the wheel to zoom and drag to pan. Turn on county lines and sites, then
@@ -196,6 +196,26 @@ site, then select **Government** for the local authority, county services, area
 and population. The colored names open the linked records.
 
 ![Government pin with the arterial and widening overlays](Docs/Government.png)
+
+### Generated worlds and Terrain Lab
+
+New six-digit seeds use **PCW21**. For example, `PCW21-RV-360183-50-50-50-50`
+opens River Valley at 250 miles per side (402,336 metres). The game uses the
+TL8 terrain survey, contour measurements, local relief, drainage, and habitat
+calculations for all eight regions. Great Lakes corresponds to Lake district
+in Terrain Lab. Archipelago corresponds to Islands.
+
+The setup preview and game share the same generated world when the full code
+matches. The game places counties, settlements, roads, and farms on that terrain.
+The overview widens thin channels so they remain visible. Ground queries for
+construction and water simulation use the physical riverbanks. The playable
+view uses the game's materials and vegetation with TL8 biome and cover data.
+
+Full PCW1–20 codes and existing saves keep their original generator and extent.
+The fixed Cedar Works, Classic, Alpine Pass, and Granite Narrows scenarios keep
+their original settings. The standalone Terrain Lab stays a separate executable
+with its own test worlds and editing tools. Use a PCW code to share a game
+world. Standalone TL8 files, brush strokes, and test scenes are independent.
 
 ## Phase 2 terrain and streaming
 
@@ -224,7 +244,7 @@ Saves keep your actual camera position, zoom and edits.
 
 Unreal streams up to 16 cells containing 64 Landscape components. The
 simulation supplies fresh heights as the camera moves. A window can cover
-the entire 500 × 500 mile map at overview scale or a small part of town.
+the entire generated map at overview scale or a small part of town.
 Panning by a short distance reuses the same samples. At the first Alpine
 overlook the original 10 km reference grid stays in use until the view
 leaves its bounds or zooms below 1 km.
@@ -431,9 +451,25 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
 Use Visual Studio C++ tools, the Windows SDK, Unreal 5.7 and the x64 .NET 10 SDK.
 These commands run in PowerShell from the `Unreal` directory.
 
+The Windows simulation target compiles the [TL8 sampler](Simulation/TerrainLab)
+into `CountyTerrainLab.dll` alongside CountyHost. It reads the Perlin table
+from the selected Unreal engine source installation. Set `UE_ROOT` for a
+standalone simulation build if the engine lives outside the default folder.
+The host computes the PCG spatial noise input without starting an editor or
+an instance of Terrain Lab. The game ships the sampler with the simulation.
+Keep the TL8 source snapshot versioned with PCW21 so experiments in the
+standalone project cannot change existing worlds.
+
 ```powershell
 $UE = 'E:\Unreal Engine\UE_5.7'
 .\Build.ps1 -UE $UE -Step All
+```
+
+The optional all-region check compares independent surveys, setup previews,
+and playable points. It regenerates several full worlds and can take time.
+
+```powershell
+dotnet run -c Release --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -- --tl8
 ```
 
 The build compiles the editor and game, cooks the Windows content, publishes

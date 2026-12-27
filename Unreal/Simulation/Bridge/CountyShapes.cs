@@ -247,7 +247,16 @@ public sealed partial class CountyController
         {
             var visible=new List<Shape>(treeSites.Count);
             foreach(var tree in treeSites)
-                if(!Session.WaterCover(new MapPoint(tree.x,tree.y)))visible.Add(tree);
+            {
+                var p=new MapPoint(tree.x,tree.y);
+                // TL8 planting already excludes the natural water footprint.
+                if(tileLab==null||HasWaterPage(p))
+                {
+                    if(Session.WaterCover(p))continue;
+                }
+                else if(InRenderedChannel(p))continue;
+                visible.Add(tree);
+            }
             dryTrees=visible;
         }
         foreach(var tree in dryTrees)
@@ -257,6 +266,34 @@ public sealed partial class CountyController
             if(Map.Farms.At(p)!=null && Map.Farms.PlotAt(p)?.Wooded!=true)continue;
             shapes.Add(tree);
         }
+    }
+
+    // A coarse display can widen a channel across dry planting sites.
+    // Use the rendered terrain diagonal and dry bank extension to avoid
+    // growing trees in the displayed river. No planting data is changed.
+    bool InRenderedChannel(MapPoint p)
+    {
+        int n=tile.n;
+        double step=tile.size/(n-1);
+        if(step<=18)return false;
+        double x=Math.Clamp((p.X-tile.x+tile.size*.5)/step,0,n-1);
+        double z=Math.Clamp((p.Z-tile.z+tile.size*.5)/step,0,n-1);
+        int i=Math.Min((int)x,n-2),j=Math.Min((int)z,n-2),k=j*n+i;
+        double u=x-i,v=z-j;
+        int a=u+v<=1?k:k+1+n,b=k+1,c=k+n;
+        if(water[a]<=DryHorizon && water[b]<=DryHorizon && water[c]<=DryHorizon)return false;
+        float Depth(int at)
+        {
+            if(water[at]>DryHorizon)return water[at]-heights[at];
+            int row=at/n,col=at%n;
+            float stage=DryHorizon;
+            for(int r=Math.Max(0,row-1);r<=Math.Min(n-1,row+1);r++)
+            for(int kx=Math.Max(0,col-1);kx<=Math.Min(n-1,col+1);kx++)
+                stage=Math.Max(stage,water[r*n+kx]);
+            return Math.Min(-.09f,stage-heights[at]);
+        }
+        return u+v<=1 ? (1-u-v)*Depth(a)+u*Depth(b)+v*Depth(c)>0 :
+            (u+v-1)*Depth(a)+(1-v)*Depth(b)+(1-u)*Depth(c)>0;
     }
 
     List<Shape> PlantingSites(Window view,double span)
@@ -270,6 +307,7 @@ public sealed partial class CountyController
         int Parent(int x,int y,int scale)=>(int)(Hash(x/scale,y/scale)&3);
         double keep=Math.Clamp((204-span/(spacing*stride))/57,0,1);
         double spread=Math.Clamp(Math.Pow(span/1480,.66),1,2.35);
+        var lab=Map.Atlas?.Lab;
         int endX=(int)(view.East/(spacing*stride)),endY=(int)(view.North/(spacing*stride));
         for(int row=(int)(view.South/(spacing*stride));row<=endY;row++)
         for(int col=(int)(view.West/(spacing*stride));col<=endX;col++)
@@ -288,22 +326,35 @@ public sealed partial class CountyController
             if(!view.Contains(p))continue;
             float density;
             float ground=Map.IsProcedural?0:Map.Height(p);
-            if(Map.IsProcedural||!MarketGroves(p,ground,out density))
+            LabTerrainPoint sample=default;
+            if(lab!=null)
+            {
+                if(Map.ForestCleared(p))continue;
+                sample=lab.Sample(p.X,p.Z);
+                if(sample.Water!=0)continue;
+                density=sample.Cover;
+            }
+            else if(Map.IsProcedural||!MarketGroves(p,ground,out density))
             {
                 if(Map.ForestCleared(p))continue;
                 density=Map.World?.ForestCover(p.X,p.Z)??Map.Woodland(p.X,p.Z);
             }
             if(density<=0)continue;
-            // Small gaps, stands and glades sit inside the larger biome mask.
-            double stand=.50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
-            double cover=Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
+            // TL8 already includes glades, species and stand density.
+            double stand=lab!=null ? .6*sample.Moisture+.4*sample.Fertility :
+                .50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
+            double cover=lab!=null?density:Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
             if(cover*256<=(hash&255)||Map.Roads.ClearsTrees(p))continue;
             uint traits=Hash(i-233,j+71);
             double height=7+(hash>>24)/22d+stand*4;
             double width=height*(.51+.26*(traits&255)/255)*spread;
             double tint=.63*((traits>>8)&255)/255+.37*stand;
-            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=Map.IsProcedural?Map.Height(p):ground,
-                height=height,width=width,depth=width,yaw=(traits>>16)%360,color=Blend(0x30583b,0x849845,tint)});
+            if(Map.IsProcedural)ground=lab!=null?Map.LabHeight(p,sample.Ground):Map.Height(p);
+            int color=lab!=null&&sample.Biome==2?Blend(0x1f483e,0x537c56,tint):Blend(0x30583b,0x849845,tint);
+            // Trees are single points. Their unused second endpoint carries
+            // the native biome for the renderer without a wire format change.
+            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=ground,x2=sample.Biome,
+                height=height,width=width,depth=width,yaw=(traits>>16)%360,color=color});
         }
         return shapes;
     }

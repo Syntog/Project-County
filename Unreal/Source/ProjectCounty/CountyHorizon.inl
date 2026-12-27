@@ -5,6 +5,7 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
     bool bBuildWater,bool bBuildGroves)
 {
     const bool bBuildLand=Near!=nullptr;
+    const bool bLab=F.UsesLabTerrain();
     constexpr int32 Side=FCountyFrame::HorizonSides;
     constexpr int32 RowSize=4*Side;
     constexpr int32 Rows=FCountyFrame::HorizonRings;
@@ -81,8 +82,8 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             const auto& Inner=Points[I>=RowSize?At-RowSize:K*EdgeLength/Side];
             const auto& Outer=Points[I+RowSize<Total?At+RowSize:At];
             const Vec N=(Outer.Location-Inner.Location).Cross(Next.Location-Prev.Location).GetSafeNormal();
-            const double Rock=FMath::Clamp((.975-N.Z)*4.,0.,1.);
-            const double Shade=.96+.04*FMath::Sin(.0038*(F.CX+P.Location.X)-.0063*(F.CY+P.Location.Y));
+            const double Rock=bLab?0.:FMath::Clamp((.975-N.Z)*4.,0.,1.);
+            const double Shade=bLab?1.:.96+.04*FMath::Sin(.0038*(F.CX+P.Location.X)-.0063*(F.CY+P.Location.Y));
             const FColor Tint=Paint(F.HorizonColors[I],Shade);
             const FColor Granite=Paint(0x88847b,Shade);
             const auto Channel=[Rock](uint8 A,uint8 B){return uint8(A+(B-A)*Rock);};
@@ -101,7 +102,7 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             const double Depth=W-P.Location.Z;
             const int32 Tint=Depth>15.?0x26546a:Depth>3.?0x316e82:Depth>1.?0x40848c:0x65a59b;
             const double Wave=FMath::Sin((F.CX+P.Location.X)*.117+(F.CY+P.Location.Y)*.63);
-            P.WaterIndex=Sea.Add(Vec(P.Location.X,P.Location.Y,W+.032),
+            P.WaterIndex=Sea.Add(Vec(P.Location.X,P.Location.Y,W+(bLab?0.:.032)),
                 Vec(.002*Wave,.009*Wave,1.).GetSafeNormal(),Paint(Tint,1.+Wave*.044));
         }
         return P.WaterIndex;
@@ -198,7 +199,7 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             if(A.Wet()||B.Wet()||C.Wet()||Normal.Z<Normal.Size()*.83)break;
             const double Z=A.Location.Z+S*U.Z+L*V.Z;
             const uint32 Seed=HashCombineFast(GetTypeHash(F.HorizonGroves[I]),GetTypeHash(F.HorizonGroves[I+1]));
-            if(Z>1720.+((Seed>>16)&255)*1.55)break;
+            if(!bLab && Z>1720.+((Seed>>16)&255)*1.55)break;
             const double R=MaxRadius*(.57+.42*(Seed&255)/255.);
             const double Height=(8.+((Seed>>8)&255)*.049)*FMath::Clamp(F.Span/1250.,.67,1.);
             const int32 Hue=(Seed&256)?0x355733:0x426038;

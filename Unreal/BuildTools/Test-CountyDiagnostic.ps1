@@ -58,7 +58,7 @@ foreach($field in 'MajorVersion','MinorVersion','PatchVersion','Changelist') {
     }
 }
 $simulation=Join-Path $base 'Local\Simulation'
-foreach($required in "$base\Binaries\Win64\$name.exe","$simulation\CountyHost.exe","$simulation\CountyCore.dll",
+foreach($required in "$base\Binaries\Win64\$name.exe","$simulation\CountyHost.exe","$simulation\CountyCore.dll","$simulation\CountyTerrainLab.dll",
         "$simulation\StreamingAssets\city-growth-ruleset.json","$simulation\Resources\CedarCoastBoundaries.json") {
     if(!(Test-Path -LiteralPath $required -PathType Leaf)){throw "Build Game and Simulation first. Missing $required"}
 }

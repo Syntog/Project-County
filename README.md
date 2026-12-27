@@ -1,5 +1,10 @@
 # Mil Caminos · Project County
 
+The Unreal source now uses Terrain Lab's 250 × 250 mile generator for new
+procedural worlds (PCW21). The existing Windows package predates this change.
+See the [Unreal guide](Unreal/README.md#generated-worlds-and-terrain-lab)
+for the map settings and compatibility details.
+
 ## Play on Windows
 
 Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.

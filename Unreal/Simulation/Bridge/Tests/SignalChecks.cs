@@ -91,20 +91,22 @@ internal sealed class SignalChecks(Func<Order,bool,Snapshot> send)
         foreach(var kind in new[]{"starter","classic"})
             Check(Preview(kind,"").seed==kind,"fixed-world preview key");
         send(new(){action="worldpreview",kind="CO",seed="not-a-world-code"},false);
-        const string code="PCW20-CO-360183-50-50-50-50";
-        var atlas=Preview("CO",code);
+        const string code="PCW21-CO-360183-50-50-50-50";
+        var atlas=Preview("CO","360183");
         var facts=atlas.shapes.Single(s=>s.type=="survey");
-        Check(atlas.seed==code&&atlas.jobs>0&&atlas.colors.Any(c=>(c>>24&2)!=0)&&facts.x>0&&
-            facts.y>0&&facts.x+facts.y<=1.000001&&facts.x2 is >=0 and <=100,"invalid land survey");
+        Check(atlas.seed==code&&atlas.extent==402336&&atlas.jobs>0&&atlas.colors.Any(c=>(c>>24&2)!=0)&&facts.x>0&&
+            facts.y>0&&facts.x+facts.y<=1.000001&&facts.x2 is >=0 and <=100&&
+            Math.Abs(facts.y2-facts.x*62500)<.01,"invalid land survey");
         var seat=atlas.shapes.First(s=>s.color==2&&s.x>3000&&s.y>3000&&
             s.x<atlas.extent-3000&&s.y<atlas.extent-3000);
-        var detail=Preview("CO",code,8,seat.x/atlas.extent,seat.y/atlas.extent);
+        var detail=Preview("CO",code,4,seat.x/atlas.extent,seat.y/atlas.extent);
         Check(detail.cameraX<=seat.x&&detail.cameraY<=seat.y&&seat.x<=detail.cameraX+detail.span&&
             seat.y<=detail.cameraY+detail.span&&!detail.heights.SequenceEqual(atlas.heights),
             "zoomed survey does not cover the selected seat");
         Unchanged(before,Request(new(){action="view"}));
         var created=Request(new(){action="new",kind="CO",seed=code,x=seat.x,y=seat.y,value=1,span=5600});
-        Check(created.seed==atlas.seed&&created.cx==seat.x&&created.cy==seat.y,"selected seat lost during world creation");
+        Check(created.seed==atlas.seed&&created.extent==atlas.extent&&created.cx==seat.x&&created.cy==seat.y,
+            "selected seat lost during world creation");
         var state=Page(Text(First(Page("government")),"key"));
         Check(Text(state,"layer")=="state"&&Text(Page(Text(First(state),"key")),"layer")=="county",
             "generated state to county navigation");

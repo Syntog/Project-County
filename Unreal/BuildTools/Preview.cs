@@ -226,6 +226,7 @@ internal static class Preview
     {
         string bin = Path.GetDirectoryName(exe);
         string runtime = Path.Combine(bin, "Simulation", "runtime");
+        Require(File.Exists(Path.Combine(bin, "Simulation", "CountyTerrainLab.dll")), "The terrain simulation library is missing.");
         Require(File.Exists(Path.Combine(runtime, "dotnet.exe")), "The private simulation runtime is missing.");
         var info = new ProcessStartInfo(exe, "-UserDir=\"" + user + "\"");
         info.WorkingDirectory = bin;

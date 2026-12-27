@@ -7,10 +7,12 @@ using ProjectCounty.Foundation;
 
 // From Simulation/Bridge run dotnet run -c Release --project Tests/CountyBridgeTests.csproj
 // -- --landscapes includes all generation presets. --loopback explicitly exercises LAN play.
+// -- --tl8 runs only the PCW21 field, preview and play checks across all eight regions.
 var root=Directory.CreateTempSubdirectory("CountyBridge-");
 UnityEngine.Application.UseLoopbackProfile(Path.Combine(root.FullName,"TestProfile"));
 try
 {
+    CheckRecipeVersions();
     using var player=new CountyController();
     Snapshot Send(Order order,bool accepted=true,CountyController client=null)
     {
@@ -22,6 +24,12 @@ try
                 r.water.Length==r.heights.Length&&r.heights.All(float.IsFinite)&&r.water.All(float.IsFinite),
             "Missing or invalid terrain samples");
         return r;
+    }
+
+    if(args.Contains("--tl8"))
+    {
+        TerrainLabChecks.Run(order=>Send(order));
+        return;
     }
 
     var starter=Send(new(){action="new",kind="starter",span=1800,yaw=-115,pitch=52});
@@ -137,13 +145,12 @@ try
     {
         // Reuse the existing coastal generation for the preview-to-play test.
         var created=kind=="CO"?signal.LaunchPreview():Send(new(){action="new",kind=kind,seed="360183",span=5600});
-        Require(created.seed.StartsWith("PCW20-"+kind+"-360183")&&created.extent==804672,"Generated "+kind);
-        if(kind=="CO")StreamingChecks.Rivers(player,created);
+        Require(created.seed=="PCW21-"+kind+"-360183-50-50-50-50"&&created.extent==402336,"Generated "+kind);
         Console.WriteLine($"{kind}: {created.seed}, elevations {created.heights.Min():N1} to {created.heights.Max():N1} m");
         if(!args.Contains("--landscapes"))continue;
         // Visit the opposite quadrant. Send already checks every height and water sample for finiteness.
-        double east=created.cx<created.extent*.5?600000:200000;
-        double north=created.cy<created.extent*.5?600000:200000;
+        double east=created.extent*(created.cx<created.extent*.5?0.75:0.25);
+        double north=created.extent*(created.cy<created.extent*.5?0.75:0.25);
         var distant=Send(new(){action="view",partition=true,cx=east,cy=north,span=24000});
         Require(distant.naturalView&&distant.seed==created.seed&&distant.grid==169&&distant.heights.Length>0&&
             Math.Max(Math.Abs(distant.cx-east),Math.Abs(distant.cy-north))+12000<=distant.span*.5,
@@ -154,6 +161,12 @@ try
         Send(new(){action="view",cx=created.cx,cy=created.cy,span=created.span});
     }
 
+    var physical=Send(new(){action="save",name="Physical"});
+    // The Unity migration fixture and legacy river strips require the original 500-mile generator.
+    const string oldCode="PCW20-CO-360183-50-50-50-50";
+    var legacy=Send(new(){action="new",kind="CO",seed=oldCode,span=5600});
+    Require(legacy.seed==oldCode&&legacy.extent==804672,"Explicit PCW20 code was upgraded");
+    StreamingChecks.Rivers(player,legacy);
     var migration=Send(new(){action="save",name="Migration"});
     var unity=UnityFixture(root,"Migration","Seeded");
     var bytes=File.ReadAllBytes(unity);
@@ -186,12 +199,13 @@ try
     Send(new(){action="load",name=classicLabel},false);
     Require(File.ReadAllBytes(originalPath).SequenceEqual(bytes),"Original Unity save changed.");
     UnityFixture(root,"Original","Classic");
+    UnityFixture(root,"Physical","UnsupportedGeneration");
     UnityFixture(root,"Migration","Unknown",build:"different release");
     UnityFixture(root,"Migration","Damaged",damaged:true);
     var catalog=Send(new(){action="refresh"});
     Require(catalog.saves.Contains("Unity: Seeded.county"),"Discover Unity fixture");
     Send(new(){action="load",name="Original"});
-    foreach(string rejected in new[]{"Classic","Unknown","Damaged","../Seeded"})
+    foreach(string rejected in new[]{"Classic","UnsupportedGeneration","Unknown","Damaged","../Seeded"})
     {
         var previous=Send(new(){action="load",name="Unity: "+rejected+".county"},false);
         Require(previous.seed==original.seed&&previous.roads==original.roads,"Failed import kept prior game");
@@ -203,6 +217,10 @@ try
     Require(File.ReadAllBytes(unity).SequenceEqual(bytes),"Import source changed");
     Require(Send(new(){action="load",name="Migrated"}).seed==migration.seed,"Migrated save round trip");
     Console.WriteLine("Read-only Unity compatibility fixture and rejection paths passed.");
+    var restoredPhysical=Send(new(){action="load",name="Physical"});
+    Require(restoredPhysical.seed==physical.seed&&restoredPhysical.extent==402336&&
+        restoredPhysical.heights.SequenceEqual(physical.heights)&&restoredPhysical.water.SequenceEqual(physical.water),
+        "PCW21 reload from a legacy map changed the survey");
     if(args.Contains("--landscapes"))
     {
         var beforePlan=Send(new(){action="view"});
@@ -305,6 +323,34 @@ finally {root.Delete(true);}
 static void Require(bool condition,string message)
 {
     if(!condition)throw new InvalidOperationException(message);
+}
+
+static void CheckRecipeVersions()
+{
+    foreach(string kind in new[]{"CO","PL","MT","RH","GL","RV","AR","MX"})
+    {
+        var fresh=new WorldRecipe{type=kind};
+        Require(fresh.Code==$"PCW21-{kind}-360183-50-50-50-50"&&fresh.ExtentMiles==250&&
+            fresh.ExtentMetres==402336&&fresh.Valid,"Wrong Unreal default for "+kind);
+    }
+    for(int version=1;version<=21;version++)
+    {
+        var recipe=new WorldRecipe{version=version};
+        int miles=version<7?1000:version<21?500:250;
+        Require(WorldRecipe.TryParse(recipe.Code,out var saved)&&saved.Code==recipe.Code&&
+            saved.version==version&&saved.ExtentMiles==miles&&saved.ExtentMetres==miles*1609.344,
+            $"PCW{version} recipe scale or code changed");
+    }
+    foreach(int version in new[]{20,21})
+    {
+        string code=$"PCW{version}-CO-004812-84-36-67-02-A085067000100025079033-U-R";
+        Require(WorldRecipe.TryParse(code,out var tuned)&&tuned.Code==code&&tuned.HasAdvanced&&
+            tuned.relief==85&&tuned.erosion==0&&tuned.moisture==100&&tuned.coast==33&&tuned.regionalRoads&&
+            tuned.conversion==LandConversion.Unrestricted,"Tuned world code lost settings");
+    }
+    Require(!WorldRecipe.TryParse("PCW22-CO-360183-50-50-50-50",out _)&&
+        !WorldRecipe.TryParse("PCW21-MT-360183-50-50-50-50-A101050050050050050050",out _),
+        "Invalid generation or tuner accepted");
 }
 
 // Convert the release identifier and camera conventions of disposable test saves.

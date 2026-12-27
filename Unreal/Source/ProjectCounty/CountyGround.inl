@@ -145,6 +145,7 @@ namespace GroundDetail
     {
         if(!Size||(F.NaturalView&&F.Span>65000.)||F.Colors.Num()!=F.Grid*F.Grid)return;
         const int32 N=F.Grid;
+        const bool bLab=F.UsesLabTerrain();
         TArray<FGroundSample> Samples;
         const int32 Count=N*N;
         constexpr int32 Rows=FCountyFrame::HorizonRings, PerSide=FCountyFrame::HorizonSides, RowSize=4*PerSide;
@@ -162,7 +163,7 @@ namespace GroundDetail
             S.Rock=Smooth((Slope-.019f)*7.f);
             S.Beach=Smooth((2.6f-H)*.48f);
             S.Alpine=Smooth((H-1430.f)/780.f);
-            if(F.NaturalView && (N==505 || N==169))
+            if(F.NaturalView && !bLab && (N==505 || N==169))
             {
                 // Match the cooked material's elevation and slope response
                 // in the distant rings and in unloaded Landscape components.
@@ -251,7 +252,10 @@ namespace GroundDetail
                     const float Alpine=Read(&FGroundSample::Alpine);
                     const float Rock=Smooth((Read(&FGroundSample::Rock)-.13f)*1.72f+.34f*Soil+.48f*Alpine);
                     FVector3f Color;
-                    if(N==505)Color=Base*(1.f+.21f*Noise(U/180.,V/180.)+.055f*Broad+.041f*Soil);
+                    // TL8 already supplied the soil, rock and canopy tint.
+                    // Retain fine grain without painting another climate on it.
+                    if(bLab)Color=Base*(1.f+ScreenEdge*(.085f*Broad+.09f*Soil+.065f*Tuft+.065f*Fine+.08f*Fleck));
+                    else if(N==505)Color=Base*(1.f+.21f*Noise(U/180.,V/180.)+.055f*Broad+.041f*Soil);
                     else
                     {
                         const float Dry=Smooth((Broad+.46f*Soil+.27f*Tuft-.08f)*1.27f);

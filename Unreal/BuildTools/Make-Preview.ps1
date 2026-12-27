@@ -47,12 +47,14 @@ function Get-PreviewRuntimeVersion([string]$path) {
 $fxr=Get-PreviewRuntimeVersion "$dotnet\host\fxr"
 $runtime=Get-PreviewRuntimeVersion "$dotnet\shared\Microsoft.NETCore.App"
 foreach($file in $source,$csc,$clipper,"$dotnet\dotnet.exe","$dotnet\LICENSE.txt","$dotnet\ThirdPartyNotices.txt",
-    "$stageDir\$game\ProjectCounty-Win64-Shipping.exe","$stageDir\$sim\CountyCore.dll","$stageDir\$sim\CountyHost.dll",
+    "$stageDir\$game\ProjectCounty-Win64-Shipping.exe","$stageDir\$sim\CountyCore.dll","$stageDir\$sim\CountyHost.dll","$stageDir\$sim\CountyTerrainLab.dll",
     "$stageDir\$sim\StreamingAssets\city-growth-ruleset.json","$stageDir\Engine\Content\Maps\Entry.umap") {
     if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Missing preview input: $file"}
 }
-if((Get-Item -LiteralPath "$stageDir\$game\ProjectCounty-Win64-Shipping.exe").LastWriteTimeUtc -gt
-   (Get-Item -LiteralPath $receipt).LastWriteTimeUtc) {throw 'The player changed after testing. Verify a fresh stage first.'}
+$verified=(Get-Item -LiteralPath $receipt).LastWriteTimeUtc
+foreach($binary in "$game\ProjectCounty-Win64-Shipping.exe","$sim\CountyCore.dll","$sim\CountyHost.dll","$sim\CountyTerrainLab.dll"){
+    if((Get-Item -LiteralPath "$stageDir\$binary").LastWriteTimeUtc -gt $verified){throw "The player changed after testing. Verify a fresh stage first. Changed file: $binary"}
+}
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

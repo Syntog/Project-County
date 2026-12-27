@@ -17,15 +17,17 @@ namespace ProjectCounty.Foundation
             return landmarks==null?Landmark.None:landmarks[z*Size+x];
         }
 
-        Landmark[] TraceLandmarks(Watershed basin,int threshold)
+        Landmark[] TraceLandmarks(Watershed basin,int threshold)=>TraceLandmarks(basin.Links,basin.Flow,threshold);
+
+        Landmark[] TraceLandmarks(int[] links,int[] flow,int threshold)
         {
             var marks=new Landmark[Count];
             // PCW16 keeps the mouth table for the valley and river passes.
-            var outlet=Drainage?.Outlets??TraceOutlets(basin.Links,default);
+            var outlet=Drainage?.Outlets??TraceOutlets(links,default);
             for(int i=0;i<Count;i++)
             {
                 if(Water[i]==Ocean||Water[i]==Lake)continue;
-                if(outlet[i]==i&&basin.Flow[i]>=threshold)marks[i]=Landmark.Outlet;
+                if(outlet[i]==i&&flow[i]>=threshold)marks[i]=Landmark.Outlet;
                 if(Water[i]!=0)continue;
                 int x=i&Mask;
                 if(x>0)Check(i-1);
@@ -36,7 +38,7 @@ namespace ProjectCounty.Foundation
                 {
                     if(Water[j]==Ocean)marks[i]|=Landmark.Coast;
                     if(Water[j]==0&&outlet[i]!=outlet[j]&&
-                       basin.Flow[outlet[i]]>=threshold&&basin.Flow[outlet[j]]>=threshold)
+                       flow[outlet[i]]>=threshold&&flow[outlet[j]]>=threshold)
                         marks[i]|=Landmark.Divide;
                 }
             }

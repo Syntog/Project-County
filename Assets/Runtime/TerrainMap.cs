@@ -270,6 +270,17 @@ namespace ProjectCounty.Foundation
         {
             if(World!=null)
             {
+#if COUNTY_UNREAL
+                if(Atlas.Lab is {} lab)
+                {
+                    // WaterFlow indexes sources differently from the atlas.
+                    // Lakes and rivers both initialize at their sampled stage.
+                    byte water=lab.WaterAt(x,z,out _,out float bed);
+                    if(water==0)return 0;
+                    if(water!=1)return 1;
+                    return bed<WaterFlow.SeaLevel-10?(byte)2:(byte)3;
+                }
+#endif
                 byte kind=WaterKind(x,z);
                 if(kind==0)return 0;
                 if(kind!=1)return 1;
@@ -362,8 +373,47 @@ namespace ProjectCounty.Foundation
         internal float Height(MapPoint point,Dictionary<long,float> samples)=>Height(point,true,samples);
         internal float GroundHeight(MapPoint point)=>Height(point,false);
 
+#if COUNTY_UNREAL
+        // Bridge tiles can supply an already sampled TL8 bed. Interpolate
+        // only the player's changes, so a channel narrower than the edit
+        // grid still has its original depth between survey points.
+        internal float LabHeight(MapPoint point,float ground,bool graded=true)
+        {
+            if(edits.Count!=0)
+            {
+                double sx=point.X/Spacing,sz=point.Z/Spacing;
+                int x=(int)sx,z=(int)sz;
+                float u=(float)(sx-x),v=(float)(sz-z);
+                if(u==0&&v==0)
+                {
+                    if(edits.TryGetValue(Key(x,z),out float edited))ground=edited;
+                }
+                else
+                {
+                    float delta=Mathf.Lerp(Mathf.Lerp(Change(x,z),Change(x+1,z),u),
+                        Mathf.Lerp(Change(x,z+1),Change(x+1,z+1),u),v);
+                    ground=Math.Clamp(ground+delta,MinHeight,MaxHeight);
+                }
+            }
+            return graded?Roads.Grade(point.X,point.Z,ground):ground;
+
+            float Change(int i,int j)
+            {
+                long key=Key(i,j);
+                return edits.TryGetValue(key,out float height)?height-BaseSample(key,i,j):0;
+            }
+        }
+
+#endif
         float Height(MapPoint point,bool graded,Dictionary<long,float> samples=null)
         {
+#if COUNTY_UNREAL
+            if(Atlas?.Lab is {} lab)
+            {
+                var p=new MapPoint(Math.Clamp(point.X,0,ExtentMetres),Math.Clamp(point.Z,0,ExtentMetres));
+                return LabHeight(p,lab.Height(p.X,p.Z),graded);
+            }
+#endif
             double sx=Math.Max(0,Math.Min(SampleCount,point.X/Spacing)), sz=Math.Max(0,Math.Min(SampleCount,point.Z/Spacing));
             int x=(int)sx,z=(int)sz;
             float tx=(float)(sx-x),tz=(float)(sz-z);
@@ -631,6 +681,8 @@ namespace ProjectCounty.Foundation
             if(seeded&&(!WorldRecipe.TryParse(file.worldCode,out recipe)||recipe.Code!=file.worldCode))
                 throw new InvalidDataException("Unsupported world seed.");
 #if COUNTY_UNREAL
+            if(importingUnity&&recipe?.version>20)
+                throw new InvalidDataException("Unity saves support up to PCW20.");
             if(importingUnity&&archiveBuild==null&&recipe?.version!=6)
                 throw new InvalidDataException("Only PCW6 worlds are supported for Unity format 2.");
 #endif

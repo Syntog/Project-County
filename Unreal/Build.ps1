@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([ValidateSet('All','Editor','Game','Cook','Partition','Surface','Simulation','Stage','Preview','Archive')][string]$Step='All',
-      [string]$UE='E:\Unreal Engine\UE_5.7',[ValidateSet('Shipping','Development')][string]$Config='Shipping',
+      [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.7'}),[ValidateSet('Shipping','Development')][string]$Config='Shipping',
       [string]$NativeCook)
 $ErrorActionPreference='Stop'
 $base=$PSScriptRoot
@@ -23,6 +23,7 @@ $cli=$env:DOTNET_CLI_HOME
 $oldUAT=$env:uebp_LogFolder;$oldFinal=$env:uebp_FinalLogFolder;$oldSaved=$env:uebp_EngineSavedFolder
 try {
     $env:TEMP=$log; $env:TMP=$log
+    $env:UE_ROOT=$UE
     $env:uebp_LogFolder=Join-Path $base 'Local\UAT\Logs'
     $env:uebp_FinalLogFolder=Join-Path $base 'Local\UAT\Final'
     $env:uebp_EngineSavedFolder=Join-Path $base 'Local\UAT\Engine'
@@ -46,7 +47,6 @@ try {
         & "$base\BuildTools\Cook-CountyPartition.ps1" -UE $UE
     }
     if($Step -eq 'Cook'){
-        $env:UE_ROOT=$UE
         $started=[DateTime]::UtcNow
         Invoke-CountyBuild 'NativeCook' "$base\Cook Native Content.cmd" @('-Batch')
         $receipt=Get-ChildItem -Path "$base\Local\NativeCook\Run-*\success.txt" -File |
@@ -63,6 +63,7 @@ try {
     if($Step -in 'All','Simulation','Preview','Stage','Archive'){
         $env:DOTNET_CLI_HOME="$base\Local\Dotnet"
         Invoke-CountyBuild 'Simulation' 'dotnet' @('publish',"$base\Simulation\Host\CountyHost.csproj",'-c','Release','--no-self-contained','-p:EnableBridge=true','-p:UseSharedCompilation=false','-p:NuGetAudit=false','-o',$sim)
+        if(!(Test-Path -LiteralPath "$sim\CountyTerrainLab.dll" -PathType Leaf)){throw 'Simulation publish omitted CountyTerrainLab.dll.'}
         # Rasterize the fixed title at double size. The packaged HUD uses a small
         # bitmap font for controls and cannot rely on a runtime Slate font atlas.
         Add-Type -AssemblyName System.Drawing
@@ -106,6 +107,7 @@ try {
         $target=Join-Path $bin 'Simulation'
         New-Item -ItemType Directory -Force $target |Out-Null
         Copy-Item -Path "$sim\*" -Destination $target -Force -Recurse -Exclude '*.pdb'
+        if(!(Test-Path -LiteralPath "$target\CountyTerrainLab.dll" -PathType Leaf)){throw 'Archive omitted CountyTerrainLab.dll.'}
         Copy-Item -LiteralPath "$base\..\Assets\StreamingAssets\city-growth-ruleset.json" -Destination $target -Force
         Copy-Item -LiteralPath "$base\..\Play Windows\Clipper2-License.txt" -Destination $target -Force
         Write-Host "Ready: $stage\Windows\ProjectCounty.exe"

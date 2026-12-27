@@ -181,6 +181,13 @@ namespace ProjectCounty.Foundation
             lock(gate)
             {
                 token.ThrowIfCancellationRequested();
+#if COUNTY_UNREAL
+                if(r.version>=21)
+                {
+                    cached=null;
+                    return new WorldAtlas(r,(int)shape,token);
+                }
+#endif
                 bool regional=r.version>=14,planar=r.version>=17;
                 // Coast complexity changes the raw basin before flooding.
                 // All other sliders consume that immutable survey afterwards.

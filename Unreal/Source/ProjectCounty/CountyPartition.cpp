@@ -109,7 +109,10 @@ void ACountyHUD::UpdatePartition()
             }
         }
         if(!Visible)NativeProxies.Remove(Proxy);
-        if(Proxy->IsHidden()==Visible)Proxy->SetActorHiddenInGame(!Visible);
+        // PCW21 keeps the streamed Landscape collision. Draw its matching
+        // live mesh so the cooked Alpine Pass material cannot erase TL8 biomes.
+        const bool bDrawProxy=Visible && !County.UsesLabTerrain();
+        if(Proxy->IsHidden()==bDrawProxy)Proxy->SetActorHiddenInGame(!bDrawProxy);
         if(Proxy->GetActorEnableCollision()!=Visible)Proxy->SetActorEnableCollision(Visible);
         if(!Visible)
         {

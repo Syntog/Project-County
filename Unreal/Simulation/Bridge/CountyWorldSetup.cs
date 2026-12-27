@@ -190,7 +190,7 @@ public sealed partial class CountyController
         var wet=new float[n*n];
         var kind=new byte[n*n];
         var level=new float[n*n];
-        var banks=full||world?.Shores==null?null:new float[n*n];
+        var banks=full||world?.Shores==null||atlas.Lab!=null?null:new float[n*n];
         int[] ramp=[0x9e4326,0xde9248,0xf8dc81,0xa6c25b,0x429656,0x0d5647];
         Parallel.For(0,n,new ParallelOptions{MaxDegreeOfParallelism=6},row=>
         {
@@ -224,6 +224,18 @@ public sealed partial class CountyController
                     s.heights[at]=atlas.Ground[m];
                     scores[at]=atlas.Fertility[m];
                     woods[at]=atlas.Forest[m]*.01f;
+                }
+                else if(atlas.Lab is {} lab)
+                {
+                    // Sample the same bed and bank as the playable view. The overview
+                    // survey is too coarse to place a shoreline on a zoomed tile.
+                    var sample=RenderLabPoint(lab,east,north,step);
+                    s.heights[at]=sample.Ground;
+                    kind[at]=sample.Water;
+                    level[at]=sample.Surface;
+                    wet[at]=sample.Water==0?0:1;
+                    scores[at]=sample.Water==0?(int)(100*sample.Fertility+.5f):255;
+                    woods[at]=sample.Water==0?sample.Cover:0;
                 }
                 else
                 {

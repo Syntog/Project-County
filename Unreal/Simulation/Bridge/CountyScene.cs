@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace ProjectCounty.Foundation;
 
@@ -20,6 +21,8 @@ public sealed partial class CountyController
     int lastWater;
     float[] heights=[],water=[],unrefined=[];
     int[] colors=[];
+    LabTerrainField tileLab;
+    LabTerrainPoint[] labPoints,labScratch;
     List<Shape> tileRoads,treeSites,dryTrees;
     readonly record struct Window(double West,double South,double East,double North)
     {
@@ -151,16 +154,32 @@ public sealed partial class CountyController
         return indices;
     }
 
+    // Pitch widens narrow reaches for an overview. Near the camera the bed
+    // and waterline must use the same physical profile as construction.
+    static LabTerrainPoint RenderLabPoint(LabTerrainField lab,double x,double z,double step)=>
+        step>18?lab.Sample(x,z,step):lab.Sample(x,z);
+
+    static float NaturalLabWater(in LabTerrainPoint point,float height)=>
+        point.Water!=0 && point.Stage>height?point.Stage:DryHorizon;
+
+    bool HasWaterPage(MapPoint p)
+    {
+        var pages=game.Water.Surfaces;
+        return pages.Count>0 && pages.TryGetValue(WaterWorld.TileAt(p.X,p.Z,Map.SampleCount/WaterFlow.Side),
+            out var page) && page.Depth!=null;
+    }
+
     void Terrain(Snapshot s,Window area,string mode)
     {
         int n=s.grid;
         double step=s.span/(n-1);
+        var lab=Map.Atlas?.Lab;
         bool market=!Map.IsProcedural && HasMarketAnchors();
         var key=(Map,game.GroundRevision,Map.Roads.Revision,s.cx,s.cy,s.span,n,market);
-        bool renew=key!=tile;
+        bool renew=key!=tile || lab!=tileLab;
         bool recolor=colorMode!=mode;
         bool cache=n is 169 or 505;
-        bool overlap=renew && cache && tile.map==Map && tile.revision==game.GroundRevision &&
+        bool overlap=renew && cache && lab==tileLab && tile.map==Map && tile.revision==game.GroundRevision &&
             tile.roads==Map.Roads.Revision && tile.market==market && tile.n==n &&
             tile.size==s.span && Math.Abs(tile.x-s.cx)<s.span && Math.Abs(tile.z-s.cy)<s.span;
         int[] cols=overlap?SharedAxis(area.West,tile.x-tile.size*.5,step,n):null;
@@ -173,15 +192,51 @@ public sealed partial class CountyController
             // road revision, grades, world identity and starter vegetation.
             tileRoads=treeSites=null;
             heights=new float[n*n];
+            // Keep the immutable samples when a stroke or road changes the
+            // final grade. Color and water-only updates read them in place.
+            if(lab==null)labPoints=labScratch=null;
+            else if(lab!=tileLab || tile.n!=n || tile.size!=s.span || tile.x!=s.cx || tile.z!=s.cy)
+            {
+                // Neither buffer escapes in a Snapshot. Alternate them to
+                // avoid a fresh 10 MB allocation on every 505-grid pan.
+                var next=labScratch?.Length==n*n?labScratch:new LabTerrainPoint[n*n];
+                // Only the immutable native field runs in parallel. Terrain
+                // edits, roads and active water remain on the controller.
+                int workers=Math.Clamp(Environment.ProcessorCount-1,1,Math.Min(8,n));
+                Parallel.For(0,workers,worker=>
+                {
+                    var row=new LabTerrainPoint[n];
+                    for(int j=worker;j<n;j+=workers)
+                    {
+                        double z=area.South+j*step;
+                        if(!overlap || rows[j]<0)
+                        {
+                            lab.SampleRow(area.West,z,step,step>18?step:0,row);
+                            Array.Copy(row,0,next,j*n,n);
+                            continue;
+                        }
+                        for(int i=0;i<n;i++)
+                        {
+                            int old=Previous(i,j);
+                            next[j*n+i]=old>=0?labPoints[old]:RenderLabPoint(lab,area.West+i*step,z,step);
+                        }
+                    }
+                });
+                labScratch=labPoints;
+                labPoints=next;
+            }
+            tileLab=lab;
             // At regional zoom adjacent vertices share no source samples.
             // Avoid retaining a million one-use dictionary entries on Ultra.
             int sourceSide=Math.Min(n,2+(int)Math.Ceiling(s.span/TerrainMap.Spacing));
-            var sampled=step<2*TerrainMap.Spacing?new Dictionary<long,float>(sourceSide*sourceSide,TerrainMap.SampleKeys):null;
+            var sampled=lab==null && step<2*TerrainMap.Spacing?new Dictionary<long,float>(sourceSide*sourceSide,TerrainMap.SampleKeys):null;
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {
-                int old=Previous(i,j);
-                heights[j*n+i]=old>=0?unrefined[old]:Map.Height(new MapPoint(area.West+i*step,area.South+j*step),sampled);
+                int at=j*n+i,old=Previous(i,j);
+                if(old>=0){heights[at]=unrefined[old];continue;}
+                var p=new MapPoint(area.West+i*step,area.South+j*step);
+                heights[at]=lab==null?Map.Height(p,sampled):Map.LabHeight(p,labPoints[at].Ground);
             }
             // The road pass blends with the source. Reapplying it to a finished
             // tile would deepen every verge on each trip across the same street.
@@ -211,7 +266,7 @@ public sealed partial class CountyController
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
                 var slope=Math.Max(Math.Abs(heights[at]-heights[i==0?at+1:at-1]),
                     Math.Abs(heights[at]-heights[j==0?at+n:at-n]))/step;
-                colors[at]=ColorAt(p,heights[at],slope,mode);
+                colors[at]=ColorAt(p,heights[at],slope,mode,labPoints?[at]);
             }
         }
         if(renew||lastWater!=game.WaterRevision)
@@ -222,11 +277,22 @@ public sealed partial class CountyController
             for(int j=0;j<n;j++)
             for(int i=0;i<n;i++)
             {
-                int old=lastWater==game.WaterRevision?Previous(i,j):-1;
-                if(old>=0){water[j*n+i]=previousWater[old];continue;}
+                int at=j*n+i,old=lastWater==game.WaterRevision?Previous(i,j):-1;
+                if(old>=0 && (lab==null || heights[at]==previousHeights[old]))
+                {
+                    water[at]=previousWater[old];
+                    continue;
+                }
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
+                // A simulated page is authoritative even when it has dried
+                // out. Elsewhere reuse the very same sample that cut the bed.
+                if(lab!=null && !HasWaterPage(p))
+                {
+                    water[at]=NaturalLabWater(labPoints[at],heights[at]);
+                    continue;
+                }
                 float level=TerrainSession.SurfaceAt(Map,game.Water.Surfaces,p,true);
-                water[j*n+i]=float.IsFinite(level)?level:-9999f;
+                water[at]=float.IsFinite(level) && (lab==null || level>heights[at])?level:DryHorizon;
             }
             lastWater=game.WaterRevision;
         }
@@ -251,20 +317,46 @@ public sealed partial class CountyController
         }
     }
 
-    int ColorAt(MapPoint p,float height,double slope,string mode)
+    // Use the field that grew the canopy for the underlying ground too.
+    // The same palette is used on the central tile and the horizon rings.
+    int LabColor(MapPoint p,float height,double slope,in LabTerrainPoint point)
+    {
+        if(point.Water!=0 && height<=point.Stage)return point.Water==1?0xc6b58d:0x918466;
+        bool cleared=Map.ForestCleared(p);
+        double cover=cleared?0:point.Cover;
+        int soil=Blend(0xbeaa73,0x829656,point.Moisture);
+        soil=Blend(soil,0x729347,point.Fertility*.55);
+        int stone=Blend(0xa6937d,0x777773,point.Moisture);
+        soil=point.Biome switch
+        {
+            3=>Blend(soil,0x637946,.78),
+            4=>Blend(soil,stone,.84),
+            5=>Blend(soil,0xd0be91,.90),
+            6=>Blend(soil,0x819847,.72),
+            _=>soil
+        };
+        soil=Blend(soil,point.Biome==2?0x254e43:0x37643c,cover);
+        if(cleared)soil=Blend(soil,0xa79063,.48);
+        double grade=height==point.Ground?Math.Max(point.Slope,slope*.65):slope;
+        soil=Blend(soil,stone,(grade-.29)*2.4);
+        return Blend(soil,0xe2e9f1,(height-3502)/488);
+    }
+
+    int ColorAt(MapPoint p,float height,double slope,string mode,LabTerrainPoint? sample=null)
     {
         switch(mode)
         {
             case "fertility":
-                float f=Map.Fertility(p);
+                float f=sample is {} site?(site.Water==0?site.Fertility*100:-1):Map.Fertility(p);
                 return f<0?0x9b9684:Blend(0xb77442,0x358441,f*.01);
             case "slope":return Blend(0x71b27e,0xbc4239,slope*4);
             case "elevation":return height<0?0x367e98:height<500?Blend(0x348271,0xb6b868,height/500):Blend(0xb6b868,0xfaf6eb,(height-500)/1400);
-            case "forest":return Blend(0xc6c689,0x155341,Map.Woodland(p.X,p.Z));
-            case "water":return Map.WaterKind(p.X,p.Z)!=0?0x3377a6:0xb9bca3;
+            case "forest":return Blend(0xc6c689,0x155341,sample?.Cover??Map.Woodland(p.X,p.Z));
+            case "water":return (sample?.Water??Map.WaterKind(p.X,p.Z))!=0?0x3377a6:0xb9bca3;
             case "county" or "government" or "city" or "rural" or "state" or "nation":
                 return GovernmentColor(p,mode);
         }
+        if(sample is {} point)return LabColor(p,height,slope,point);
         if(height<1.5)return 0xc5b996;
         float cover=Map.Woodland(p.X,p.Z);
         double climate=Math.Sin(p.X*.003+Math.Cos(p.Z*.0035))*.15+Math.Cos(p.Z*.006+p.X*.0041)*.10+.50;

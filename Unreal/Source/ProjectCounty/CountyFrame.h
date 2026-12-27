@@ -28,6 +28,7 @@ struct FCountyFrame
     TArray<int32> Colors;
     TArray<FCountyShape> Shapes;
     bool NaturalView=false;
+    bool UsesLabTerrain() const { return Seed.StartsWith(TEXT("PCW21-")); }
     double HorizonScale=0.;
     static constexpr int32 HorizonSides=48,HorizonRings=32;
     static constexpr int32 HorizonSamples=4*HorizonSides*HorizonRings;

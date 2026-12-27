@@ -6,12 +6,15 @@ struct FCountyDraftAtlas;
 
 struct FCountyDraft
 {
-    int32 Preset=2;
+    static constexpr int32 CurrentVersion=21;
+    int32 Preset=2,Version=CurrentVersion;
     FString Seed=TEXT("360183"),Legacy;
     int32 Factors[11]={50,50,50,50,50,50,50,50,50,50,50};
     bool Roads=true,Unrestricted=false;
     FString Code() const;
     bool Read(const FString& Text);
+    void UseCurrent() { Version=CurrentVersion;Legacy.Empty(); }
+    int32 Miles() const { return Preset<2 || Preset==11 || Version<7 ? 1000 : Version<21 ? 500 : 250; }
     bool Coastal() const { return Preset==2 || Preset==8 || Preset==9; }
 };
 

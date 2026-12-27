@@ -26,21 +26,13 @@ using namespace CountyStyle;
 FString ACountyHUD::Recipe() const
 {
     if(Code.StartsWith(TEXT("PCW")) || !Code.IsNumeric() || Code.Len()>6)return Code;
-    bool Coastal=Profile==2 || Profile==8 || Profile==9;
-    FString Out=FString::Printf(TEXT("PCW20-%s-%06d"),RegionIds[Profile],FCString::Atoi(*Code));
-    for(int32 I=0;I<4;++I)Out+=FString::Printf(TEXT("-%02d"),I==3&&!Coastal?50:Generation[I]);
-    FString Extra;
-    bool bChanged=false;
-    for(int32 I=4;I<11;++I)
-    {
-        int32 Amount=I==10&&!Coastal?50:Generation[I];
-        Extra+=FString::Printf(TEXT("%03d"),Amount);
-        bChanged|=Amount!=50;
-    }
-    if(bChanged) Out+=TEXT("-A")+Extra;
-    if(bUnrestricted) Out+=TEXT("-U");
-    if(bRegional) Out+=TEXT("-R");
-    return Out;
+    FCountyDraft Draft;
+    Draft.Preset=Profile;
+    Draft.Seed=Code;
+    Draft.Roads=bRegional;
+    Draft.Unrestricted=bUnrestricted;
+    for(int32 I=0;I<UE_ARRAY_COUNT(Generation);++I)Draft.Factors[I]=Generation[I];
+    return Draft.Code();
 }
 void ACountyHUD::Box(float X,float Y,float W,float H,FLinearColor Color)
 {

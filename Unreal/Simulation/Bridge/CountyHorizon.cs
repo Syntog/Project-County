@@ -10,7 +10,7 @@ public sealed partial class CountyController
     const int HorizonSide=48,HorizonRows=32,HorizonCount=4*HorizonSide*HorizonRows;
     const float DryHorizon=-9999;
     readonly record struct HorizonSite(float Ground,float Water,int Tint);
-    (TerrainMap map,int revision,int roads) horizonSource;
+    (TerrainMap map,LabTerrainField lab,int revision,int roads) horizonSource;
     (double x,double z,double width) horizonWindow;
     int horizonWaterRevision;
     (int population,int farms,int jobs,int phases) horizonDevelopment;
@@ -46,6 +46,14 @@ public sealed partial class CountyController
 
     HorizonSite ReadHorizon(MapPoint p,int step)
     {
+        if(Map.Atlas?.Lab is {} lab)
+        {
+            // The old horizon interpolator can put a neighboring lake's
+            // stage over a dry slope. Sample the actual ring coordinate.
+            var sample=RenderLabPoint(lab,p.X,p.Z,step*.25);
+            float ground=Map.LabHeight(p,sample.Ground);
+            return new(ground,NaturalLabWater(sample,ground),LabColor(p,ground,sample.Slope,sample));
+        }
         int x=(int)(4*p.X/step)*step,z=(int)(4*p.Z/step)*step;
         float u=(float)((4*p.X-x)/step),v=(float)((4*p.Z-z)/step);
         var a=ReadHorizonSite(x,z);
@@ -98,7 +106,7 @@ public sealed partial class CountyController
                 density=Map.World?.ForestCover(x,z)??Map.Woodland(x,z);
             }
             if(density*fade*256<=(hash&255)||Map.Towns.ClearsTrees(p)||Map.Roads.Pick(p,clearance+12,out _)!=null||
-                Session.WaterCover(p)||Map.Farms.PlotAt(p)?.Wooded==false)continue;
+                ((Map.Atlas?.Lab==null||HasWaterPage(p))&&Session.WaterCover(p))||Map.Farms.PlotAt(p)?.Wooded==false)continue;
             candidates.Add((float)x);
             candidates.Add((float)z);
         }
@@ -115,7 +123,7 @@ public sealed partial class CountyController
 
     void Horizon(Snapshot s)
     {
-        var source=(Map,game.GroundRevision,Map.Roads.Revision);
+        var source=(Map,Map.Atlas?.Lab,game.GroundRevision,Map.Roads.Revision);
         var view=(s.cx,s.cy,s.span);
         var renew=horizonSource!=source||horizonWindow!=view;
         if(horizonSource!=source)
