@@ -239,6 +239,9 @@ private:
     void Select(FString Id,FString Kind=TEXT(""));
     void MoveView(double Dt);
     void SetView();
+    void Orbit(double YawDelta,double TiltDelta);
+    double SurfaceHeight(const FVector2D& P) const;
+    bool PickTerrain(const FVector& Eye,const FVector& Dir,FVector2D& Hit) const;
     double VisibleSpan() const;
     void AdvanceZoom(double Dt);
     void Zoom(double Ratio);

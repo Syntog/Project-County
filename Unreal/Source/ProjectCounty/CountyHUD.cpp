@@ -242,7 +242,8 @@ void ACountyHUD::JumpToMap(double U,double V)
     if(Panel==9 || Panel==5)SwitchPanel(0);
     else Select(TEXT("inspect"));
     Message=TEXT("Moved to the selected area.");
-    Tilt=57.; bView=true; bExpandedMap=false;
+    ZoomGoal=ZoomWidth=0.;
+    bView=true; bExpandedMap=false;
 }
 
 void ACountyHUD::DrawNavigation()
@@ -272,7 +273,7 @@ void ACountyHUD::DrawNavigation()
         {
             FVector Eye,Ray;
             if(!PC->DeprojectScreenPositionToWorld((I&1)?Canvas->SizeX:0,(I&2)?Canvas->SizeY:0,Eye,Ray))continue;
-            const double MaxRange=County.Extent*150.;
+            const double MaxRange=Eye.Size()+County.Extent*150.;
             const double Distance=Ray.Z<-.0001?FMath::Clamp((Plane-Eye.Z)/Ray.Z,0.,MaxRange):MaxRange;
             const FVector Ground=Eye+Ray*Distance;
             const auto Corner=Project(County.CX+Ground.X*.01,County.CY-Ground.Y*.01);
@@ -312,8 +313,8 @@ void ACountyHUD::DrawNavigation()
     Label(TEXT("N"),X+19,Y+11,12,Ink,20,true);
     Label(TEXT("N"),X+19,Y+10,12,Paper,20,true);
     Image(TEXT("north"),X+14,Y+25,18,21,Ink);Image(TEXT("north"),X+14,Y+24,18,21,Paper);
-    if(Segment(TEXT(""),TEXT("plus"),X-35,Bottom-86,30,28))Zoom(.72);
-    if(Segment(TEXT(""),TEXT("minus"),X-35,Bottom-57,30,28))Zoom(1.0/.72);
+    if(Segment(TEXT(""),TEXT("plus"),X-35,Bottom-86,30,28))Zoom(.78);
+    if(Segment(TEXT(""),TEXT("minus"),X-35,Bottom-57,30,28))Zoom(1.0/.78);
     if(Segment(TEXT(""),TEXT("target"),X-35,Bottom-28,30,28))
     {Centre=Origin;Span=InitialSpan;Tilt=54;Heading=-90;bExpandedMap=false;bView=true;}
     if(Hot)Tip=FString::Printf(TEXT("Click to travel    /    View %.2f km"),Span/1000.);

@@ -68,6 +68,10 @@ public sealed partial class CountyController
         // halfway between centers the camera fits inside the sampled area.
         double quantum=Math.ScaleB(1,Math.ILogB(span)-2);
         double width=Math.Min(extent,1.5*Math.Ceiling(span/quantum)*quantum);
+        // At eye level a narrow field of view still needs the surrounding
+        // trees. Keep the full-density planting window through the closest
+        // wheel steps, independently of the camera's actual view distance.
+        if(Map.Atlas?.Lab!=null)width=Math.Min(extent,Math.Max(144,width));
         double stride=width*.25,half=width*.5;
         double Snap(double value)=>Math.Clamp(Math.Round(value/stride)*stride,half,extent-half);
         // A 169-point grid skips over kilometres of estuaries at map scale.

@@ -72,6 +72,12 @@ internal static class TerrainLabChecks
         var retained=wider.shapes.Where(p=>p.type=="tree").Select(p=>(p.x,p.y,p.x2,p.y2,p.depth,p.yaw)).ToHashSet();
         if(stems.Any(p=>!retained.Contains((p.x,p.y,p.x2,p.y2,p.depth,p.yaw))))
             throw new InvalidDataException("A Terrain Lab tree disappeared or changed species, size or orientation across zoom.");
+        Snapshot Near(double width)=>send(new(){action="view",cx=east,cy=north,span=width,partition=true,pitch=0});
+        var eye=Near(28);
+        var back=Near(80);
+        if(eye.cameraSpan!=28 || back.cameraSpan!=80 || eye.span<144 || eye.span!=back.span ||
+            eye.cx!=back.cx || eye.cy!=back.cy || !eye.heights.SequenceEqual(back.heights))
+            throw new InvalidDataException("The detailed terrain shifted during close camera zoom.");
         Console.WriteLine($"Verified {stems.Count} stable trees and {cover.Count} ground sites in Coastal.");
     }
 

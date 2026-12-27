@@ -68,6 +68,18 @@ internal static class StreamingChecks
             Check(undone.heights.SequenceEqual(restored.heights),"stale grade after undo");
         }
         Console.WriteLine("Passed snapped pan, road grade, overlay, stroke and replay-buffer checks.");
+
+        foreach(var (pitch,width) in new[]{(-89,28), (0,850), (90,12000)})
+        {
+            var view=Send(new(){action="view",pitch=pitch,yaw=33,span=width,partition=true});
+            Check(view.pitch==pitch&&view.yaw==33&&view.cameraSpan==width,"free camera angles or span clamped");
+            var save=Send(new(){action="save"});
+            Check(save.pitch==pitch&&save.yaw==33,"an order without a camera changed orientation");
+            Send(new(){action="view",pitch=42,yaw=-45,span=500});
+            var reload=Send(new(){action="load"});
+            Check(reload.pitch==pitch&&reload.yaw==33&&reload.cameraSpan==width,"camera changed on load");
+        }
+        Console.WriteLine("Passed free camera horizon, upward and top-down save checks.");
     }
 
     // Access lanes belong to live household geometry, outside the road cache.

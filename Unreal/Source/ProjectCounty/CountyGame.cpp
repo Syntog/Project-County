@@ -1,4 +1,5 @@
 #include "CountyGame.h"
+#include "CountyNativeHeights.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -32,6 +33,8 @@ void ACountyHUD::BeginPlay()
     Viewer=GetWorld()->SpawnActor<ACameraActor>();
     if(!Viewer.IsValid()) return;
     Viewer->GetCameraComponent()->bConstrainAspectRatio=false;
+    Viewer->GetCameraComponent()->bOverrideAspectRatioAxisConstraint=true;
+    Viewer->GetCameraComponent()->SetAspectRatioAxisConstraint(AspectRatio_MaintainYFOV);
     Viewer->GetCameraComponent()->SetFieldOfView(78.f);
     PC->SetViewTarget(Viewer.Get());
     Landscape.Initialize(this);
@@ -286,9 +289,6 @@ void ACountyHUD::Pump(float Dt)
             }
             else if(Incoming.Ok && (Finished==TEXT("road") || Finished==TEXT("demolish"))) OverviewRoads=-1;
             County=MoveTemp(Incoming);
-            // A large zoom-in reply can arrive before the eye finishes
-            // easing. Keep the outer rim out of the center of the new view.
-            if(ZoomGoal==Span && ZoomWidth>Span)ZoomWidth=FMath::Min(ZoomWidth,FMath::Max(Span,County.Span));
             BridgeShapes.Reset();
             TunnelShapes.Reset();
             for(int32 I=0;I<County.Shapes.Num();++I)
@@ -316,7 +316,7 @@ void ACountyHUD::Pump(float Dt)
                 VistaIndex=0;
                 const bool KeepView=Finished==TEXT("load") || InNarrows();
                 Heading=KeepView?County.Yaw:-90;
-                Tilt=KeepView?FMath::Clamp(County.Pitch,18.,89.):54;
+                Tilt=KeepView?FMath::Clamp(County.Pitch,-89.,90.):54;
                 bReady=true; bFirst=false; bView=false;
                 if(!bTest) {Panel=0; Select(TEXT("inspect")); Message=County.Status; bFail=!County.Ok;}
                 if(Finished==TEXT("new") && InNarrows())
@@ -438,6 +438,78 @@ FVector ACountyHUD::GamePosition(const FVector2D& P,double Up) const
 {
     return FVector((P.X-County.CX)*100.,(County.CY-P.Y)*100.,(Landscape.Height(P.X,P.Y)+Up)*100.);
 }
+namespace
+{
+    // The survey span is bounded by the map. Map it continuously to an
+    // orbit radius in metres, retaining the existing .31 scale in town.
+    // The furthest radius fits the map's bounding circle even mid-orbit.
+    struct FCountyZoom
+    {
+        const double Extent;
+        double HalfSlope,Curve;
+        FCountyZoom(const APlayerController* PC,const UCameraComponent* Lens,double Size):Extent(Size)
+        {
+            int32 W=0,H=0;
+            PC->GetViewportSize(W,H);
+            const double Aspect=W>0 && H>0?double(W)/H:Lens->AspectRatio;
+            HalfSlope=FMath::Tan(FMath::DegreesToRadians(.5*Lens->FieldOfView))*
+                FMath::Min(1.,Aspect)/Lens->AspectRatio;
+            const double Reach=.74*FMath::Sqrt(1.+1./(HalfSlope*HalfSlope));
+            Curve=1.-.31/Reach;
+        }
+        double Distance(double Width) const
+        {
+            return .31*Width/(1.-Curve*FMath::Square(Width/Extent));
+        }
+        double WidthAt(double Metres) const
+        {
+            if(Metres>=Distance(Extent))return Extent;
+            if(Metres<=Distance(28.))return 28.;
+            const double D=Metres/.31;
+            return 2.*D/(1.+FMath::Sqrt(1.+4.*Curve*FMath::Square(D/Extent)));
+        }
+    };
+}
+
+void ACountyHUD::FitMap()
+{
+    if(!Viewer.IsValid() || County.Extent<=0.)return;
+    const FCountyZoom Lens(GetOwningPlayerController(),Viewer->GetCameraComponent(),County.Extent);
+    Centre=FVector2D(County.Extent*.5,County.Extent*.5);
+    Span=Lens.WidthAt(.55*County.Extent/Lens.HalfSlope);
+    ZoomGoal=ZoomWidth=0.;
+    Tilt=90.;Heading=-90.;bExpandedMap=false;bView=true;
+}
+
+void ACountyHUD::Orbit(double YawDelta,double TiltDelta)
+{
+    Heading=FRotator::NormalizeAxis(Heading+YawDelta);
+    Tilt=FMath::Clamp(Tilt+TiltDelta,-89.,90.);
+}
+
+double ACountyHUD::SurfaceHeight(const FVector2D& P) const
+{
+    const double Ground=Landscape.Height(P.X,P.Y);
+    const int32 N=County.Grid;
+    if(N<2 || County.Span<=0. || County.Water.Num()!=N*N)return Ground;
+    const double U=FMath::Clamp(((P.X-County.CX)/County.Span+.5)*(N-1),0.,double(N-1));
+    const double V=FMath::Clamp(((P.Y-County.CY)/County.Span+.5)*(N-1),0.,double(N-1));
+    const int32 X=FMath::Min(int32(U),N-2),Y=FMath::Min(int32(V),N-2),I=Y*N+X;
+    // Interpolate the signed depths on the same diagonal as the water mesh.
+    // A dry sentinel in a mixed triangle must never pull the eye underwater.
+    const auto Depth=[&](int32 J)
+    {
+        const float Bed=County.Heights[J];
+        if(County.Water[J]>-9000.f)return County.Water[J]-Bed;
+        float Stage=Bed;
+        if(County.LabSurface.IsValidIndex(4*J+3))
+            FMemory::Memcpy(&Stage,&County.LabSurface[4*J+3],sizeof(Stage));
+        return FMath::Min(0.f,Stage-Bed);
+    };
+    const float D[]={Depth(I),Depth(I+1),Depth(I+N),Depth(I+N+1)};
+    return Ground+FMath::Max(0.,CountyNativeHeights::TriangleHeight(D,2,U-X,V-Y));
+}
+
 void ACountyHUD::SetView()
 {
     if(!Viewer.IsValid())return;
@@ -449,12 +521,18 @@ void ACountyHUD::SetView()
         Viewer->SetActorLocationAndRotation(Eye,Forward.Rotation());
         return;
     }
-    FRotator R(-Tilt,Heading,0);
-    FVector Aim=GamePosition(Centre,1.0);
-    Aim.Z=100.*(SightHeight(Centre)+1.);
-    FVector Eye=Aim-R.Vector()*VisibleSpan()*31.;
-    Eye.Z=FMath::Max(Eye.Z,100.*(Landscape.Height(Eye.X*.01+County.CX,County.CY-Eye.Y*.01)+4.));
-    Viewer->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
+    if(County.Extent<=0.)return;
+    const FCountyZoom Lens(GetOwningPlayerController(),Viewer->GetCameraComponent(),County.Extent);
+    constexpr double Clearance=1.75;
+    FVector Aim=GamePosition(Centre);
+    Aim.Z=100.*(FMath::Max(SightHeight(Centre),SurfaceHeight(Centre))+Clearance);
+    // Beyond level, look up around the eye instead of orbiting underground.
+    // Raise the eye over hills and water without forcing the pitch back down.
+    const FRotator Arm(-FMath::Max(0.,Tilt),Heading,0.);
+    FVector Eye=Aim-Arm.Vector()*(100.*Lens.Distance(VisibleSpan()));
+    const FVector2D Foot(County.CX+Eye.X*.01,County.CY-Eye.Y*.01);
+    Eye.Z=FMath::Max(Eye.Z,100.*(SurfaceHeight(Foot)+Clearance));
+    Viewer->SetActorLocationAndRotation(Eye,FRotator(-Tilt,Heading,0.));
 }
 double ACountyHUD::VisibleSpan() const
 {
@@ -468,25 +546,20 @@ void ACountyHUD::AdvanceZoom(double Dt)
         ZoomGoal=ZoomWidth=0.;
         return;
     }
-    // Span is the requested view, also used for saves. Let the simulation
-    // start on the final zoom immediately. Ease the eye in log space and
-    // avoid pulling the outer, coarse horizon into the middle of the screen
-    // while waiting for the larger sampled window.
-    const double Offset=FMath::Max(FMath::Abs(Centre.X-County.CX),FMath::Abs(Centre.Y-County.CY));
-    const double Available=FMath::Max(County.CameraSpan,County.Span-2.*Offset);
-    // Limit magnification of a coarse tile during a burst of wheel input.
-    // Reversing the wheel always takes effect, even with a reply in flight.
-    const double Target=FMath::Clamp(Span,FMath::Min(ZoomWidth,County.CameraSpan*.5),
-        FMath::Max(ZoomWidth,Available));
-    const double Delta=FMath::Loge(Target/ZoomWidth);
+    // Ease in real camera distance, independently of incoming tile sizes.
+    const FCountyZoom Lens(GetOwningPlayerController(),Viewer->GetCameraComponent(),County.Extent);
+    const double Current=Lens.Distance(ZoomWidth);
+    const double Delta=FMath::Loge(Lens.Distance(Span)/Current);
     const double Step=FMath::Clamp(Dt,0.,.05);
-    ZoomWidth*=FMath::Exp(FMath::Clamp(Delta*(1.-FMath::Exp(-17.*Step)),-4.8*Step,4.8*Step));
-    if(FMath::Abs(ZoomWidth-Span)<.001*Span)ZoomGoal=ZoomWidth=0.;
+    ZoomWidth=Lens.WidthAt(Current*FMath::Exp(FMath::Clamp(Delta*(1.-FMath::Exp(-17.*Step)),-4.8*Step,4.8*Step)));
+    if(FMath::Abs(Delta)<.001)ZoomGoal=ZoomWidth=0.;
 }
 
 void ACountyHUD::Zoom(double Ratio)
 {
-    const double Next=FMath::Clamp(Span*Ratio,64.,County.Extent);
+    if(!Viewer.IsValid() || County.Extent<=0. || Ride.Active())return;
+    const FCountyZoom Lens(GetOwningPlayerController(),Viewer->GetCameraComponent(),County.Extent);
+    const double Next=Lens.WidthAt(Lens.Distance(Span)*Ratio);
     if(Next==Span)return;
     ZoomWidth=VisibleSpan();
     ZoomGoal=Span=Next;
@@ -606,17 +679,14 @@ void ACountyHUD::MoveView(double Dt)
     }
     if(!bOver)
     {
-        if(Press(EKeys::MouseScrollUp))Zoom(.78);
-        if(Press(EKeys::MouseScrollDown))Zoom(1./.78);
+        double Steps=PC->GetInputAnalogKeyState(EKeys::MouseWheelAxis);
+        if(Steps==0.)Steps=int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown));
+        if(Steps!=0.)Zoom(FMath::Pow(.78,FMath::Clamp(Steps,-12.,12.)));
     }
     AdvanceZoom(Dt);
     const FVector2D D=Mouse-Previous;
-    if(Held(EKeys::RightMouseButton))
-    {
-        Heading+=D.X*.32;
-        Tilt=FMath::Clamp(Tilt+D.Y*.34,18.,89.);
-    }
-    Heading+=Dt*55.*(int(Held(EKeys::E))-int(Held(EKeys::Q)));
+    const bool Drag=Held(EKeys::RightMouseButton);
+    Orbit((Drag?D.X*.32:0.)+Dt*55.*(int(Held(EKeys::E))-int(Held(EKeys::Q))),Drag?D.Y*.34:0.);
     const double A=FMath::DegreesToRadians(Heading);
     const FVector2D Forward(FMath::Cos(A),-FMath::Sin(A)),Right(Forward.Y,-Forward.X);
     const double Width=VisibleSpan();
@@ -631,33 +701,50 @@ void ACountyHUD::MoveView(double Dt)
     if(FVector2D::Distance(Centre,LastCameraRequest)>Span*.125)bView=true;
     SetView();
     FVector Eye,Dir;
-    bMapHit=false;
-    if(PC->DeprojectScreenPositionToWorld(X,Y,Eye,Dir) && Dir.Z<-.001)
+    bMapHit=PC->DeprojectScreenPositionToWorld(X,Y,Eye,Dir) && PickTerrain(Eye,Dir,Point);
+}
+
+bool ACountyHUD::PickTerrain(const FVector& Eye,const FVector& Dir,FVector2D& Hit) const
+{
+    // Clip to the editable tile first. At a shallow angle the eye can be
+    // outside the region, and even an upward ray can strike a hillside.
+    const double Half=County.Span*50.;
+    double Start=0.,End=Eye.Size()+County.Span*150.+2000000.;
+    for(int32 Axis=0;Axis<2;++Axis)
     {
-        // March to the first intersection, then refine on the same triangles
-        // used by the renderer. Collision cooking may finish a frame later.
-        double Low=0,High=0;
-        for(int32 I=1;I<=96;++I)
+        if(FMath::Abs(Dir[Axis])<1.e-10)
         {
-            High=Width*150.*I/96.;
-            const FVector T=Eye+Dir*High;
-            if(T.Z<=Landscape.Height(County.CX+T.X*.01,County.CY-T.Y*.01)*100.)
-            {
-                for(int32 J=0;J<16;++J)
-                {
-                    const double Mid=(Low+High)*.5;
-                    const FVector V=Eye+Dir*Mid;
-                    if(V.Z>Landscape.Height(County.CX+V.X*.01,County.CY-V.Y*.01)*100.)Low=Mid;
-                    else High=Mid;
-                }
-                const FVector P=Eye+Dir*High;
-                Point=FVector2D(County.CX+P.X*.01,County.CY-P.Y*.01);
-                bMapHit=FMath::Max(FMath::Abs(P.X),FMath::Abs(P.Y))<=County.Span*50.;
-                break;
-            }
-            Low=High;
+            if(FMath::Abs(Eye[Axis])>Half)return false;
+            continue;
         }
+        const double A=(-Half-Eye[Axis])/Dir[Axis],B=(Half-Eye[Axis])/Dir[Axis];
+        Start=FMath::Max(Start,FMath::Min(A,B));
+        End=FMath::Min(End,FMath::Max(A,B));
+        if(Start>=End)return false;
     }
+    const auto Above=[&](double Distance)
+    {
+        const FVector P=Eye+Distance*Dir;
+        return P.Z>100.*Landscape.Height(County.CX+P.X*.01,County.CY-P.Y*.01);
+    };
+    if(Half<=0. || !Above(Start))return false;
+    const int32 Steps=FMath::Clamp(FMath::CeilToInt((End-Start)*Dir.Size2D()*County.Grid/Half),96,1500);
+    double Low=Start;
+    for(int32 I=1;I<=Steps;++I)
+    {
+        double High=FMath::Lerp(Start,End,double(I)/Steps);
+        if(Above(High)){Low=High;continue;}
+        for(int32 J=0;J<24;++J)
+        {
+            const double Mid=(Low+High)*.5;
+            if(Above(Mid))Low=Mid;
+            else High=Mid;
+        }
+        const FVector P=Eye+Dir*High;
+        Hit=FVector2D(County.CX+P.X*.01,County.CY-P.Y*.01);
+        return true;
+    }
+    return false;
 }
 
 void ACountyHUD::RunTest()

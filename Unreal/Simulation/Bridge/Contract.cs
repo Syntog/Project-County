@@ -7,7 +7,9 @@ namespace ProjectCounty.Foundation
     public sealed class Order
     {
         public string action="", kind="", name="", seed="", saveRoot="", overlay="";
-        public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw,pitch;
+        public double x,y,x2,y2,radius,value,dt,cx,cy,span,yaw;
+        // Zero is a level horizon. An omitted angle leaves the camera alone.
+        public double? pitch;
         public int grid;
         public int speed,resumeSpeed=1;
         public bool horizon;

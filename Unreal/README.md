@@ -298,8 +298,8 @@ Changes made in Unreal Editor do not write back to saves.
 
 | Action | Input |
 | --- | --- |
-| Pan and orbit | WASD or middle drag to pan. Right drag to orbit. Q and E rotate. Shift speeds up movement. |
-| Change scale | Wheel to zoom, Ctrl + click to focus, Home or End for the full map |
+| Pan and orbit | WASD or middle drag to pan. Right drag horizontally to rotate and vertically to look from straight down through the horizon to 89° up. Q and E rotate. Shift speeds up movement. |
+| Change scale | The wheel and + and − buttons zoom continuously at your chosen angle. Ctrl + click focuses on a location. Home or End fits the whole region overhead with north at the top. |
 | Build roads | R, then select endpoints. Hold left Shift to continue. Custom bends use three points. |
 | Inspect and measure | O opens Overlays, L opens land suitability and G opens the directory. M measures distance. Shift + M measures area. |
 | Shape land | Choose a terrain tool, adjust the radius with [ and ], then hold the left button. Shift reverses raising and lowering. Ctrl + Z and Ctrl + Y undo and redo. |
@@ -537,8 +537,9 @@ $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
 ```
 
 The Lab views check opens Coastal seed 730521 and then Mountains seed
-360183 through game setup. It checks the active Lab scenery and captures
-seven views under the test run's `LabViews/Saved/CountyTests` directory.
+360183 through game setup. It checks the active Lab scenery, wheel zoom,
+whole-map framing, terrain picking, and level and upward views. The eleven
+captures are under the test run's `LabViews/Saved/CountyTests` directory.
 
 The package test verifies all player files and the loaded material, renders
 Cedar Works with Direct3D 12, edits a road and the terrain, advances time and

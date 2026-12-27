@@ -1245,8 +1245,11 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
         Update->FarLand.Upload(Horizon.Get());
         if (Fog.IsValid())
         {
+            // Low-angle views see beyond the streamed tile. Bring haze in
+            // gradually so it doesn't form a wall behind nearby trees.
+            const double HazeScale=F.UsesLabTerrain()?FMath::Max(Span,640.):Span;
             Fog->SetStartDistance(float(Span*52.));
-            Fog->SetFogDensity(float(FMath::Clamp(5.2/Span,.000001,.032)));
+            Fog->SetFogDensity(float(FMath::Clamp(5.2/HazeScale,.000001,.032)));
         }
         if(SunKey.IsValid())SunKey->SetDynamicShadowDistanceMovableLight(float(FMath::Clamp(Span*80.,22000.,440000.)));
     }

@@ -69,7 +69,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'LabViews'){
         $mode='-CountyTerrainTest'
         $result='labviews.txt'
-        $captures=@('Overview','Headland','Bay','Shore','Bank','Grove','Mountains')
+        $captures=@('Overview','Headland','Bay','Shore','Bank','Grove','Mountains','Orbit','Fit','Horizon','LookUp')
     }
     if($name -eq 'Workshop'){
         $mode='-CountyWorkshopTest'

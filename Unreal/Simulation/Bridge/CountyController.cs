@@ -195,9 +195,9 @@ public sealed partial class CountyController : IDisposable
 
     static void ApplyCamera(Order o,County c)
     {
-        if(!double.IsFinite(o.yaw)||!double.IsFinite(o.pitch)||o.pitch==0)return;
+        if(o.pitch is not double pitch||!double.IsFinite(pitch)||!double.IsFinite(o.yaw))return;
         c.Yaw=o.yaw%360;
-        c.Pitch=Math.Clamp(Math.Abs(o.pitch),18,90);
+        c.Pitch=Math.Clamp(pitch,GameState.MinimumPitch,90);
     }
 
     void NewGame(Order o,Snapshot r)

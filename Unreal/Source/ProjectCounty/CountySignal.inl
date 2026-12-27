@@ -63,12 +63,6 @@ bool ACountyHUD::Segment(FString Text,FString Pic,float X,float Y,float W,float 
     return false;
 }
 
-void ACountyHUD::FitMap()
-{
-    Centre=FVector2D(County.Extent*.5,County.Extent*.5);Span=County.Extent;
-    Tilt=89;Heading=-90;bExpandedMap=false;bView=true;
-}
-
 void ACountyHUD::ChooseTray(int32 Choice)
 {
     if(bStroke){bStroke=false;Action(TEXT("finishbrush"));}

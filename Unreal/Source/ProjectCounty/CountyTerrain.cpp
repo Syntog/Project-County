@@ -1,4 +1,5 @@
 #include "CountyGame.h"
+#include "Camera/CameraActor.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
@@ -124,7 +125,8 @@ void ACountyHUD::TestTerrain()
         {
             // Switch from the coastal survey to a different field and confirm
             // the terrain material survives a full world change.
-            switch(TestPhase++-(1+3*UE_ARRAY_COUNT(Shots)))
+            const int32 Phase=TestPhase++-(1+3*UE_ARRAY_COUNT(Shots));
+            switch(Phase)
             {
             case 0:
                 Code=TEXT("360183");Profile=4;bRegional=false;
@@ -137,6 +139,65 @@ void ACountyHUD::TestTerrain()
                     County.CameraSpan!=9800.){Fail(TEXT("Could not switch to the generated Mountains field."));return;}
                 TestWait=Elapsed+1.;return;
             case 3: Capture(TEXT("Mountains.png"));return;
+            case 4:
+            {
+                // Drive the same orbit, zoom and easing functions as the wheel.
+                Orbit(30.,-28.);
+                Zoom(.78);Zoom(1./.78);
+                if(FMath::Abs(Span-9800.)>.001 || Tilt!=0. || Heading!=-45.)
+                    {Fail(TEXT("Reversing zoom changed the horizon or scale."));return;}
+                for(int32 I=0;I<40;++I)Zoom(1./.78);
+                double Last=VisibleSpan();
+                for(int32 I=0;I<240;++I)
+                {
+                    AdvanceZoom(1./60.);
+                    if(VisibleSpan()<Last){Fail(TEXT("Zoom reversed direction."));return;}
+                    Last=VisibleSpan();
+                }
+                if(VisibleSpan()!=County.Extent || Tilt!=0.)
+                    {Fail(TEXT("Zoom was blocked by the previous tile."));return;}
+                Orbit(360.,45.);
+                Action(TEXT("view"));TestWait=Elapsed+.8;return;
+            }
+            case 5:
+            case 7:
+            {
+                auto* PC=GetOwningPlayerController();
+                int32 W=0,H=0;
+                PC->GetViewportSize(W,H);
+                for(int32 J=0;J<4;++J)
+                {
+                    const FVector2D Corner(J&1?County.Extent:0.,J&2?County.Extent:0.);
+                    FVector2D Pixel;
+                    if(!PC->ProjectWorldLocationToScreen(GamePosition(Corner),Pixel) ||
+                       Pixel.X<0. || Pixel.Y<0. || Pixel.X>=W || Pixel.Y>=H)
+                        {Fail(TEXT("Camera cropped a corner of the full region."));return;}
+                }
+                FVector Eye,Ray;
+                FVector2D Ground;
+                if(!PC->DeprojectScreenPositionToWorld(W*.5,H*.5,Eye,Ray) ||
+                   !PickTerrain(Eye,Ray,Ground) || FVector2D::Distance(Ground,Centre)>20.)
+                    {Fail(TEXT("Full region click missed terrain."));return;}
+                Capture(Phase==5?TEXT("Orbit.png"):TEXT("Fit.png"));return;
+            }
+            case 6:
+                FitMap();Action(TEXT("view"));TestWait=Elapsed+.8;return;
+            case 8:
+                Orbit(360.,-90.);
+                for(int32 I=0;I<60;++I)Zoom(.78);
+                for(int32 I=0;I<240;++I)AdvanceZoom(1./60.);
+                if(VisibleSpan()!=28. || Tilt!=0.){Fail(TEXT("Near zoom kept a pitch or distance lock."));return;}
+                Action(TEXT("view"));TestWait=Elapsed+.8;return;
+            case 9:
+                if(County.Pitch!=0. || FMath::Abs(Viewer->GetActorForwardVector().Z)>.001)
+                    {Fail(TEXT("Terrain clearance overrode the horizon."));return;}
+                Capture(TEXT("Horizon.png"));return;
+            case 10:
+                Orbit(45.,-12.);Action(TEXT("view"));TestWait=Elapsed+.8;return;
+            case 11:
+                if(County.Pitch!=-12. || Viewer->GetActorForwardVector().Z<.2)
+                    {Fail(TEXT("Unable to look up from the ground."));return;}
+                Capture(TEXT("LookUp.png"));return;
             default:
                 FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
                     County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("labviews.txt")));

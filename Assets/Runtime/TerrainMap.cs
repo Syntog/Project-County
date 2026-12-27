@@ -22,6 +22,9 @@ namespace ProjectCounty.Foundation
         public int speed,resumeSpeed=1;
 #if COUNTY_UNREAL
         public bool starterMarket,graniteNarrows;
+        internal const int MinimumPitch=-89;
+#else
+        internal const int MinimumPitch=18;
 #endif
         public float range,heading,pitch;
         public bool contours,boundaries,framingRegion,roadOverlay,farmOverlay,cityPhases;
@@ -36,7 +39,7 @@ namespace ProjectCounty.Foundation
             growthMask is >=0 and <64&&growthLegend is >=0 and <6&&
             (growthMask==0||(growthMask&(1<<growthLegend))!=0)&&
             focusX>=0&&focusX<=extent&&focusZ>=0&&focusZ<=extent&&
-            range>=28&&range<=extent*128&&float.IsFinite(heading)&&pitch>=18&&pitch<=90;
+            range>=28&&range<=extent*128&&float.IsFinite(heading)&&pitch>=MinimumPitch&&pitch<=90;
     }
 
     public sealed class TerrainMap
@@ -670,6 +673,8 @@ namespace ProjectCounty.Foundation
             {
                 if(!seeded||file.version!=SaveVersion||file.mapOnly||file.game==null)
                     throw new InvalidDataException("Import requires a complete seeded PCW game from a supported Unity build.");
+                if(file.game.pitch<18)
+                    throw new InvalidDataException("The Unity save contains an invalid camera angle.");
                 if(file.build!=archiveBuild)
                     throw new InvalidDataException("The Unity map and archive build IDs do not match.");
             }
