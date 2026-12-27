@@ -127,15 +127,38 @@ namespace ProjectCounty.Foundation
             }
             // Start in the interior of the scan, avoiding repeated probes at
             // the tips. The final survey still ranks all viable sites by merit.
-            for(int k=0;k<sites.Count;k++)
+            bool CanSeat(int i)
             {
-                int i=sites[(sites.Count/2+k)%sites.Count];
                 var p=new Point(i%N+.5,i/N+.5);
                 if(atlas.Shores.Signed(p.X*Cell,p.Z*Cell)>-.45||
-                    !Clear(ring,p,strict?5:Radius(Steps-1)*Scale[1]+.1))continue;
+                    !Clear(ring,p,strict?5:Radius(Steps-1)*Scale[1]+.1))return false;
                 var center=Metres(p).Point;
-                if(Usable(seatTerrain,center,true)&&RegionalRoads.HasStarterStreet(seatStreets,center))return true;
+                return Usable(seatTerrain,center,true)&&RegionalRoads.HasStarterStreet(seatStreets,center);
             }
+            for(int k=0;k<sites.Count;k++)
+                if(CanSeat(sites[(sites.Count/2+k)%sites.Count]))return true;
+#if COUNTY_UNREAL
+            // On TL8 mountains an entire buildable valley can fit between
+            // the 1.57 km survey probes. Before rejecting a county, search
+            // the same interior cells as the final seat placement pass.
+            if(atlas.Lab!=null)
+            {
+                bool found=false;
+                Rows(ring,1,(z,left,right)=>
+                {
+                    if(found||z<8||z>=N-8)return;
+                    token.ThrowIfCancellationRequested();
+                    for(int x=Math.Max(8,left);x<Math.Min(N-8,right);x++)
+                    {
+                        int i=z*N+x;
+                        if(atlas.Water[i]!=0||Evaluate(seatTerrain.World,i,0).Reason==null||!CanSeat(i))continue;
+                        found=true;
+                        break;
+                    }
+                });
+                return found;
+            }
+#endif
             return false;
         }
     }

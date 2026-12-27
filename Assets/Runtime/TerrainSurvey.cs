@@ -287,7 +287,7 @@ namespace ProjectCounty.Foundation
                 Divide(right,count-first,leaves,weights,offset+first);
                 return;
             }
-            throw new InvalidOperationException("No continuous land division for "+recipe.Code);
+            throw new InvalidOperationException($"No continuous land division for {recipe.Code} ({count} districts, {land.Count} candidate sites, offset {offset}).");
         }
 
         // Dynamic programming on successive cross-sections. A long continuous
