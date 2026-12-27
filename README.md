@@ -1,7 +1,11 @@
 # Mil Caminos · Project County
 
-The Unreal source now uses Terrain Lab's 250 × 250 mile generator for new
-procedural worlds (PCW21). The existing Windows package predates this change.
+The Windows Unreal player uses Terrain Lab's 250 × 250 mile generator,
+ground materials, water and vegetation for new procedural worlds (PCW21).
+To try a coastal region with roads, open **New world**, paste
+`PCW21-CO-730521-50-50-50-50-R` in the seed field and select **Apply**.
+Choose a starting point on land and select **Create world**.
+For mountain terrain, try `PCW21-MT-360183-50-50-50-50`.
 See the [Unreal guide](Unreal/README.md#generated-worlds-and-terrain-lab)
 for the map settings and compatibility details.
 
@@ -63,6 +67,9 @@ at runtime. A Windows build is available under `Build/Windows` after running
 **Project County → Build Windows Player** in the editor.
 
 ## Create a world
+
+This section describes Unity Classic. For Unreal, see
+[Choose a starting location](Unreal/README.md#choose-a-starting-location).
 
 Choose **New world** on the title screen. New regions measure **500 × 500 miles**
 (250,000 square miles including water). The full-window editor shows the square
