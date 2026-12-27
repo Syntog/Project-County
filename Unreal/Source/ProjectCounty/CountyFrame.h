@@ -32,6 +32,9 @@ struct FCountyFrame
     double HorizonScale=0.;
     static constexpr int32 HorizonSides=48,HorizonRings=32;
     static constexpr int32 HorizonSamples=4*HorizonSides*HorizonRings;
+    int32 RingSides() const { return UsesLabTerrain()?96:HorizonSides; }
+    int32 RingCount() const { return UsesLabTerrain()?64:HorizonRings; }
+    TArray<uint32> LabSurface,LabHorizon;
     TArray<float> HorizonHeights,HorizonWater,HorizonGroves;
     TArray<int32> HorizonColors;
 };

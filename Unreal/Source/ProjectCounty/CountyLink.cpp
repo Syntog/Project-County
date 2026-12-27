@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435505) return false;
+        if (Magic!=0x4D435506) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R,&Bytes](FString& Text)
         {
@@ -70,7 +70,7 @@ namespace
         Out.NaturalView=Flag();
         int32 Samples=0;
         R<<Out.HorizonScale<<Samples;
-        if(R.IsError() || (Samples!=0 && Samples!=FCountyFrame::HorizonSamples) ||
+        if(R.IsError() || (Samples!=0 && Samples!=4*Out.RingSides()*Out.RingCount()) ||
             R.TotalSize()-R.Tell()<int64(Samples)*12+4 || !FMath::IsFinite(Out.HorizonScale))return false;
         if(Samples)
         {
@@ -87,13 +87,24 @@ namespace
         int32 Groves=0;
         R<<Groves;
         if(R.IsError() || Groves<0 || Groves>12000 || Groves%2!=0 || (!Samples && Groves) ||
-            R.TotalSize()-R.Tell()!=int64(Groves)*4)return false;
+            R.TotalSize()-R.Tell()<int64(Groves)*4+1)return false;
         if(Groves)
         {
             Out.HorizonGroves.SetNumUninitialized(Groves);
             R.Serialize(Out.HorizonGroves.GetData(),Groves*4);
             for(float V:Out.HorizonGroves)
                 if(!FMath::IsFinite(V) || V<0 || V>Out.Extent)return false;
+        }
+        if(Flag())
+        {
+            if(!Out.UsesLabTerrain() || R.TotalSize()-R.Tell()!=int64(N+Samples)*16)return false;
+            Out.LabSurface.SetNumUninitialized(4*N);
+            R.Serialize(Out.LabSurface.GetData(),16*N);
+            if(Samples)
+            {
+                Out.LabHorizon.SetNumUninitialized(4*Samples);
+                R.Serialize(Out.LabHorizon.GetData(),16*Samples);
+            }
         }
         return !R.IsError() && R.AtEnd();
     }

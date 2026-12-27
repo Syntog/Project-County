@@ -672,7 +672,13 @@ void FLabTerrain::Habitat(FLabSample& S,FVector2D P,double Pitch) const
         S.Sediment=float(Unit(S.Sediment+.33*Wash*(1.-Ramp(.12,.65,S.Slope))));
     }
     const double Alt = FMath::Max(0.,S.Height/ReliefScale);
-    const double Bank = 1.-Ramp(.0003,.007,FMath::Max(0.,(S.Height-S.Water)/ReliefScale));
+    // A coastal plain tens of metres above sea level is not all intertidal.
+    // Use the local water line and the drainage field in physical metres.
+    // ReliefScale otherwise makes the entire first 250 m a damp riverbank.
+    const double Freeboard = FMath::Max(0.,S.Height-S.Water);
+    const double Bank = Recipe.PhysicalScale && Watershed ?
+        (1.-Ramp(.45,5.5+6.*S.Floodplain,Freeboard)) :
+        1.-Ramp(.0003,.007,Freeboard/ReliefScale);
     const FVector3f Regional=RegionField?RegionField->At(X,Y):FVector3f(.5f,.5f,0.f);
     const double Climate = .21*Noise(X*5.,Y*5.,31) + .1*Noise(X*14.,Y*14.,32)
         + .18*Regional.Z+.28*(.5-Regional.Y);

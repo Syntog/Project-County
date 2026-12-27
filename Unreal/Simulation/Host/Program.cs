@@ -60,7 +60,7 @@ void Send(Snapshot s)
 {
     using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
     {
-        w.Write(0x4D435505);
+        w.Write(0x4D435506);
         w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
         Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
         w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
@@ -91,7 +91,7 @@ void Send(Snapshot s)
             w.Write(a.width); w.Write(a.depth); w.Write(a.height); w.Write(a.yaw); w.Write(a.color);
         }
         int count=s.horizonHeights.Length;
-        if(count is not (0 or 6144)||s.horizonWater.Length!=count||s.horizonColors.Length!=count)
+        if(count is not (0 or 6144 or 24576)||s.horizonWater.Length!=count||s.horizonColors.Length!=count)
             throw new InvalidDataException("Invalid horizon dimensions");
         w.Write(s.naturalView); w.Write(s.horizonScale); w.Write(count);
         Plane(w,s.horizonHeights);
@@ -101,6 +101,12 @@ void Send(Snapshot s)
         if(groves>12000||groves%2!=0)throw new InvalidDataException("Invalid distant canopy");
         w.Write(groves);
         Plane(w,s.horizonGroves);
+        bool layers=s.labSurface.Length!=0;
+        if(s.labSurface.Length!=(layers?4*n*n:0)||s.labHorizon.Length!=(layers?4*count:0))
+            throw new InvalidDataException("Invalid terrain material planes");
+        w.Write(layers);
+        Plane(w,s.labSurface);
+        Plane(w,s.labHorizon);
     }
     Transfer(()=>File.Move(next,answer));
 }

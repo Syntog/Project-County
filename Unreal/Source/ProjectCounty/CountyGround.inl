@@ -148,7 +148,7 @@ namespace GroundDetail
         const bool bLab=F.UsesLabTerrain();
         TArray<FGroundSample> Samples;
         const int32 Count=N*N;
-        constexpr int32 Rows=FCountyFrame::HorizonRings, PerSide=FCountyFrame::HorizonSides, RowSize=4*PerSide;
+        const int32 Rows=F.RingCount(), PerSide=F.RingSides(), RowSize=4*PerSide;
         const int32 Boundary=4*(N-1);
         const bool Distant=F.HorizonHeights.Num()==Rows*RowSize&&Outer.Count()>=Boundary+Rows*RowSize;
         Samples.SetNumUninitialized(Count+(Distant?Rows*RowSize:0));

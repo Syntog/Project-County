@@ -50,6 +50,9 @@ namespace ProjectCounty.Foundation
         public double horizonScale;
         public float[] horizonHeights=[],horizonWater=[],horizonGroves=[];
         public int[] horizonColors=[];
+        // Four little-endian words per TL8 site. The horizon uses the same
+        // shader inputs as the editable tile. Neither plane is save data.
+        public uint[] labSurface=[],labHorizon=[];
         public List<Shape> shapes=new();
         internal Snapshot WithStatus(string message,bool success=true)
         {

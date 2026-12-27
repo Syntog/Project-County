@@ -1,6 +1,7 @@
 #include "CountyGame.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -100,6 +101,122 @@ void ACountyHUD::TestTerrain()
     };
     auto Fail=[this](const TCHAR* Reason){Message=Reason;TestPhase=-1;};
     auto Light=[this](int32 I){LightPreset=I;Landscape.SetSun(I);TestWait=Elapsed+.65;};
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyLabViews")))
+    {
+        // Exercise the generated gameplay scene, including its normal streaming
+        // and regional roads. The setup preview alone never touches this mesh.
+        if(TestPhase==0)
+        {
+            IFileManager::Get().MakeDirectory(*Dir,true);
+            bHidden=true;Profile=2;Code=TEXT("730521");bRegional=true;
+            Action(TEXT("new"),TEXT("CO"));
+            ++TestPhase;
+            return;
+        }
+        struct FShot {const TCHAR* File;double Width,Pitch;};
+        static const FShot Shots[]={
+            {TEXT("Overview.png"),402336.,45.},{TEXT("Headland.png"),245000.,24.},
+            {TEXT("Bay.png"),72000.,49.},{TEXT("Shore.png"),8200.,36.},
+            {TEXT("Bank.png"),1150.,32.},{TEXT("Grove.png"),275.,23.}
+        };
+        const int32 Index=(TestPhase-1)/3;
+        if(Index>=UE_ARRAY_COUNT(Shots))
+        {
+            // Switch from the coastal survey to a different field and confirm
+            // the terrain material survives a full world change.
+            switch(TestPhase++-(1+3*UE_ARRAY_COUNT(Shots)))
+            {
+            case 0:
+                Code=TEXT("360183");Profile=4;bRegional=false;
+                Action(TEXT("new"),TEXT("MT"));return;
+            case 1:
+                Centre=FVector2D(201168.,201168.);Span=9800.;Tilt=28;Heading=-75.;
+                Action(TEXT("view"));return;
+            case 2:
+                if(County.Seed!=TEXT("PCW21-MT-360183-50-50-50-50") || !Landscape.HasLabScenery() ||
+                    County.CameraSpan!=9800.){Fail(TEXT("Could not switch to the generated Mountains field."));return;}
+                TestWait=Elapsed+1.;return;
+            case 3: Capture(TEXT("Mountains.png"));return;
+            default:
+                FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
+                    County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("labviews.txt")));
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+        }
+        if(County.Seed!=TEXT("PCW21-CO-730521-50-50-50-50-R") || County.Extent!=402336. ||
+            !County.NaturalView || !County.Roads || County.Grid<3 ||
+            County.Heights.Num()!=County.Grid*County.Grid || County.Water.Num()!=County.Heights.Num())
+        {
+            Fail(TEXT("Expected a generated 250-mile Coastal world with regional roads."));
+            return;
+        }
+        const FShot& Shot=Shots[Index];
+        const int32 Phase=(TestPhase++-1)%3;
+        if(Phase==2){Capture(Shot.File);return;}
+        if(Phase==1)
+        {
+            if(County.CameraSpan!=Shot.Width || !Landscape.HasLabScenery())
+            {
+                Fail(TEXT("Missing live terrain or unexpected camera span."));
+                return;
+            }
+            TestWait=Elapsed+1.;
+            return;
+        }
+        if(Index<=1)
+        {
+            Centre=FVector2D(County.Extent*.5,County.Extent*.5);
+            Heading=Index==0?-90.:0.;
+        }
+        else if(Index==UE_ARRAY_COUNT(Shots)-1)
+        {
+            // Zoom to a real tree on the dry side of the last bank.
+            double Best=TNumericLimits<double>::Max();
+            FVector2D Grove=Centre;
+            for(const auto& Shape:County.Shapes)
+            {
+                if(Shape.Type!=TEXT("tree"))continue;
+                const FVector2D Site(Shape.X,Shape.Y);
+                const double Distance=FVector2D::Distance(Site,Centre);
+                if(Distance<Best){Best=Distance;Grove=Site;}
+            }
+            if(Best==TNumericLimits<double>::Max()){Fail(TEXT("No trees in the bank view."));return;}
+            Centre=Grove;
+        }
+        else
+        {
+            // Rescan the last live window at each zoom. Prefer a continuous
+            // coast near the previous focus over an isolated wet pixel.
+            const int32 N=County.Grid;
+            const double Step=County.Span/(N-1);
+            const auto Wet=[this](int32 I){return County.Water[I]>County.Heights[I];};
+            const FVector2D Offset(County.CX-County.Span*.5,County.CY-County.Span*.5);
+            double Best=TNumericLimits<double>::Max();
+            FVector2D Bank=Centre;
+            for(int32 Y=6;Y<N-6;++Y)
+            for(int32 X=6;X<N-6;++X)
+            for(int32 Axis=0;Axis<2;++Axis)
+            {
+                const int32 I=Y*N+X,D=Axis?N:1;
+                if(Wet(I)==Wet(I+D))continue;
+                const FVector2D Site=Offset+Step*FVector2D(X+(Axis?0.:.5),Y+(Axis?.5:0.));
+                const double Margin=Shot.Width*.5;
+                if(Site.X<Margin || Site.Y<Margin || Site.X>County.Extent-Margin || Site.Y>County.Extent-Margin)continue;
+                double Score=FVector2D::Distance(Site,Centre);
+                for(int32 K=1;K<=5;++K)
+                    if(Wet(I-K*D)!=Wet(I) || Wet(I+(1+K)*D)==Wet(I))Score+=Step*8.;
+                if(Score>=Best)continue;
+                Best=Score; Bank=Site;
+                Heading=(Axis?-90.:0.)+(Wet(I)?0.:180.)+60.;
+            }
+            if(Best==TNumericLimits<double>::Max()){Fail(TEXT("Lost the shore during gameplay zoom."));return;}
+            Centre=Bank;
+        }
+        Span=Shot.Width; Tilt=Shot.Pitch;
+        Action(TEXT("view"));
+        return;
+    }
     switch(TestPhase++)
     {
     case 0:

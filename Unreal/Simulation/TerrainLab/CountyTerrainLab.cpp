@@ -8,6 +8,7 @@
 #include "TL8/LabWaterLayout.cpp"
 #include "TL8/LabWorld.cpp"
 #include "TL8/LabTerrain.cpp"
+#include "TL8/LabForest.h"
 
 namespace CountyLab
 {
@@ -63,8 +64,14 @@ namespace CountyLab
     {
         float Ground,Stage,Slope,Moisture,Fertility,Cover,FlowX,FlowZ;
         int32 Water,Biome;
+        uint32 Banks,Climate;
     };
-    static_assert(sizeof(Point)==40);
+    static_assert(sizeof(Point)==48);
+    uint32 Layers(float a,float b,float c,float d)
+    {
+        auto byte=[](float v){return uint32(std::clamp(v,0.f,1.f)*255.f+.5f);};
+        return byte(a)|(byte(b)<<8)|(byte(c)<<16)|(byte(d)<<24);
+    }
     int32 WaterKind(const FLabTerrain& field,FVector2D p,double pitch,float bed,float stage,FVector2D& flow)
     {
         if(stage<=bed)return 0;
@@ -87,7 +94,11 @@ namespace CountyLab
         const float ground=Altitude(s.Height),stage=Altitude(s.Water);
         FVector2D flow(0.,0.);
         const int kind=WaterKind(field,p,pitch,ground,stage,flow);
-        return {ground,stage,s.Slope,s.Moisture,s.Fertility,s.Cover,float(flow.X),float(-flow.Y),kind,int32(s.Biome)};
+        const auto stand=Stand(field,s,p,pitch);
+        const float sand=(s.Biome==ELabBiome::Dune?1.f-s.Mix:0.f)+(s.Secondary==ELabBiome::Dune?s.Mix:0.f);
+        return {ground,stage,s.Slope,s.Moisture,s.Fertility,s.Cover,float(flow.X),float(-flow.Y),kind,int32(s.Biome),
+            Layers(s.RockExposure,s.Sediment,s.Rapids,sand),
+            Layers(stand.Cover,stand.Pine,s.Floodplain,s.Moisture)};
     }
 }
 
@@ -124,6 +135,47 @@ LAB_API FLabTerrain* CountyLabCreate(int region,int seed,int rivers,int lakes,in
     catch(...){return nullptr;}
 }
 LAB_API void CountyLabDestroy(FLabTerrain* field) noexcept {delete field;}
+LAB_API int32 CountyLabPlantRow(const FLabTerrain* field,int32 layer,int32 start,int32 row,
+    int32 stride,double pitch,float fade,CountyLab::Plant* sites,int32 count) noexcept
+{
+    using namespace LabForest;
+    const auto rules=CountyLab::Scatter(*field);
+    const int32 amounts[]={rules.Trees,rules.Stones,rules.Understory,rules.Debris,rules.Grass};
+    if(layer<0||layer>=int32(UE_ARRAY_COUNT(amounts))||stride<1)return 0;
+    const int32 seed=rules.Seed+layer*3491;
+    int32 accepted=0;
+    for(int32 col=start;col<start+count;++col)
+    {
+        // Descend to one existing site per block. The chosen child stays
+        // put when a closer view reveals the other three.
+        int32 x=col*stride,y=row*stride;
+        for(int32 block=stride;block>1;block/=2)
+        {
+            const uint32 choice=TreeHash(x/block,y/block,seed)&3u;
+            x+=int32(choice&1u)*(block/2);
+            y+=int32(choice>>1)*(block/2);
+        }
+        auto site=TreeSite(x,y,seed);
+        const auto h=site.Seed;
+        const auto p=site.P*(pitch/TreePitch);
+        if(std::abs(p.X)>=CountyLab::Half||std::abs(p.Y)>=CountyLab::Half)continue;
+        const auto s=field->Sample(p);
+        if(s.Wet()||s.Slope>rules.SlopeLimit*.015f||s.Height-s.Water<=.02+.3*s.Slope)continue;
+        const auto stand=Describe(s,p,rules,1.);
+        const auto biome=TreeRoll(h,5)<s.Mix?s.Secondary:s.Biome;
+        const float probability=layer==0?Coverage(s,stand,rules):
+            Suitability(layer,biome,s,stand,rules,false)*amounts[layer]*.017f*fade;
+        if(!Occupied(h,probability))continue;
+        const auto* family=Family(layer,field->WorldRegion(),biome,s,stand,TreeRoll(h,21),false);
+        const int32 slot=((family[0]-'A')*8+(family[2]-'1'))*2+int32((h>>10)&1);
+        const float size=layer==0?TreeScale(h,stand,rules):layer==4?
+            .62f+.24f*s.Fertility+.27f*TreeRoll(h,22):.78f+.40f*TreeRoll(h,22);
+        sites[accepted++]={p.X+CountyLab::Half,CountyLab::Half-p.Y,CountyLab::Altitude(s.Height),
+            size*(1.f+(TreeRoll(h,46)-.5f)*rules.Variation*.01f),
+            layer==0?TreeWidth(h,stand):1.f,360.f*TreeRoll(h,29),slot,h};
+    }
+    return accepted;
+}
 LAB_API float CountyLabHeight(const FLabTerrain* field,double x,double z,float* level,int32* kind) noexcept
 {
     double stage;

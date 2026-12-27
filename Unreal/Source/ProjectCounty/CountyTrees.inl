@@ -1,3 +1,131 @@
+// PCW21 uses the authored Terrain Lab meshes, including their masked canopy,
+// wind, bark and ground-cover materials. The simulation chooses each model on
+// its stable planting lattice. Only transforms cross the async scene boundary.
+namespace LabPlants
+{
+    constexpr int32 Families=48, Variants=2, CrownBase=Families*Variants, Slots=CrownBase+6;
+    using FBatches=TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>>;
+    using FPlacements=TMap<int32,TArray<FTransform>>;
+
+    void Initialize(AActor* Owner,FBatches& Batches,FBatches& Horizon)
+    {
+        // Warm the small local library once on the first Terrain Lab world.
+        // No asset lookups while moving or switching between zoom bands.
+        TArray<UStaticMesh*> Library;
+        for(int32 Slot=0;Slot<Slots;++Slot)
+        {
+            const int32 Family=Slot/Variants;
+            const FString Key=Slot>=CrownBase?FString::Printf(TEXT("SM_W01_%02d"),Slot-CrownBase+1):
+                FString::Printf(TEXT("SM_%c%02d_%02d"),TCHAR('A'+Family/8),1+Family%8,1+Slot%Variants);
+            const FString Path=FString::Printf(TEXT("/Game/Lab/%s.%s"),*Key,*Key);
+            auto* Model=LoadObject<UStaticMesh>(nullptr,*Path,nullptr,LOAD_NoWarn);
+            if(!Model)
+            {
+                UE_LOG(LogTemp,Warning,TEXT("Terrain Lab vegetation missing %s. Using legacy tree meshes."),*Path);
+                return;
+            }
+            Library.Add(Model);
+        }
+        // Horizon rings can refresh without the central vegetation tile.
+        // Share the six models but give those transforms their own buffers.
+        for(int32 Batch=0;Batch<Slots+6;++Batch)
+        {
+            const int32 Slot=Batch<Slots?Batch:CrownBase+(Batch-Slots);
+            auto* Part=NewObject<UInstancedStaticMeshComponent>(Owner,NAME_None,RF_Transient);
+            Owner->AddInstanceComponent(Part);
+            Part->SetupAttachment(Owner->GetRootComponent());
+            Part->SetMobility(EComponentMobility::Movable);
+            Part->SetCanEverAffectNavigation(false);
+            Part->SetGenerateOverlapEvents(false);
+            Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Part->SetStaticMesh(Library[Slot]);
+            Part->SetRemoveSwap();
+            if(Slot>=40*Variants) // grass and distant crowns
+            {
+                Part->SetCastShadow(false);
+                Part->SetAffectDistanceFieldLighting(false);
+                Part->SetVisibleInRayTracing(false);
+            }
+            Part->RegisterComponent();
+            (Batch<Slots?Batches:Horizon).Add(Part);
+        }
+    }
+
+    template<typename Sampler>
+    void Place(FPlacements& Out,const FCountyFrame& F,const FCountyShape& S,Sampler Ground)
+    {
+        // Local simulation coordinates are metres north. Unreal is cm south.
+        Vec Root(S.X-F.CX,S.Y-F.CY,0.);
+        Root.Z=Ground(Root);
+        int32 Slot=int32(S.X2);
+        if(Slot<0 || Slot>=CrownBase)return;
+        const int32 Family=Slot/Variants;
+        const uint32 Seed=uint32(S.Y2);
+        const double Scale=S.Depth;
+        FQuat Turn(FVector::UpVector,FMath::DegreesToRadians(S.Yaw));
+        if(Family<16)
+        {
+            // At subpixel leaf size switch to the Lab's opaque multi-lobed
+            // crown at the same trunk. Stagger the handoff across the stand.
+            const double Range=510.+double(Seed%391u);
+            if(F.Span*.66>Range || Root.SizeSquared2D()>Range*Range)
+            {
+                const bool Pine=Family>=8 && Family<=10;
+                Slot=CrownBase+int32(Pine?4u+(Seed&1u):Seed%4u);
+            }
+            Root.Z-=.018;
+        }
+        else
+        {
+            // Seat undergrowth against the very triangles being displayed.
+            // Keep saplings upright, settle broad rocks deeper into slopes.
+            const double DX=Ground(Root+Vec(.5,0.,0.))-Ground(Root-Vec(.5,0.,0.));
+            const double DY=Ground(Root+Vec(0.,.5,0.))-Ground(Root-Vec(0.,.5,0.));
+            if(Family>=18)
+                Turn=FQuat::FindBetweenNormals(Vec::UpVector,Vec(-DX,DY,1.).GetSafeNormal())*Turn;
+            const bool Rock=Family>=32 && Family<40;
+            Root.Z-=Scale*(Rock?(Family>=38?.62:Family==32?.04:.19):.012);
+        }
+        const double Width=Scale*S.Z2;
+        Out.FindOrAdd(Slot).Emplace(Turn,Root*Vec(100.,-100.,100.),Vec(Width,Width,Scale));
+    }
+
+    void Upload(const FBatches& Batches,const FPlacements& Placements)
+    {
+        // Reuse buffers across camera-relative pans, including when the
+        // new window contains slightly more or fewer sites of one species.
+        for(int32 Slot=0;Slot<Batches.Num();++Slot)
+        {
+            auto* Part=Batches[Slot].Get();
+            if(!Part)continue;
+            const auto* Sites=Placements.Find(Slot);
+            const int32 Old=Part->GetInstanceCount();
+            if(!Sites || !Sites->Num())
+            {
+                if(Old)Part->ClearInstances();
+                continue;
+            }
+            const int32 Num=Sites->Num();
+            if(!Old || Num<Old/2)
+            {
+                if(Old)Part->ClearInstances();
+                Part->AddInstances(*Sites,false,false,false);
+                continue;
+            }
+            if(Old>Num)
+            {
+                TArray<int32> Trim;
+                Trim.Reserve(Old-Num);
+                for(int32 I=Old-1;I>=Num;--I)Trim.Add(I);
+                Part->RemoveInstances(Trim,true);
+            }
+            const TArrayView<const FTransform> Poses=MakeArrayView(*Sites);
+            Part->BatchUpdateInstancesTransforms(0,Poses.Left(FMath::Min(Old,Num)),false,false,true);
+            if(Num>Old)Part->AddInstancesById(Poses.RightChop(Old),false,false);
+        }
+    }
+}
+
 // Bake one small atlas per world. Each column of a crown uses part of the
 // same swatch, so all species and trunks stay in one shadow-casting section.
 void PaintForest(UMaterialInterface* Parent,UProceduralMeshComponent* Trees)
@@ -141,9 +269,8 @@ void BuildCountyTree(FSite& Lot,const FCountyShape& S,uint32 Seed,double Span,in
     const double R=FMath::Max(.4,S.Width*.5);
     const double Altitude=Lot.Origin.Z;
     if(!bLab && Altitude>1720.+((Seed>>16)&255)*1.55)return;
-    // PCW21 tree shapes carry the TL8 biome in X2. The field already
-    // determined which elevations and slopes can sustain a forest.
-    const bool Pine=bLab?S.X2==2.:(Seed%9u)<3u||Altitude>1160.+((Seed>>8)&255)*1.4;
+    // A diagnostic cook may not contain the authored PCW21 library.
+    const bool Pine=bLab?(S.X2>=16. && S.X2<22.):(Seed%9u)<3u||Altitude>1160.+((Seed>>8)&255)*1.4;
     const int32 Tint=S.Color?S.Color:0x55773f;
     auto Leaf=FLinearColor::FromSRGBColor(FColor((Tint>>16)&255,(Tint>>8)&255,Tint&255));
     if(Pine)Leaf*=FLinearColor(.55f,.84f,1.08f);

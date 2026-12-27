@@ -32,9 +32,52 @@ internal static class TerrainLabChecks
                 $"Origin {ElevationAt(0,0)}, min {min}, max {max}.");
     }
 
+    // Coastal recording regression. Count physical samples, never preview
+    // water widened for display. A dry map should not classify as one marsh.
+    static void CheckCoastalHabitats()
+    {
+        var recipe=new WorldRecipe{type="CO",seed=730521};
+        using var lab=new LabTerrainField(recipe,0);
+        const int side=128;
+        double step=recipe.ExtentMetres/(double)side;
+        var row=new LabTerrainPoint[side];
+        int dry=0,marsh=0;
+        for(int j=0;j<side;++j)
+        {
+            lab.SampleRow(.5*step,(j+.5)*step,step,0,row);
+            foreach(var p in row)
+            {
+                if(p.Water!=0)continue;
+                ++dry;
+                if(p.Biome==3)++marsh;
+            }
+        }
+        if(dry==0||marsh*2>=dry)
+            throw new InvalidDataException($"Coastal 730521 has {marsh} wetlands among {dry} dry sites.");
+        Console.WriteLine($"Coastal 730521 wetlands {marsh}/{dry} dry sites.");
+    }
+
+    static void CheckPlanting(Func<Order,Snapshot> send,double east,double north)
+    {
+        // Match physical cell spacing across zoom levels to remove shoreline
+        // approximation as a variable. Both views use the full tree lattice.
+        Snapshot View(int width)=>send(new(){action="view",cx=east,cy=north,span=width,grid=width/4+1});
+        var close=View(256);
+        var wider=View(512);
+        var stems=close.shapes.Where(p=>p.type=="tree").ToList();
+        var cover=close.shapes.Where(p=>p.type=="flora").ToList();
+        if(stems.Count==0||cover.Count==0||stems.Any(p=>p.x2<0||p.x2>=32)||
+            cover.Any(p=>p.x2<32||p.x2>=96)||stems.Concat(cover).Any(p=>!double.IsFinite(p.z)||p.depth<=0||p.z2<=0))
+            throw new InvalidDataException($"Missing or invalid Terrain Lab planting ({stems.Count} stems, {cover.Count} ground sites).");
+        var retained=wider.shapes.Where(p=>p.type=="tree").Select(p=>(p.x,p.y,p.x2,p.y2,p.depth,p.yaw)).ToHashSet();
+        if(stems.Any(p=>!retained.Contains((p.x,p.y,p.x2,p.y2,p.depth,p.yaw))))
+            throw new InvalidDataException("A Terrain Lab tree disappeared or changed species, size or orientation across zoom.");
+        Console.WriteLine($"Verified {stems.Count} stable trees and {cover.Count} ground sites in Coastal.");
+    }
+
     // Keep only the reference raster and a playable site, so the first native
     // field can be collected while the controller builds an independent draft.
-    static (float[] raster,double east,double north,LabTerrainPoint site) Reference(WorldRecipe recipe)
+    static (float[] raster,double east,double north,LabTerrainPoint site,double groveX,double groveZ) Reference(WorldRecipe recipe)
     {
         var atlas=WorldAtlas.Generate(recipe);
         using var lab=atlas.Lab??throw new InvalidDataException(recipe.Code+" did not use Terrain Lab");
@@ -76,11 +119,25 @@ internal static class TerrainLabChecks
         for(int col=0;col<PreviewSize;col++)
             raster[row*PreviewSize+col]=atlas.Ground[((PreviewSize-1-row)*stride+stride/2)*N+col*stride+stride/2];
         double east=(site%N+.5)*step,north=(site/N+.5)*step;
-        return (raster,east,north,lab.Sample(east,north));
+        // Search for a grove instead of tying the regression to a particular
+        // coastline. Use an interior neighbourhood away from camera clamping.
+        int grove=0,best=-1;
+        if(recipe.type=="CO")
+        {
+            for(int z=8;z<N-8;z+=3)
+            for(int x=8;x<N-8;x+=3)
+            {
+                int i=z*N+x;
+                int score=4*atlas.Forest[i]+atlas.Forest[i+1]+atlas.Forest[i-1]+atlas.Forest[i+N]+atlas.Forest[i-N];
+                if(score>best){grove=i;best=score;}
+            }
+        }
+        return (raster,east,north,lab.Sample(east,north),(grove%N+.5)*step,(grove/N+.5)*step);
     }
 
     public static void Run(Func<Order,Snapshot> send)
     {
+        CheckCoastalHabitats();
         var previous=new List<float[]>();
         foreach(string kind in new[]{"CO","PL","MT","RH","GL","RV","AR","MX"})
         {
@@ -100,6 +157,7 @@ internal static class TerrainLabChecks
                !Close(play.water[center],expected.site.Water==0?-9999:expected.site.Stage))
                 throw new InvalidDataException(recipe.Code+" changed at the selected starting point");
             Console.WriteLine($"Verified {recipe.Code} survey, regeneration and playable sample.");
+            if(kind=="CO")CheckPlanting(send,expected.groveX,expected.groveZ);
         }
     }
 }

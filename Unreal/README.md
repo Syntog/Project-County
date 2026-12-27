@@ -208,8 +208,18 @@ in Terrain Lab. Archipelago corresponds to Islands.
 The setup preview and game share the same generated world when the full code
 matches. The game places counties, settlements, roads, and farms on that terrain.
 The overview widens thin channels so they remain visible. Ground queries for
-construction and water simulation use the physical riverbanks. The playable
-view uses the game's materials and vegetation with TL8 biome and cover data.
+construction and water simulation use the physical riverbanks.
+
+In PCW21 worlds the natural view uses Terrain Lab's `M_Land` and `M_LabWater`
+materials and its tree, rock and ground cover meshes. The simulation samples
+TL8 habitats and places plants at stable world coordinates, leaving room for
+roads, settlements, farms and water. Near-bank moisture uses metres above
+the local water level. Existing PCW21 worlds may show different vegetation
+and wetland coverage after this change.
+
+The five 4K ground sets in `Content/Lab` use [Poly Haven](https://polyhaven.com/)
+scans released under [CC0](https://polyhaven.com/license). The source sets are
+`grass_ground`, `forrest_ground_01`, `gravelly_sand`, `rock_face` and `snow_02`.
 
 Full PCW1–20 codes and existing saves keep their original generator and extent.
 The fixed Cedar Works, Classic, Alpine Pass, and Granite Narrows scenarios keep
@@ -257,7 +267,13 @@ ground again. **Use editable terrain** and **Use native Landscape** let
 you switch surfaces manually without changing the simulation.
 
 Day, Morning and Dusk change sunlight, shadows and haze without advancing
-the simulation. All native windows share a 505 × 505 vertex grid. Light
+the simulation. All native windows share a 505 × 505 vertex grid.
+PCW21 keeps the Lab materials at regional zoom and samples the full native
+grid for windows at least 8,192 metres wide. Beyond the window it samples
+64 bands with 96 segments per side, clipped at the map boundary. Distant
+forests use simplified crowns and ground shading.
+
+For fixed scenarios and earlier generators, Light
 and High subdivide the sampled triangles to fit that grid. Ultra samples
 every vertex, as does the original Alpine reference view.
 
@@ -517,7 +533,12 @@ if ($game.ExitCode -ne 0) { throw "Package test failed. See $scratch\test.log" }
 Get-Content "$scratch\test.log"
 $player = Get-ChildItem "$scratch\Players" -Directory | Select-Object -First 1
 .\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -Roads -Signal -Workshop -Terrain -Partition -Settlements
+.\BuildTools\Test-CountyGameplay.ps1 -PlayerRoot $player.FullName -SkipTour -LabViews
 ```
+
+The Lab views check opens Coastal seed 730521 and then Mountains seed
+360183 through game setup. It checks the active Lab scenery and captures
+seven views under the test run's `LabViews/Saved/CountyTests` directory.
 
 The package test verifies all player files and the loaded material, renders
 Cedar Works with Direct3D 12, edits a road and the terrain, advances time and

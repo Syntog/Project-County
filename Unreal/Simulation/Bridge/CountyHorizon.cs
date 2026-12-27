@@ -7,7 +7,7 @@ public sealed partial class CountyController
 {
     // Each row runs counterclockwise around the camera tile, starting at the
     // southwest corner. The near tile and each row share their four diagonals.
-    const int HorizonSide=48,HorizonRows=32,HorizonCount=4*HorizonSide*HorizonRows;
+    uint[] labHorizon=[];
     const float DryHorizon=-9999;
     readonly record struct HorizonSite(float Ground,float Water,int Tint);
     (TerrainMap map,LabTerrainField lab,int revision,int roads) horizonSource;
@@ -15,9 +15,9 @@ public sealed partial class CountyController
     int horizonWaterRevision;
     (int population,int farms,int jobs,int phases) horizonDevelopment;
     float[] distantGroves=[];
-    float[] distantHeights=[],distantWater=[],naturalWater=new float[HorizonCount];
+    float[] distantHeights=[],distantWater=[],naturalWater=[];
     int[] distantColors=[];
-    readonly MapPoint[] horizonLocations=new MapPoint[HorizonCount];
+    MapPoint[] horizonLocations=[];
     Dictionary<long,HorizonSite> horizonPage=new(),oldHorizonPage=new();
 
     // Source pages use absolute quarter-metre coordinates. Adjacent cameras
@@ -44,13 +44,14 @@ public sealed partial class CountyController
         return site;
     }
 
-    HorizonSite ReadHorizon(MapPoint p,int step)
+    HorizonSite ReadHorizon(MapPoint p,int step,int index)
     {
         if(Map.Atlas?.Lab is {} lab)
         {
             // The old horizon interpolator can put a neighboring lake's
             // stage over a dry slope. Sample the actual ring coordinate.
             var sample=RenderLabPoint(lab,p.X,p.Z,step*.25);
+            WriteLabLayers(labHorizon,index,p,sample);
             float ground=Map.LabHeight(p,sample.Ground);
             return new(ground,NaturalLabWater(sample,ground),LabColor(p,ground,sample.Slope,sample));
         }
@@ -123,6 +124,8 @@ public sealed partial class CountyController
 
     void Horizon(Snapshot s)
     {
+        bool lab=Map.Atlas?.Lab!=null;
+        int HorizonSide=lab?96:48,HorizonRows=lab?64:32,HorizonCount=4*HorizonSide*HorizonRows;
         var source=(Map,Map.Atlas?.Lab,game.GroundRevision,Map.Roads.Revision);
         var view=(s.cx,s.cy,s.span);
         var renew=horizonSource!=source||horizonWindow!=view;
@@ -131,11 +134,19 @@ public sealed partial class CountyController
             horizonPage.Clear();oldHorizonPage.Clear();
             horizonSource=source;
         }
-        // A full-map view only needs a narrow backdrop beyond its boundary.
-        // Values beyond the world edge repeat the last real shoreline sample.
+        // Preserve the legacy backdrop. TL8's outermost band only needs to
+        // reach the furthest edge, so spend the rings inside the actual map.
         s.horizonScale=Math.Clamp(s.extent/s.span*2,3,12);
+        if(Map.Atlas?.Lab!=null && s.span<s.extent)
+        {
+            double reach=Math.Max(Math.Max(s.cx,s.extent-s.cx),Math.Max(s.cy,s.extent-s.cy));
+            s.horizonScale=Math.Clamp(2*reach/s.span,1.000001,12);
+        }
         if(renew)
         {
+            horizonLocations=new MapPoint[HorizonCount];
+            naturalWater=new float[HorizonCount];
+            labHorizon=lab?new uint[4*HorizonCount]:[];
             distantHeights=new float[HorizonCount];
             distantColors=new int[HorizonCount];
             int i=0;
@@ -149,9 +160,11 @@ public sealed partial class CountyController
                     double t=2.0*j/HorizonSide-1;
                     double dx=side switch {0=>t,1=>1,2=>-t,_=>-1};
                     double dz=side switch {0=>-1,1=>t,2=>1,_=>-t};
+                    // CountyHorizon.inl clips each TL8 vertex to this exact
+                    // site. A river on the boundary must end at that bank.
                     var p=Bound(new(s.cx+dx*radius,s.cy+dz*radius));
                     horizonLocations[i]=p;
-                    var site=ReadHorizon(p,step);
+                    var site=ReadHorizon(p,step,i);
                     distantHeights[i]=site.Ground;
                     distantColors[i]=site.Tint;
                     naturalWater[i]=site.Water;
@@ -186,6 +199,7 @@ public sealed partial class CountyController
         }
         s.horizonHeights=distantHeights;
         s.horizonColors=distantColors;
+        s.labHorizon=labHorizon;
         s.horizonWater=distantWater;
     }
 }

@@ -363,6 +363,7 @@ struct FSite
 };
 
 #include "CountyGround.inl"
+#include "CountyLabSurface.inl"
 #include "CountyPavement.inl"
 #include "CountyExcavation.inl"
 
@@ -391,6 +392,8 @@ void BuildRelief(const FCountyFrame& F, FGeometry& Land,const TBitArray<>& Openi
             Land.Add(A,Vec(-GX,-GY,1.).GetSafeNormal(),Paint(HasColors ? F.Colors[I] : 0x7d9559,Value));
             Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5+GroundDetail::Interior*(double(X)/(N-1)-.5),
                 .5+GroundDetail::Interior*(double(Y)/(N-1)-.5));
+            if(bLab && F.NaturalView && F.LabSurface.Num())
+                LabSurface::FSite(F.LabSurface,I).Ground(Land.Section.ProcVertexBuffer.Last(),LabSurface::Shoulder(F,X,Y,Step));
             if (Y>0 && X>0 && (Openings.IsEmpty() || !Openings[I]))Land.GroundCell(I,N);
         }
     }
@@ -402,6 +405,11 @@ void BuildWater(const FCountyFrame& F,FGeometry& Sea)
 {
     const int32 N=F.Grid;
     if (F.Water.Num()!=N*N) return;
+    if(F.UsesLabTerrain() && F.LabSurface.Num())
+    {
+        LabSurface::Water(F,Sea);
+        return;
+    }
     const double Lift=F.UsesLabTerrain()?0.:.032;
     const double Step=F.Span/(N-1), Half=F.Span*.5;
     // Reject dry cells. At the shore, extend the adjacent wet sample under
@@ -650,7 +658,8 @@ struct FDetails
         for (const auto& S : F.Shapes)
         {
             if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") ||
-                S.Type==TEXT("river") || S.Type==TEXT("pier") || S.Type==TEXT("tree") || S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
+                S.Type==TEXT("river") || S.Type==TEXT("pier") || S.Type==TEXT("tree") || S.Type==TEXT("flora") ||
+                S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
             Place(S);
         }
     }
@@ -960,6 +969,8 @@ struct FCountySceneUpdate
     TBitArray<> Openings;
     CountyLandscape::FGeometry Land,FarLand,Sea,Groves,Lots,Plots,Hard,Loose,Tracks,Woods;
     CountyLandscape::FRoadCollision Collision;
+    CountyLandscape::LabPlants::FPlacements Plantings,HorizonPlantings;
+    bool UseLabPlants=false;
     TArray<FVector> Lamps;
     TMap<int32,TArray<FTransform>> Props;
     CountyLandscape::GroundDetail::FMipChain Diffuse,Relief;
@@ -981,7 +992,8 @@ struct FCountySceneUpdate
             BuildRelief(F,Land,Openings);
         }
         if(Rebuild || RefreshWater || RefreshGroves)
-            BuildHorizon(F,Rebuild?&Land:nullptr,FarLand,Sea,Groves,RefreshWater,RefreshGroves);
+            BuildHorizon(F,Rebuild?&Land:nullptr,FarLand,Sea,Groves,RefreshWater,RefreshGroves,
+                UseLabPlants?&HorizonPlantings:nullptr);
         if(Rebuild && Resolution)GroundDetail::PaintTile(F,Land,FarLand,Resolution,Diffuse,Relief);
     }
 
@@ -1021,8 +1033,11 @@ struct FCountySceneUpdate
         // Reserve once for the common crown size at this scale. Actual detail
         // still follows the original deterministic order and vertex budgets.
         const int32 Estimate=FMath::Min(MaxFeatureVertices,TreeCount*(F.Span<1500.?54:F.Span<4200.?22:10));
-        Woods.Section.ProcVertexBuffer.Reserve(Estimate);
-        Woods.Section.ProcIndexBuffer.Reserve(Estimate*5);
+        if(!UseLabPlants)
+        {
+            Woods.Section.ProcVertexBuffer.Reserve(Estimate);
+            Woods.Section.ProcIndexBuffer.Reserve(Estimate*5);
+        }
         FDetails Trees{F,Woods,F.Span/(F.Grid-1),{}};
         // Keep tree crowns clear of the portal and the projecting wing walls.
         // Vegetation on top of the tunnel remains in the forest.
@@ -1037,12 +1052,14 @@ struct FCountySceneUpdate
         for(const auto& S:F.Shapes)
         {
             if(Woods.Count()>=MaxFeatureVertices)break;
-            if(S.Type!=TEXT("tree"))continue;
+            if(S.Type!=TEXT("tree") && !(UseLabPlants && S.Type==TEXT("flora")))continue;
             if(Entrances.ContainsByPredicate([&](const FVector& P)
             {
                 return FMath::Square(S.X-P.X)+FMath::Square(S.Y-P.Y)<FMath::Square(P.Z+S.Width*.84+3.);
             }))continue;
-            Trees.Place(S);
+            if(UseLabPlants)
+                LabPlants::Place(Plantings,F,S,[&](const FVector& P){return Trees.GroundAt(P);});
+            else Trees.Place(S);
         }
     }
 
@@ -1051,7 +1068,7 @@ struct FCountySceneUpdate
         using namespace CountyLandscape;
         const double Started=FPlatformTime::Seconds();
         const uint32 HeightsHash=HashBuffer(F.Heights,ExcavationKey(F));
-        const uint32 SurfaceHash=HashBuffer(F.HorizonHeights,HeightsHash);
+        const uint32 SurfaceHash=HashBuffer(F.LabHorizon,HashBuffer(F.LabSurface,HashBuffer(F.HorizonHeights,HeightsHash)));
         const uint32 LandHash=HashBuffer(F.HorizonColors,HashBuffer(F.Colors,HashCombineFast(SurfaceHash,F.NaturalView?1u:0u)));
         uint32 WaterHash=HashBuffer(F.HorizonWater,HashBuffer(F.Water,SurfaceHash));
         const uint32 GroveHash=F.NaturalView && !F.HorizonGroves.IsEmpty()?HashBuffer(F.HorizonGroves,WaterHash):0;
@@ -1064,7 +1081,7 @@ struct FCountySceneUpdate
         uint32 DetailHash=HeightsHash,TreeHash=HeightsHash,PlotHash=HeightsHash;
         for(const auto& S:F.Shapes)
         {
-            const bool Tree=S.Type==TEXT("tree");
+            const bool Tree=S.Type==TEXT("tree") || S.Type==TEXT("flora");
             if(Tree)++TreeCount;
             // Boundary strokes and filled plots use only the parcel mesh.
             // A checkbox must not recook the road body or respawn every prop.
@@ -1107,11 +1124,17 @@ struct FCountySceneUpdate
     }
 };
 
-TSharedPtr<FCountySceneUpdate> FCountyScene::CreateUpdate(const FCountyFrame& Frame) const
+TSharedPtr<FCountySceneUpdate> FCountyScene::CreateUpdate(const FCountyFrame& Frame)
 {
     if(!Ground.IsValid() || Frame.Grid<2 || Frame.Grid>2049 ||
         Frame.Heights.Num()!=Frame.Grid*Frame.Grid || Frame.Span<=0.)return nullptr;
     auto Update=MakeShared<FCountySceneUpdate>();
+    if(Frame.UsesLabTerrain() && !bTriedLabPlants)
+    {
+        bTriedLabPlants=true;
+        CountyLandscape::LabPlants::Initialize(Ground->GetOwner(),PlantBatches,HorizonBatches);
+    }
+    Update->UseLabPlants=Frame.UsesLabTerrain() && !PlantBatches.IsEmpty();
     Update->Revision=Revision;
     Update->Moved=Frame.Grid!=Side || Frame.Span!=Span || Frame.CX!=CentreX || Frame.CY!=CentreY ||
         Frame.UsesLabTerrain()!=bLabSurface;
@@ -1123,7 +1146,8 @@ TSharedPtr<FCountySceneUpdate> FCountyScene::CreateUpdate(const FCountyFrame& Fr
     Update->GroveKey=GroveKey;
     Update->UseNativeMaterial=Covered && Frame.NaturalView && !Frame.UsesLabTerrain() && (Frame.Grid==169 || Frame.Grid==505) &&
         NativeMaterial.IsValid();
-    Update->Resolution=SurfaceMaterial.IsValid() && !Update->UseNativeMaterial?Resolution:0;
+    const bool LabMaterial=Frame.UsesLabTerrain() && Frame.NaturalView && !Frame.LabSurface.IsEmpty();
+    Update->Resolution=SurfaceMaterial.IsValid() && !Update->UseNativeMaterial && !LabMaterial?Resolution:0;
     Update->UsePavement=bPavement;
     Update->InstanceProps=bInstanceProps;
     return Update;
@@ -1183,13 +1207,29 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
         bUsesNativeMaterial=Update->UseNativeMaterial && NativeMaterial.IsValid();
         if(SurfaceMaterial.IsValid())
         {
-            if(Update->Diffuse.Size)
+            if(bLabSurface && F.NaturalView && !F.LabSurface.IsEmpty())
+            {
+                if(!LabLand.IsValid())
+                {
+                    if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Lab/M_Land.M_Land")))
+                        LabLand=UMaterialInstanceDynamic::Create(Base,Ground.Get());
+                }
+                if(auto* Mat=LabLand.Get())
+                {
+                    const double East=F.CX-F.Extent*.5,South=F.Extent*.5-F.CY;
+                    Mat->SetVectorParameterValue(TEXT("LabOrigin"),FLinearColor(FMath::Fmod(East,8192.),FMath::Fmod(South,8192.),0,1));
+                    Mat->SetVectorParameterValue(TEXT("LabRegionalOrigin"),FLinearColor(East,South,0,1));
+                    Ground->SetMaterial(0,Mat);
+                    bTextured=true;
+                }
+            }
+            else if(Update->Diffuse.Size)
             {
                 if(!TerrainBase.IsValid())TerrainBase=GroundMaterial();
                 if(TerrainBase.IsValid())
                 {
                     UMaterialInstanceDynamic* Mat=Cast<UMaterialInstanceDynamic>(Ground->GetMaterial(0));
-                    if(!Mat)Mat=UMaterialInstanceDynamic::Create(TerrainBase.Get(),Ground.Get());
+                    if(!Mat || Mat==LabLand.Get())Mat=UMaterialInstanceDynamic::Create(TerrainBase.Get(),Ground.Get());
                     bTextured=GroundDetail::BindTile(Mat,Update->Diffuse,Update->Relief,TileDiffuse,TileRelief);
                     if(bTextured)Ground->SetMaterial(0,Mat);
                 }
@@ -1214,10 +1254,31 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
     {
         GroveKey=Update->GroveKey;
         Update->Groves.Upload(FarForest.Get());
+        LabPlants::Upload(HorizonBatches,Update->HorizonPlantings);
     }
     if(Update->RefreshWater)
     {
         WaterKey=Update->WaterKey;
+        if(SurfaceMaterial.IsValid())
+        {
+            const bool UseLab=F.UsesLabTerrain() && !F.LabSurface.IsEmpty();
+            if(UseLab && !LabWater.IsValid())
+            {
+                if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Lab/M_LabWater.M_LabWater")))
+                    LabWater=UMaterialInstanceDynamic::Create(Base,Water.Get());
+            }
+            if(UseLab && LabWater.IsValid())
+            {
+                const double X=F.CX-F.Extent*.5,Y=F.Extent*.5-F.CY;
+                auto Phase=[&](double Kx,double Ky){return float(FMath::Fmod(X*Kx+Y*Ky,2.*UE_DOUBLE_PI));};
+                LabWater->SetVectorParameterValue(TEXT("LabOrigin"),FLinearColor(
+                    FMath::Fmod(X,256.),FMath::Fmod(Y,256.),F.Span/(F.Grid-1),1));
+                LabWater->SetVectorParameterValue(TEXT("LabWavePhase"),FLinearColor(
+                    Phase(.22,.13),Phase(-.14,.52),Phase(.93,.36),1));
+                Water->SetMaterial(0,LabWater.Get());
+            }
+            else Water->SetMaterial(0,SurfaceMaterial.Get());
+        }
         Update->Sea.Upload(Water.Get());
     }
     if(Update->RefreshParcels)
@@ -1293,6 +1354,7 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
     {
         ForestKey=Update->ForestKey;
         Update->Woods.Upload(Forest.Get());
+        LabPlants::Upload(PlantBatches,Update->Plantings);
     }
 }
 

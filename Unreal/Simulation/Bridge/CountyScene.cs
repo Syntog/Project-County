@@ -23,6 +23,19 @@ public sealed partial class CountyController
     int[] colors=[];
     LabTerrainField tileLab;
     LabTerrainPoint[] labPoints,labScratch;
+    uint[] labSurface=[];
+
+    void WriteLabLayers(uint[] plane,int i,MapPoint p,in LabTerrainPoint site)
+    {
+        // A cleared field retains its soil, sediment and floodplain.
+        plane[4*i]=site.Banks;
+        plane[4*i+1]=Map.ForestCleared(p)?site.Climate&0xffff0000u:site.Climate;
+        static uint Velocity(float v)=>(ushort)(short)Math.Clamp(MathF.Round(v*8191),-32767f,32767f);
+        plane[4*i+2]=Velocity(site.FlowX)|(Velocity(-site.FlowZ)<<16);
+        // Keep the water datum on the dry side too. The crossing of a
+        // shallow beach may be only millimetres above or below sea level.
+        plane[4*i+3]=BitConverter.SingleToUInt32Bits(site.Stage);
+    }
     List<Shape> tileRoads,treeSites,dryTrees;
     readonly record struct Window(double West,double South,double East,double North)
     {
@@ -57,7 +70,9 @@ public sealed partial class CountyController
         double width=Math.Min(extent,1.5*Math.Ceiling(span/quantum)*quantum);
         double stride=width*.25,half=width*.5;
         double Snap(double value)=>Math.Clamp(Math.Round(value/stride)*stride,half,extent-half);
-        return (Snap(cx),Snap(cy),width,o.grid>200?505:169);
+        // A 169-point grid skips over kilometres of estuaries at map scale.
+        // Use the full Landscape lattice for regional TL8 views at every preset.
+        return (Snap(cx),Snap(cy),width,o.grid>200 || (Map.Atlas?.Lab!=null && width>=8192)?505:169);
     }
 
     void Capture(Snapshot output,Order o)
@@ -226,6 +241,7 @@ public sealed partial class CountyController
                 labPoints=next;
             }
             tileLab=lab;
+            labSurface=lab==null?[]:new uint[4*n*n];
             // At regional zoom adjacent vertices share no source samples.
             // Avoid retaining a million one-use dictionary entries on Ultra.
             int sourceSide=Math.Min(n,2+(int)Math.Ceiling(s.span/TerrainMap.Spacing));
@@ -234,8 +250,9 @@ public sealed partial class CountyController
             for(int i=0;i<n;i++)
             {
                 int at=j*n+i,old=Previous(i,j);
-                if(old>=0){heights[at]=unrefined[old];continue;}
                 var p=new MapPoint(area.West+i*step,area.South+j*step);
+                if(lab!=null)WriteLabLayers(labSurface,at,p,labPoints[at]);
+                if(old>=0){heights[at]=unrefined[old];continue;}
                 heights[at]=lab==null?Map.Height(p,sampled):Map.LabHeight(p,labPoints[at].Ground);
             }
             // The road pass blends with the source. Reapplying it to a finished
@@ -298,7 +315,7 @@ public sealed partial class CountyController
         }
         tile=key;
         colorMode=mode;
-        s.heights=heights;s.water=water;s.colors=colors;
+        s.heights=heights;s.water=water;s.colors=colors;s.labSurface=labSurface;
     }
 
     static int Blend(int a,int b,double t)

@@ -1,15 +1,14 @@
-// Included inside CountyLandscape. The 32 square bands use one row of samples
+// Included inside CountyLandscape. The square bands use one row of samples
 // per radius in the same order as CountyHorizon.cs. The first band stitches to
 // every actual editable edge vertex, including when its resolution changes.
 void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FGeometry& Sea,FGeometry& Groves,
-    bool bBuildWater,bool bBuildGroves)
+    bool bBuildWater,bool bBuildGroves,TMap<int32,TArray<FTransform>>* Crowns)
 {
     const bool bBuildLand=Near!=nullptr;
     const bool bLab=F.UsesLabTerrain();
-    constexpr int32 Side=FCountyFrame::HorizonSides;
-    constexpr int32 RowSize=4*Side;
-    constexpr int32 Rows=FCountyFrame::HorizonRings;
-    constexpr int32 Total=Rows*RowSize;
+    if(bLab && F.Span>=F.Extent)return;
+    const int32 Side=F.RingSides(),RowSize=4*Side;
+    const int32 Rows=F.RingCount(),Total=Rows*RowSize;
     if((!bBuildLand&&!bBuildWater&&!bBuildGroves)||F.Grid<3||F.HorizonHeights.Num()!=Total||
         F.HorizonColors.Num()!=Total||F.HorizonWater.Num()!=Total||F.Water.Num()!=F.Grid*F.Grid||
         (bBuildLand&&Near->Count()<F.Grid*F.Grid))return;
@@ -17,6 +16,7 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
     struct FRimPoint
     {
         Vec Location;
+        FVector2D Ray;
         double Level=-9999;
         int32 GroundIndex=INDEX_NONE,WaterIndex=INDEX_NONE;
         bool Wet() const {return Level>-9000.;}
@@ -30,6 +30,8 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
     // including normals and UVs, without duplicating the entire near grid.
     if(bBuildLand)Land.Section.ProcVertexBuffer.Reserve(2*Boundary+Total);
     const double Step=F.Span/EdgeLength;
+    const bool LabShore=bBuildWater && bLab && F.LabHorizon.Num()>0;
+    LabSurface::FShore Shore(Sea,LabShore?Boundary+Total:0,8.);
     for(int32 I=0;I<Boundary;++I)
     {
         const int32 Edge=I/EdgeLength,K=I%EdgeLength;
@@ -45,6 +47,11 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
         }
         P.Location=Vec(X*Step-F.Span*.5,Y*Step-F.Span*.5,F.Heights[Sample]);
         P.Level=F.Water[Sample];
+        if(LabShore)
+        {
+            const LabSurface::FSite Site(F.LabSurface,Sample);
+            Shore.Banks[I]={P.Location,Site.Depth(P.Location.Z,P.Level),0.,Site};
+        }
         if((bBuildWater||bBuildGroves)&&!P.Wet())
         {
             // Match the flooded neighbor extension in BuildWater on dry banks.
@@ -66,8 +73,21 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             const double X=Edge==0?T:Edge==1?1.:Edge==2?-T:-1.;
             const double Y=Edge==0?-1.:Edge==1?T:Edge==2?1.:-T;
             auto& P=Points[Boundary+I];
+            P.Ray=FVector2D(X,Y);
             P.Location=Vec(X*R,Y*R,F.HorizonHeights[I]);
+            if(bLab)
+            {
+                // The survey clamps samples to the county map. Extending
+                // their geometry past it repeats water along each ring.
+                P.Location.X=FMath::Clamp(P.Location.X,-F.CX,F.Extent-F.CX);
+                P.Location.Y=FMath::Clamp(P.Location.Y,-F.CY,F.Extent-F.CY);
+            }
             P.Level=F.HorizonWater[I];
+            if(LabShore)
+            {
+                const LabSurface::FSite Site(F.LabHorizon,I);
+                Shore.Banks[Boundary+I]={P.Location,Site.Depth(P.Location.Z,P.Level),0.,Site};
+            }
         }
     }
     if(bBuildLand)
@@ -81,7 +101,8 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             const auto& Next=Points[At+(K==RowSize-1?1-RowSize:1)];
             const auto& Inner=Points[I>=RowSize?At-RowSize:K*EdgeLength/Side];
             const auto& Outer=Points[I+RowSize<Total?At+RowSize:At];
-            const Vec N=(Outer.Location-Inner.Location).Cross(Next.Location-Prev.Location).GetSafeNormal();
+            Vec N=(Outer.Location-Inner.Location).Cross(Next.Location-Prev.Location).GetSafeNormal();
+            if(bLab && N.Z<=0.)N=Vec::UpVector;
             const double Rock=bLab?0.:FMath::Clamp((.975-N.Z)*4.,0.,1.);
             const double Shade=bLab?1.:.96+.04*FMath::Sin(.0038*(F.CX+P.Location.X)-.0063*(F.CY+P.Location.Y));
             const FColor Tint=Paint(F.HorizonColors[I],Shade);
@@ -89,9 +110,12 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             const auto Channel=[Rock](uint8 A,uint8 B){return uint8(A+(B-A)*Rock);};
             const FColor Color(Channel(Tint.R,Granite.R),Channel(Tint.G,Granite.G),Channel(Tint.B,Granite.B));
             P.GroundIndex=Land.Add(P.Location,N,Color);
-            const double Radius=FMath::Max(FMath::Abs(P.Location.X),FMath::Abs(P.Location.Y));
+            // PaintTile still addresses the original angular sample even
+            // when the last triangle in a row ends at the map boundary.
             const double UVRadius=.5*FMath::Lerp(GroundDetail::Interior,1.,double(I/RowSize+1)/Rows);
-            Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5+P.Location.X*UVRadius/Radius,.5+P.Location.Y*UVRadius/Radius);
+            Land.Section.ProcVertexBuffer.Last().UV0=FVector2D(.5,.5)+P.Ray*UVRadius;
+            if(bLab && F.NaturalView && F.LabHorizon.Num())
+                LabSurface::FSite(F.LabHorizon,I).Ground(Land.Section.ProcVertexBuffer.Last(),0.);
         }
     }
     auto WaterVertex=[&](FRimPoint& P,double Surface)
@@ -113,8 +137,16 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
     auto Join=[&](int32 I,int32 J,int32 K)
     {
         auto& A=Points[I];auto& B=Points[J];auto& C=Points[K];
-        if(bBuildLand)Land.Index(A.GroundIndex,B.GroundIndex,C.GroundIndex);
+        // Keep the angular slots intact for the indexed grove lookup below.
+        // Clipped triangles can be vertical if two pitches disagree on height.
         if(bGroves)GroundFaces.Emplace(I,J,K);
+        if(bLab && (B.Location-A.Location).Cross(C.Location-A.Location).Z<1.e-8)return;
+        if(bBuildLand)Land.Index(A.GroundIndex,B.GroundIndex,C.GroundIndex);
+        if(LabShore)
+        {
+            Shore.Face(I,J,K);
+            return;
+        }
         if(bBuildWater&&(A.Wet()||B.Wet()||C.Wet()))
         {
             const double W=FMath::Max3(A.Level,B.Level,C.Level);
@@ -148,7 +180,7 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
     }
     // Native LOD edges can be a few metres below the fixed simulation
     // samples. Close the inside of the distant ring at those silhouettes.
-    if(bBuildLand && (F.Grid==505 || F.Grid==169))
+    if(bBuildLand && !bLab && (F.Grid==505 || F.Grid==169))
     {
         const int32 Start=Land.Count();
         for(int32 I=0;I<Boundary;++I)
@@ -199,6 +231,20 @@ void BuildHorizon(const FCountyFrame& F,const FGeometry* Near,FGeometry& Land,FG
             if(A.Wet()||B.Wet()||C.Wet()||Normal.Z<Normal.Size()*.83)break;
             const double Z=A.Location.Z+S*U.Z+L*V.Z;
             const uint32 Seed=HashCombineFast(GetTypeHash(F.HorizonGroves[I]),GetTypeHash(F.HorizonGroves[I+1]));
+            if(Crowns)
+            {
+                // Read the conifer influence on the matching outer ring. The
+                // authored W01 meshes have real stems and the same lobed crown
+                // silhouettes as the outer portion of the central patch.
+                const auto Site=LabSurface::FSite(F.LabHorizon,Row*RowSize+K);
+                const bool Pine=((Seed>>16)&255)<((Site.Climate>>8)&255);
+                const int32 Slot=int32(Pine?4u+(Seed&1u):Seed%4u);
+                const FQuat Turn(Vec::UpVector,(Seed&65535u)*(2.*UE_DOUBLE_PI/65536.));
+                const double Size=.81+.52*((Seed>>8)&255)/255.;
+                const double Spread=Size*FMath::Clamp(FMath::Sqrt(F.Span/515.),1.,2.1);
+                Crowns->FindOrAdd(Slot).Emplace(Turn,Vec(100.*X,-100.*Y,100.*(Z-.018)),Vec(Spread,Spread,Size));
+                break;
+            }
             if(!bLab && Z>1720.+((Seed>>16)&255)*1.55)break;
             const double R=MaxRadius*(.57+.42*(Seed&255)/255.);
             const double Height=(8.+((Seed>>8)&255)*.049)*FMath::Clamp(F.Span/1250.,.67,1.);

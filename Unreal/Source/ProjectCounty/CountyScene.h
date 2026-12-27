@@ -12,6 +12,7 @@ class UDirectionalLightComponent;
 class UPointLightComponent;
 class USkyLightComponent;
 class UMaterialInterface;
+class UMaterialInstanceDynamic;
 class UTexture2D;
 struct FCountyFrame;
 struct FCountySceneUpdate;
@@ -41,12 +42,13 @@ public:
     uint64 ExcavatedCells() const {return CutMask;}
     bool HasGroundMaps() const { return bTextured; }
     bool HasDetailedGround() const { return bTextured || bUsesNativeMaterial; }
+    bool HasLabScenery() const {return bLabSurface && bTextured && LabLand.IsValid() && LabWater.IsValid() && !PlantBatches.IsEmpty();}
     const CountyNativeHeights::FGrid& NativeGrid() const { return Native; }
     int32 DetailSize() const { return Resolution; }
 
 private:
     UE::Tasks::TTask<TSharedPtr<FCountySceneUpdate>> Preparing;
-    TSharedPtr<FCountySceneUpdate> CreateUpdate(const FCountyFrame& Frame) const;
+    TSharedPtr<FCountySceneUpdate> CreateUpdate(const FCountyFrame& Frame);
     uint64 Revision=0;
     float PrepareMs=0;
     bool bRebuiltGround=false;
@@ -62,8 +64,11 @@ private:
     TWeakObjectPtr<UProceduralMeshComponent> Horizon;
     TWeakObjectPtr<UProceduralMeshComponent> Forest;
     TWeakObjectPtr<UProceduralMeshComponent> FarForest;
+    TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> PlantBatches,HorizonBatches;
+    bool bTriedLabPlants=false;
     TWeakObjectPtr<UMaterialInterface> SurfaceMaterial;
     TWeakObjectPtr<UMaterialInterface> TerrainBase;
+    TWeakObjectPtr<UMaterialInstanceDynamic> LabLand,LabWater;
     TWeakObjectPtr<UMaterialInterface> NativeMaterial;
     TWeakObjectPtr<UTexture2D> TileDiffuse,TileRelief;
     TWeakObjectPtr<UDirectionalLightComponent> SunKey, SkyFill;

@@ -73,6 +73,13 @@ function Confirm-CountyPartitionCook([string]$Windows) {
     Assert-CountyPackage "$Windows\Engine\Content\Maps\Entry.umap" -Cooked
     Assert-CountyFile "$Windows\ProjectCounty\AssetRegistry.bin"
     Assert-CountyPackage "$content\CountySurface.uasset" -Cooked
+    foreach($asset in 'M_Land','M_LabWater','T_LabWoodland','SM_A01_01'){
+        Assert-CountyPackage "$content\Lab\$asset.uasset" -Cooked
+    }
+    foreach($layer in 'Grass','Rock','Soil','Sand','Snow'){
+        Assert-CountyPackage "$content\Lab\T_Lab$layer.uasset" -Cooked
+        Assert-CountyPackage "$content\Lab\T_Lab${layer}_BaseColor.uasset" -Cooked
+    }
     Assert-CountyPackage "$content\County\AlpinePass.umap" -Cooked
     Assert-CountyPackage "$content\County\M_AlpinePass.uasset" -Cooked
     foreach($name in 'ProjectCounty','Global'){
@@ -154,6 +161,9 @@ try {
         '-Map=/Engine/Maps/Entry+/Game/County/AlpinePass',('-CookDir="{0}\Content"' -f $base),
         ('-OutputDir="{0}\[Platform]"' -f $run),'-SkipZenStore','-unversioned','-CrashForUAT')
     $count=Confirm-CountyPartitionCook "$run\Windows"
+    if(Select-String -LiteralPath "$run\Cook.log" -Pattern 'Failed to compile Material|doesn.t have a valid ShaderMap' -Quiet){
+        throw "Invalid cooked material. Inspect $run\Cook.log"
+    }
     Assert-CountyPackage "$run\Windows\ProjectCounty\Content\CountyPavement.uasset" -Cooked
     Set-Content -LiteralPath "$run\partition.txt" -Value @('/Game/County/AlpinePass',"cells=$count") -Encoding Ascii
     Set-Content -LiteralPath "$run\success.txt" -Value $id -Encoding Ascii

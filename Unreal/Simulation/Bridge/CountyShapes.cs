@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace ProjectCounty.Foundation;
 public sealed partial class CountyController
@@ -275,7 +276,7 @@ public sealed partial class CountyController
     {
         int n=tile.n;
         double step=tile.size/(n-1);
-        if(step<=18)return false;
+        if(step<=18&&tileLab==null)return false;
         double x=Math.Clamp((p.X-tile.x+tile.size*.5)/step,0,n-1);
         double z=Math.Clamp((p.Z-tile.z+tile.size*.5)/step,0,n-1);
         int i=Math.Min((int)x,n-2),j=Math.Min((int)z,n-2),k=j*n+i;
@@ -285,6 +286,7 @@ public sealed partial class CountyController
         float Depth(int at)
         {
             if(water[at]>DryHorizon)return water[at]-heights[at];
+            if(tileLab!=null)return Math.Min(-.00001f,labPoints[at].Stage-heights[at]);
             int row=at/n,col=at%n;
             float stage=DryHorizon;
             for(int r=Math.Max(0,row-1);r<=Math.Min(n-1,row+1);r++)
@@ -296,8 +298,63 @@ public sealed partial class CountyController
             (u+v-1)*Depth(a)+(1-v)*Depth(b)+(1-u)*Depth(c)>0;
     }
 
+    List<Shape> LabPlantingSites(LabTerrainField lab,Window view,double span)
+    {
+        // Use TL8's centred, south-positive lattice in metres. Coarser levels
+        // pick actual children of each block, keeping the same world position,
+        // habitat and species as the close view. Never reseed on camera moves.
+        var result=new List<Shape>();
+        double half=Map.ExtentMetres*.5;
+        Layer(0,8,244,double.PositiveInfinity);
+        Layer(1,5,72,3400);
+        Layer(2,3.5,80,1800);
+        Layer(3,5,42,1050);
+        Layer(4,1.2,120,850);
+        return result;
+
+        void Layer(int layer,double pitch,int budgetAcross,double range)
+        {
+            if(span>=range)return;
+            int stride=1;
+            while(span>pitch*stride*budgetAcross)stride*=2;
+            double step=pitch*stride;
+            int left=(int)Math.Floor((view.West-half)/step),top=(int)Math.Floor((half-view.North)/step);
+            int cols=1+(int)Math.Floor((view.East-half)/step)-left;
+            int rows=1+(int)Math.Floor((half-view.South)/step)-top;
+            float fade=(float)Math.Clamp((1-span/range)*4,0,1);
+            var occupied=new LabPlant[rows][];
+            var counts=new int[rows];
+            // Only the immutable field is shared. The controller applies
+            // active construction exclusions in deterministic row order.
+            int workers=Math.Clamp(Environment.ProcessorCount-1,1,Math.Min(rows,8));
+            Parallel.For(0,workers,worker=>
+            {
+                for(int j=worker;j<rows;j+=workers)
+                {
+                    occupied[j]=new LabPlant[cols];
+                    counts[j]=lab.PlantRow(layer,left,top+j,stride,pitch,fade,occupied[j]);
+                }
+            });
+            for(int j=0;j<rows;++j)
+            for(int i=0;i<counts[j];++i)
+            {
+                var site=occupied[j][i];
+                var p=new MapPoint(site.East,site.North);
+                if(!view.Contains(p)||Map.ForestCleared(p)||Map.Roads.ClearsTrees(p))continue;
+                // A single anchor leaves the second endpoint available for
+                // the authored mesh slot and deterministic crown variation.
+                bool tree=layer==0;
+                double spread=site.Spread*(tree?Math.Min(2.1,Math.Sqrt(stride)):1);
+                result.Add(new Shape{type=tree?"tree":"flora",x=p.X,y=p.Z,z=Map.LabHeight(p,site.Ground),
+                    x2=site.Slot,y2=site.Seed,z2=spread,depth=site.Scale,yaw=site.Turn,
+                    height=(tree?12:1)*site.Scale,width=(tree?8:1)*site.Scale*spread});
+            }
+        }
+    }
+
     List<Shape> PlantingSites(Window view,double span)
     {
+        if(Map.Atlas?.Lab is LabTerrainField lab)return LabPlantingSites(lab,view,span);
         var shapes=new List<Shape>();
         // Use the same tree from each group of four when zooming out. Thin
         // the other three gradually instead of reseeding an entire forest.
@@ -307,7 +364,6 @@ public sealed partial class CountyController
         int Parent(int x,int y,int scale)=>(int)(Hash(x/scale,y/scale)&3);
         double keep=Math.Clamp((204-span/(spacing*stride))/57,0,1);
         double spread=Math.Clamp(Math.Pow(span/1480,.66),1,2.35);
-        var lab=Map.Atlas?.Lab;
         int endX=(int)(view.East/(spacing*stride)),endY=(int)(view.North/(spacing*stride));
         for(int row=(int)(view.South/(spacing*stride));row<=endY;row++)
         for(int col=(int)(view.West/(spacing*stride));col<=endX;col++)
@@ -326,34 +382,22 @@ public sealed partial class CountyController
             if(!view.Contains(p))continue;
             float density;
             float ground=Map.IsProcedural?0:Map.Height(p);
-            LabTerrainPoint sample=default;
-            if(lab!=null)
-            {
-                if(Map.ForestCleared(p))continue;
-                sample=lab.Sample(p.X,p.Z);
-                if(sample.Water!=0)continue;
-                density=sample.Cover;
-            }
-            else if(Map.IsProcedural||!MarketGroves(p,ground,out density))
+            if(Map.IsProcedural||!MarketGroves(p,ground,out density))
             {
                 if(Map.ForestCleared(p))continue;
                 density=Map.World?.ForestCover(p.X,p.Z)??Map.Woodland(p.X,p.Z);
             }
             if(density<=0)continue;
-            // TL8 already includes glades, species and stand density.
-            double stand=lab!=null ? .6*sample.Moisture+.4*sample.Fertility :
-                .50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
-            double cover=lab!=null?density:Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
+            double stand=.50+.26*Math.Sin(p.X/38+Math.Sin(p.Z/53))+.24*Math.Cos((p.Z-p.X)/29);
+            double cover=Math.Clamp(density*(.56+.77*stand)-.045,0,.95);
             if(cover*256<=(hash&255)||Map.Roads.ClearsTrees(p))continue;
             uint traits=Hash(i-233,j+71);
             double height=7+(hash>>24)/22d+stand*4;
             double width=height*(.51+.26*(traits&255)/255)*spread;
             double tint=.63*((traits>>8)&255)/255+.37*stand;
-            if(Map.IsProcedural)ground=lab!=null?Map.LabHeight(p,sample.Ground):Map.Height(p);
-            int color=lab!=null&&sample.Biome==2?Blend(0x1f483e,0x537c56,tint):Blend(0x30583b,0x849845,tint);
-            // Trees are single points. Their unused second endpoint carries
-            // the native biome for the renderer without a wire format change.
-            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=ground,x2=sample.Biome,
+            if(Map.IsProcedural)ground=Map.Height(p);
+            int color=Blend(0x30583b,0x849845,tint);
+            shapes.Add(new Shape{type="tree",x=p.X,y=p.Z,z=ground,
                 height=height,width=width,depth=width,yaw=(traits>>16)%360,color=color});
         }
         return shapes;

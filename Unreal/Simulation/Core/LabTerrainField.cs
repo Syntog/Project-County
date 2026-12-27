@@ -12,9 +12,19 @@ namespace ProjectCounty.Foundation
     {
         internal readonly float Ground,Stage,Slope,Moisture,Fertility,Cover,FlowX,FlowZ;
         readonly int kind,biome;
+        internal readonly uint Banks,Climate;
         internal byte Water=>(byte)kind;
         internal byte Biome=>(byte)biome;
         internal float Surface=>Math.Max(Ground,Stage);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly struct LabPlant
+    {
+        internal readonly double East,North;
+        internal readonly float Ground,Scale,Spread,Turn;
+        internal readonly int Slot;
+        internal readonly uint Seed;
     }
 
     // A handle belongs to the immutable atlas. P/Invoke pins its lifetime for
@@ -29,6 +39,11 @@ namespace ProjectCounty.Foundation
         [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
         static extern void CountyLabDestroy(IntPtr field);
         [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
+        static extern int CountyLabPlantRow(LabTerrainField field,int layer,int start,int row,int stride,
+            double pitch,float fade,[Out] LabPlant[] sites,int count);
+        internal int PlantRow(int layer,int start,int row,int stride,double pitch,float fade,LabPlant[] sites)=>
+            CountyLabPlantRow(this,layer,start,row,stride,pitch,fade,sites,sites.Length);
+        [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
         static extern float CountyLabHeight(LabTerrainField field,double x,double z,out float stage,out int water);
         [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
         static extern void CountyLabSample(LabTerrainField field,double x,double z,double pitch,out LabTerrainPoint point);
@@ -40,7 +55,8 @@ namespace ProjectCounty.Foundation
 
         internal LabTerrainField(WorldRecipe r,int region) : base(true)
         {
-            if(r.ExtentMetres!=402336 || Marshal.SizeOf<LabTerrainPoint>()!=40)
+            if(Marshal.SizeOf<LabPlant>()!=40)throw new InvalidOperationException("Invalid Terrain Lab planting layout.");
+            if(r.ExtentMetres!=402336 || Marshal.SizeOf<LabTerrainPoint>()!=48)
                 throw new InvalidOperationException("Invalid Terrain Lab map size or sample layout.");
             SetHandle(CountyLabCreate(region,r.seed,r.rivers,r.lakes,r.hills,r.ocean,
                 r.relief,r.ruggedness,r.erosion,r.moisture,r.forest,r.wetlands,r.coast));

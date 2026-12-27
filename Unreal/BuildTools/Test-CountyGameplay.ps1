@@ -5,6 +5,9 @@
     PlayerRoot is either a staged Windows folder or an extracted Players\<id>
     folder from MilCaminos.exe --test. Save paths are read only. Every test
     uses its own scratch copy and keeps results under Unreal\Local\Gameplay.
+.EXAMPLE
+    .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -LabViews
+    Render a new 250-mile coastal world from overview to individual trees.
 #>
 [CmdletBinding()]
 param(
@@ -17,7 +20,8 @@ param(
     [switch]$Roads,
     [switch]$Settlements,
     [switch]$Partition,
-    [switch]$Terrain
+    [switch]$Terrain,
+    [switch]$LabViews
 )
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -25,7 +29,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$LabViews -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -62,6 +66,11 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
         $result='terrain.txt'
         $captures=@('CedarVista','Morning','Dusk','Street','Highlands','Valley','Lake','Bend','ViewSettings','Slope')
     }
+    if($name -eq 'LabViews'){
+        $mode='-CountyTerrainTest'
+        $result='labviews.txt'
+        $captures=@('Overview','Headland','Bay','Shore','Bank','Grove','Mountains')
+    }
     if($name -eq 'Workshop'){
         $mode='-CountyWorkshopTest'
         $result='workshop.txt'
@@ -85,6 +94,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     [IO.Directory]::CreateDirectory($test)|Out-Null
     $options=@($mode,'-unattended','-nosound','-nosplash','-windowed','-ResX=1600','-ResY=900',
         '-ForceRes','-RenderOffscreen','-d3d12',('-UserDir="{0}"' -f $test))
+    if($name -eq 'LabViews'){$options+='-CountyLabViews'}
     if($name -eq 'Import-1' -and $UnityCapture){
         # Restrict reads to two known entries. Never extract paths supplied by the archive.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -238,6 +248,7 @@ try {
     if($Settlements){Invoke-CountyScenario 'Settlements' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}
+    if($LabViews){Invoke-CountyScenario 'LabViews' ''}
     if($Partition){Invoke-CountyScenario 'Partition' ''}
     $index=0
     foreach($file in $UnitySave){$index++; Invoke-CountyScenario "Import-$index" $file}

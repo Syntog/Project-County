@@ -185,7 +185,7 @@ sealed class Player:IDisposable
                 if(count<0||count>65536)throw new InvalidDataException("Invalid string in host frame.");
                 return Encoding.UTF8.GetString(r.ReadBytes(count));
             }
-            if(r.ReadInt32()!=0x4D435505)throw new InvalidDataException("Unexpected host protocol.");
+            if(r.ReadInt32()!=0x4D435506)throw new InvalidDataException("Unexpected host protocol.");
             bool accepted=r.ReadBoolean();
             r.ReadBoolean();r.ReadBoolean();
             string status=ReadText();ReadText();
@@ -213,15 +213,19 @@ sealed class Player:IDisposable
             bool natural=r.ReadBoolean();
             double horizon=r.ReadDouble();
             int samples=r.ReadInt32();
-            if(samples!=(command.horizon?6144:0) || r.BaseStream.Length-r.BaseStream.Position<12L*samples+4 ||
+            if(samples!=(command.horizon?(code.StartsWith("PCW21-")?24576:6144):0) || r.BaseStream.Length-r.BaseStream.Position<12L*samples+4 ||
                (command.horizon&&(!natural || !(horizon is >1 and <=16))))
                 throw new InvalidDataException("Unexpected horizon payload.");
             for(int i=0;i<samples*2;i++)
                 if(!float.IsFinite(r.ReadSingle()))throw new InvalidDataException("Invalid horizon sample.");
             r.BaseStream.Seek(4*samples,SeekOrigin.Current);
             int groves=r.ReadInt32();
-            if(groves is <0 or >12000||groves%2!=0||r.BaseStream.Length-r.BaseStream.Position!=4L*groves)
+            if(groves is <0 or >12000||groves%2!=0||r.BaseStream.Length-r.BaseStream.Position<4L*groves+1)
                 throw new InvalidDataException("Invalid distant canopy payload.");
+            r.BaseStream.Seek(4L*groves,SeekOrigin.Current);
+            bool layers=r.ReadBoolean();
+            if(r.BaseStream.Length-r.BaseStream.Position!=(layers?16L*(n*n+samples):0L))
+                throw new InvalidDataException("Invalid material payload.");
             result=new Frame(accepted,status,code,title,focusX,focusY,time,network,population,jobs,towns,farms,roads,heights);
         }
         File.Delete(answer);

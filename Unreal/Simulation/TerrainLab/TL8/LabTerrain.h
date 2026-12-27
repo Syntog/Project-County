@@ -13,6 +13,8 @@ public:
     bool HasWatershed()const{return bool(Watershed);}
     FVector2D SurveyOrigin()const{return Origin;}
     bool FixedScale()const{return Recipe.PhysicalScale;}
+    int32 WorldSeed()const{return Recipe.Seed;}
+    ELabRegion WorldRegion()const{return Recipe.Region;}
     double ReliefMetres()const{return ReliefScale;}
     double WaterLevel(FVector2D P)const;
     double Height(FVector2D Position) const;
