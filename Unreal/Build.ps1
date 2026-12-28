@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([ValidateSet('All','Editor','Game','Cook','Partition','Surface','Simulation','Stage','Preview','Archive')][string]$Step='All',
-      [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.7'}),[ValidateSet('Shipping','Development')][string]$Config='Shipping',
+      [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.9'}),[ValidateSet('Shipping','Development')][string]$Config='Shipping',
       [string]$NativeCook)
 $ErrorActionPreference='Stop'
 $base=$PSScriptRoot
@@ -19,11 +19,16 @@ function Invoke-CountyBuild([string]$name,[string]$exe,[string[]]$options) {
 }
 $oldTemp=$env:TEMP;$oldTmp=$env:TMP
 $oldUE=$env:UE_ROOT
+$oldSDKs=$env:UE_SDKS_ROOT
 $cli=$env:DOTNET_CLI_HOME
 $oldUAT=$env:uebp_LogFolder;$oldFinal=$env:uebp_FinalLogFolder;$oldSaved=$env:uebp_EngineSavedFolder
 try {
     $env:TEMP=$log; $env:TMP=$log
     $env:UE_ROOT=$UE
+    # An optional, worktree-local AutoSDK keeps compiler selection isolated.
+    if(!$oldSDKs -and (Test-Path -LiteralPath "$base\Local\Toolchains\HostWin64\Win64" -PathType Container)){
+        $env:UE_SDKS_ROOT="$base\Local\Toolchains"
+    }
     $env:uebp_LogFolder=Join-Path $base 'Local\UAT\Logs'
     $env:uebp_FinalLogFolder=Join-Path $base 'Local\UAT\Final'
     $env:uebp_EngineSavedFolder=Join-Path $base 'Local\UAT\Engine'
@@ -114,6 +119,7 @@ try {
     }
 } finally {
     $env:UE_ROOT=$oldUE
+    $env:UE_SDKS_ROOT=$oldSDKs
     $env:TEMP=$oldTemp; $env:TMP=$oldTmp
     $env:DOTNET_CLI_HOME=$cli
     $env:uebp_LogFolder=$oldUAT;$env:uebp_FinalLogFolder=$oldFinal;$env:uebp_EngineSavedFolder=$oldSaved

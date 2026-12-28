@@ -48,6 +48,8 @@ void ACountyHUD::BeginPlay()
     bSignalTest=FParse::Param(FCommandLine::Get(),TEXT("CountySignalTest"));
     bRoadTest=FParse::Param(FCommandLine::Get(),TEXT("CountyRoadTest"));
     bSettlementTest=FParse::Param(FCommandLine::Get(),TEXT("CountySettlementTest"));
+    const bool bBenchmark=FParse::Param(FCommandLine::Get(),TEXT("CountyBenchmark"));
+    bTest|=bBenchmark;
     bTest|=bSignalTest||bRoadTest||bSettlementTest;bTitle=!bTest;Speed=0;
     LoadArt();
     int32 Quality=1;
@@ -56,6 +58,7 @@ void ACountyHUD::BeginPlay()
     if(!bTest && GConfig->GetInt(TEXT("County"),TEXT("GraphicsLevel"),Quality,GGameUserSettingsIni))
         GraphicsLevel=FMath::Clamp(Quality,0,5);
     DetailPreset=GraphicsLevel/2;
+    if(bBenchmark)BeginBenchmark();
     if(Link.Start(bTest))
     {
         Action(TEXT("new"),TEXT("starter"));
@@ -422,7 +425,7 @@ void ACountyHUD::Pump(float Dt)
         NextOverview=Elapsed+3.;
         Link.Dispatch(Request);
     }
-    if(bTest)RunTest();
+    if(bTest && !Benchmark)RunTest();
     if(Link.IsBusy() || !Link.Ready())return;
     if(Queue.IsEmpty() && bReady && !bTest && !CapturePhase && !bReplay)
     {
@@ -473,6 +476,9 @@ void ACountyHUD::Tick(float DeltaSeconds)
         if(FrameTimes.Num()<Capacity)FrameTimes.Add(StreamSample);
         else {FrameTimes[FrameIndex]=StreamSample;FrameIndex=(FrameIndex+1)%Capacity;}
     }
+    // Benchmark every interval, including ticks where Pump returns early
+    // waiting for a worker, the host, or an overview.
+    if(Benchmark)TickBenchmark(Now);
     StreamSample={};
     SampleStart=CapturePhase?0.:Now;
     if(CapturePhase)UpdateCapture();

@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 rem Generate the project material and Windows content through Unreal's commandlets.
 rem All output belongs to this project. This step never installs or publishes a build.
 set "BASE=%~dp0"
-if not defined UE_ROOT set "UE_ROOT=E:\Unreal Engine\UE_5.7"
+if not defined UE_ROOT set "UE_ROOT=E:\Unreal Engine\UE_5.9"
 set "EDITOR=%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 set "PROJECT=%BASE%ProjectCounty.uproject"
 set "NATIVE=%BASE%Local\NativeCook"
@@ -11,10 +11,10 @@ set "ID=Run-%RANDOM%-%RANDOM%"
 set "RUN=%NATIVE%\%ID%"
 if exist "%RUN%" goto :error
 mkdir "%RUN%" || goto :error
-echo Mil Caminos - Unreal Engine 5.7 Windows content
+echo Mil Caminos - Unreal Engine 5.9 Windows content
 echo Logs and cooked files will go into "%RUN%"
 if not exist "%EDITOR%" (
-    echo Set UE_ROOT to the folder containing the Unreal 5.7 Engine directory.
+    echo Set UE_ROOT to the folder containing the Unreal 5.9 Engine directory.
     goto :error
 )
 if not exist "%BASE%Binaries\Win64\UnrealEditor-ProjectCounty.dll" (

@@ -164,6 +164,9 @@ private:
     FCountyFrameSample StreamSample;
     double SampleStart=0;
     int32 FrameIndex=0;
+    TSharedPtr<struct FCountyBenchmark> Benchmark;
+    void BeginBenchmark();
+    void TickBenchmark(double Now);
     FString Recipe() const;
     FCountyCouncil Council;
     int32 CouncilSequence=0;

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 set "BASE=%~dp0"
-if not defined UE_ROOT set "UE_ROOT=E:\Unreal Engine\UE_5.7"
+if not defined UE_ROOT set "UE_ROOT=E:\Unreal Engine\UE_5.9"
 if /i "%~1"=="-UE" set "UE_ROOT=%~2"
 echo Mil Caminos - Alpine Pass World Partition
 echo Close the Unreal editor before building. The cook can take several minutes.

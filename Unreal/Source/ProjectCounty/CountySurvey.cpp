@@ -49,7 +49,7 @@ void FCountySidebar::Receive(const FCountyFrame& Frame)
     {Error=TEXT("Unable to read inspector.");return;}
     Current=Frame.Name;
     Values.Reset();Rows.Reset();
-    for(const auto& Pair:Data->GetObjectField(TEXT("values"))->Values)Values.Add(Pair.Key,Pair.Value->AsString());
+    for(const auto& Pair:Data->GetObjectField(TEXT("values"))->Values)Values.Add(FString(Pair.Key.ToView()),Pair.Value->AsString());
     for(const auto& Entry:Data->GetArrayField(TEXT("rows")))
     {
         auto& Row=Rows.AddDefaulted_GetRef();

@@ -51,10 +51,10 @@ $tile = Get-ChildItem -LiteralPath $exports -Directory |
 .\BuildTools\Import-CountyLandscape.ps1 -CountySource $tile -CheckOnly
 ```
 
-**CheckOnly** reads the export and prints the actor transform without launching Unreal. The next two commands need the Unreal 5.7 Windows editor, a DirectX 12 GPU and the project's C++ build tools. Adjust `$UE` for your installation.
+**CheckOnly** reads the export and prints the actor transform without launching Unreal. The next two commands need the Unreal 5.9 Windows editor, a DirectX 12 GPU and the project's C++ build tools. Adjust `$UE` for your installation.
 
 ```powershell
-$UE = 'E:\Unreal Engine\UE_5.7'
+$UE = 'E:\Unreal Engine\UE_5.9'
 .\Build.ps1 -Step Editor -UE $UE
 .\BuildTools\Import-CountyLandscape.ps1 -CountySource $tile -UE $UE
 ```

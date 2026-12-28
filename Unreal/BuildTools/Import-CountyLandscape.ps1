@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$CountySource,
-    [string]$UE='E:\Unreal Engine\UE_5.7',
+    [string]$UE='E:\Unreal Engine\UE_5.9',
     [switch]$CheckOnly
 )
 $ErrorActionPreference='Stop'
@@ -49,7 +49,7 @@ $base=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
 $editor=Join-Path $UE 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
 $map=Join-Path $base "Content\Generated\Landscapes\$id.umap"
 if(Test-Path -LiteralPath $map){throw 'That tile already exists. Export a new one to create a second map.'}
-if(!(Test-Path -LiteralPath $editor -PathType Leaf)){throw 'Pass -UE with the Unreal 5.7 installation folder.'}
+if(!(Test-Path -LiteralPath $editor -PathType Leaf)){throw 'Pass -UE with the Unreal 5.9 installation folder.'}
 if(!(Test-Path -LiteralPath "$base\Binaries\Win64\UnrealEditor-ProjectCounty.dll" -PathType Leaf)){
     throw 'Run Build.ps1 -Step Editor first.'
 }

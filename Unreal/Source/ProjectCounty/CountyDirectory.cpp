@@ -21,7 +21,7 @@ void FCountyDirectory::Receive(const FCountyFrame& Frame)
     }
     const FString PreviousCity=Stats.FindRef(TEXT("cityId"));
     Stats.Reset();
-    for(const auto& Pair:Data->GetObjectField(TEXT("stats"))->Values)Stats.Add(Pair.Key,Pair.Value->AsString());
+    for(const auto& Pair:Data->GetObjectField(TEXT("stats"))->Values)Stats.Add(FString(Pair.Key.ToView()),Pair.Value->AsString());
     if(PreviousCity!=Stats.FindRef(TEXT("cityId")))
     {
         HouseholdGoal=Stats.FindRef(TEXT("householdTarget"));

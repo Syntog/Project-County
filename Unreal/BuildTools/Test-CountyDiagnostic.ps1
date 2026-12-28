@@ -122,7 +122,7 @@ try {
         Copy-CountyDiagnosticFile $engine "Content/Localization/Engine/$asset" "Engine/Content/Localization/Engine/$asset"
     }
     $icu=Join-Path $engine 'Content\Internationalization\English'
-    foreach($file in Get-ChildItem -LiteralPath "$icu\icudt64l" -Recurse -File) {
+    foreach($file in Get-ChildItem -LiteralPath "$icu\icudt78l" -Recurse -File) {
         $path=$file.FullName.Substring($icu.Length+1)
         Copy-CountyDiagnosticFile $icu $path "Engine/Content/Internationalization/$path"
     }

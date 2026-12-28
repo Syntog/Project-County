@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <CountyEngineRoot Condition="'$(UE_ROOT)' != ''">$(UE_ROOT)</CountyEngineRoot>
-    <CountyEngineRoot Condition="'$(CountyEngineRoot)' == ''">E:\Unreal Engine\UE_5.7</CountyEngineRoot>
+    <CountyEngineRoot Condition="'$(CountyEngineRoot)' == ''">E:\Unreal Engine\UE_5.9</CountyEngineRoot>
     <CountyMathSource>$(CountyEngineRoot)\Engine\Source\Runtime\Core\Private\Math\UnrealMath.cpp</CountyMathSource>
     <CountyTerrainBuild>$(MSBuildThisFileDirectory)Build-CountyTerrainLab.ps1</CountyTerrainBuild>
     <CountyTerrainObj>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', 'TerrainLab'))</CountyTerrainObj>

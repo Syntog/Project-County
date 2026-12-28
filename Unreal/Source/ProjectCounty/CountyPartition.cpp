@@ -81,7 +81,7 @@ void ACountyHUD::UpdatePartition()
         // A single-valued Landscape cannot represent an opening under rock.
         // Use the matching cut mesh for only those proxies intersecting a cut.
         bool Visible=Bits!=0 && !(Bits&Landscape.ExcavatedCells()) &&
-            Proxy->LandscapeComponents.Num()==4 && FMath::CountBits(Bits)==4;
+            Proxy->LandscapeComponents.Num()==4 && FMath::CountBits64(Bits)==4;
         if(Visible && !NativeProxies.Contains(Proxy))
         {
             // Only refresh a complete proxy. Its four components must agree

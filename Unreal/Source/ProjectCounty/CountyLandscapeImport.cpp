@@ -229,7 +229,7 @@ bool ConfigurePartition(UWorld* World)
     {
         auto* Grid=Cast<URuntimePartitionLHGrid>(Object);
         if(Grid && Grid->HLODIndex==INDEX_NONE)Main=Grid;
-    },false);
+    },EGetObjectsFlags::None);
     if(!Main)return false;
     // These two editor properties have no setter in 5.7. Use the same
     // typed property descriptors as World Settings and verify both writes.

@@ -8,7 +8,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.7'}),
+    [string]$UE=$(if($env:UE_ROOT){$env:UE_ROOT}else{'E:\Unreal Engine\UE_5.9'}),
     [switch]$CheckOnly,
     [string]$NativeCook
 )

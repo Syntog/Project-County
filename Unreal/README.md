@@ -1,4 +1,4 @@
-# Mil Caminos on Unreal Engine 5.7
+# Mil Caminos on Unreal Engine 5.9
 
 This Windows preview opens the working county simulation in an Unreal game window.
 Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPlayer`
@@ -509,7 +509,12 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
 
 ## Rebuild and test on Windows
 
-Use Visual Studio C++ tools, the Windows SDK, Unreal 5.7 and the x64 .NET 10 SDK.
+This branch targets Unreal 5.9.0. The Windows build was verified with the
+MSVC 14.50.35739 x64 compiler, Windows SDK 10.0.26100.0 and x64 .NET 10 SDK.
+Use the Visual Studio 14.50 toolset component if Unreal rejects MSVC 14.51.
+For an isolated toolchain, the build also recognizes an Unreal AutoSDK under
+`Local\Toolchains` when `UE_SDKS_ROOT` is unset.
+See the [benchmark and test instructions](Docs/EngineComparison.md).
 These commands run in PowerShell from the `Unreal` directory.
 
 The Windows simulation target compiles the [TL8 sampler](Simulation/TerrainLab)
@@ -522,7 +527,7 @@ Keep the TL8 source snapshot versioned with PCW21 so experiments in the
 standalone project cannot change existing worlds.
 
 ```powershell
-$UE = 'E:\Unreal Engine\UE_5.7'
+$UE = 'E:\Unreal Engine\UE_5.9'
 .\Build.ps1 -UE $UE -Step All
 ```
 

@@ -11,7 +11,10 @@ for the map settings and compatibility details.
 
 ## Play on Windows
 
-Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.7 preview**.
+Open `Play Windows\MilCaminos.exe` in this branch for the **Unreal Engine 5.9 test build**.
+The automatic updater tracks main. Run the branch copy directly to test 5.9.
+Both versions use the same normal save directory. Use a new slot for testing.
+See the [250-mile benchmark](Unreal/Docs/EngineComparison.md) for results and reproduction steps.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
 extracts the player. Choose **New world → Presets → Cedar Works → Create world**
 for the starter town. **Cedar Coast** on the title screen starts a classic map.
