@@ -121,6 +121,7 @@ namespace ProjectCounty.Foundation
 
     [Serializable] public sealed class CityDevelopment
     {
+        public bool roadsFirst;
         public int revision,review,nextDesign,nextArterial,nextSurvey,municipalVersion,employment,splitReview;
         public int employmentLayout,designedRoads;
         public double municipalAcres;
@@ -222,7 +223,7 @@ namespace ProjectCounty.Foundation
                     !double.IsFinite(d.acres)||d.acres<=0||!double.IsFinite(d.targetAcres)||d.targetAcres<=0||
                     !float.IsFinite(d.phase)||d.phase<0||d.phase>1||d.status?.Length>160||d.origin?.Length>100||
                     !ValidBand(d.minimumLot,d.lotAcres,d.maximumLot)||!(d.depthRatio>=1&&d.depthRatio<=1.75f)||
-                    !Outline(d.boundary)||!Lines(d.streets,false))return false;
+                    !Outline(d.boundary)||!DistrictLines(d.streets))return false;
             foreach(var s in plan.subdivisions)
             {
                 if(s==null||s.id<1||s.id>=plan.nextSubdivision||!projects.Add(s.id)||!districts.Contains(s.district)||
@@ -260,6 +261,13 @@ namespace ProjectCounty.Foundation
                     if(r?.points==null||r.points.Length<3||r.points.Length>32768)return false;
                     foreach(var v in r.points)if(!ValidPoint(v.Point,extent))return false;
                 }
+                return true;
+            }
+            bool DistrictLines(PlannedStreet[] lines)
+            {
+                if(lines==null||lines.Length>65536)return false;
+                foreach(var line in lines)
+                    if(line==null||line.builtId<0||!Line(line,line.builtId>0))return false;
                 return true;
             }
             bool Lines(PlannedStreet[] lines,bool built)

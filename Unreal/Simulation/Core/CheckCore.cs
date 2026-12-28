@@ -50,8 +50,10 @@ static class CheckCore
         for(int i=0;i<8;i++)map.Towns.Advance(time+=5.1,_=>false);
         Require(map.Towns.Towns.Count==0,"Unsupported town");
         Require(session.PlaceIndustry(At(100,30),IndustryKind.Factory),"Processor rejected");
-        for(int i=0;i<160;i++)map.Towns.Advance(time+=5.1,_=>false);
-        Require(map.Towns.Towns.Count==1,"No industry-led settlement");
+        map.Towns.Advance(time+=5.1,_=>false);
+        Require(map.Towns.Towns.Count==0,"Industry created an unrequested city");
+        map.Towns.PlacePlannedCity(center,25,time,_=>false);
+        Require(map.Towns.Towns.Count==1,"No player-led settlement");
         var town=map.Towns.Towns[1];
         var store=map.Towns.WorkplaceEconomy(map.Towns.Workplaces[0]);
         Require(town.HouseholdCount>0 && town.HouseholdCount<=town.HouseholdTarget,"Unsupported housing");

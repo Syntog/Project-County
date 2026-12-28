@@ -38,7 +38,7 @@ public sealed partial class CountyController : IDisposable
             map.Towns.MunicipalityChanged+=town=>
             {
                 if(town.Proposal!=null&&!town.Deferred&&Session.CanManageCity(town))
-                    AnnexationNotice=$"{town.Name} requests land. Review it in the city directory.";
+                    AnnexationNotice=$"{town.Name} | Optional land survey ready. City limits expand automatically.";
             };
             Water.Changed+=_=>WaterRevision++;
             Water.Reset+=()=>WaterRevision++;
@@ -230,8 +230,7 @@ public sealed partial class CountyController : IDisposable
         r.status=starter?"Cedar Works | Local processor and grocery connected":game.Name+" ready";
     }
 
-    // Use the original StarterEconomyCheck fixture. Houses and market demand are produced by
-    // the real simulation, so the starter map is editable, serializable and continues growing.
+    // The fixed tutorial starts with an occupied market street and open land for the building tools.
     static void StartMarket(County c)
     {
         var center=MarketCenter;
@@ -245,7 +244,9 @@ public sealed partial class CountyController : IDisposable
             c.Message??"Unable to build starter road.");
         Require(c.Session.PlaceIndustry(At(-100,30),IndustryKind.Grocery),c.Message??"Unable to open starter grocery.");
         Require(c.Session.PlaceIndustry(At(100,30),IndustryKind.Factory),c.Message??"Unable to open starter factory.");
-        for(int i=0;i<32;i++)m.Towns.Advance(c.Seconds+=5.1,c.Session.WaterCover);
+        Require(c.Session.BuildRoad(RoadRequest.Between(At(500,0),At(500,-500),null,type:RoadType.RuralGravel)),
+            c.Message??"Unable to connect the farm approach.");
+        m.Towns.InitializeCedarWorks(center,c.Session.WaterCover);
         c.Session.Clock.Restore(c.Seconds,0);
     }
 
@@ -431,6 +432,21 @@ public sealed partial class CountyController : IDisposable
             case "report":WriteReport(o,r);return;
             case "heightmap":ExportLandscape(r);return;
             case "tick":Advance(o.dt,o.value);return;
+            case "households":
+            {
+                Require(!Session.IsGuest,"Only the host can change household targets.");
+                Require(o.value is >=0 and <=99999 && o.value==Math.Truncate(o.value),
+                    "Enter a whole number from 0 to 99,999.");
+                // Resolve the directory's stable area ID on the live map. A camera
+                // move or boundary change must never redirect an order to a neighbor.
+                var area=Map.Jurisdictions.Find(o.kind);
+                Require(area?.IsCity==true,"Reopen the city to set its target.");
+                var town=Map.Towns.InArea(area.Id);
+                Require(town!=null,"Place a city before setting its target.");
+                Require(Map.Jurisdictions.CityAt(town.Center)?.Id==area.Id,"This settlement has changed. Reopen its details.");
+                r.status=Map.Towns.SetHouseholdTarget(town.Center,(int)o.value,game.Seconds,Session.WaterCover);
+                return;
+            }
             case "save":Save(o,r);return;
             case "unitysaves":
                 showClassicSaves=!showClassicSaves;
@@ -488,8 +504,10 @@ public sealed partial class CountyController : IDisposable
                 lastDetail=$"{distance:N1} m | {survey.Feet:N1} ft | {survey.Miles:F3} mi | {survey.Direction} {survey.Bearing:F1} deg | Rise {rise:F1} m | Grade {(distance>0?100*rise/distance:0):F1}%";
                 r.status="Survey distance";return;
             case "town":
-                Require(Session.PlaceTown(p),game.Message??"Town site unavailable.");
-                r.status=game.Message??"Town founded";return;
+                Require(!Session.IsGuest,"Only the host can place a city.");
+                r.status=Map.Towns.PlacePlannedCity(p,o.startingHouseholds,game.Seconds,Session.WaterCover);
+                if(o.startingHouseholds>0)Advance(0,0);
+                return;
             case "factory":case "plaza":case "grocery":case "tower":
                 var kind=action switch {"factory"=>IndustryKind.Factory,"plaza"=>IndustryKind.Plaza,
                     "grocery"=>IndustryKind.Grocery,_=>IndustryKind.OneWorldTradeCenter};
@@ -555,6 +573,7 @@ public sealed partial class CountyController : IDisposable
                     return;
                 }
                 Require(Session.BuildRoad(request,Session.IsGuest?null:path=>{
+                    if(path==null)return;
                     r.roadX=path.Road.End.X;r.roadY=path.Road.End.Z;r.roadId=path.Road.id;
                 }),game.Message??"Unsuitable road route.");
                 r.status=game.Message??"Road built";return;

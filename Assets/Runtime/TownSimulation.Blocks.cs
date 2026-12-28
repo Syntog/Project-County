@@ -26,6 +26,11 @@ namespace ProjectCounty.Foundation
             internal readonly List<(double time,string reason)> History=new();
             internal IEnumerator<byte> Survey;
             internal bool Ready;
+#if COUNTY_ROAD_PLANNER
+            internal float LabDensity;
+            internal int LabSales;
+            internal double LabSoldArea;
+#endif
             internal string Reason="Initial plan";
             internal int Revision;
 
@@ -48,7 +53,12 @@ namespace ProjectCounty.Foundation
                 tracing?.Dispose();tracing=null;tracedRevision=-1;Blocks.Clear();Network=new();
             };
             map.Farms.LandChanged+=area=>LandEdit(area,"Farm boundary");
+#if COUNTY_ROAD_PLANNER
+            map.Changed+=area=>{if(tracedRevision==map.Roads.Revision)LandEdit(area,"Land edited");};
+            map.Roads.Changed+=LabRoadChange;
+#else
             map.Changed+=area=>LandEdit(area,"Land edited");
+#endif
             // The area's first survey may have run before a settlement was
             // founded. The catalog is rebuilt by TerrainMap after this handler.
             Changed+=town=>{
@@ -65,7 +75,11 @@ namespace ProjectCounty.Foundation
                         // anyone else's fences. External placement requires a refit.
                         int i=b.Lots.FindIndex(l=>bounds.Contains(l.home.Point)&&Bounds(Paths(l.home.parcel.boundary)).Equals(bounds));
                         if(i>=0&&b.Ready){b.Lots.RemoveAt(i);b.Revision++;}
+#if COUNTY_ROAD_PLANNER
+                        else if((b.Survey!=null||b.Ready)&&Intersects(b.Face.Land,labSaleShape??Box(bounds)))b.Invalidate("Property changed");
+#else
                         else b.Invalidate("Property changed");
+#endif
                     }
             };
             void LandEdit(TerrainMap.SampleArea a,string reason)
@@ -86,6 +100,10 @@ namespace ProjectCounty.Foundation
                 tracing?.Dispose();
                 tracedRevision=map.Roads.Revision;
                 Network=new RoadBlocks();
+#if COUNTY_ROAD_PLANNER
+                if(Blocks.Count>0)Network.Prepare(Blocks,roadEdits);
+                roadEdits.Clear();
+#endif
                 tracing=Network.Trace(map.Roads).GetEnumerator();
             }
             if(tracing==null)return true;
@@ -94,6 +112,8 @@ namespace ProjectCounty.Foundation
             var previous=new Dictionary<uint,Block>();
             foreach(var b in Blocks)previous[b.Face.Key]=b;
             var fresh=new List<Block>();
+            var retained=new HashSet<Clipper2Lib.Paths64>();
+            foreach(var face in Network.Faces)retained.Add(face.Land);
             foreach(var f in Network.Faces)
             {
                 if(!previous.TryGetValue(f.Key,out var b))
@@ -101,13 +121,15 @@ namespace ProjectCounty.Foundation
                     b=new Block();
                     foreach(var parent in Blocks)
                     {
-                        if(!parent.Face.Box.Overlaps(f.Box)||!FarmPlotGeometry.Overlaps(parent.Face.Land,f.Land))continue;
+                        if(retained.Contains(parent.Face.Land)||!parent.Face.Box.Overlaps(f.Box)||!FarmPlotGeometry.Overlaps(parent.Face.Land,f.Land))continue;
                         b.History.AddRange(parent.History);b.Reason="Road split or merge";break;
                     }
                 }
                 b.Face=f;
                 fresh.Add(b);
             }
+            foreach(var b in Blocks)
+                if(b.Survey!=null&&!fresh.Contains(b))b.Survey.Dispose();
             Blocks.Clear();Blocks.AddRange(fresh);
             return true;
         }
@@ -115,10 +137,17 @@ namespace ProjectCounty.Foundation
         internal bool StepPlan(Block b,Func<MapPoint,bool> wet)
         {
             if(b.Ready)return true;
+#if COUNTY_ROAD_PLANNER
+            b.Survey??=(planningReleasedLots?PlanReleasedBlock(b,wet):PlanLots(b,wet)).GetEnumerator();
+#else
             b.Survey??=PlanLots(b,wet).GetEnumerator();
+#endif
             if(b.Survey.MoveNext())return false;
             b.Survey.Dispose();b.Survey=null;
             b.Ready=true;b.Revision++;
+#if COUNTY_ROAD_PLANNER
+            b.LabDensity=map.Jurisdictions.CityAt(b.Face.Box.Center)?.SettlementPhase(b.Face.Box.Center)??0;
+#endif
             b.History.Insert(0,(currentTime,b.Reason));
             if(b.History.Count>12)b.History.RemoveAt(12);
             return true;

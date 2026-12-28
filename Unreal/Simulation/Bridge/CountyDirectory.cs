@@ -134,8 +134,7 @@ public sealed partial class CountyController
                 values["sales"]=$"Jobs {local.Jobs:N0}   |   Sales ${local.MonthlySales:N0}/mo";
                 values["trade"]=$"Wages ${local.MonthlyPayroll:N0}/mo    Local {local.LocalGoods:N0}    Imports {local.ImportedGoods:N0}    Exports {local.ExportedGoods:N0}";
                 foreach(var town in Map.Towns.Towns.Values)
-                    rows.Add(new("area/"+town.Limits.Id,town.Name,town.Stage,town.Residents.ToString("N0"),
-                        town.Proposal is {Length:>0}&&Session.CanManageCity(town)?"!":""));
+                    rows.Add(new("area/"+town.Limits.Id,town.Name,town.Stage,town.Residents.ToString("N0")));
             }
             int size=seats?9:4;
             pages=Math.Max(1,(rows.Count+size-1)/size);
@@ -254,7 +253,7 @@ public sealed partial class CountyController
                 var town=Map.Towns.InArea(site.Id);
                 note=(site.IsCountySeat?"County seat   /   ":"")+(town?.Stage??"Surveyed site");
                 if(parent==null&&census.FoundingCounty(site) is {} county)note+="   /   "+county.Name;
-                if(town?.Proposal!=null&&Session.CanManageCity(town))note=(town.Deferred?"Deferred   /   ":"Review   /   ")+note;
+                if(town?.Proposal!=null&&Session.CanManageCity(town))note="Survey   /   "+note;
                 people=town?.Residents??(parent==null?Map.Towns.SurveyedResidents(site.Id):-1);
                 if(parent!=null&&town!=null)town.ResidentsByCounty.TryGetValue(parent.Id,out people);
             }
@@ -371,18 +370,21 @@ public sealed partial class CountyController
                 if(town!=null)
                 {
                     developed=true;
+                    stats["cityId"]=a.Id;
+                    stats["householdTarget"]=town.HouseholdTarget.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    stats["canSetTarget"]=Session.IsGuest?"0":"1";
                     var homes=new int[4];
                     foreach(var home in town.Homes)homes[(int)home.type]++;
                     homes[0]+=town.RuralHouseholds;
                     Fact($"Houses   {homes[0]:N0}      Duplexes   {homes[1]:N0}");
                     Fact($"Apartments   {homes[2]:N0}      Towers   {homes[3]:N0}");
-                    Fact($"Households   {town.HouseholdCount:N0}"+(town.EconomicGrowth?$"      Target   {town.HouseholdTarget:N0}":""));
+                    Fact($"Households   {town.HouseholdCount:N0}      Target   {town.HouseholdTarget:N0}");
                     Fact(Plural(town.Roads.Count,"road","roads")+"   /   "+Plural(town.PlannedStreets.Count,"planned street","planned streets"));
-                    Fact(town.Restricted?"Expansion restricted":town.Claimed?"Council review":"Automatic expansion");
-                    if(town.Proposal is {} proposal)Fact($"{(town.Deferred?"Deferred":"Pending")}   /   {Plural(proposal.Length,"parcel","parcels")}   /   {proposal.Sum(v=>v.Acres):N1} ac");
+                    Fact("City limits expand automatically");
+                    if(town.Proposal is {} proposal)Fact($"Optional survey   /   {Plural(proposal.Length,"parcel","parcels")}   /   {proposal.Sum(v=>v.Acres):N1} ac");
                     else if(!string.IsNullOrWhiteSpace(town.LastDecision.action))Fact(town.LastDecision.action);
                 }
-                else Fact("Use Found town in Cities to develop this site.");
+                else Fact("Use Place city in Cities to develop this site.");
                 foreach(var c in catalog.RelatedAreas(a).OrderByDescending(c=>c.Id==county?.Id).ThenBy(c=>c.Name))AreaRow(c,a);
                 break;
             }
@@ -479,7 +481,7 @@ public sealed partial class CountyController
                 break;
             default:throw new InvalidOperationException("Directory entry unavailable.");
         }
-        int size=compact?(query.Length>0?9:5):DirectoryRows;
+        int size=compact?(query.Length>0?9:5):developed?4:DirectoryRows;
         int pages=Math.Max(1,(rows.Count+size-1)/size);
         int page=Math.Clamp((int)o.value,0,pages-1);
         result.detail=JsonSerializer.Serialize(new {title,group,layer,column,tab,page,pages,developed,count=rows.Count,

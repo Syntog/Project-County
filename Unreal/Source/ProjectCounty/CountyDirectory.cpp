@@ -19,8 +19,15 @@ void FCountyDirectory::Receive(const FCountyFrame& Frame)
         Error=TEXT("Unable to read the directory. Select a tab to try again.");
         return;
     }
+    const FString PreviousCity=Stats.FindRef(TEXT("cityId"));
     Stats.Reset();
     for(const auto& Pair:Data->GetObjectField(TEXT("stats"))->Values)Stats.Add(Pair.Key,Pair.Value->AsString());
+    if(PreviousCity!=Stats.FindRef(TEXT("cityId")))
+    {
+        HouseholdGoal=Stats.FindRef(TEXT("householdTarget"));
+        bEditGoal=bApplyingGoal=bGoalFailed=false;
+        GoalStatus.Empty();
+    }
     Title=Data->GetStringField(TEXT("title"));
     Tab=Data->GetStringField(TEXT("tab"));
     Layer=Data->GetStringField(TEXT("layer"));
@@ -78,7 +85,7 @@ void ACountyHUD::DirectoryTools()
     if(!D.bOpen)return;
     auto* PC=GetOwningPlayerController();
     float MX=0,MY=0;
-    if(PC->GetMousePosition(MX,MY))Mouse=FVector2D(MX,MY)/Unit;
+    if(!bSignalTest&&PC->GetMousePosition(MX,MY))Mouse=FVector2D(MX,MY)/Unit;
     const bool Compact=D.bGovernment;
     if(!Compact)bOver=true;
     const auto Press=[PC](const FKey& Key){return PC->WasInputKeyJustPressed(Key);};
@@ -117,6 +124,7 @@ void ACountyHUD::DirectoryTools()
     auto Load=[&D](FCountyDirectory::FRoute Next)
     {
         D.Current=MoveTemp(Next);D.bTyping=false;D.bDirty=true;D.bVisitFirst=false;D.Refresh=0;
+        D.bEditGoal=false;D.Stats.Reset();
         D.Rows.Reset();D.Links.Reset();D.Facts.Reset();D.Error.Reset();D.Title.Reset();D.Width=0;
     };
     auto Visit=[&](FString Key)
@@ -134,6 +142,11 @@ void ACountyHUD::DirectoryTools()
         D.bDirty=true;D.bTyping=false;D.bVisitFirst=false;D.Refresh=0;
     };
     const bool Esc=Press(EKeys::Escape);
+    if(Esc&&D.bEditGoal)
+    {
+        D.HouseholdGoal=D.Stats.FindRef(TEXT("householdTarget"));D.bEditGoal=false;D.GoalStatus.Empty();
+        return;
+    }
     if(Esc&&D.bTyping)Clear();
     else if(Esc||(!D.bTyping&&!D.Title.IsEmpty()&&Press(EKeys::G))||
         (Compact?Segment(TEXT(""),TEXT("close"),SX+324,SY+2,28,29):Button(TEXT("Close"),X+W-99,Y+10,79,31)))
@@ -187,7 +200,8 @@ void ACountyHUD::DirectoryTools()
         D.bVisitFirst=false;
         if(!D.Rows.IsEmpty())Visit(D.Rows[0].Other.IsEmpty()?D.Rows[0].Key:D.Rows[0].Other);
     }
-    if(!D.bPending&&Elapsed>=D.Refresh&&(D.bDirty||(!D.bTyping&&Speed>0&&D.Error.IsEmpty()))&&
+    if(!D.bPending&&!D.bApplyingGoal&&Elapsed>=D.Refresh&&(D.bDirty||(!D.bTyping&&!D.bEditGoal&&
+        (Speed>0||!County.Network.IsEmpty())&&D.Error.IsEmpty()))&&
         Link.Pending!=TEXT("directory")&&Queue.Num()<10&&Link.Ready()&&
         !Queue.ContainsByPredicate([](const FCountyOrder& O){return O.Action==TEXT("directory");}))
     {
@@ -296,7 +310,7 @@ void ACountyHUD::DirectoryTools()
         }
         else if(D.Layer==TEXT("city"))
         {
-            if(Segment(D.bDeveloped?TEXT("City details"):TEXT("Surveyed site details"),TEXT("cities"),SL,Foot+4,D.bDeveloped?164:332,31))
+            if(Segment(D.bDeveloped?TEXT("Growth target"):TEXT("Surveyed site details"),TEXT("cities"),SL,Foot+4,D.bDeveloped?164:332,31))
             {
                 D.bGovernment=false;D.bDirty=true;D.Refresh=0;Route.Page=0;
             }
@@ -380,6 +394,35 @@ void ACountyHUD::DirectoryTools()
         }
     }
     if(!D.Count&&Ready)Label(Route.Query.IsEmpty()?TEXT("No entries here yet."):TEXT("No matches. Try a shorter name."),R,Y+201,15,Muted);
+    if(D.Layer==TEXT("city")&&D.bDeveloped&&D.Stats.Contains(TEXT("cityId")))
+    {
+        const float Top=Y+376;
+        Box(R,Top,Right,1,Line);
+        Label(TEXT("HOUSEHOLD TARGET"),R,Top+12,13,Accent,Right,true);
+        const FString Current=D.Stats.FindRef(TEXT("householdTarget"));
+        Label(TEXT("Current target   ")+Current,R+Right-186,Top+12,13,White,186);
+        if(D.Stats.FindRef(TEXT("canSetTarget"))==TEXT("1"))
+        {
+            const FString PriorGoal=D.HouseholdGoal;
+            const bool Enter=D.bEditGoal&&Press(EKeys::Enter);
+            HouseholdField(D.HouseholdGoal,D.bEditGoal,D.bReplaceGoal,R,Top+37,Right-127);
+            if(PriorGoal!=D.HouseholdGoal)D.GoalStatus.Reset();
+            const bool Valid=!D.HouseholdGoal.IsEmpty();
+            const bool CanApply=Ready&&Valid&&!D.bApplyingGoal&&Queue.Num()<10&&Link.Ready();
+            if((Button(D.bApplyingGoal?TEXT("Applying..."):TEXT("Set target"),R+Right-118,Top+37,118,30,CanApply)||Enter)&&CanApply)
+            {
+                Action(TEXT("households"),D.Stats.FindRef(TEXT("cityId")),FCString::Atoi(*D.HouseholdGoal));
+                D.bApplyingGoal=true;D.bEditGoal=false;D.GoalStatus.Reset();
+            }
+            if(!D.GoalStatus.IsEmpty())
+            {
+                if(D.bGoalFailed)Box(R,Top+78,3,34,Accent);
+                Paragraph(D.GoalStatus,R+8,Top+81,Right-8,2,14);
+            }
+            else Label(TEXT("Enter 0 to 99,999. Lower targets keep existing homes."),R,Top+81,14,Muted,Right);
+        }
+        else Label(TEXT("Only the host can change this city's target."),R,Top+49,15,Muted,Right);
+    }
     const bool Wheel=Hover(R,Y+155,Right,345);
     int32 Next=Route.Page;
     if(Button(TEXT("Previous"),R,Y+510,115,36)||(Wheel&&Press(EKeys::MouseScrollUp))||Press(EKeys::PageUp))--Next;

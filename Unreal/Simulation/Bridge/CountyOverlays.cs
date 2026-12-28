@@ -17,7 +17,7 @@ public sealed partial class CountyController
     static bool KeepsTerrain(string mode,string[] layers)
     {
         if(mode is not ("" or "pressure" or "neighborhoods" or "subdivisions" or "arterials" or
-            "widening" or "streets" or "roadnet" or "structures" or "parcels" or "fertility" or "phases") &&
+            "widening" or "streets" or "roadnet" or "structures" or "parcels" or "fertility" or "phases" or "ownership") &&
             !Enum.TryParse<LandUse>(mode.Split('-')[0],true,out _))return false;
         return !layers.Any(k=>k is "depth" or "shoreline");
     }
@@ -29,6 +29,7 @@ public sealed partial class CountyController
         state.structureOverlay=keys.Contains("structures");
         state.streetPlanOverlay=keys.Contains("streets");
         state.farmOverlay=keys.Contains("parcels");
+        state.ownershipOverlay=keys.Contains("ownership");
         state.boundaries=keys.Contains("counties");
         state.stateLines=keys.Contains("states");
         state.settlementLines=keys.Contains("cities");
@@ -55,6 +56,7 @@ public sealed partial class CountyController
         if(state.structureOverlay)keys.Add("structures");
         if(state.streetPlanOverlay)keys.Add("streets");
         if(state.farmOverlay)keys.Add("parcels");
+        if(state.ownershipOverlay)keys.Add("ownership");
         if(state.boundaries)keys.Add("counties");
         if(state.stateLines)keys.Add("states");
         if(state.settlementLines)keys.Add("cities");
@@ -132,6 +134,7 @@ public sealed partial class CountyController
         }
         if(mode.Length>0)return;
         string focus=keys[^1];
+        if(focus=="ownership")reports[focus]=OwnershipReport(point,s.span);
         if(focus is "roadnet" or "structures" or "depth" or "shoreline" or "phases")
             reports[focus]=DiagnosticReport(s,view,point,focus);
         if(focus is "streets" or "localplans")
@@ -173,19 +176,23 @@ public sealed partial class CountyController
         s.colors=layerColors=pixels;
     }
 
-    (float[] ground,float[] level,int[] survey,bool soil,bool phases,int revision) analysisKey;
+    (float[] ground,float[] level,int[] survey,bool soil,bool phases,int revision,
+        (int turn,int registry,int population,int roads,int fields)? titles) analysisKey;
     int[] analysisColors;
     static readonly int[] PhaseRamp=[0xdd304f,0xff8126,0xffdb41,0xa1e571,0x25ce68];
 
     // Store the overlay separately so that even the transparent area outside
     // a town keeps its original surface, vegetation, normals and shadows.
-    void AnalysisTile(Snapshot s,Window view,bool soil,bool phases)
+    void AnalysisTile(Snapshot s,Window view,bool soil,bool phases,bool ownership)
     {
-        if(!soil&&!phases)return;
-        var key=(heights,water,s.analysis,soil,phases,phases?Map.Towns.PhaseRevision:0);
+        ownership&=s.span<=OwnershipSpan;
+        if(!soil&&!phases&&!ownership)return;
+        (int,int,int,int,int)? titles=ownership?(Map.Towns.countyTurn,Map.Towns.OwnershipRevision,s.population,
+            Map.Roads.Revision,Map.Farms.Farms.Values.Sum(f=>f.Fields.Count)):null;
+        var key=(heights,water,s.analysis,soil,phases,phases?Map.Towns.PhaseRevision:0,titles);
         if(key==analysisKey){s.analysis=analysisColors;return;}
         int n=s.grid;
-        int side=phases?1009:tileLab!=null&&soil?(s.span>=8192?1009:505):n;
+        int side=phases||ownership?1009:tileLab!=null&&soil?(s.span>=8192?1009:505):n;
         double pitch=s.span/(side-1),scale=(n-1.0)/(side-1);
         var pixels=new int[side*side];
         int Index(int i,int j)=>(int)Math.Round(j*scale)*n+(int)Math.Round(i*scale);
@@ -232,6 +239,7 @@ public sealed partial class CountyController
             }
             if(workers==1)Rows(0);else Parallel.For(0,workers,Rows);
         }
+        if(ownership)OwnershipTile(view,pixels,side,pitch,Index);
         if(phases)
         foreach(var city in Map.Jurisdictions.Areas)
         {
@@ -274,7 +282,9 @@ public sealed partial class CountyController
                     var p=new MapPoint(view.West+i*pitch,view.South+j*pitch);
                     float t=Math.Clamp(city.SettlementPhase(p),0,1)*4;
                     int k=Math.Min(3,(int)t);
-                    pixels[j*side+i]=(opacity<<24)|Blend(PhaseRamp[k],PhaseRamp[k+1],t-k);
+                    int color=Blend(PhaseRamp[k],PhaseRamp[k+1],t-k);
+                    if(ownership)color=Blend(color,pixels[j*side+i],.4);
+                    pixels[j*side+i]=(opacity<<24)|color;
                 }
             }
             if((x1-x0)*(y1-y0)>4096)Parallel.For(y0,y1+1,Paint);
@@ -312,7 +322,11 @@ public sealed partial class CountyController
             if(town.Development is not {} city)continue;
             foreach(var district in city.districts)
             foreach(var line in district.streets)
-                Route(line,line.type==RoadType.Collector?0x63e1ee:0xffd44f,true,width);
+            {
+                if(line.builtId>0&&!Map.Roads.Roads.ContainsKey(line.builtId))continue;
+                bool complete=line.builtId>0;
+                Route(line,complete?0x5aee9d:line.type==RoadType.Collector?0x63e1ee:0xffd44f,!complete,width);
+            }
             foreach(var project in city.subdivisions)
             {
                 if(project.stage==SubdivisionStage.Deferred)continue;
@@ -387,8 +401,7 @@ public sealed partial class CountyController
         }
     }
 
-    // A paused Unreal view can be drawn from one snapshot indefinitely. Finish
-    // the visible surveys before sending it, then reuse them until invalidated.
+    // Paused views need a complete preview without advancing a live planner.
     readonly Dictionary<TownSimulation.Block,BlockDisplay> planningDisplays=new();
     readonly Dictionary<RoadBlocks.Face,BlockDisplay.Shape> planningFaces=new();
     RoadBlocks planningNetwork;
@@ -425,7 +438,6 @@ public sealed partial class CountyController
             var face=block.Face;
             bool selected=face.Contains(pin);
             if(selected)note=$"Block {face.Key:X8} | {face.Area:N2} ac";
-            if(detail&&!block.Ready)while(!sim.StepPlan(block,Session.WaterCover)){}
             if(identity||history)
             {
                 // The tracer avoids reusing a neighboring block's tint. A
@@ -442,11 +454,19 @@ public sealed partial class CountyController
             if(!planningDisplays.TryGetValue(block,out var d)||d.Revision!=block.Revision)
             {
                 d=new BlockDisplay(block);
-                foreach(var _ in d.Build(Map,block)){}
+                var survey=block;
+                // The live block can have a suspended survey owned by another
+                // settlement. Preview a detached face while its crew is busy.
+                if(!block.Ready)
+                {
+                    survey=new TownSimulation.Block{Face=face};
+                    while(!sim.StepPlan(survey,Session.WaterCover)){}
+                }
+                foreach(var _ in d.Build(Map,survey)){}
                 planningDisplays[block]=d;
                 planningFaces[face]=d.Land;
             }
-            if(selected)note+=$" | {d.Built} built | {block.Lots.Count} planned | {d.Used:N1} ac used | "+
+            if(selected)note+=$" | {d.Built} built | {d.Lots.Count(l=>l.Proposed)} planned | {d.Used:N1} ac used | "+
                 $"{d.Available:N1} ac free | {d.Missing} missing access | {d.Issues} invalid";
             if(use){Fill(d.Farmed,good,3);Fill(d.Free,gold,3);}
             foreach(var gap in d.Isolated)

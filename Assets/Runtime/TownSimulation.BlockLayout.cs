@@ -132,7 +132,12 @@ namespace ProjectCounty.Foundation
             var shape=Paths(home.parcel.boundary);
             if(!layout.Face.Contains(home.Point)||!HasWorkingWidth(shape,4)||
                 Acres(Clipper.Difference(shape,layout.Face.Land,FillRule.NonZero))>.0001||
-                !ParcelBoundaryClear(shape)||Intersects(shape,layout.Neighbors(Bounds(shape)))||
+#if COUNTY_ROAD_PLANNER
+                (layout.Trial==null&&!ParcelBoundaryClear(shape))||
+#else
+                !ParcelBoundaryClear(shape)||
+#endif
+                Intersects(shape,layout.Neighbors(Bounds(shape)))||
                 (map.IsProcedural||layout.Trial!=null)&&!ValidatePrepared(site,home,wet)||
                 layout.Trial!=null&&!ClearLabApproach(site,home,shape,wet))return false;
             layout.Lots.Add((site,home));

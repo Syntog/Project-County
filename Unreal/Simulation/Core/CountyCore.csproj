@@ -4,7 +4,7 @@
     <OutputType>Library</OutputType>
     <OutputType Condition="'$(CheckCore)' == 'true'">Exe</OutputType>
     <ImplicitUsings>disable</ImplicitUsings>
-    <DefineConstants>$(DefineConstants);COUNTY_UNREAL</DefineConstants>
+    <DefineConstants>$(DefineConstants);COUNTY_UNREAL;COUNTY_ROAD_PLANNER</DefineConstants>
     <Nullable>disable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NuGetAudit>false</NuGetAudit>
@@ -17,6 +17,7 @@
       <HintPath>$(GameAssets)/Plugins/Clipper2/Clipper2Lib.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <Compile Include="../RoadLab/*.cs" />
     <Compile Include="*.cs" Exclude="CheckCore.cs" />
     <Compile Include="CheckCore.cs" Condition="'$(CheckCore)' == 'true'" />
     <Compile Include="../Bridge/**/*.cs" Exclude="../Bridge/**/obj/**;../Bridge/**/bin/**" Condition="'$(EnableBridge)' == 'true'" />

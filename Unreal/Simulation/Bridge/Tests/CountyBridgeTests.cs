@@ -8,6 +8,7 @@ using ProjectCounty.Foundation;
 // From Simulation/Bridge run dotnet run -c Release --project Tests/CountyBridgeTests.csproj
 // -- --landscapes includes all generation presets. --loopback explicitly exercises LAN play.
 // -- --tl8 runs only the PCW21 field, preview and play checks across all eight regions.
+// -- --households exercises starting counts and independent settlement targets.
 var root=Directory.CreateTempSubdirectory("CountyBridge-");
 UnityEngine.Application.UseLoopbackProfile(Path.Combine(root.FullName,"TestProfile"));
 try
@@ -26,9 +27,24 @@ try
         return r;
     }
 
+    if(args.Contains("--ownership"))
+    {
+        OwnershipChecks.Run(root,order=>Send(order));
+        return;
+    }
     if(args.Contains("--tl8"))
     {
         TerrainLabChecks.Run(order=>Send(order));
+        return;
+    }
+    if(args.Contains("--cityscale"))
+    {
+        HouseholdChecks.Scale(root,order=>Send(order));
+        return;
+    }
+    if(args.Contains("--households"))
+    {
+        HouseholdChecks.Run((order,accepted)=>Send(order,accepted));
         return;
     }
 
@@ -85,7 +101,7 @@ try
     Snapshot City(string decision,string vertices="",int mask=0,bool accepted=true)=>
         Send(new(){action="municipal",kind=decision,x=x,y=y,name=vertices,value=mask},accepted);
     City("Claim");
-    Require(City("Request").detail.Contains("Pending"),"Annexation proposal");
+    Require(City("Request").detail.Contains("Automatic expansion | Optional survey"),"Annexation proposal");
     Require(Send(new(){action="view",overlay="county"}).shapes.Any(s=>s.type=="field"&&s.color==0x66bfd0),
         "Highlight pending annexation in the county overlay");
     Require(!Send(new(){action="view"}).shapes.Any(s=>s.type=="field"),"Hide proposal outside county mode");
@@ -303,6 +319,18 @@ try
             throw new TimeoutException("Guest did not synchronize");
         }
         WaitUntil((h,g)=>g.network.Contains("Connected to host")&&g.roads==host.roads&&g.jobs==host.jobs);
+        var sharedCity=new Order{action="directory",kind="town",x=x,y=y};
+        string CityStat(Snapshot frame,string property)
+        {
+            using var result=JsonDocument.Parse(frame.detail);
+            return result.RootElement.GetProperty("stats").GetProperty(property).GetString();
+        }
+        var editGoal=new Order{action="households",kind=CityStat(Send(sharedCity),"cityId"),value=143};
+        Require(CityStat(Guest(sharedCity),"canSetTarget")=="0","Guest target controls must be read-only.");
+        Guest(editGoal,false);
+        Guest(new(){action="town",x=x,y=y,startingHouseholds=25},false);
+        Send(editGoal);
+        WaitUntil((h,g)=>CityStat(Guest(sharedCity),"householdTarget")=="143");
         Guest(new(){action="save"},false);
         Send(new(){action="heightmap"},false);
         Guest(new(){action="heightmap"},false);

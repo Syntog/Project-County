@@ -11,6 +11,9 @@
 .EXAMPLE
     .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -OverlayViews
     Inspect planning, boundary and survey overlays in a generated settlement.
+.EXAMPLE
+    .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -Signal -Placement
+    Change a city target, then place cities with zero and 31 starting households.
 #>
 [CmdletBinding()]
 param(
@@ -20,6 +23,7 @@ param(
     [switch]$SkipTour,
     [switch]$Workshop,
     [switch]$Signal,
+    [switch]$Placement,
     [switch]$Roads,
     [switch]$Settlements,
     [switch]$Partition,
@@ -33,7 +37,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$LabViews -and !$OverlayViews -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$LabViews -and !$OverlayViews -and !$Partition -and !$Signal -and !$Placement -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -58,7 +62,12 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Signal'){
         $mode='-CountySignalTest'
         $result='signal.txt'
-        $captures=@('Title','Dashboard','Roads','TerrainTray','Water','Cities','Farms','Measure','Overlays','Saves','Directory','Menu','Setup','GovernmentPanel','CityPanel','Network','Quality','ReportOptions')
+        $captures=@('Title','Dashboard','Roads','TerrainTray','Water','Cities','Farms','Measure','Overlays','Saves','Directory','Menu','Setup','GovernmentPanel','CityPanel','Network','Quality','ReportOptions','HouseholdTarget')
+    }
+    if($name -eq 'Placement'){
+        $mode='-CountySignalTest'
+        $result='placement.txt'
+        $captures=@('CityPlacement','CityPlaced')
     }
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'
@@ -105,6 +114,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     $options=@($mode,'-unattended','-nosound','-nosplash','-windowed','-ResX=1600','-ResY=900',
         '-ForceRes','-RenderOffscreen','-d3d12',('-UserDir="{0}"' -f $test))
     if($name -in 'LabViews','OverlayViews'){$options+="-County$name"}
+    if($name -eq 'Placement'){$options+='-CountyPlacementTest'}
     if($name -eq 'Import-1' -and $UnityCapture){
         # Restrict reads to two known entries. Never extract paths supplied by the archive.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -155,7 +165,9 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             if($change -lt 120){throw 'Pavement normal map had no visible effect.'}
         } finally {$regular.Dispose();$neutral.Dispose()}
     }
-    if($status -notmatch '^PASS roads=\d+ farms=\d+ (shapes|residents)=\d+$'){throw "Unexpected test result $status"}
+    if($name -eq 'Placement'){
+        if($status -ne 'PASS towns=2 households=31 speed=0 seconds=0'){throw "Unexpected placement result $status"}
+    } elseif($status -notmatch '^PASS roads=\d+ farms=\d+ (shapes|residents)=\d+$'){throw "Unexpected test result $status"}
     if($source) {
         foreach($file in $fixture,$item.FullName) {
             if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash){throw 'The Unity source changed during this test.'}
@@ -273,6 +285,7 @@ try {
     if(!$SkipTour){Invoke-CountyScenario 'Tour' ''}
     if($Roads){Invoke-CountyScenario 'Roads' ''}
     if($Signal){Invoke-CountyScenario 'Signal' ''}
+    if($Placement){Invoke-CountyScenario 'Placement' ''}
     if($Settlements){Invoke-CountyScenario 'Settlements' ''}
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}

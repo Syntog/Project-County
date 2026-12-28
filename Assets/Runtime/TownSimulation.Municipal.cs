@@ -20,6 +20,8 @@ namespace ProjectCounty.Foundation
     [Serializable] public sealed class MunicipalRecord
     {
         public string owner;
+        public bool manualDemand;
+        public int targetHouseholds;
         public int revision,pressure,capacity,frontier;
         public bool restricted,deferred,awaitingDevelopment;
         public FarmVertex[] outline;
@@ -375,7 +377,7 @@ namespace ProjectCounty.Foundation
             {
                 if(town.Claimed)return false;
                 state.owner=player;
-                status=town.Name+" now needs your approval to expand.";
+                status=town.Name+" claimed. Boundaries still follow development automatically.";
             }
             else
             {
@@ -442,6 +444,7 @@ namespace ProjectCounty.Foundation
             if(expanded&&!ContainsPrevious(town.Limits,record.outline))
                 throw new ArgumentException("A municipal update removed territory.");
             town.policy=record;
+            if(record.manualDemand)town.HouseholdTarget=record.targetHouseholds;
             if(expanded)Expand(town,record.outline);
             MunicipalityChanged?.Invoke(town);
 
@@ -457,7 +460,7 @@ namespace ProjectCounty.Foundation
         {
             if(record==null)return true;
             bool pending=record.parcels is {Length:>0};
-            if(record.revision<0||record.revision==int.MaxValue||record.owner?.Length>80||
+            if(record.targetHouseholds is <0 or >99999||record.revision<0||record.revision==int.MaxValue||record.owner?.Length>80||
                 record.pressure is <-9 or >2||record.frontier<0||record.capacity<0||record.parcels?.Length>6||
                 record.access is {Length:>1}||!ValidPlan(record.access,extent)||
                 (pending||record.restricted)&&string.IsNullOrEmpty(record.owner)||

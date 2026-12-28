@@ -10,6 +10,8 @@ namespace ProjectCounty.Foundation
     [Serializable]
     public sealed class TownParcel
     {
+        internal uint? LabBlock;
+        public int LabTract,LabBuilt;
         public string template;
         public FarmRing[] boundary;
         public int roadId,stories;
@@ -58,6 +60,7 @@ namespace ProjectCounty.Foundation
             internal readonly byte SurfaceVariant;
             internal readonly TownHome Home;
             internal readonly RuralProperty Rural;
+            internal bool LabIndexed;
             internal Claim(TownHome home,RuralProperty rural=null)
             {
                 Rural=rural;
@@ -872,7 +875,7 @@ namespace ProjectCounty.Foundation
         // private section against reservations, and the full driveway against
         // slope and water at the actual paved edge in DryHome and GarageAccess.
         static MapPoint DriveEdge(LotSite site,RoadNetwork.Station entry)=>
-            entry.Offset(site.Side*(site.Road.LandHalfWidth+.03f));
+            entry.Offset(site.Side*(site.Road.LandHalfWidth+1.06f));
 
         internal bool OwnsPoint(MapPoint edge)
         {
@@ -1362,7 +1365,7 @@ namespace ProjectCounty.Foundation
             if(OverlapWithClaim(shape,bounds,projected:acquisition==null?null:blockers))
             {reason="Parcel overlaps an adjacent title";return false;}
             foreach(var road in map.Roads.PathsNear(bounds.Center,Math.Max(bounds.Width,bounds.Height)*.5+35))
-                if(Intersects(shape,FarmPlotGeometry.Road(road))){reason="Parcel overlaps pavement";return false;}
+                if(bounds.Overlaps(road.LabCorridorBounds)&&Intersects(shape,FarmPlotGeometry.Road(road))){reason="Parcel overlaps pavement";return false;}
             reason=null;
             return true;
         }
@@ -1406,6 +1409,7 @@ namespace ProjectCounty.Foundation
 
         void IndexClaim(Claim claim,bool notify)
         {
+            claim.LabIndexed=true;
             IndexClaim(parcelIndex,claim);
             if(notify&&claim.Boundary is {Length:>0})ParcelSurfaceChanged?.Invoke(claim.Bounds);
         }
@@ -1430,6 +1434,7 @@ namespace ProjectCounty.Foundation
 
         void UnindexClaim(Claim claim)
         {
+            claim.LabIndexed=false;
             foreach(long key in ClaimKeys(claim.Bounds))
             {
                 var entries=parcelIndex[key];
@@ -1452,7 +1457,7 @@ namespace ProjectCounty.Foundation
                 parcel.ranchId==0&&parcel.roadId==0&&string.IsNullOrEmpty(parcel.template);
             if((parcel.template==TowerTemplate)!=tower||(tower?parcel.stories!=TowerFloors:parcel.stories is <1 or >4))return false;
             if(parcel.template==null||parcel.template.Length>32||parcel.roadId<=0||
-                !ValidPoint(parcel.Access,extent)||!(parcel.frontage>=5&&parcel.frontage<=400)||
+                !ValidPoint(parcel.Access,extent)||!(parcel.frontage>=5&&parcel.frontage<=(parcel.template=="rural_home"?650:400))||
                 !(parcel.buildingWidth>=1&&parcel.buildingWidth<=200)||!(parcel.buildingDepth>=1&&parcel.buildingDepth<=200)||
                 parcel.boundary.Length>12)return false;
             if(parcel.ranchId!=0)
@@ -1464,7 +1469,7 @@ namespace ProjectCounty.Foundation
             }
             foreach(var ring in parcel.boundary)
             {
-                if(ring?.points==null||ring.points.Length is <3 or >260)return false;
+                if(ring?.points==null||ring.points.Length<3||ring.points.Length>(parcel.template=="rural_home"?4096:260))return false;
                 foreach(var p in ring.points)if(!ValidPoint(p.Point,extent))return false;
             }
             return true;

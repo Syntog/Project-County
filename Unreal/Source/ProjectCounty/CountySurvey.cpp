@@ -139,7 +139,7 @@ void ACountyHUD::SurveyTools()
         if(Page!=S.Page&&Page>=0&&Page<S.Pages&&S.Request.IsEmpty()){S.Page=Page;S.Refresh=0;}
     };
     const bool Farms=bTray&&Tray==4,Cities=bTray&&Tray==3;
-    if(S.bClosed&&(Farms||Cities))return;
+    if(S.bClosed&&(Farms||Cities)&&Tool!=TEXT("town"))return;
     if(!S.Error.IsEmpty()){Message=S.Error;S.Error.Reset();bFail=true;ShowUntil=Elapsed+3;}
     if(SurveyPin.IsSet()&&!Cities)
     {
@@ -163,6 +163,26 @@ void ACountyHUD::SurveyTools()
     }
     if(Cities)
     {
+        if(Tool==TEXT("town"))
+        {
+            const bool Guest=County.Network.StartsWith(TEXT("Guest"));
+            const float Height=Guest?70.f:153.f;
+            FrameBox(X,Y,300,Height);
+            bOver|=Hover(X,Y,300,Height);
+            if(Segment(TEXT(""),TEXT("close"),X+266,Y+4,28,27)){ChooseTray(-1);return;}
+            Label(TEXT("STARTING HOUSEHOLDS"),L,Y+12,13,Gold,235,true);
+            if(Guest){Label(TEXT("Only the host can place a city."),L,Y+40,14,Quiet,276);return;}
+            HouseholdField(StartingHomes,bEditingHomes,bReplaceHomes,L,Y+38,276);
+            const int32 Count=FCString::Atoi(*StartingHomes);
+            const bool Valid=!StartingHomes.IsEmpty()&&Count<=10000;
+            Label(TEXT("Enter 0 to 10,000 or choose a preset."),L,Y+79,13,Valid?Quiet:Warm,276);
+            if(Valid)
+            {
+                Label(Count?TEXT("Build homes and pause after placement."):TEXT("Start with road access only."),L,Y+102,13,Paper,276);
+                Label(TEXT("Click dry ground to place this city."),L,Y+126,13,Mint,276);
+            }
+            return;
+        }
         const bool DirectoryTool=Tool==TEXT("inspect");
         if(!DirectoryTool&&S.bSeats){S.bSeats=false;S.Page=0;}
         const FString Kind=S.bSeats?TEXT("seats"):TEXT("cities");
@@ -209,8 +229,7 @@ void ACountyHUD::SurveyTools()
         {
             Icon(TEXT("cities"),L+123,Top+3,30,Quiet);
             Center(TEXT("No developed settlements yet"),L,Top+40,276,15,Paper,true);
-            Center(TEXT("Factories can start settlements"),L,Top+65,276,13,Quiet);
-            if(!Speed)Center(TEXT("Resume the simulation to start growth."),L,Top+87,276,13,Warm);
+            Center(TEXT("Choose Place city to start a settlement."),L,Top+65,276,13,Quiet);
         }
         for(int32 I=0;I<S.Rows.Num();++I)
         {
@@ -578,11 +597,11 @@ void ACountyHUD::SurveyTools()
     {
         const TCHAR* Hint=TEXT("Click the map to pin an address and see the responsible authorities.");
         if(Overlay==TEXT("pressure"))Hint=TEXT("Lots needed by district. Blue covers demand, green needs 1-3, gold 4-8 and red 9 or more.");
-        if(Overlay==TEXT("neighborhoods"))Hint=TEXT("Colors separate districts. Click one to compare jobs and housing demand.");
+        if(Overlay==TEXT("neighborhoods"))Hint=TEXT("Colors separate districts. Click one to see households, streets and vacant lots.");
         if(Overlay==TEXT("subdivisions"))Hint=TEXT("Purple is planned, blue approved, gold building, green open and teal filled. Zoom in for individual lots.");
         if(Overlay==TEXT("streets"))Hint=TEXT("Click a subdivision to inspect its street plan and lots.");
         if(Overlay==TEXT("arterials"))Hint=TEXT("Red arterials, cyan collectors. Dashed routes are planned. Click a route to inspect its stage.");
-        if(Overlay==TEXT("widening"))Hint=TEXT("Blue shows future road width. Gold marks reserved routes and white marks established ones.");
+        if(Overlay==TEXT("widening"))Hint=TEXT("Blue roads are within capacity. Gold marks traffic concerns and white marks added width.");
         if(Overlay==TEXT("rural"))Hint=TEXT("Totals cover land outside incorporated towns in the selected county. Gray marks incorporated areas.");
         if(Overlay==TEXT("state"))Hint=TEXT("State boundaries follow county lines on generated maps.");
         if(Overlay==TEXT("nation"))Hint=TEXT("National totals include every county and homes beyond county limits.");

@@ -46,6 +46,7 @@ namespace CountyOverlayUI
         {2,TEXT("counties"),TEXT("County lines"),TEXT("Pick a county to inspect its seat and population."),{{0xfccc7a,TEXT("County border")}}},
         {2,TEXT("states"),TEXT("States"),TEXT("State lines follow county borders on generated maps."),{{0xa3e2ff,TEXT("State border")}}},
         {2,TEXT("cities"),TEXT("Settlements"),TEXT("Select a settlement to see its founding county."),{{0x8cfadb,TEXT("Town limits")}}},
+        {2,TEXT("ownership"),TEXT("Land ownership"),TEXT("Zoom in for titles. Bright colors show owners, gray shows unclaimed land.")},
         {3,TEXT("phases"),TEXT("City phases"),TEXT("Target lot sizes change from the center to the fringe."),
             {{0xdd304f,TEXT("Center   0.2-1 ac")},{0xe9a02f,TEXT("Suburban   1-2 ac")},
              {0xa1e571,TEXT("Edge   4-6 ac")},{0x25ce68,TEXT("Fringe   8-12 ac")}}},
@@ -77,7 +78,7 @@ namespace CountyOverlayUI
         {7,TEXT("neighborhoods"),TEXT("Neighborhoods"),TEXT("Colors repeat every six districts."),
             {{0x4bd4d4,TEXT("N1")},{0xfdbe5e,TEXT("N2")},{0xaa9dff,TEXT("N3")},
              {0x8ed76d,TEXT("N4")},{0xf897b6,TEXT("N5")},{0x69affb,TEXT("N6")}}},
-        {7,TEXT("subdivisions"),TEXT("Subdivisions"),TEXT("Zoom to 3.2 km for individual building lots."),
+        {7,TEXT("subdivisions"),TEXT("Subdivisions"),TEXT("Zoom to 3.2 km to see occupied lots."),
             {{0xb9a1ff,TEXT("Planned")},{0x4daeff,TEXT("Approved")},{0xffc34b,TEXT("Building")},
              {0x5aee9d,TEXT("Vacant")},{0x3bbcbc,TEXT("Occupied")},{0xff7676,TEXT("Unavailable")}}},
         {7,TEXT("localplans"),TEXT("Neighborhood street plans"),TEXT("Solid streets are complete. Zoom to 25 km or closer."),
@@ -85,8 +86,8 @@ namespace CountyOverlayUI
              {0x4daeff,TEXT("Approved")},{0xffc34b,TEXT("Building")},{0x5aee9d,TEXT("Open")}}},
         {7,TEXT("pressure"),TEXT("Development pressure"),TEXT("Additional homes needed in each district."),
             {{0x68a8d4,TEXT("Covered")},{0x6bd7ac,TEXT("1-3 homes")},{0xffc95e,TEXT("4-8 homes")},{0xff6c53,TEXT("9 or more")}}},
-        {7,TEXT("widening"),TEXT("Future widening"),TEXT("Reserved space includes both road verges."),
-            {{0x336e93,TEXT("Future width")},{0xffc34b,TEXT("Reserved")},{0xf4eee0,TEXT("Established")}}}
+        {7,TEXT("widening"),TEXT("Traffic and widening"),TEXT("Point to a road to compare daily trips and capacity."),
+            {{0x336e93,TEXT("Within capacity")},{0xffc34b,TEXT("Under review")},{0xf4eee0,TEXT("Added width")}}}
     };
 
     FLinearColor Swatch(int32 RGB)

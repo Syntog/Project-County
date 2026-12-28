@@ -210,7 +210,7 @@ void ACountyHUD::CouncilTools()
     bOver|=Hover(X,Y,W+24,H);
     if(C.TownId&&C.Error.IsEmpty())CouncilMap();
     FrameBox(X,Y,W+24,H);
-    Label(Review?TEXT("ANNEXATION REVIEW"):Expand?TEXT("EXPAND CITY"):TEXT("CITY COUNCIL"),L,Y+10,13,Accent,255,true);
+    Label(Review?TEXT("OPTIONAL LAND SURVEY"):Expand?TEXT("EXPAND CITY"):TEXT("CITY COUNCIL"),L,Y+10,13,Accent,255,true);
     if(Segment(TEXT(""),TEXT("close"),R-20,Y+3,28,27)){ChooseTray(-1);return;}
     if(!C.Error.IsEmpty())
     {
@@ -264,7 +264,7 @@ void ACountyHUD::CouncilTools()
         Label(FString::Printf(TEXT("CORNERS   %d / 64"),C.Boundary.Num()),L,Y+159,12,Accent,140,true);
         Right(C.Boundary.Num()<3?TEXT("Place at least three"):TEXT("Closes automatically"),158,Quiet);
         const FString Hint=!C.SketchError.IsEmpty()?C.SketchError:
-            C.Added>0?(Count?TEXT("Gold marks the added land. Applying replaces the pending request."):
+            C.Added>0?(Count?TEXT("Gold marks the added land. Applying replaces the current survey."):
                 TEXT("Gold marks the land that will join the city.")):
                 TEXT("Outline the new land. Overlap the white city boundary or share an edge.");
         Paragraph(Hint,L,Y+188,W,3,13);
@@ -340,20 +340,18 @@ void ACountyHUD::CouncilTools()
     Metric(96,*C.Stage,FString::Printf(TEXT("%d residents"),C.Residents));
     Box(L,Y+122,W,1,Edge);
     Label(TEXT("CITY LIMITS"),L,Y+133,12,Accent,127,true);
-    Right(!C.bClaimed?TEXT("Autonomous"):C.bRestricted?TEXT("Restricted"):
+    Right(!C.bClaimed?TEXT("Autonomous"):C.bRestricted?TEXT("Surveys off"):
         C.bManage?TEXT("Claimed by you"):TEXT("Claimed"),132,Paper);
-    Paragraph(!C.bManage?TEXT("Another player controls expansion."):
-        !C.bClaimed?TEXT("The city can annex land as it grows."):
-        C.bRestricted?TEXT("Growth continues inside the current limits."):
-        C.bDeferred?TEXT("A deferred request is ready for review."):
-        Count?TEXT("The city is waiting for your decision."):TEXT("Expansion requires your approval."),L,Y+159,W,2,13);
+    Paragraph(Count?TEXT("A manual survey is ready. City limits still expand automatically."):
+        C.bClaimed?TEXT("City limits expand automatically. Manual land surveys are optional."):
+        TEXT("City limits expand automatically. Claim the city to review optional land surveys."),L,Y+159,W,2,13);
     if(C.bManage&&Ready)
     {
         if(Button(C.bClaimed?TEXT("Release city"):TEXT("Claim city"),L,Y+198,155,32,!C.bClaimed))
             Decide(C.bClaimed?TEXT("Release"):TEXT("Claim"));
         if(C.bClaimed)
         {
-            if(Button(C.bRestricted?TEXT("Allow requests"):TEXT("Block requests"),L+161,Y+198,155,32))
+            if(Button(C.bRestricted?TEXT("Allow surveys"):TEXT("Block surveys"),L+161,Y+198,155,32))
                 Decide(C.bRestricted?TEXT("Allow"):TEXT("Restrict"));
             if(!C.bRestricted&&Button(Count?(C.bDeferred?TEXT("Resume review"):TEXT("Review parcels")):
                 TEXT("Survey new land"),L,Y+236,155,32,Count>0))
@@ -374,5 +372,12 @@ void ACountyHUD::CouncilTools()
     Label(C.Progress,L,Y+286,13,Accent,W,true);
     Paragraph(C.Guidance,L,Y+308,W,2,13);
     if(Hover(L,Y+283,W,58))Tip=C.Guidance;
-    if(Button(TEXT("City directory"),L,Y+353,W,32))ChooseTray(3);
+    if(Button(TEXT("Growth target"),L,Y+353,155,32))
+    {
+        const auto TownPoint=C.Pin;
+        OpenDirectory(TEXT("town"));
+        Directory.Pin=TownPoint;
+        Directory.bGovernment=false;
+    }
+    if(Button(TEXT("City directory"),L+161,Y+353,155,32))ChooseTray(3);
 }

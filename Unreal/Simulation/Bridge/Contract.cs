@@ -18,6 +18,7 @@ namespace ProjectCounty.Foundation
         public double lift,spacing;
         public int continuation;
         public int townId,municipalRevision;
+        public int startingHouseholds;
         public bool dragging;
     }
 

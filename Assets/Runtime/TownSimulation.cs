@@ -35,6 +35,7 @@ namespace ProjectCounty.Foundation
         public CityDevelopment development;
         public bool designDirty;
         public bool planSurveyed;
+        public string roadPlanner;
     }
 
     [Serializable]
@@ -141,6 +142,14 @@ namespace ProjectCounty.Foundation
                 Due=clock+record.wait;
                 minX=maxX=Center.X;minZ=maxZ=Center.Z;
                 foreach(var home in record.homes)Add(home);
+#if COUNTY_ROAD_PLANNER
+                // Existing saves retain their residents and await a player target.
+                if(!policy.manualDemand)
+                {
+                    policy.manualDemand=true;
+                    policy.targetHouseholds=Math.Min(99999,StreetHouseholds);
+                }
+#endif
             }
 
             internal void Add(TownHome home){homes.Add(home);StreetHouseholds+=Units(home.type);region.Towns.HouseholdMarketChanged();Expand(home.Point);}
@@ -379,6 +388,9 @@ namespace ProjectCounty.Foundation
                 nextFounding+=Math.Max(0,simulationTime-currentTime);
                 if(simulationTime>currentTime)
                     foreach(var town in towns.Values)town.Due+=simulationTime-currentTime;
+#if COUNTY_ROAD_PLANNER
+                tenureClock+=Math.Max(0,simulationTime-currentTime);
+#endif
                 currentTime=simulationTime;
                 foreach(var town in schedule)
                 {
@@ -391,6 +403,9 @@ namespace ProjectCounty.Foundation
             if(TownGrowthRules.Current==null)return;
             bool background=deadline!=long.MaxValue;
             double interval=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
+#if COUNTY_ROAD_PLANNER
+            AdvanceRegion(simulationTime,wet,interval,deadline,stepLimit);
+#else
             AdvanceFounding(wet,interval,deadline);
             if(schedule.Count==0||Stopwatch.GetTimestamp()>=deadline)return;
             int skipped=0,completed=0;
@@ -449,6 +464,7 @@ namespace ProjectCounty.Foundation
                 completed++;CompletedReviews++;if(background)serviced++;
             }while(skipped<schedule.Count&&(background||completed<schedule.Count)&&
                 LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline);
+#endif
         }
 
         List<RoadNetwork.Path> NearbyStreets(MapPoint center,double radius)
@@ -719,17 +735,29 @@ namespace ProjectCounty.Foundation
         }
 
         bool TryStreet(RoadRequest request,JurisdictionMap.Area limits,Func<MapPoint,bool> wet,out RoadNetwork.Path path,
-            RoadNetwork network=null,bool inspectProperty=false,StreetReview diagnostic=null)
+            RoadNetwork network=null,bool inspectProperty=false,StreetReview diagnostic=null,string labStage=null)
         {
             var preview=(network??map.Roads).Plan(map,request,wet);
             path=preview.Path;
             bool Reject(string reason){diagnostic?.Reject(request,reason,preview.Path);return false;}
             if(!preview.CanBuild)return Reject(preview.Error??"Road plan rejected");
-            if(path.GradePercent>11)return Reject("Excess grade");
+            if(path.GradePercent>11f)return Reject("Excess grade");
             if(!StreetGround(path,wet,out var ground))return Reject(ground);
             if(IntersectsSurvey(FarmPlotGeometry.Road(path)))return Reject("Crosses a surveyed subdivision lot");
             if(!inspectProperty&&BlocksRoad(path))return Reject("Occupied property");
             if(map.Farms.BlocksRoad(path)||map.Farms.PlanCuts(path).Length>0)return Reject("Farm property");
+#if COUNTY_ROAD_PLANNER
+            if(labStage!=null)
+            {
+                // Administrative limits follow a successful plan. Only terrain, property,
+                // existing towns and the physical world boundary constrain the survey.
+                foreach(var station in path.Stations)
+                    if(Mathf.Abs(map.GroundHeight(station.Point)-station.Height)>RoadLab.Tuning.F("gradingLimit"))
+                        return Reject("Excess grading");
+                if(ConflictingCity(limits,path))return Reject("Another city occupies this corridor");
+                return true;
+            }
+#endif
             if(path.Road.turnaround)
                 for(int k=0;k<16;k++)
                     if(!limits.ContainsSegment(path.Road.End,Move(path.Road.End,Rotate(Vector2.right,k*22.5f),
@@ -784,16 +812,19 @@ namespace ProjectCounty.Foundation
                 FarmPlotGeometry.Road(path),blockers,Clipper2Lib.FillRule.NonZero)))>.5;
         }
 
-        internal TownRecord Export(Town town)=>new(){id=town.Id,x=town.Center.X,z=town.Center.Z,homes=town.homes.ToArray(),
+        internal TownRecord Export(Town town,bool includePlanner=true)=>new(){id=town.Id,x=town.Center.X,z=town.Center.Z,homes=town.homes.ToArray(),
+#if COUNTY_ROAD_PLANNER
+            roadPlanner=includePlanner?SavePlanner(town):null,
+#endif
             development=town.Development,designDirty=town.Redesign,
             automatic=town.Automatic,halfSize=town.HalfSize,municipality=town.policy.Copy(),streetPlan=town.plans,planSurveyed=!town.PlanDirty,
             roads=town.roads.ToArray(),stalled=town.Stalled,decision=town.LastDecision,wait=Math.Clamp(town.Due-currentTime,-3600,3600)};
 
-        internal TownRecord[] Export()
+        internal TownRecord[] Export(bool includePlanner=true)
         {
             var records=new TownRecord[towns.Count];
             int i=0;
-            foreach(var town in towns.Values)records[i++]=Export(town);
+            foreach(var town in towns.Values)records[i++]=Export(town,includePlanner);
             return records;
         }
 
@@ -802,7 +833,7 @@ namespace ProjectCounty.Foundation
             if(record==null||record.id<=0||record.id==int.MaxValue||!ValidPoint(new MapPoint(record.x,record.z),extent)||
                 !double.IsFinite(record.wait)||record.wait< -3600||record.wait>3600||
                 !ValidDecision(record.decision)||!ValidPlan(record.streetPlan,extent)||
-                record.homes==null||record.homes.Length<(record.automatic?1:3)||!ValidPolicy(record.municipality,extent)||
+                record.homes==null||record.homes.Length<(record.municipality?.manualDemand==true?0:record.automatic?1:3)||!ValidPolicy(record.municipality,extent)||
                 (record.automatic?record.halfSize is <60 or >600:record.halfSize!=0)||
                 record.roads==null||record.roads.Length<1)return false;
             var ids=new HashSet<int>();
@@ -818,9 +849,9 @@ namespace ProjectCounty.Foundation
             (home.type==HousingType.House||home.parcel?.ranchId is null or 0);
 
         static bool ValidDecision(TownGrowthDecision decision)=>decision.review>=0&&
-            decision.blockRoads is not {Length:>2}&&
+            decision.blockRoads is not {Length:>4096}&&
             ValidAcquisition(decision)&&
-            (decision.action==null||decision.action.Length<=32)&&(decision.reason==null||decision.reason.Length<=128);
+            (decision.action==null||decision.action.Length<=32)&&(decision.reason==null||decision.reason.Length<=512);
 
         internal void ReceiveGrowth(TownGrowthDecision decision,TownHome home,bool stalled)
         {
@@ -904,6 +935,11 @@ namespace ProjectCounty.Foundation
         {
             CancelReview();
             currentTime=seconds;
+#if COUNTY_ROAD_PLANNER
+            ResetPlanners();
+            RestoreOwnership(null);
+            tenureClock=seconds;
+#endif
             towns.Clear();schedule.Clear();nextTurn=turn;sampleStarted=0;ReviewSpeed=0;CompletedReviews=0;
             parcelIndex.Clear();
             workplaces.Clear();
@@ -918,6 +954,9 @@ namespace ProjectCounty.Foundation
             {
                 var town=Read(record);
                 towns.Add(record.id,town);schedule.Add(town);
+#if COUNTY_ROAD_PLANNER
+                RestorePlanner(town,record.roadPlanner);
+#endif
                 ApplyDevelopment(town,town.Development);
                 foreach(var home in town.Homes)IndexHome(town,home,false);
                 nextId=Math.Max(nextId,record.id+1);

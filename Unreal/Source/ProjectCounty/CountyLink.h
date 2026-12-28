@@ -14,6 +14,7 @@ struct FCountyOrder
     double Lift=0,Spacing=0;
     int32 Continuation=0;
     int32 TownId=0,MunicipalRevision=0;
+    int32 StartingHouseholds=0;
     double Yaw=-90,Pitch=54;
 };
 

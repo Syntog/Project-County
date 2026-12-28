@@ -75,6 +75,16 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     O.Overlay=Overlay; O.Radius=Brush; O.Span=Span; O.CX=Centre.X; O.CY=Centre.Y;
     O.X=bFirst?First.X:Point.X; O.Y=bFirst?First.Y:Point.Y;
     O.X2=Point.X; O.Y2=Point.Y;
+    if(ActionName==TEXT("town"))
+    {
+        O.StartingHouseholds=FCString::Atoi(*StartingHomes);
+        const bool IsGuest=County.Network.StartsWith(TEXT("Guest"));
+        if(IsGuest||StartingHomes.IsEmpty()||O.StartingHouseholds>10000)
+        {
+            Message=IsGuest?TEXT("Only the host can place a city."):TEXT("Enter 0 to 10,000 starting households.");
+            bFail=true;ShowUntil=Elapsed+4;return;
+        }
+    }
     if(ActionName==TEXT("inspect")){SurveyPin=Point;O.X=Point.X;O.Y=Point.Y;}
     O.Layers=Layers.Encode();
     O.Speed=ModalSpeed>=0?ModalSpeed:Speed;
@@ -152,6 +162,8 @@ void ACountyHUD::Select(FString Id,FString Kind)
 {
     Guide=FCountyFrame();++GuideSequence;FromRoad=0;bAwaitRoad=false;
     Tool=Id; ToolKind=Kind; bFirst=false; bBend=false; Editing=0; bReplaceConfirm=false; bOverwriteConfirm=false;
+    bEditingHomes=false;
+    if(Tool==TEXT("town"))StartingHomes=TEXT("0");
     FarmReview.Reset();
     Council=FCountyCouncil();++CouncilSequence;
     bMeasured=false;
@@ -203,6 +215,13 @@ void ACountyHUD::Pump(float Dt)
         Link.Pending.Reset();
         if(Finished==TEXT("worldpreview")){Setup.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("directory")){Directory.Receive(Incoming);bFresh=true;return;}
+        if(Finished==TEXT("households")&&Directory.bOpen&&Directory.bApplyingGoal)
+        {
+            Directory.bApplyingGoal=false;
+            Directory.bGoalFailed=!Incoming.Ok;
+            Directory.GoalStatus=Incoming.Status;
+            Directory.bDirty=true;Directory.Refresh=0;
+        }
         if(Finished==TEXT("sidebar")){Sidebar.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("market")){if(bMarket)ReadMarket(Incoming);bFresh=true;return;}
         if(Finished==TEXT("council"))
@@ -265,6 +284,12 @@ void ACountyHUD::Pump(float Dt)
         bFresh=true;
         if(Incoming.Ok)
         {
+            if(Finished==TEXT("town")&&bSeedingCity)
+            {
+                Speed=0;TicksDue=0;
+                if(ModalSpeed>=0)ModalSpeed=0;
+                Queue.RemoveAll([](const FCountyOrder& Order){return Order.Action==TEXT("tick");});
+            }
             if(Finished==TEXT("record"))bRecording=true;
             if(Finished==TEXT("stoprecord")||Finished==TEXT("replay")||Finished==TEXT("new")||Finished==TEXT("load")||Finished==TEXT("join")||Finished==TEXT("host"))bRecording=false;
             if(Finished==TEXT("replay")){bReplay=true;Speed=0;TicksDue=0;}
@@ -387,6 +412,7 @@ void ACountyHUD::Pump(float Dt)
     {
         if(Link.Dispatch(Queue[0]))
         {
+            bSeedingCity=Queue[0].Action==TEXT("town")&&Queue[0].StartingHouseholds>0;
             if(Queue[0].Action==TEXT("view") || Queue[0].Action==TEXT("tick"))
                 LastCameraRequest=FVector2D(Queue[0].CX,Queue[0].CY);
             LastRequest=Elapsed;
@@ -610,7 +636,12 @@ void ACountyHUD::MoveView(double Dt)
         else if(Press(EKeys::Right))Action(TEXT("step"));
         return;
     }
-    if(!Directory.bOpen)
+    const bool EditingCount=bEditingHomes&&Tool==TEXT("town");
+    if(EditingCount)
+    {
+        if(Press(EKeys::Escape)||Press(EKeys::Enter))bEditingHomes=false;
+    }
+    else if(!Directory.bOpen)
     {
         if(Press(EKeys::Escape))
         {
@@ -691,7 +722,7 @@ void ACountyHUD::MoveView(double Dt)
     const FVector2D Forward(FMath::Cos(A),-FMath::Sin(A)),Right(Forward.Y,-Forward.X);
     const double Width=VisibleSpan();
     const double Rate=FMath::Min(.1,Dt)*Width*(Shift?.58:.16);
-    Centre+=Rate*((int(Held(EKeys::W))-int(Held(EKeys::S)))*Forward+(int(Held(EKeys::D))-int(Held(EKeys::A)))*Right);
+    if(!EditingCount)Centre+=Rate*((int(Held(EKeys::W))-int(Held(EKeys::S)))*Forward+(int(Held(EKeys::D))-int(Held(EKeys::A)))*Right);
     if(Held(EKeys::MiddleMouseButton)) Centre+=(Forward*D.Y-Right*D.X)*Width*.00034;
     const double R=.5*Span;
     Centre.X=FMath::Clamp(Centre.X,R,County.Extent-R);

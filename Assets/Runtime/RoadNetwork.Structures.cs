@@ -33,6 +33,10 @@ namespace ProjectCounty.Foundation
             road.structure=RoadStructure.Surface;
             road.lift=road.spanStart=road.spanEnd=0;
             var basePath=new Path(road);
+#if COUNTY_ROAD_PLANNER
+            if(request.surveyed&&request.structure==RoadStructure.Surface&&!road.turnaround&&basePath.Length>80)
+                basePath=FitLabProfile(map,basePath);
+#endif
             var mode=request.structure;
             if(mode==RoadStructure.Surface)return Check(map,basePath,wet);
             if(mode is not (RoadStructure.Auto or RoadStructure.Bridge or RoadStructure.Tunnel)||

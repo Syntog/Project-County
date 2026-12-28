@@ -75,6 +75,61 @@ bool ACountyHUD::Button(const FString& Text,float X,float Y,float W,float H,bool
     if(Hot && bClick){bClick=false;return true;}
     return false;
 }
+
+// Both city placement and the city directory accept an exact count. A first
+// keystroke replaces the value, and a preset can still be edited before use.
+void ACountyHUD::HouseholdField(FString& Text,bool& Active,bool& Replace,float X,float Y,float Width)
+{
+    auto* PC=GetOwningPlayerController();
+    auto Press=[PC](const FKey& Key){return PC->WasInputKeyJustPressed(Key);};
+    if(Active)
+    {
+        const bool Ctrl=PC->IsInputKeyDown(EKeys::LeftControl)||PC->IsInputKeyDown(EKeys::RightControl);
+        if(Ctrl&&Press(EKeys::A))Replace=true;
+        else if(Ctrl&&Press(EKeys::V))
+        {
+            FString Clip;
+            FPlatformApplicationMisc::ClipboardPaste(Clip);
+            Clip=Clip.TrimStartAndEnd().Replace(TEXT(","),TEXT(""));
+            bool Valid=!Clip.IsEmpty()&&Clip.Len()<=5;
+            for(TCHAR Ch:Clip)if(Ch<'0'||Ch>'9')Valid=false;
+            if(Valid)
+            {
+                Text=Clip;Replace=false;
+            }
+        }
+        else if(Press(EKeys::BackSpace)||Press(EKeys::Delete))
+        {
+            if(Replace||Press(EKeys::Delete))Text.Reset();
+            else if(!Text.IsEmpty())Text.LeftChopInline(1);
+            Replace=false;
+        }
+        else if(!Ctrl)
+        {
+            const FKey Digits[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+            const FKey Pad[]={EKeys::NumPadZero,EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,EKeys::NumPadFour,EKeys::NumPadFive,EKeys::NumPadSix,EKeys::NumPadSeven,EKeys::NumPadEight,EKeys::NumPadNine};
+            for(int32 I=0;I<10;++I)if(Press(Digits[I])||Press(Pad[I]))
+            {
+                if(Replace||Text==TEXT("0"))Text.Reset();
+                if(Text.Len()<5)Text.AppendChar('0'+I);
+                Replace=false;
+            }
+        }
+    }
+    const float Input=FMath::Min(126.f,Width*.34f);
+    if(bClick&&!Hover(X,Y,Input,30))Active=false;
+    if(Button(Text+(Active&&!Replace?TEXT("|"):TEXT("")),X,Y,Input,30,Active))
+    {Active=true;Replace=true;}
+    const int32 Counts[]={0,1000,3000,5000};
+    const TCHAR* Labels[]={TEXT("0"),TEXT("1k"),TEXT("3k"),TEXT("5k")};
+    const float Step=(Width-Input)/4;
+    for(int32 I=0;I<4;++I)
+    {
+        const FString Value=FString::FromInt(Counts[I]);
+        if(Button(Labels[I],X+Input+I*Step+5,Y,Step-5,30,!Active&&Text==Value))
+        {Active=false;Text=Value;}
+    }
+}
 void ACountyHUD::TextEntry()
 {
     auto* PC=GetOwningPlayerController();

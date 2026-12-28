@@ -87,7 +87,7 @@ public sealed partial class CountyController
             o.layers.Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
         bool layered=layers.Length>0;
         bool natural=KeepsTerrain(mode,layers);
-        bool scenery=mode is "" or "phases" && layers.All(k=>k is "counties" or "states" or "cities" or "contours" or "phases");
+        bool scenery=mode is "" or "phases" or "ownership" && layers.All(k=>k is "counties" or "states" or "cities" or "contours" or "phases" or "ownership");
         // Analysis can change the color ramp, never the sampling lattice.
         // Otherwise streets, grades and river widths jump when a box is checked.
         var (cx,cy,span,grid)=DisplayWindow(o);
@@ -143,7 +143,9 @@ public sealed partial class CountyController
         if(mode=="county")ShowProposals(window,output.shapes);
         if(mode=="streets")ShowStreetPlans(window,output.shapes);
         if(layered)ApplyOverlays(output,window,layers,mode);
-        AnalysisTile(output,window,mode=="fertility"||layers.Contains("fertility"),mode=="phases"||layers.Contains("phases"));
+        if(mode=="ownership")output.detail=OwnershipReport(inspection??game.Focus,span);
+        AnalysisTile(output,window,mode=="fertility"||layers.Contains("fertility"),mode=="phases"||layers.Contains("phases"),
+            mode=="ownership"||layers.Contains("ownership"));
         // Give line overlays first use of the draped mesh budget. Preserve
         // crops and trees underneath them, including the settlement outlines.
         if((!layered||scenery)&&!analysis)Farmland(output.shapes,window,span);
@@ -393,10 +395,10 @@ public sealed partial class CountyController
 
     static string MunicipalReport(TownSimulation.Town town)
     {
-        string policy=town.Restricted?"Expansion restricted":town.Claimed?"Council review":"Automatic expansion";
+        string policy="Automatic expansion";
         if(town.Proposal is {Length:>0} items)
-            policy=$"{(town.Deferred?"Deferred":"Pending")} | {items.Length} parcels | {items.Sum(v=>v.Acres):N1} ac";
-        string homes=town.EconomicGrowth?$"{town.HouseholdCount}/{town.HouseholdTarget} homes":$"{town.HouseholdCount} homes";
+            policy+=$" | Optional survey | {items.Length} parcels | {items.Sum(v=>v.Acres):N1} ac";
+        string homes=$"{town.HouseholdCount}/{town.HouseholdTarget} households";
         return $"{town.Name} | {town.Stage} | {town.Residents:N0} residents | {homes} | {policy}";
     }
 
@@ -417,7 +419,8 @@ public sealed partial class CountyController
                 $"{econ.LocalGoods:N0} local | {trade} | Monthly sales {econ.Sales:N0} USD | Payroll {econ.Payroll:N0} | Profit {econ.Profit:N0}";
         }
         var road=Map.Roads.Pick(p,4,out _);
-        if(road!=null)return $"Road {road.Road.id}  |  {road.Profile.Name}  |  {road.Length:N0} m  |  {road.GradePercent:F1}% grade";
+        if(road!=null)return $"Road {road.Road.id}  |  {road.Profile.Name}  |  {road.Length:N0} m  |  {road.GradePercent:F1}% grade"+
+            TrafficDescription(road.Road.id);
         var town=Map.Towns.At(p);
         if(town!=null)return MunicipalReport(town);
         var survey=Map.Suitability.At(p.X,p.Z);

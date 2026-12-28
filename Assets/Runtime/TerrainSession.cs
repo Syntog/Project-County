@@ -86,6 +86,10 @@ namespace ProjectCounty.Foundation
             public double ruralWait;
             public bool ruralEnabled;
             public RuralProperty[] rural;
+#if COUNTY_ROAD_PLANNER
+            [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public OwnershipRecord ownership;
+#endif
             public int townHomeCount,townHomeOffset;
             public TownHome[] townHomes;
             public TownHome townHome;
@@ -175,7 +179,7 @@ namespace ProjectCounty.Foundation
         List<RoadRecord> receivedNetwork;
         int expectedRoadCount;
 #if COUNTY_UNREAL
-        const int ProtocolVersion=49; // Reset includes the settlement survey used by the host.
+        const int ProtocolVersion=50; // Regional land titles and Road Lab city growth.
 #else
         const int ProtocolVersion=48; // Surveyed subdivision lots and permanent parcel assignments.
 #endif
@@ -458,10 +462,14 @@ namespace ProjectCounty.Foundation
                     }
                     else if(message.kind=="town-place"&&ready.Contains(peer))
                     {
+#if COUNTY_ROAD_PLANNER
+                        peer.Send(Encode(new Message{kind="town-status",townStatus="Only the host can place cities."}));
+#else
                         bool built=PlaceTownHere(new MapPoint(message.x,message.z),out var town,out string error);
                         RecordAction("town.place",built?"host-applied":"rejected",new MapPoint(message.x,message.z),built?town.Id:0);
                         peer.Send(Encode(new Message{kind="town-status",townStatus=built?town.Name+" founded":error,
                             requestId=built?town.Id:0}));
+#endif
                     }
                     else if(message.kind=="industry-place"&&ready.Contains(peer))
                     {
@@ -530,6 +538,9 @@ namespace ProjectCounty.Foundation
                     RecordAction("map.snapshot","received");
                 }
                 else if(message.kind=="patch"&&message.samples!=null)map.ApplyRemote(message.samples);
+#if COUNTY_ROAD_PLANNER
+                else if(message.kind=="land-titles")map.Towns.ReceiveTitles(message.ownership);
+#endif
                 else if(message.kind=="water-reset")water?.Replace(null);
 #if COUNTY_UNREAL
                 // Unreal advances the model by explicit game-time deltas. Speed
@@ -605,7 +616,7 @@ namespace ProjectCounty.Foundation
                 else if(message.kind=="town-start")
                 {
                     if(incomingTown!=null||message.town==null||
-                        message.townHomeCount<(message.town.automatic?1:3))
+                        message.townHomeCount<(message.town.municipality?.manualDemand==true?0:message.town.automatic?1:3))
                         throw new ArgumentException("Invalid city snapshot.");
                     incomingTown=message.town;
                     // Allocate only for received properties, never for a peer-supplied total.
@@ -831,9 +842,13 @@ namespace ProjectCounty.Foundation
             if(IsGuest)
             {
                 if(!Ready||host==null)return false;
+#if COUNTY_ROAD_PLANNER
+                return false;
+#else
                 SendEdit(new Message{kind="town-place",x=point.X,z=point.Z});
                 RecordAction("town.place","queued-to-host",point);
                 return true;
+#endif
             }
             bool built=PlaceTownHere(point,out var town,out string error);
             RecordAction("town.place",built?(IsHost?"host-applied":"local-applied"):"rejected",point,built?town.Id:0);
@@ -844,7 +859,18 @@ namespace ProjectCounty.Foundation
         bool PlaceTownHere(MapPoint point,out TownSimulation.Town town,out string error)
         {
             CloseStroke();
+#if COUNTY_ROAD_PLANNER
+            try
+            {
+                map.Towns.PlacePlannedCity(point,0,Clock.Seconds,WaterCover);
+                town=map.Towns.At(point);
+                error=null;
+                return true;
+            }
+            catch(InvalidOperationException e){town=null;error=e.Message;return false;}
+#else
             return map.Towns.TryPlace(point,Clock.Seconds,WaterCover,out town,out error);
+#endif
         }
 
         public bool CanPlaceTownOn(MapPoint point)=>!WaterCover(point)&&map.GroundHeight(point)>WaterFlow.SeaLevel+.12f;
@@ -938,6 +964,14 @@ namespace ProjectCounty.Foundation
         void PublishTown(TownSimulation.Town town)
         {
             if(!IsHost||ready.Count==0)return;
+            if(town.Development.roadsFirst)
+            {
+                // A single review can open several streets and sell more than
+                // one title. The ordinary one-house message cannot represent it.
+                var snapshot=map.Towns.Export(town,includePlanner:false);
+                foreach(Peer peer in ready)SendTownSnapshot(peer,snapshot);
+                return;
+            }
             var decision=town.LastDecision;
             var message=new Message{kind="town-growth",townDecision=decision,townStalled=town.Stalled};
             if(decision.review==0)
@@ -1252,7 +1286,7 @@ namespace ProjectCounty.Foundation
                 Array.Copy(workplaces,i,batch,0,batch.Length);
                 peer.Send(Encode(new Message{kind="workplaces",workplaces=batch}));
             }
-            var towns=map.Towns.Export();
+            var towns=map.Towns.Export(includePlanner:false);
             for(int i=0;i<towns.Length;i+=8)
             {
                 var batch=new TownRecord[Math.Min(8,towns.Length-i)];
@@ -1292,6 +1326,9 @@ namespace ProjectCounty.Foundation
                 if(count==0)throw new InvalidOperationException("A rural property exceeds the multiplayer packet size.");
                 i+=count;
             }
+#if COUNTY_ROAD_PLANNER
+            SendTitleSnapshot(peer);
+#endif
             SendWaterSnapshot(peer);
             peer.Send(Encode(new Message{kind="ready"}));
 
@@ -1365,9 +1402,13 @@ namespace ProjectCounty.Foundation
             long simulationStart=Stopwatch.GetTimestamp();
             bool grow=advance&&!generating&&!generatedRoads.Busy;
             map.Towns.AdvanceFrame(time,WaterCover,grow);
+#if COUNTY_ROAD_PLANNER
+            PublishTitleUpdates();
+#else
             int ruralCursor=map.Towns.RuralCursor;
             map.Towns.AdvanceRural(time,WaterCover,grow);
             if(ruralCursor!=map.Towns.RuralCursor)PublishRuralProgress();
+#endif
             long citiesEnd=Stopwatch.GetTimestamp();
             map.Farms.AdvanceFrame(time,WaterCover,grow&&map.AutomaticFarmsEnabled,water);
             LastCityGrowthMilliseconds=ElapsedMilliseconds(simulationStart,citiesEnd);

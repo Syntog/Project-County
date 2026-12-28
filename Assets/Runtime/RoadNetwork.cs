@@ -72,7 +72,7 @@ namespace ProjectCounty.Foundation
         public bool turnaround;
         public RoadStructure structure;
         public float lift,spanStart,spanEnd;
-        public float[] groundProfile;
+        public float[] groundProfile; public bool labGraded;
         public MapPoint Start=>RoadNetwork.Center(this,0);
         public MapPoint End=>RoadNetwork.Center(this,1);
         internal MapPoint BaseStart=>new(x0,z0);
@@ -136,6 +136,21 @@ namespace ProjectCounty.Foundation
             public readonly TerrainMap.SampleArea Area;
             internal readonly List<Junction> Junctions=new();
             internal Clipper2Lib.Paths64 ParcelCorridor;
+            Clipper2Lib.Paths64 measuredCorridor;
+            FarmBounds corridorBounds;
+            internal FarmBounds LabCorridorBounds
+            {
+                get
+                {
+                    var shape=FarmPlotGeometry.Road(this);
+                    if(shape!=measuredCorridor)
+                    {
+                        measuredCorridor=shape;
+                        corridorBounds=FarmPlotGeometry.Bounds(shape);
+                    }
+                    return corridorBounds;
+                }
+            }
             public float Length=>Stations[^1].Distance;
             public float GradePercent {get;private set;}
             public bool Structured=>Road.structure!=RoadStructure.Surface;
@@ -186,13 +201,13 @@ namespace ProjectCounty.Foundation
                     Station a=Stations[i];
                     Stations[i]=new Station(a.Point,a.Direction,
                         BaseElevation(a.Distance),a.Distance);
-                    if(i>0&&Structured)
+                    if(i>0&&(Structured||road.labGraded))
                     {
                         var prev=Stations[i-1];
                         GradePercent=Math.Max(GradePercent,100*Math.Abs(Stations[i].Height-prev.Height)/Math.Max(.01f,a.Distance-prev.Distance));
                     }
                 }
-                if(!Structured)GradePercent=Mathf.Abs(road.y1-road.y0)*100/GradeLength;
+                if(!Structured&&!road.labGraded)GradePercent=Mathf.Abs(road.y1-road.y0)*100/GradeLength;
                 Area=new TerrainMap.SampleArea((int)Math.Floor((minX-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Floor((minZ-MaximumFootprint)/TerrainMap.Spacing),
                     (int)Math.Ceiling((maxX+MaximumFootprint)/TerrainMap.Spacing),
@@ -277,6 +292,7 @@ namespace ProjectCounty.Foundation
 
         Dictionary<int,Path> roads=new();
         Dictionary<long,List<Span>> buckets=new();
+        Dictionary<long,List<Path>> pathBuckets=new();
         int nextId=1;
         internal int NextId=>nextId;
         int networkRevision=-1;
@@ -372,7 +388,7 @@ namespace ProjectCounty.Foundation
                 road.generated||road.lateralOffset!=0||Distance(road.Start,road.End)<3*TurnaroundRadius||
                 road.End.X<TurnaroundRadius||road.End.Z<TurnaroundRadius||
                 road.End.X>extent-TurnaroundRadius||road.End.Z>extent-TurnaroundRadius))return false;
-            if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector)||road.groundProfile.Length is <2 or >256||
+            if(road.groundProfile is {Length:>0}&&(!(road.generated||road.farmConnector||road.labGraded)||road.groundProfile.Length is <2 or >256||
                 Array.Exists(road.groundProfile,h=>!float.IsFinite(h)||h<TerrainMap.MinHeight||h>TerrainMap.MaxHeight+1)))return false;
             if(road.cubic)
                 return road.curved&&ValidPoint(road.Bend,extent)&&ValidPoint(road.Control,extent)&&(!road.loop||ValidPoint(road.Via,extent))&&
@@ -717,8 +733,8 @@ namespace ProjectCounty.Foundation
             var found=new HashSet<Path>();
             for(int z=Bucket(point.Z-radius);z<=Bucket(point.Z+radius);z++)
             for(int x=Bucket(point.X-radius);x<=Bucket(point.X+radius);x++)
-                if(buckets.TryGetValue(Key(x,z),out var spans))
-                    foreach(var span in spans)if(found.Add(span.Path))yield return span.Path;
+                if(pathBuckets.TryGetValue(Key(x,z),out var paths))
+                    foreach(var path in paths)if(found.Add(path))yield return path;
         }
 
         internal bool Add(RoadRecord road,bool notify=true)
@@ -802,10 +818,15 @@ namespace ProjectCounty.Foundation
                     {
                         if(!buckets.TryGetValue(key,out var list))buckets[key]=list=new();
                         list.Add(new Span(path,i));
+                        if(!pathBuckets.TryGetValue(key,out var paths))pathBuckets[key]=paths=new();
+                        if(paths.Count==0||paths[^1]!=path)paths.Add(path);
                     }
                     else if(buckets.TryGetValue(key,out var list))
                     {
-                        list.RemoveAll(span=>span.Path==path);
+                        if(list.RemoveAll(span=>span.Path==path)==0)continue;
+                        var paths=pathBuckets[key];
+                        paths.Remove(path);
+                        if(paths.Count==0)pathBuckets.Remove(key);
                         if(list.Count==0)buckets.Remove(key);
                     }
                 }
@@ -823,7 +844,7 @@ namespace ProjectCounty.Foundation
 
         internal void Replace(RoadRecord[] replacement,int firstUnusedId=1)
         {
-            roads.Clear();buckets.Clear();junctionBuckets.Clear();nextId=firstUnusedId;
+            roads.Clear();buckets.Clear();pathBuckets.Clear();junctionBuckets.Clear();nextId=firstUnusedId;
             turnarounds=0;
             if(replacement!=null)
             {
@@ -840,6 +861,7 @@ namespace ProjectCounty.Foundation
         {
             roads=ready.roads;
             buckets=ready.buckets;
+            pathBuckets=ready.pathBuckets;
             junctionBuckets=ready.junctionBuckets;
             turnarounds=ready.turnarounds;
             nextId=Math.Max(nextId,ready.nextId);

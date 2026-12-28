@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace ProjectCounty.Foundation;
 
@@ -59,9 +60,57 @@ public sealed partial class CountyController
                 var path=Map.Roads.Pick(point,(float)Math.Clamp(s.span*.012,6,60),out _);
                 if(path==null)return $"{s.roads:N0} roads | Select a road to inspect its grade and structure.";
                 return $"Road {path.Road.id} | {path.Profile.Name} | {path.Length:N0} m | "+
-                    $"{path.GradePercent:F1}% grade | Structure {path.Road.structure}";
+                    $"{path.GradePercent:F1}% grade | Structure {path.Road.structure}"+TrafficDescription(path.Road.id);
             }
         }
+    }
+
+    string TrafficDescription(int road)
+    {
+        foreach(var town in Map.Towns.Towns.Values)
+        {
+            if(!town.Roads.Contains(road))continue;
+            var reading=Array.Find(Map.Towns.TrafficFor(town),t=>t.Road==road);
+            if(reading==null)continue;
+            return $"\n{reading.Surface} | {reading.Trips:N0} trips/day | Capacity {reading.Capacity:N0}"+
+                $"\nForecast {reading.Forecast:N0} | {reading.Decision}"+
+                (reading.ExtraWidth>0?$" | {reading.ExtraWidth} m added on the {(reading.Side<0?"left":"right")}":"");
+        }
+        return "";
+    }
+
+    string TrafficSurvey(Snapshot s,Window view,MapPoint point,bool readingOnly)
+    {
+        var selected=Map.Roads.Pick(point,(float)Math.Clamp(s.span*.012,8,60),out _);
+        string description=selected==null?"":TrafficDescription(selected.Road.id);
+        string report=description.Length==0?"Point to a road with a traffic estimate.":
+            $"Road {selected.Road.id} | {selected.Profile.Name}"+description;
+        if(readingOnly)return report;
+        int limit=s.shapes.Count+18000;
+        foreach(var town in Map.Towns.Towns.Values)
+        foreach(var reading in Map.Towns.TrafficFor(town))
+        {
+            if(s.shapes.Count>=limit)return report;
+            if(!Map.Roads.Roads.TryGetValue(reading.Road,out var path))continue;
+            var bounds=path.LabCorridorBounds;
+            if(bounds.Left>view.East||bounds.Right<view.West||bounds.Bottom>view.North||bounds.Top<view.South)continue;
+            bool concern=reading.Trips>=reading.Capacity||reading.Decision is "Under review" or "Monitoring overload"||
+                reading.Decision.StartsWith("Deferred")||reading.Decision.StartsWith("Land conflict");
+            int color=concern?0xffc34b:0x336e93;
+            double width=Math.Min(Math.Max(s.span*.0016,4),2*path.LandHalfWidth);
+            int steps=path.Road.curved?Math.Clamp((int)Math.Ceiling(path.Length/12),2,160):1;
+            var a=path.Stations[0].Point;
+            for(int i=1;i<=steps;i++)
+            {
+                var b=path.At(path.Length*i/steps).Point;
+                DrawStreetBand(view,s.shapes,a,b,width,color);
+                a=b;
+            }
+            // Show the strip that was actually purchased on the chosen side.
+            if(reading.ExtraWidth>0&&reading.Side!=0&&path.Length>16)
+                DrawLand(TownSimulation.FrontStrip(path,reading.Side,8,path.Length-8,reading.ExtraWidth),0xf4eee0,s.shapes);
+        }
+        return report;
     }
 
     void RoadDiagnostic(Snapshot s,Window view,string mode)

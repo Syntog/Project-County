@@ -21,7 +21,7 @@ namespace ProjectCounty.Foundation
         public double seconds,focusX,focusZ;
         public int speed,resumeSpeed=1;
 #if COUNTY_UNREAL
-        public bool starterMarket,graniteNarrows;
+        public bool starterMarket,graniteNarrows,ownershipOverlay;
         internal const int MinimumPitch=-89;
 #else
         internal const int MinimumPitch=18;
@@ -87,6 +87,9 @@ namespace ProjectCounty.Foundation
             public WaterFrame[] water;
             public RoadRecord[] roads;
             public TownRecord[] towns;
+#if COUNTY_ROAD_PLANNER
+            public OwnershipRecord ownership;
+#endif
             public RuralState rural;
             public Workplace[] workplaces;
             public int foundingCursor;
@@ -209,7 +212,7 @@ namespace ProjectCounty.Foundation
             Towns=new TownSimulation(this);
             Farms=new FarmSimulation(this);
             Suitability=new LandSuitability(this);
-            if(manualRoadsOnly)Towns.WatchBlocks();
+            Towns.WatchBlocks();
             Farms.LandChanged+=Towns.InvalidateReview;
             Towns.Changed+=town=>{if(Jurisdictions.Find(town.Limits.Id)==null)RebuildTownLimits();};
             Towns.BoundaryChanged+=RebuildTownLimits;
@@ -641,6 +644,9 @@ namespace ProjectCounty.Foundation
 #endif
                 samples=Export(),water=water,roads=Roads.Export(),
                 jurisdictions=IsProcedural?null:BaseJurisdictions.Export(),towns=towns,farms=Farms.Export(),
+#if COUNTY_ROAD_PLANNER
+                ownership=Towns.ExportOwnership(),
+#endif
                 mapOnly=game==null,workplaces=Towns.ExportWorkplaces(),rural=rural,
                 foundingCursor=Towns.FoundingCursor,foundingWait=Towns.FoundingWait,
                 automaticFarmsOff=!AutomaticFarmsEnabled,starterRoadsInitialized=StarterRoadsInitialized };
@@ -731,6 +737,9 @@ namespace ProjectCounty.Foundation
             if(file.roads!=null)foreach(RoadRecord road in file.roads)
                 if(!RoadNetwork.ValidRecord(road,extent)||!roadIds.Add(road.id)||file.game!=null&&road.id>=file.nextRoadId)
                     throw new InvalidDataException("The map save contains an invalid road segment.");
+#if COUNTY_ROAD_PLANNER
+            if(!TownSimulation.ValidOwnership(file.ownership,extent))throw new InvalidDataException("Invalid land ownership records.");
+#endif
             if(!TownSimulation.ValidSnapshot(file.towns,extent))throw new InvalidDataException("The map save contains an invalid town.");
             if(!FarmSimulation.ValidSnapshot(file.farms,extent))throw new InvalidDataException("The map save contains invalid farm properties.");
             // Unity can instantiate a missing reference with every field zeroed.
@@ -776,6 +785,9 @@ namespace ProjectCounty.Foundation
             Roads.Replace(file.roads,file.nextRoadId);
             double seconds=file.game?.seconds??0;
             Towns.Replace(file.towns,seconds,file.nextTownTurn,file.workplaces,file.foundingCursor,file.foundingWait,file.rural);
+#if COUNTY_ROAD_PLANNER
+            Towns.RestoreOwnership(file.ownership);
+#endif
             Farms.Replace(file.farms,seconds,file.farmSchedule);
             Towns.RefreshEconomy();
             Changed?.Invoke(new SampleArea(0,0,SampleCount,SampleCount));

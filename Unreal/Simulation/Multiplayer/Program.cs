@@ -73,7 +73,7 @@ try
     Console.WriteLine("Guest road and terrain, host industry, save restrictions and player isolation passed.");
 
     guest.Send("municipal",kind:"Claim",x:x,y:y);
-    Wait("city ownership",(h,g)=>g.Status.Contains("approval",StringComparison.OrdinalIgnoreCase));
+    Wait("city ownership",(h,g)=>g.Status.Contains("claimed",StringComparison.OrdinalIgnoreCase));
     host.Send("municipal",kind:"Release",x:x,y:y,ok:false);
     var saved=host.Send("save",name:"Shared");
     Restored(guest.Send("disconnect"));
@@ -109,6 +109,20 @@ try
     Require(!lost.Ok,"Host disconnect reported");
     Require(guest.Send("load",name:"Private").Roads==offline.Roads,"Guest's local save is intact");
     Console.WriteLine("Clock sync, host disconnect and offline recovery passed.");
+
+    var fresh=host.Send("new",kind:"classic");
+    host.Send("host");
+    Join(fresh);
+    guest.Send("town",x:x,y:y,startingHouseholds:17,ok:false);
+    guest.Send("households",value:21,ok:false);
+    var founded=host.Send("town",x:x,y:y,startingHouseholds:17);
+    Require(founded.Towns==1&&founded.Population==51,"Host city placement");
+    Wait("city placement",(h,g)=>h.Population==g.Population&&g.Towns==1&&g.Roads==h.Roads);
+    guest.Send("disconnect");
+    Join(founded);
+    guest.Send("disconnect");
+    host.Send("disconnect");
+    Console.WriteLine("Host-only placement, starting households and new streets synced at placement and reconnect.");
 
     if(args.Contains("--regional"))
     {
@@ -154,9 +168,9 @@ sealed class Player:IDisposable
     }
 
     public Frame Send(string action,string kind="",string name="",string seed="",double x=0,double y=0,
-        double x2=0,double y2=0,double value=0,double dt=0,double cx=0,double cy=0,double radius=0,bool? ok=true)
+        double x2=0,double y2=0,double value=0,double dt=0,double cx=0,double cy=0,double radius=0,bool? ok=true,int startingHouseholds=0)
     {
-        var command=new{action,kind,name,seed,x,y,x2,y2,value,dt,cx,cy,radius,span=1000,grid=33,horizon=action=="new"};
+        var command=new{action,kind,name,seed,startingHouseholds,x,y,x2,y2,value,dt,cx,cy,radius,span=1000,grid=33,horizon=action=="new"};
         string request=Path.Combine(session,"order.json"),answer=Path.Combine(session,"frame.bin");
         File.WriteAllText(request+".tmp",JsonSerializer.Serialize(command));
         File.Move(request+".tmp",request);

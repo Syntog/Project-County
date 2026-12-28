@@ -12,17 +12,44 @@ public sealed partial class CountyController
     {
         foreach(var town in Map.Towns.Towns.Values)
         {
-            foreach(var line in town.PlannedStreets)yield return(line,town.Name);
             if(town.Development is not {} city)continue;
             foreach(var d in city.districts)
                 foreach(var line in d.streets)
-                    if(line.builtId==0)yield return(line,$"{town.Name} / District {d.id}");
+                    if(line.builtId==0)yield return(line,$"{town.Name} / N{d.id} / {d.status}");
+            if(city.roadsFirst)continue;
+            foreach(var line in town.PlannedStreets)yield return(line,town.Name);
             foreach(var s in city.subdivisions)
             {
                 if(s.stage==SubdivisionStage.Deferred||s.Built)continue;
                 foreach(var line in s.streets)
                     if(line.builtId==0)yield return(line,$"{town.Name} / Project {s.id}");
             }
+        }
+    }
+
+    IEnumerable<CityCorridor> StreetCorridors(TownSimulation.Town town)
+    {
+        var city=town.Development;
+        if(!city.roadsFirst)
+        {
+            foreach(var corridor in city.corridors)yield return corridor;
+            yield break;
+        }
+        foreach(var district in city.districts)
+        foreach(var line in district.streets)
+        {
+            if(line.builtId!=0||line.type is not (RoadType.Arterial or RoadType.Collector))continue;
+            yield return new CityCorridor{line=line,district=district.id,purpose=line.reason,
+                stage=line.width>0?CorridorStage.Reserved:CorridorStage.Planned};
+        }
+        foreach(int id in town.Roads)
+        {
+            if(!Map.Roads.Roads.TryGetValue(id,out var path)||
+                !path.CollectorRoute&&path.Road.type is not (RoadType.Collector or RoadType.Arterial))continue;
+            var line=PlannedStreet.From(path,"Open to traffic",0);
+            line.builtId=id;
+            if(path.CollectorRoute&&line.type==RoadType.LocalStreet)line.type=RoadType.Collector;
+            yield return new CityCorridor{line=line,purpose=$"Road {id}",stage=CorridorStage.Established};
         }
     }
 

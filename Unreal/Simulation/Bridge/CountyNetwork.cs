@@ -93,7 +93,7 @@ public sealed partial class CountyController
         // A new command stays host-only until its multiplayer behavior is defined.
         if(action is "inspect" or "measure" or "area" or "block" or "clearblock" or "preview" or "finishbrush")
             return false;
-        Require(action is "town" or "road" or "demolish" or "factory" or "plaza" or "grocery" or "tower" or
+        Require(action is "road" or "demolish" or "factory" or "plaza" or "grocery" or "tower" or
             "municipal" or "raise" or "lower" or "flatten" or "smooth" or "water",
             "Only the host can perform this action.");
         game.Message="Sent to host";

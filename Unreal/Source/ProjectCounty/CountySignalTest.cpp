@@ -1,5 +1,6 @@
 #include "CountyGame.h"
 #include "Engine/GameViewportClient.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -12,6 +13,58 @@ void ACountyHUD::TestSignal()
         FScreenshotRequest::RequestScreenshot(Dir/Name,false,false);
         TestWait=Elapsed+.55;
     };
+    // -CountySignalTest -CountyPlacementTest exercises the placement panel on
+    // a generated region. Map clicks use Action because tests disable picking.
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyPlacementTest")))
+    {
+        auto Click=[&](double X,double Y){SignalClick=FVector2D(X,Y);TestWait=Elapsed+.25;};
+        switch(TestPhase)
+        {
+        case 0:
+            IFileManager::Get().MakeDirectory(*Dir,true);
+            Action(TEXT("new"),TEXT("PL"));
+            Queue.Last().Seed=TEXT("PCW21-PL-360183-50-50-50-50");break;
+        case 1:case 8:
+            if(TestPhase==1&&County.Towns){Fail(TEXT("A new region already contains active cities."));return;}
+            if(TestPhase==8&&(County.Towns!=1||County.Population!=0))
+            {Fail(TEXT("Zero-household city had unexpected population."));return;}
+            OpenDirectory(TEXT("seats"));TestWait=Elapsed+.3;break;
+        case 2:case 9:
+            if(Directory.bDirty||Directory.bPending)return;
+            if(Directory.Rows.Num()<2){Fail(TEXT("No sites available."));return;}
+            OpenDirectory(Directory.Rows[TestPhase==2?0:1].Other);TestWait=Elapsed+.3;break;
+        case 3:case 10:
+            if(Directory.bDirty||Directory.bPending)return;
+            if(Directory.bDeveloped||Directory.Layer!=TEXT("city")||!Directory.HouseholdGoal.IsEmpty())
+            {Fail(TEXT("Undeveloped site offered a target."));return;}
+            Centre=Point=Directory.Target;Span=1700;Tilt=68;
+            Directory.bOpen=false;ChooseTray(3);Action(TEXT("view"));break;
+        case 4:case 11:
+            Click(FMath::Min((ScreenW-918)*.5f,ScreenW-16-MiniWidth()-35-6-918)+186,ScreenH-73);break;
+        case 5:case 12:
+            if(Tool!=TEXT("town")||StartingHomes!=TEXT("0")){Fail(TEXT("Placement did not default to zero."));return;}
+            Click(190,109);break;
+        case 6:case 13:
+            if(StartingHomes!=TEXT("1000")){Fail(TEXT("Starting preset did not apply."));return;}
+            Click(TestPhase==6?146:78,109);break;
+        case 7:
+            if(StartingHomes!=TEXT("0")){Fail(TEXT("Zero preset did not apply."));return;}
+            Action(TEXT("town"));break;
+        case 14:
+            if(!bEditingHomes){Fail(TEXT("Could not select the exact starting count."));return;}
+            StartingHomes=TEXT("31");bEditingHomes=false;Shot(TEXT("CityPlacement.png"));break;
+        case 15:Speed=3;Action(TEXT("town"));break;
+        case 16:
+            if(Speed||County.Towns!=2||County.Population!=93||County.Seconds!=0)
+            {Fail(FString::Printf(TEXT("Unexpected city placement. Speed %d, %d towns, %d residents, %.1f seconds. "),
+                Speed,County.Towns,County.Population,County.Seconds)+County.Status);return;}
+            ChooseTray(-1);Shot(TEXT("CityPlaced.png"));break;
+        default:
+            FFileHelper::SaveStringToFile(TEXT("PASS towns=2 households=31 speed=0 seconds=0"),*(Dir/TEXT("placement.txt")));
+            FPlatformMisc::RequestExit(false);return;
+        }
+        ++TestPhase;return;
+    }
     switch(TestPhase)
     {
     case 0:
@@ -101,6 +154,25 @@ void ACountyHUD::TestSignal()
         Shot(TEXT("Network.png"));break;
     case 35:bNetworkOpen=false;bMenu=bQuality=true;Shot(TEXT("Quality.png"));break;
     case 36:OpenReportOptions();Shot(TEXT("ReportOptions.png"));break;
+    case 37:
+        bReportOpen=bMenu=bQuality=false;
+        OpenDirectory(TEXT("cities"));TestWait=Elapsed+.3;break;
+    case 38:
+        if(Directory.bDirty||Directory.bPending)return;
+        if(Directory.Rows.IsEmpty()){Fail(TEXT("No settlement to select."));return;}
+        SignalClick=FVector2D(ScreenW*.5+30,ScreenH*.5-80);TestWait=Elapsed+.3;break;
+    case 39:
+        if(Directory.bDirty||Directory.bPending)return;
+        if(Directory.Layer!=TEXT("city")||Directory.HouseholdGoal.IsEmpty()){Fail(TEXT("No city target."));return;}
+        SignalClick=FVector2D(ScreenW*.5+148,ScreenH*.5+144);TestWait=Elapsed+.3;break;
+    case 40:
+        if(Directory.HouseholdGoal!=TEXT("1000")){Fail(TEXT("Household preset failed."));return;}
+        SignalClick=FVector2D(ScreenW*.5+388,ScreenH*.5+144);TestWait=Elapsed+.3;break;
+    case 41:
+        if(Directory.bApplyingGoal||Directory.bDirty||Directory.bPending)return;
+        if(Directory.Stats.FindRef(TEXT("householdTarget"))!=TEXT("1000"))
+        {Fail(TEXT("Target not applied. ")+Directory.GoalStatus);return;}
+        Shot(TEXT("HouseholdTarget.png"));break;
     default:
         FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
             County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("signal.txt")));

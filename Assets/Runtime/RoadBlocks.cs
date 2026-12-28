@@ -10,7 +10,7 @@ namespace ProjectCounty.Foundation
 {
     // Walk the left face of each directed street span. Only registered junctions
     // contribute to closure. Visible asphalt and proximity never create a node.
-    internal sealed class RoadBlocks
+    internal sealed partial class RoadBlocks
     {
         internal sealed class Edge
         {
@@ -48,7 +48,7 @@ namespace ProjectCounty.Foundation
             internal int Tint;
             internal Paths64 Outline,Land;
             internal FarmBounds Box;
-            internal double Area;
+            internal double Area,OriginalArea;
             internal List<Edge> Edges;
             internal bool Contains(MapPoint p)=>Box.Contains(p)&&FarmPlotGeometry.Contains(Land,p);
         }
@@ -118,29 +118,47 @@ namespace ProjectCounty.Foundation
             {
                 if(first.Seen)continue;
                 var walk=new List<Edge>();
-                var shape=new Path64();
+                Path64 shape=null;
                 var taken=new HashSet<int>();
                 for(var e=first;!e.Seen;e=e.Next)
                 {
-                    e.Seen=true;walk.Add(e);e.Append(shape);
+                    e.Seen=true;walk.Add(e);
                     if(used.TryGetValue(e.Reverse,out int tint))taken.Add(tint);
                     if(walk.Count%48==0)yield return 0;
                 }
-                if(shape.Count<3||Clipper.Area(shape)<=1)continue;
-                // Hash from a canonical starting corner so dictionary iteration
-                // and save/load order cannot recolor unchanged geometry.
-                int start=0;
-                for(int i=1;i<shape.Count;i++)
-                    if(shape[i].X<shape[start].X||shape[i].X==shape[start].X&&shape[i].Y<shape[start].Y)start=i;
-                uint key=2166136261;
-                for(int i=0;i<shape.Count;i++)
+#if COUNTY_ROAD_PLANNER
+                var saved=Unchanged(walk);
+#else
+                Face saved=null;
+#endif
+                uint key;
+                if(saved!=null)key=saved.Key;
+                else
                 {
-                    var p=shape[(i+start)%shape.Count];
-                    key=unchecked(((key^(uint)p.X)*16777619^(uint)p.Y)*16777619);
+                    shape=new Path64();
+                    foreach(var e in walk)e.Append(shape);
+                    if(shape.Count<3||Clipper.Area(shape)<=1)continue;
+                    // Hash from a canonical starting corner so dictionary iteration
+                    // and save/load order cannot recolor unchanged geometry.
+                    int start=0;
+                    for(int i=1;i<shape.Count;i++)
+                        if(shape[i].X<shape[start].X||shape[i].X==shape[start].X&&shape[i].Y<shape[start].Y)start=i;
+                    key=2166136261;
+                    for(int i=0;i<shape.Count;i++)
+                    {
+                        var p=shape[(i+start)%shape.Count];
+                        key=unchecked(((key^(uint)p.X)*16777619^(uint)p.Y)*16777619);
+                    }
                 }
                 int color=(int)(key%8);
                 for(int i=0;i<8&&taken.Contains(color);i++)color=(color+1)%8;
                 foreach(var e in walk)used[e]=color;
+                if(saved!=null)
+                {
+                    Faces.Add(new Face{Key=key,Tint=color,Edges=walk,Box=saved.Box,Outline=saved.Outline,Land=saved.Land,
+                        Area=saved.OriginalArea,OriginalArea=saved.OriginalArea});
+                    yield return 0;continue;
+                }
                 var outline=Clipper.Union(new Paths64{shape},FillRule.NonZero);
                 if(outline.Count==0)continue;
                 Faces.Add(new Face{Outline=outline,Box=Bounds(outline),Area=Acres(outline),Key=key,Tint=color,Edges=walk});
@@ -150,6 +168,8 @@ namespace ProjectCounty.Foundation
             // unfinished streets within an otherwise closed block.
             foreach(var f in Faces)
             {
+                if(f.Land!=null){f.Area=Acres(f.Land);continue;}
+                f.OriginalArea=f.Area;
                 var cut=new Paths64();
                 foreach(var other in Faces)
                     if(other.Area<f.Area&&f.Box.Contains(other.Box.Center)&&f.Box.Overlaps(other.Box))
@@ -160,12 +180,21 @@ namespace ProjectCounty.Foundation
                 foreach(var e in f.Edges)roads.Add(e.Street);
                 if(Math.Max(f.Box.Width,f.Box.Height)<5000)
                     foreach(var street in network.PathsNear(f.Box.Center,Math.Max(f.Box.Width,f.Box.Height)*.5+30))roads.Add(street);
-                foreach(var street in roads)cut.AddRange(Road(street));
+                foreach(var street in roads)
+                {
+#if COUNTY_ROAD_PLANNER
+                    if(!Touches(street,f.Box))continue;
+#endif
+                    cut.AddRange(Road(street));
+                }
                 f.Land=Clipper.Difference(f.Outline,cut,FillRule.NonZero);
                 f.Area=Acres(f.Land);
                 yield return 0;
             }
             Faces.RemoveAll(f=>f.Area<=.001);
+#if COUNTY_ROAD_PLANNER
+            previousFaces=null;
+#endif
         }
     }
 }

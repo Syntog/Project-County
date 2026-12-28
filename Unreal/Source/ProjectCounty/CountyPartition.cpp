@@ -269,11 +269,14 @@ void ACountyHUD::TestPartition()
         if(!bNativeActive || County.Roads<1 || !Probe(20.))
             {Fail(TEXT("Roaded county did not activate native ground."));return;}
         Record(TEXT("town"));
+        ImportedRoads=County.Roads;
         First=Centre+FVector2D(-300,160);Point=Centre+FVector2D(300,160);bFirst=true;
         Action(TEXT("road"),TEXT("5"));bFirst=false;break;
     case 30:
         if(!Settled)return;
-        if(!bNativeActive || !ProxyCount || County.Roads<5 || !Probe(20.))
+        if(County.Roads!=ImportedRoads+1)
+            {Fail(TEXT("Expected one new street on native ground. ")+County.Status);return;}
+        if(!bNativeActive || !ProxyCount || !Probe(20.))
             {Fail(TEXT("Road building lost native collision."));return;}
         Record(TEXT("road"));
         // Include the town perimeter, beyond the starter street camera.

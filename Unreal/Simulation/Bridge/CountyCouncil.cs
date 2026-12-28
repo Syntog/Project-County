@@ -55,18 +55,13 @@ public sealed partial class CountyController
                     DrawLand(extra,0,result.shapes,"addition");
                 }
             }
-            string progress=town.LastDecision.action??"Growing within city limits";
-            string guidance=town.LastDecision.reason??"";
-            if(town.EconomicGrowth)
-            {
-                int goal=town.HouseholdTarget;
-                progress=$"{town.HouseholdCount:N0} households   /   Target {goal:N0}";
-                guidance=goal==0?"Restore road access or add nearby jobs.":
-                    town.HouseholdCount>=goal?"Add nearby jobs to attract more households.":
-                    town.Stalled&&town.PlannedStreets.Count>0?"Check city street plans in Road overlays.":
-                    town.Stalled?"Check for dry land with access to jobs.":
-                    order.speed==0?"Resume to let more households move in.":"Local jobs are attracting households.";
-            }
+            int goal=town.HouseholdTarget;
+            string progress=$"{town.HouseholdCount:N0} households   /   Target {goal:N0}";
+            string guidance=Session.IsGuest?"Only the host can change household targets.":
+                town.HouseholdCount>=goal?"Raise the target to welcome more households.":
+                order.speed==0?"Resume to let more households move in.":
+                town.Stalled?town.LastDecision.reason??"Checking other sites for road access.":
+                "The city is building toward its household target.";
             result.detail=JsonSerializer.Serialize(new{
                 townId=town.Id,revision=town.MunicipalRevision,name=town.Name,stage=town.Stage,
                 progress,guidance,

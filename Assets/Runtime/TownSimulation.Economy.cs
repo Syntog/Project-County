@@ -52,11 +52,12 @@ namespace ProjectCounty.Foundation
             public bool Automatic {get;}
             internal int HalfSize {get;}
             internal Employer[] Employers=Array.Empty<Employer>();
-            public int HouseholdTarget {get;internal set;}
+            int economicTarget;
+            public int HouseholdTarget {get=>policy.manualDemand?policy.targetHouseholds:economicTarget;internal set=>economicTarget=value;}
 #if UNITY_EDITOR || COUNTY_CAPTURE_SMOKE
             public bool EconomicGrowth=>Automatic||region.IsProcedural&&!region.Towns.ReplayHistoricDemand;
 #else
-            public bool EconomicGrowth=>Automatic||region.IsProcedural;
+            public bool EconomicGrowth=>policy.manualDemand||Automatic||region.IsProcedural;
 #endif
             internal int StreetHouseholds {get;private set;}
             public int HouseholdCount=>StreetHouseholds+RuralHouseholds;

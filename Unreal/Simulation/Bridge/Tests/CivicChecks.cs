@@ -26,7 +26,7 @@ internal static class CivicChecks
         {
             var hover=Send(new(){action="phasehover",kind=layer,x=home.x,y=home.y});
             Check(hover.name==layer&&hover.shapes.Count==0&&hover.detail.Contains("Target")&&
-                hover.detail.Contains("job-supported homes")&&hover.detail.Contains("vacant"),"growth reading "+layer);
+                hover.detail.Contains("households")&&hover.detail.Contains("vacant"),"growth reading "+layer);
         }
         var afterHover=Send(new(){action="view"});
         Check(afterHover.cx==x&&afterHover.cy==y&&afterHover.seconds==start.seconds,"hover changed the county");

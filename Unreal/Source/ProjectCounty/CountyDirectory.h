@@ -25,6 +25,8 @@ struct FCountyDirectory
     TArray<FItem> Rows,Links;
     TArray<FString> Facts;
     FString Title,Tab,Layer,Group,Column,Error;
+    FString HouseholdGoal,GoalStatus;
+    bool bEditGoal=false,bReplaceGoal=false,bGoalFailed=false,bApplyingGoal=false;
     FVector2D Target=FVector2D::ZeroVector,Pin=FVector2D::ZeroVector;
     double Width=0,Pitch=78,Refresh=0;
     int32 Pages=1,Count=0;

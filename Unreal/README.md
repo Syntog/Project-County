@@ -5,6 +5,34 @@ Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPl
 folder holds the package and its manifest. The preview includes its own .NET runtime.
 It does not launch Unity, the benchmark program or either engine editor.
 
+## Road Lab city growth
+
+1. Open **Cities → Place city**. Enter 0–10,000 starting households or use
+   **0**, **1k**, **3k** or **5k**. Click dry ground. Zero gives the city road
+   access only. Larger counts use the same road and lot checks as live growth.
+   Placement with homes pauses the game and leaves the calendar unchanged.
+2. Press **G → Developed**, select the city, enter its **Household target**
+   (0–99,999) and click **Set target**. Resume time with **Space**. Lowering
+   the target keeps all existing homes. Each city stops when it reaches its
+   own target. Only the host can place cities or set demand in a shared game.
+3. Open **O → Boundaries → Land ownership**. Bright colors group owners
+   and gray marks unclaimed land. Zoom within 32 km for individual holdings.
+   Clean Start initially gives owners about one in five parcels. New claims,
+   transfers and inheritance occur throughout the region, including inside
+   city limits. Looking at remote land leaves the save unchanged.
+
+Named boundaries in a new region are potential sites. The starting count
+applies only to the city being placed. Cedar Works retains a fixed tutorial
+neighborhood. Existing saves keep their residents and await a new target.
+
+The planner negotiates access, reserves neighborhoods and builds connected
+streets before releasing blocks for home construction. Rural homes share
+the same target. City limits expand to cover approved neighborhoods and city
+streets automatically. A county road alone leaves surrounding land rural.
+Water, steep ground, neighboring cities and landowner refusals can still
+constrain development. If placement falls short, the status shows how many
+homes were built and the city retains its target.
+
 ## Phase 5 · Towns, farms and local markets
 
 Choose **New world → Presets → Cedar Works → Create world** to start with
@@ -35,8 +63,8 @@ nearest network appears first. Area numbers can change when you move.
 
 Try placing a processing campus on a separate road and check the household
 count and exports. Connect the road to the town and reopen the report.
-The simulation uses the existing starter economy and job-driven housing
-demand. Vehicles at the docks are parked scenery. Individual farm deliveries
+Employers influence site selection and trade. The city’s household target
+controls housing demand. Vehicles at the docks are parked scenery. Individual farm deliveries
 and freight trips are outside this model.
 
 ### Review town growth
@@ -46,11 +74,10 @@ button fits the limits on screen. The council shows population, housing
 target and growth constraints. Use the growth overlays and point at a
 site to read local planning information.
 
-* **Claim city** lets you review expansion. **Survey new land** requests
+* **Claim city** lets you review optional land surveys. **Survey new land** requests
   candidate parcels. Click a numbered area or its row to include or exclude
   it. Check the land, potential homes and affected properties before approving.
-* **Defer** saves the decision for later. **Block requests** allows building
-  inside existing limits while restricting expansion.
+* **Defer** saves a manual decision for later. Automatic expansion continues.
 * **Expand city** lets you draw an adjoining area. Check the preview acreage
   before applying it. A changed city or proposal invalidates an old selection.
 
@@ -67,6 +94,16 @@ The buildings are procedural Unreal models fitted to the simulated parcels.
 ![Farmhouse, equipment and barn beside a field](Docs/Farmstead.png)
 
 ### Verify the player
+
+The `-Placement` check founds two cities with zero and 31 households in a
+generated region. The `-Signal` check changes a target in the directory.
+Run the simulation checks from the Unreal folder with
+
+```powershell
+dotnet run -c Release --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -- --households
+dotnet run -c Release --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -- --ownership
+dotnet run -c Release --project .\Simulation\Bridge\Tests\CountyBridgeTests.csproj -- --cityscale
+```
 
 The `-Settlements` gameplay check uses isolated saves. It opens the market
 report, visits a neighborhood, renders the businesses, builds a farm and
@@ -156,8 +193,8 @@ Press **Esc** to quit from the title.
 
 Choose **New world → Presets → Cedar Works → Create world** for a town with housing,
 a processor and a grocery on connected roads. Click a business and choose **Details**
-to inspect its activity. Open **Roads**, select a street type and mark the endpoints. Advance
-time to watch household demand change. Click the selected tab again to put
+to inspect its activity. Open **Roads**, select a street type and mark the endpoints. Raise the city’s
+household target and advance time to see development. Click the selected tab again to put
 the tool away. Save with **Ctrl + S** before replacing a county.
 
 ![Road building in Cedar Works](Docs/Roads.png)
@@ -308,7 +345,7 @@ Changes made in Unreal Editor do not write back to saves.
 | Change time | Space to pause or resume, keys 1–4 for 1×, 3×, 5× and 10× |
 | Manage a game | F5 to quicksave, Ctrl + S to save, Ctrl + L to load, Tab to hide controls, Esc to cancel or open the menu |
 
-**Council** manages expansion and annexation. Approve switches to the county overlay.
+**Council** manages optional land surveys and annexation. Approve switches to the county overlay.
 Select the parcel colors to accept, then click inside the town. An empty selection
 approves all parcels. **Blocks** previews lot layouts without changing the road network.
 **Farms** creates farms and toggles automatic growth. **Manage together** takes
@@ -325,7 +362,8 @@ and click to pin a location. Compare six land uses. **Area** considers the surro
 **Site** considers the spot, and **Blend** combines 65% area with 35% site.
 Toggle the heatmap to inspect the terrain under the pin. Under **Overlays → City growth**,
 combine demand, neighborhoods, subdivisions, street plans, arterial routes and
-future widening. Dashed lines indicate planned routes.
+**Traffic and widening**. Point at roads for trips and capacity. Light strips
+show land already purchased for widening. Dashed lines indicate planned routes.
 
 **Measure** shows distance, bearing, rise and grade or rectangular area. Drag across
 the map or select two endpoints. The area readout includes east–west and north–south

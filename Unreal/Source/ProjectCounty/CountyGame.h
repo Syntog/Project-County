@@ -63,6 +63,7 @@ private:
     FCountySidebar Sidebar;
     FCountyOverlays Layers;
     void WorldSetup();
+    void HouseholdField(FString& Text,bool& Active,bool& Replace,float X,float Y,float Width);
     void DirectoryTools();
     void OpenDirectory(FString Kind);
     void OverlayTools();
@@ -128,6 +129,8 @@ private:
     float Unit=1, ScreenW=0, ScreenH=0;
     int32 Panel=0, Speed=1, Profile=0, RoadStyle=0, Editing=0, Page=0, TestPhase=0;
     bool bClick=false,bOver=false,bFirst=false,bFresh=false,bReady=false,bFail=false,bTest=false,bHidden=false;
+    FString StartingHomes=TEXT("0");
+    bool bEditingHomes=false,bReplaceHomes=false,bSeedingCity=false;
     bool bExitConfirm=false,bReplaceConfirm=false,bView=false,bMapHit=false;
     FString Address=TEXT("127.0.0.1"), Port=TEXT("7777");
     double LastBrush=0;
