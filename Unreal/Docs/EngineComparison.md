@@ -1,6 +1,6 @@
 # Unreal 5.9.0 vs 5.7.1 on the 250-mile coast
 
-**Recommendation.** Keep 5.7.1 on main while 5.9 stays on the test branch. The newer engine gives the map and town views more rendering headroom on this PC. It made little difference in the forest and while waiting on new terrain. Investigate the offscreen pauses before relying on 5.9 for automated captures.
+**Unreal 5.9.0 is the default engine for Project County.** The newer engine gives the map and town views more rendering headroom on this PC. It made little difference in the forest and while waiting on new terrain. The offscreen pauses remain a concern for automated captures.
 
 ## Windowed results
 
@@ -82,11 +82,11 @@ Each offscreen 5.9 run had 21 grove frames and 29 streaming frames over 50 ms, c
 
 ### Windows validation
 
-The 5.9 editor build, game build, Windows cook and extracted player passed. The packaged player passed road, interface, city placement, overlay restoration, settlement and World Partition checks, including streaming away from and returning to all 16 cells. The branch launcher verified 3,725 files from 290 parts and passed its own render and save test. The compressed player is 578.2 MiB, down from 597.4 MiB on main.
+The 5.9 editor build, game build, Windows cook and extracted player passed. The packaged player passed road, interface, city placement, overlay restoration, settlement and World Partition checks, including streaming away from and returning to all 16 cells. The launcher verified 3,725 files from 290 parts and passed its own render and save test. The compressed player is 578.2 MiB, down from 597.4 MiB on 5.7.1.
 
 ## Reproduce
 
-Use two clean worktrees. Keep the candidate on `unreal-5.9-benchmark` and check out `c9bd244` detached for the baseline. Copy only the three benchmark source files into the disposable baseline before building. From the candidate repository root in PowerShell 7, with the baseline at `..\County57`, run the following.
+Use two clean worktrees. Check out `f87208d` for the 5.9.0 build and `c9bd244` for the 5.7.1 baseline. Copy only the three benchmark source files into the disposable baseline before building. From the candidate repository root in PowerShell 7, with the baseline at `..\County57`, run the following.
 
 ```powershell
 $baseline = (Resolve-Path ..\County57\Unreal).Path

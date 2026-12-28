@@ -11,10 +11,8 @@ for the map settings and compatibility details.
 
 ## Play on Windows
 
-Open `Play Windows\MilCaminos.exe` in this branch for the **Unreal Engine 5.9 test build**.
-The automatic updater tracks main. Run the branch copy directly to test 5.9.
-Both versions use the same normal save directory. Use a new slot for testing.
-See the [250-mile benchmark](Unreal/Docs/EngineComparison.md) for results and reproduction steps.
+Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.9 Windows build**.
+Your existing Unreal saves use the same directory as in 5.7.1.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and
 extracts the player. Choose **New world → Presets → Cedar Works → Create world**
 for the starter town. **Cedar Coast** on the title screen starts a classic map.
@@ -23,6 +21,9 @@ Use **Neighborhood** to visit the homes or **Visit** to see a business.
 For land decisions, open the government directory with **G**, select a
 developed town and choose **City council**. See the [Unreal guide](Unreal/README.md)
 for the Phase 5 controls and settlement examples.
+
+See the [250-mile benchmark](Unreal/Docs/EngineComparison.md) for the comparison
+with Unreal 5.7.1 and instructions for repeating the tests.
 
 For a mountain highway, select **New world → Presets → Granite Narrows → Create world**.
 Use **Next overlook** in the upper left to tour the bridge, tunnel and approaches.

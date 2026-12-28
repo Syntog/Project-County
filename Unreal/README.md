@@ -509,7 +509,7 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
 
 ## Rebuild and test on Windows
 
-This branch targets Unreal 5.9.0. The Windows build was verified with the
+Project County targets Unreal 5.9.0. The Windows build was verified with the
 MSVC 14.50.35739 x64 compiler, Windows SDK 10.0.26100.0 and x64 .NET 10 SDK.
 Use the Visual Studio 14.50 toolset component if Unreal rejects MSVC 14.51.
 For an isolated toolchain, the build also recognizes an Unreal AutoSDK under
