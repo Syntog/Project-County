@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Clipper2Lib;
@@ -176,26 +177,70 @@ public sealed partial class CountyController
         s.colors=layerColors=pixels;
     }
 
-    (float[] ground,float[] level,int[] survey,bool soil,bool phases,int revision,
-        (int turn,int registry,int population,int roads,int fields)? titles) analysisKey;
-    int[] analysisColors;
+    readonly record struct AnalysisKey(float[] Ground,float[] Level,int[] Survey,bool Soil,bool Phases,int Revision,int Limits,
+        (int turn,int registry,int population,int roads,int fields,int changes)? Titles,bool SampledSoil);
+    readonly List<(AnalysisKey key,int[] colors)> analysisCache=new(4);
+    TerrainMap overlayMap;
+    int landChanges,limitChanges;
+    void WatchOverlayLand()
+    {
+        if(overlayMap==Map)return;
+        if(overlayMap!=null)
+        {
+            ResetPlanning();
+            overlayMap.Towns.ParcelSurfaceChanged-=ParcelEdited;
+            overlayMap.Farms.LandChanged-=FieldsEdited;
+            overlayMap.Towns.BoundaryChanged-=LimitsEdited;
+        }
+        overlayMap=Map;
+        overlayMap.Towns.ParcelSurfaceChanged+=ParcelEdited;
+        overlayMap.Farms.LandChanged+=FieldsEdited;
+        overlayMap.Towns.BoundaryChanged+=LimitsEdited;
+    }
+    void ParcelEdited(FarmBounds area)
+    {
+        landChanges++;
+        // Live blocks are invalidated by the planner. Detached surveys do
+        // not receive those callbacks, so remember edits under their lots.
+        if(planningDisplays.Count==0&&roadside.Count==0)return;
+        if(parcelEdits.Count<128)parcelEdits.Add(area);
+        else ResetPlanning();
+    }
+    void FieldsEdited(TerrainMap.SampleArea area)=>landChanges++;
+    void LimitsEdited(){landChanges++;limitChanges++;roadside.Clear();}
     static readonly int[] PhaseRamp=[0xdd304f,0xff8126,0xffdb41,0xa1e571,0x25ce68];
 
     // Store the overlay separately so that even the transparent area outside
     // a town keeps its original surface, vegetation, normals and shadows.
     void AnalysisTile(Snapshot s,Window view,bool soil,bool phases,bool ownership)
     {
+        if(overlayMap!=null&&overlayMap!=Map)WatchOverlayLand();
+        // Keep a few combinations on this tile. Never pin a prior world's
+        // survey or terrain buffers after moving, reloading or editing.
+        if(analysisCache.Count>0&&(analysisCache[0].key.Ground!=heights||analysisCache[0].key.Level!=water))
+            analysisCache.Clear();
         ownership&=s.span<=OwnershipSpan;
         if(!soil&&!phases&&!ownership)return;
-        (int,int,int,int,int)? titles=ownership?(Map.Towns.countyTurn,Map.Towns.OwnershipRevision,s.population,
-            Map.Roads.Revision,Map.Farms.Farms.Values.Sum(f=>f.Fields.Count)):null;
-        var key=(heights,water,s.analysis,soil,phases,phases?Map.Towns.PhaseRevision:0,titles);
-        if(key==analysisKey){s.analysis=analysisColors;return;}
+        if(ownership||phases)WatchOverlayLand();
+        bool sampledSoil=soil&&s.incrementalLayers&&labPoints!=null;
+        var key=new AnalysisKey(heights,water,s.analysis,soil,phases,phases?Map.Towns.PhaseRevision:0,phases?limitChanges:0,
+            ownership?(Map.Towns.countyTurn,Map.Towns.OwnershipRevision,s.population,Map.Roads.Revision,
+                Map.Farms.Farms.Values.Sum(f=>f.Fields.Count),landChanges):null,sampledSoil);
+        for(int i=0;i<analysisCache.Count;i++)
+        {
+            var cached=analysisCache[i];
+            if(cached.key!=key)continue;
+            if(i>0){analysisCache.RemoveAt(i);analysisCache.Insert(0,cached);}
+            s.analysis=cached.colors;
+            return;
+        }
         int n=s.grid;
-        int side=phases||ownership?1009:tileLab!=null&&soil?(s.span>=8192?1009:505):n;
+        int side=ownership?1009:phases?(s.incrementalLayers?505:1009):tileLab!=null&&soil&&!sampledSoil?(s.span>=8192?1009:505):n;
         double pitch=s.span/(side-1),scale=(n-1.0)/(side-1);
         var pixels=new int[side*side];
-        int Index(int i,int j)=>(int)Math.Round(j*scale)*n+(int)Math.Round(i*scale);
+        var samples=new int[side];
+        for(int i=0;i<side;i++)samples[i]=(int)Math.Round(i*scale);
+        int Index(int i,int j)=>samples[j]*n+samples[i];
         if(soil||s.analysis.Length>0)
         {
             var survey=s.analysis;
@@ -211,12 +256,24 @@ public sealed partial class CountyController
                 int Row(int k)=>Blend(survey[k],survey[k+1],x-u);
                 return (117<<24)|Blend(Row(at),Row(at+surveySide),z-v);
             }
-            // Read additional soil samples from the immutable terrain field.
+            // The interactive client already has a complete terrain survey.
+            // When stacking soil with a finer overlay, interpolate that survey
+            // instead of making a second pass through the native terrain field.
+            float SampledFertility(int i,int j)
+            {
+                if(n==side)return labPoints[j*n+i].Fertility;
+                double x=i*scale,z=j*scale;
+                int u=Math.Min((int)x,n-2),v=Math.Min((int)z,n-2);
+                int k=v*n+u;
+                float dx=(float)(x-u),dz=(float)(z-v);
+                float Row(int at)=>labPoints[at].Fertility*(1-dx)+labPoints[at+1].Fertility*dx;
+                return Row(k)*(1-dz)+Row(k+n)*dz;
+            }
             // Only the controller thread may access a classic editable map.
             int workers=tileLab!=null?Math.Clamp(Environment.ProcessorCount-1,1,8):1;
             void Rows(int worker)
             {
-                var row=soil&&tileLab!=null&&n!=side?new LabTerrainPoint[side]:null;
+                var row=soil&&!sampledSoil&&tileLab!=null&&n!=side?new LabTerrainPoint[side]:null;
                 for(int j=worker;j<side;j+=workers)
                 {
                     double z=view.South+j*pitch;
@@ -228,8 +285,8 @@ public sealed partial class CountyController
                         int value=SurveyAt(i,j);
                         if(soil)
                         {
-                            var p=Bound(new(view.West+i*pitch,z));
-                            float f=(row?[i]??labPoints?[at])?.Fertility??Map.Fertility(p)*.01f;
+                            float f=sampledSoil?SampledFertility(i,j):
+                                (row?[i]??labPoints?[at])?.Fertility??Map.Fertility(Bound(new(view.West+i*pitch,z)))*.01f;
                             int tint=Blend(0xbb6131,0x189343,f);
                             value=unchecked((int)0x99000000)|(value==0?tint:Blend(value,tint,.45));
                         }
@@ -239,7 +296,7 @@ public sealed partial class CountyController
             }
             if(workers==1)Rows(0);else Parallel.For(0,workers,Rows);
         }
-        if(ownership)OwnershipTile(view,pixels,side,pitch,Index);
+        if(ownership)OwnershipTile(view,pixels,side,pitch,samples,n);
         if(phases)
         foreach(var city in Map.Jurisdictions.Areas)
         {
@@ -290,8 +347,9 @@ public sealed partial class CountyController
             if((x1-x0)*(y1-y0)>4096)Parallel.For(y0,y1+1,Paint);
             else for(int j=y0;j<=y1;j++)Paint(j);
         }
-        analysisKey=key;
-        s.analysis=analysisColors=pixels;
+        if(analysisCache.Count==4)analysisCache.RemoveAt(3);
+        analysisCache.Insert(0,(key,pixels));
+        s.analysis=pixels;
     }
 
     // Metres per pixel at the focus on a 1080p display. Match the orbit in
@@ -401,41 +459,193 @@ public sealed partial class CountyController
         }
     }
 
-    // Paused views need a complete preview without advancing a live planner.
-    readonly Dictionary<TownSimulation.Block,BlockDisplay> planningDisplays=new();
-    readonly Dictionary<RoadBlocks.Face,BlockDisplay.Shape> planningFaces=new();
+    // A paused town can have an unfinished survey owned by its growth
+    // scheduler. Never step or dispose it from a display request.
+    sealed class BlockPreview : IDisposable
+    {
+        internal readonly Paths64 Land;
+        internal readonly int Revision;
+        internal BlockDisplay.Shape Outline;
+        internal BlockDisplay Display;
+        internal BlockDisplay.Shape[] Proposed;
+        TownSimulation.Block detached;
+        IEnumerator<byte> steps;
+        internal BlockPreview(TownSimulation.Block source)
+        {
+            Land=source.Face.Land;
+            Revision=source.Revision;
+        }
+        internal bool Current(TownSimulation.Block source)=>Revision==source.Revision&&Land==source.Face.Land;
+
+        // Publish only complete geometry. Both stages yield between parcels
+        // and can resume on a later view, even after toggling the layer off.
+        internal bool Advance(CountyController controller,TownSimulation.Block source,long until,bool plotsOnly)
+        {
+            if(Display!=null||plotsOnly&&Proposed!=null)return true;
+            var survey=source;
+            if(!source.Ready)
+            {
+                survey=detached??=new TownSimulation.Block{Face=source.Face};
+                while(!controller.Map.Towns.StepPlan(survey,controller.Session.WaterCover))
+                    if(Stopwatch.GetTimestamp()>=until)return false;
+            }
+            // An unselected lot fill needs just its rings. Defer driveway,
+            // setback, overlap and free acreage checks to the relevant layers.
+            if(plotsOnly)
+            {
+                Proposed=survey.Lots.Select(l=>new BlockDisplay.Shape(FarmPlotGeometry.Paths(l.home.parcel.boundary))).ToArray();
+                return true;
+            }
+            steps??=Build(controller,source,survey).GetEnumerator();
+            while(steps.MoveNext())
+                if(Stopwatch.GetTimestamp()>=until)return false;
+            Dispose();
+            return true;
+        }
+        IEnumerable<byte> Build(CountyController controller,TownSimulation.Block source,TownSimulation.Block survey)
+        {
+            var display=new BlockDisplay(source);
+            foreach(var step in display.Build(controller.Map,survey))yield return step;
+            Outline=display.Land;
+            Display=display;
+        }
+        public void Dispose()
+        {
+            steps?.Dispose();steps=null;
+            detached?.Survey?.Dispose();detached=null;
+        }
+    }
+    readonly Dictionary<TownSimulation.Block,BlockPreview> planningDisplays=new();
+    readonly Dictionary<TownSimulation.Claim,BlockDisplay.Lot> roadside=new();
+    readonly List<FarmBounds> parcelEdits=new();
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<Paths64,BlockDisplay.Shape> occupiedPlots=new();
+    (Window window,int mask)? pendingView;
+
+    // The host calls this on the simulation thread between orders. Leave
+    // the live planner alone and discard queued work before any new order.
+    Func<long,bool> idleSurvey;
+    public bool ContinuePreview()
+    {
+        if(idleSurvey==null)return false;
+        var work=idleSurvey;
+        idleSurvey=null;
+        if(!work(Stopwatch.GetTimestamp()+Stopwatch.Frequency/100))return false;
+        idleSurvey=work;
+        return true;
+    }
     RoadBlocks planningNetwork;
+    int roadsidePhase;
+    void ResetPlanning()
+    {
+        foreach(var item in planningDisplays.Values)item.Dispose();
+        planningDisplays.Clear();parcelEdits.Clear();roadside.Clear();
+        planningNetwork=null;
+        lastPlan=null;
+    }
+    void RefreshPlanning(TownSimulation sim,FarmBounds bounds)
+    {
+        // RoadBlocks retains the identical land rings only when its directed
+        // edges and every nearby road survived the edit. A remote road edit
+        // can therefore reuse completed displays and pending detached work.
+        bool retraced=planningNetwork!=sim.Network;
+        if(retraced||roadsidePhase!=sim.PhaseRevision)
+        {
+            roadside.Clear();
+            roadsidePhase=sim.PhaseRevision;
+        }
+        if(retraced||parcelEdits.Count>0||planningDisplays.Count>300)
+        {
+            var current=retraced?sim.Blocks.ToHashSet():null;
+            foreach(var (block,preview) in planningDisplays)
+            {
+                var area=block.Face.Box;
+                if((current==null||current.Contains(block))&&preview.Current(block)&&
+                    (planningDisplays.Count<=300||area.Overlaps(bounds))&&
+                    (parcelEdits.Count==0||!parcelEdits.Exists(edit=>edit.Overlaps(area))))continue;
+                preview.Dispose();
+                planningDisplays.Remove(block);
+            }
+            planningNetwork=sim.Network;
+        }
+        if(roadside.Count>1024||parcelEdits.Count>0)
+            foreach(var claim in roadside.Keys)
+                if(!claim.Bounds.Overlaps(bounds)||parcelEdits.Exists(edit=>edit.Overlaps(claim.Bounds)))
+                    roadside.Remove(claim);
+        parcelEdits.Clear();
+    }
+
+    readonly record struct PlanView(RoadBlocks Graph,Window Bounds,double X,double Z,double Pixel,
+        int Mask,int Changes,int Phases,double HistoryTime);
+    (PlanView view,Shape[] shapes,string note,TownSimulation.Block[] blocks)? lastPlan;
     static readonly int[] BlockTints=[0xffbdc7,0x99dbff,0xebd4ff,0xffe8a1,0xb0face,0xffc79c,0xb3bfff,0xd6f7a8];
     string PlanningOverlay(Snapshot s,Window view,MapPoint pin,Func<string,bool> on)
     {
         const int good=0x54ff9c,bad=0xff4a4a,large=0x59bdff,gold=0xffd44f,limited=0xff852b;
+        WatchOverlayLand();
         var sim=Map.Towns;
-        while(!sim.StepNetwork()){}
-        if(planningNetwork!=sim.Network)
-        {
-            planningNetwork=sim.Network;
-            planningDisplays.Clear();
-            planningFaces.Clear();
-        }
         bool identity=on("blocks"),plots=on("properties"),use=on("utilization"),access=on("access");
         bool errors=on("validation"),compliance=on("compliance"),history=on("history");
         bool properties=plots||use||access||errors||compliance;
         bool close=s.cameraSpan<=12000,detail=properties&&close;
         var bounds=new FarmBounds(view.West,view.South,view.East,view.North);
+        double pixel=OverlayPixel(s),width=pixel*3.25;
+        int mask=0;
+        for(int i=0;i<PlanKeys.Length;i++)if(on(PlanKeys[i]))mask|=1<<i;
+        int start=s.shapes.Count,limit=start+32000;
+        bool simple=detail&&s.incrementalLayers&&plots&&!use&&!errors&&!access&&!compliance;
+        long until=s.incrementalLayers?Stopwatch.GetTimestamp()+Stopwatch.Frequency/(pendingView==(view,mask)?9:30):long.MaxValue;
+        pendingView=null;
+        // Occupied lots are already surveyed. Show those even while the
+        // road graph is being traced or new block previews are incomplete.
+        void Occupied()
+        {
+            foreach(var claim in sim.ClaimsIn(bounds))
+            {
+                if(s.shapes.Count>=limit)break;
+                if(claim.Boundary!=null)Fill(occupiedPlots.GetValue(claim.Shape,static p=>new BlockDisplay.Shape(p)),0x949494,3.5,.4);
+            }
+        }
+        while(!sim.StepNetwork())
+        {
+            if(Stopwatch.GetTimestamp()<until)continue;
+            s.moreLayers=true;
+            pendingView=(view,mask);
+            idleSurvey=deadline=>
+            {
+                while(!sim.StepNetwork())
+                    if(Stopwatch.GetTimestamp()>=deadline)return true;
+                return false;
+            };
+            if(simple)Occupied();
+            return "Tracing road blocks…";
+        }
+        var plan=new PlanView(sim.Network,view,pin.X,pin.Z,pixel,mask,landChanges,sim.PhaseRevision,history?sim.PlanTime:0);
+        if(lastPlan is {} saved&&saved.view==plan&&saved.blocks.All(block=>
+            planningDisplays.TryGetValue(block,out var entry)&&entry.Current(block)))
+        {
+            s.shapes.AddRange(saved.shapes);
+            return saved.note;
+        }
+        lastPlan=null;
+        RefreshPlanning(sim,bounds);
         // County-scale road loops are not buildable city blocks. Their lots
         // still participate in the roadside pass below.
-        var visible=sim.Blocks.Where(b=>b.Face.Box.Overlaps(bounds)&&!BlockDisplay.OutlineOnly(b.Face)).OrderBy(b=>
-            Math.Abs(pin.X-b.Face.Box.Center.X)+Math.Abs(pin.Z-b.Face.Box.Center.Z)).ToArray();
-        if(planningDisplays.Count>300)
-            foreach(var b in planningDisplays.Keys.Where(b=>!b.Face.Box.Overlaps(bounds)).ToArray())planningDisplays.Remove(b);
+        var visible=sim.Blocks.Where(b=>b.Face.Box.Overlaps(bounds)&&!BlockDisplay.OutlineOnly(b.Face))
+            .OrderByDescending(b=>detail&&b.Ready)
+            .ThenBy(b=>Math.Abs(pin.X-b.Face.Box.Center.X)+Math.Abs(pin.Z-b.Face.Box.Center.Z)).ToArray();
         var painted=new HashSet<TownParcel>();
         string note=$"{visible.Length:N0} blocks in view | {sim.Network.Gaps.Count(g=>view.Crosses(g.from,g.to)):N0} near misses";
-        int limit=s.shapes.Count+32000;
-        double pixel=OverlayPixel(s),width=pixel*3.25;
+        if(simple)Occupied();
+        bool surveyed=false,pending=false;
         foreach(var block in visible)
         {
             if(s.shapes.Count>=limit)break;
             var face=block.Face;
+            if(!planningDisplays.TryGetValue(block,out var entry)||!entry.Current(block))
+            {
+                entry?.Dispose();
+                planningDisplays[block]=entry=new BlockPreview(block);
+            }
             bool selected=face.Contains(pin);
             if(selected)note=$"Block {face.Key:X8} | {face.Area:N2} ac";
             if(identity||history)
@@ -444,28 +654,30 @@ public sealed partial class CountyController
                 // second hash of the face key would defeat that distinction.
                 int tint=history?(block.History.Count<2?large:sim.PlanTime-block.History[0].time<60?gold:0x87e6c4):
                     BlockTints[face.Tint];
-                if(!planningFaces.TryGetValue(face,out var land))
-                    planningFaces[face]=land=new BlockDisplay.Shape(face.Land);
-                Fill(land,tint,2.5,detail&&(plots||use||compliance) ? .22 : .4);
+                entry.Outline??=new BlockDisplay.Shape(face.Land);
+                Fill(entry.Outline,tint,2.5,detail&&(plots||use||compliance) ? .22 : .4);
             }
             if(selected&&history&&block.History.Count>0)
                 note+=$" | {block.History.Count} revisions | {block.History[0].reason}";
             if(!detail)continue;
-            if(!planningDisplays.TryGetValue(block,out var d)||d.Revision!=block.Revision)
+            bool lightweight=simple&&!selected;
+            if(entry.Display==null&&(!lightweight||entry.Proposed==null))
             {
-                d=new BlockDisplay(block);
-                var survey=block;
-                // The live block can have a suspended survey owned by another
-                // settlement. Preview a detached face while its crew is busy.
-                if(!block.Ready)
+                // Advance at least one survey step, even in a very busy frame.
+                if(surveyed&&Stopwatch.GetTimestamp()>=until||!entry.Advance(this,block,until,lightweight))
                 {
-                    survey=new TownSimulation.Block{Face=face};
-                    while(!sim.StepPlan(survey,Session.WaterCover)){}
+                    surveyed=pending=true;
+                    continue;
                 }
-                foreach(var _ in d.Build(Map,survey)){}
-                planningDisplays[block]=d;
-                planningFaces[face]=d.Land;
+                surveyed=true;
             }
+            if(lightweight&&entry.Display==null)
+            {
+                foreach(var shape in entry.Proposed)Fill(shape,0xd0d0d0,3.5,.4);
+                continue;
+            }
+            var d=entry.Display;
+            if(selected&&!block.Ready)note+=" | Preview";
             if(selected)note+=$" | {d.Built} built | {d.Lots.Count(l=>l.Proposed)} planned | {d.Used:N1} ac used | "+
                 $"{d.Available:N1} ac free | {d.Missing} missing access | {d.Issues} invalid";
             if(use){Fill(d.Farmed,good,3);Fill(d.Free,gold,3);}
@@ -477,17 +689,23 @@ public sealed partial class CountyController
             // The survey includes clipped fragments from neighboring blocks
             // for acreage calculations. Paint the complete parcel only once.
             foreach(var lot in d.Lots)
-                if(lot.Proposed||(face.Contains(lot.Home.Point)&&painted.Add(lot.Home.parcel)))DrawLot(lot);
+                if(lot.Proposed||(!simple&&face.Contains(lot.Home.Point)&&painted.Add(lot.Home.parcel)))DrawLot(lot);
         }
-        if(detail)
+        bool inspectedRoadside=false;
+        if(detail&&!simple)
         foreach(var claim in sim.ClaimsIn(bounds))
         {
             if(s.shapes.Count>=limit)break;
             if(claim.Boundary==null||painted.Contains(claim.Home.parcel))continue;
-            var lot=new BlockDisplay.Lot(Map,claim);
-            if(errors||use)
+            if(!roadside.TryGetValue(claim,out var lot))
+            {
+                if(inspectedRoadside&&Stopwatch.GetTimestamp()>=until){pending=true;continue;}
+                inspectedRoadside=true;
+                lot=new BlockDisplay.Lot(Map,claim);
                 foreach(var neighbor in sim.ClaimsIn(claim.Bounds))
                     if(neighbor!=claim&&FarmPlotGeometry.Overlaps(claim.Shape,neighbor.Shape)){lot.PropertyOverlap=true;break;}
+                roadside[claim]=lot;
+            }
             DrawLot(lot);
         }
         if(identity&&close)
@@ -510,6 +728,31 @@ public sealed partial class CountyController
             }
         }
         if(properties&&!close)note+=" | Zoom to 12 km for properties";
+        if(pending)
+        {
+            pendingView=(view,mask);
+            s.moreLayers=true;
+            note+=" | Surveying lots…";
+            int next=0;
+            idleSurvey=deadline=>
+            {
+                while(next<visible.Length)
+                {
+                    var block=visible[next];
+                    if(!planningDisplays.TryGetValue(block,out var entry))return false;
+                    if(!entry.Advance(this,block,deadline,simple&&!block.Face.Contains(pin)))return true;
+                    next++;
+                    if(Stopwatch.GetTimestamp()>=deadline)return true;
+                }
+                return false;
+            };
+        }
+        else
+        {
+            var drawing=new Shape[s.shapes.Count-start];
+            s.shapes.CopyTo(start,drawing,0,drawing.Length);
+            lastPlan=(plan,drawing,note,visible);
+        }
         return note;
 
         void Dot(MapPoint p,int color)=>OverlayStroke(s.shapes,p,p,7.5*pixel,color,10);

@@ -77,11 +77,12 @@ void ACountyHUD::Action(FString ActionName,FString Kind,double Value,const FStri
     O.X2=Point.X; O.Y2=Point.Y;
     if(ActionName==TEXT("town"))
     {
-        O.StartingHouseholds=FCString::Atoi(*StartingHomes);
+        // Preserve the wire field while placement now sets a future target.
+        O.StartingHouseholds=FCString::Atoi(*PlacementGoal);
         const bool IsGuest=County.Network.StartsWith(TEXT("Guest"));
-        if(IsGuest||StartingHomes.IsEmpty()||O.StartingHouseholds>10000)
+        if(IsGuest||PlacementGoal.IsEmpty()||O.StartingHouseholds<0||O.StartingHouseholds>99999)
         {
-            Message=IsGuest?TEXT("Only the host can place a city."):TEXT("Enter 0 to 10,000 starting households.");
+            Message=IsGuest?TEXT("Only the host can place a city."):TEXT("Enter a household target from 0 to 99,999.");
             bFail=true;ShowUntil=Elapsed+4;return;
         }
     }
@@ -163,7 +164,7 @@ void ACountyHUD::Select(FString Id,FString Kind)
     Guide=FCountyFrame();++GuideSequence;FromRoad=0;bAwaitRoad=false;
     Tool=Id; ToolKind=Kind; bFirst=false; bBend=false; Editing=0; bReplaceConfirm=false; bOverwriteConfirm=false;
     bEditingHomes=false;
-    if(Tool==TEXT("town"))StartingHomes=TEXT("0");
+    if(Tool==TEXT("town"))PlacementGoal=TEXT("0");
     FarmReview.Reset();
     Council=FCountyCouncil();++CouncilSequence;
     bMeasured=false;
@@ -205,6 +206,19 @@ void ACountyHUD::Pump(float Dt)
     FCountyFrame Incoming;
     if(Landscape.IsPreparing() || Link.ReadReply(Incoming))
     {
+        if(Incoming.LayerOnly)
+        {
+            if(Incoming.LayerBase!=County.LayerBase || Incoming.LayerStart!=County.LayerStart ||
+                Incoming.LayerStart>County.Shapes.Num() || Incoming.Grid!=County.Grid ||
+                Incoming.CX!=County.CX || Incoming.CY!=County.CY || Incoming.Span!=County.Span)
+            {
+                // Recover from a world change or replaced frame without
+                // ever drawing annotations on another terrain lattice.
+                Link.Pending.Reset();County.LayerBase=0;bView=true;
+                return;
+            }
+            Incoming.Heights=County.Heights;Incoming.Water=County.Water;
+        }
         // Keep exactly one reply in flight. While the CPU prepares a terrain
         // snapshot, the camera and input keep using the last complete frame.
         TSharedPtr<FCountySceneUpdate> Update;
@@ -213,6 +227,25 @@ void ACountyHUD::Pump(float Dt)
         StreamSample.DecodeMs=Link.LastDecodeMs();
         StreamSample.ReplyMs=Link.ReplyAgeMs();
         Link.Pending.Reset();
+        if(Incoming.MoreLayers)bView=true;
+        if(Incoming.LayerOnly)
+        {
+            bFresh=true;
+            const double Started=FPlatformTime::Seconds();
+            Landscape.Apply(Incoming,MoveTemp(Update));
+            County.Shapes.SetNum(County.LayerStart,EAllowShrinking::No);
+            County.Shapes.Append(MoveTemp(Incoming.Shapes));
+            County.Analysis=MoveTemp(Incoming.Analysis);
+            County.Detail=MoveTemp(Incoming.Detail);
+            County.CameraX=Incoming.CameraX;County.CameraY=Incoming.CameraY;County.CameraSpan=Incoming.CameraSpan;
+            County.Yaw=Incoming.Yaw;County.Pitch=Incoming.Pitch;
+            County.MoreLayers=Incoming.MoreLayers;
+            StreamSample.ApplyMs=float(1000.*(FPlatformTime::Seconds()-Started));
+            StreamSample.PrepareMs=Landscape.LastPrepareMs();
+            StreamSample.PartitionMs=0;StreamSample.Rebuilt=false;
+            SetView();
+            return;
+        }
         if(Finished==TEXT("worldpreview")){Setup.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("directory")){Directory.Receive(Incoming);bFresh=true;return;}
         if(Finished==TEXT("households")&&Directory.bOpen&&Directory.bApplyingGoal)
@@ -284,12 +317,6 @@ void ACountyHUD::Pump(float Dt)
         bFresh=true;
         if(Incoming.Ok)
         {
-            if(Finished==TEXT("town")&&bSeedingCity)
-            {
-                Speed=0;TicksDue=0;
-                if(ModalSpeed>=0)ModalSpeed=0;
-                Queue.RemoveAll([](const FCountyOrder& Order){return Order.Action==TEXT("tick");});
-            }
             if(Finished==TEXT("record"))bRecording=true;
             if(Finished==TEXT("stoprecord")||Finished==TEXT("replay")||Finished==TEXT("new")||Finished==TEXT("load")||Finished==TEXT("join")||Finished==TEXT("host"))bRecording=false;
             if(Finished==TEXT("replay")){bReplay=true;Speed=0;TicksDue=0;}
@@ -342,7 +369,7 @@ void ACountyHUD::Pump(float Dt)
                 const bool KeepView=Finished==TEXT("load") || InNarrows();
                 Heading=KeepView?County.Yaw:-90;
                 Tilt=KeepView?FMath::Clamp(County.Pitch,-89.,90.):54;
-                bReady=true; bFirst=false; bView=false;
+                bReady=true; bFirst=false; bView=County.MoreLayers;
                 if(!bTest) {Panel=0; Select(TEXT("inspect")); Message=County.Status; bFail=!County.Ok;}
                 if(Finished==TEXT("new") && InNarrows())
                 {
@@ -399,7 +426,11 @@ void ACountyHUD::Pump(float Dt)
     if(Link.IsBusy() || !Link.Ready())return;
     if(Queue.IsEmpty() && bReady && !bTest && !CapturePhase && !bReplay)
     {
-        if((TicksDue>=.45 || !County.Network.IsEmpty()) && Elapsed-LastTick>.35)
+        if(Layers.bChanged)
+        {
+            Action(TEXT("view"),Overlay);bView=false;
+        }
+        else if((TicksDue>=.45 || !County.Network.IsEmpty()) && Elapsed-LastTick>.35)
         {
             Action(TEXT("tick"),TEXT(""),TicksDue); TicksDue=0; bView=false;
         }
@@ -410,9 +441,14 @@ void ACountyHUD::Pump(float Dt)
     }
     if(!Queue.IsEmpty())
     {
+        // Coalesce successive checkbox changes before the request leaves the HUD.
+        if(Queue[0].Action==TEXT("view") || Queue[0].Action==TEXT("tick"))
+        {
+            Queue[0].LayerBase=County.LayerBase;
+            if(Layers.bChanged){Queue[0].Layers=Layers.Encode();Layers.bChanged=false;}
+        }
         if(Link.Dispatch(Queue[0]))
         {
-            bSeedingCity=Queue[0].Action==TEXT("town")&&Queue[0].StartingHouseholds>0;
             if(Queue[0].Action==TEXT("view") || Queue[0].Action==TEXT("tick"))
                 LastCameraRequest=FVector2D(Queue[0].CX,Queue[0].CY);
             LastRequest=Elapsed;

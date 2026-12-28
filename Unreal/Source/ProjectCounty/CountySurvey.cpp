@@ -170,16 +170,16 @@ void ACountyHUD::SurveyTools()
             FrameBox(X,Y,300,Height);
             bOver|=Hover(X,Y,300,Height);
             if(Segment(TEXT(""),TEXT("close"),X+266,Y+4,28,27)){ChooseTray(-1);return;}
-            Label(TEXT("STARTING HOUSEHOLDS"),L,Y+12,13,Gold,235,true);
+            Label(TEXT("HOUSEHOLD TARGET"),L,Y+12,13,Gold,235,true);
             if(Guest){Label(TEXT("Only the host can place a city."),L,Y+40,14,Quiet,276);return;}
-            HouseholdField(StartingHomes,bEditingHomes,bReplaceHomes,L,Y+38,276);
-            const int32 Count=FCString::Atoi(*StartingHomes);
-            const bool Valid=!StartingHomes.IsEmpty()&&Count<=10000;
-            Label(TEXT("Enter 0 to 10,000 or choose a preset."),L,Y+79,13,Valid?Quiet:Warm,276);
+            HouseholdField(PlacementGoal,bEditingHomes,bReplaceHomes,L,Y+38,276);
+            const int32 Count=FCString::Atoi(*PlacementGoal);
+            const bool Valid=!PlacementGoal.IsEmpty()&&Count>=0&&Count<=99999;
+            Label(TEXT("Enter 0 to 99,999 or choose a preset."),L,Y+79,13,Valid?Quiet:Warm,276);
             if(Valid)
             {
-                Label(Count?TEXT("Build homes and pause after placement."):TEXT("Start with road access only."),L,Y+102,13,Paper,276);
-                Label(TEXT("Click dry ground to place this city."),L,Y+126,13,Mint,276);
+                Label(Count?TEXT("Starts empty and grows as time passes."):TEXT("Starts empty until you raise the target."),L,Y+102,13,Paper,276);
+                Label(TEXT("Change the target in the city directory."),L,Y+126,13,Mint,276);
             }
             return;
         }

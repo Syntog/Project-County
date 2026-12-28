@@ -18,6 +18,20 @@ void ACountyHUD::TestSignal()
     if(FParse::Param(FCommandLine::Get(),TEXT("CountyPlacementTest")))
     {
         auto Click=[&](double X,double Y){SignalClick=FVector2D(X,Y);TestWait=Elapsed+.25;};
+        auto Category=[&](int32 Index)
+        {
+            const float Step=FMath::Min(121.f,(ScreenW-24.f)/8);
+            Click(ScreenW-16-Step*(7.5-Index),66);
+        };
+        auto RefreshLayers=[&](const TCHAR* Expected)
+        {
+            if(!bView||Layers.Encode()!=Expected)
+            {Fail(TEXT("Overlay checkbox did not update. Expected ")+FString(Expected)+TEXT(", got ")+Layers.Encode());return false;}
+            // Automatic ticks and camera refresh are disabled for test runs.
+            // Submit the same view request as Pump after the UI toggles a row.
+            Action(TEXT("view"),Overlay);bView=false;TestWait=Elapsed+.65;return true;
+        };
+        auto Tinted=[&](){return County.Analysis.ContainsByPredicate([](int32 Pixel){return Pixel!=0;});};
         switch(TestPhase)
         {
         case 0:
@@ -42,25 +56,79 @@ void ACountyHUD::TestSignal()
         case 4:case 11:
             Click(FMath::Min((ScreenW-918)*.5f,ScreenW-16-MiniWidth()-35-6-918)+186,ScreenH-73);break;
         case 5:case 12:
-            if(Tool!=TEXT("town")||StartingHomes!=TEXT("0")){Fail(TEXT("Placement did not default to zero."));return;}
+            if(Tool!=TEXT("town")||PlacementGoal!=TEXT("0")){Fail(TEXT("Placement did not default to zero."));return;}
             Click(190,109);break;
         case 6:case 13:
-            if(StartingHomes!=TEXT("1000")){Fail(TEXT("Starting preset did not apply."));return;}
+            if(PlacementGoal!=TEXT("1000")){Fail(TEXT("Target preset did not apply."));return;}
             Click(TestPhase==6?146:78,109);break;
         case 7:
-            if(StartingHomes!=TEXT("0")){Fail(TEXT("Zero preset did not apply."));return;}
+            if(PlacementGoal!=TEXT("0")){Fail(TEXT("Zero preset did not apply."));return;}
             Action(TEXT("town"));break;
         case 14:
-            if(!bEditingHomes){Fail(TEXT("Could not select the exact starting count."));return;}
-            StartingHomes=TEXT("31");bEditingHomes=false;Shot(TEXT("CityPlacement.png"));break;
+            if(!bEditingHomes){Fail(TEXT("Could not select an exact target."));return;}
+            PlacementGoal=TEXT("31");bEditingHomes=false;Shot(TEXT("CityPlacement.png"));break;
         case 15:Speed=3;Action(TEXT("town"));break;
         case 16:
-            if(Speed||County.Towns!=2||County.Population!=93||County.Seconds!=0)
+            if(Speed!=3||County.Towns!=2||County.Population!=0||County.Seconds!=0)
             {Fail(FString::Printf(TEXT("Unexpected city placement. Speed %d, %d towns, %d residents, %.1f seconds. "),
                 Speed,County.Towns,County.Population,County.Seconds)+County.Status);return;}
             ChooseTray(-1);Shot(TEXT("CityPlaced.png"));break;
+        case 17:
+            Speed=0;TicksDue=0;OpenDirectory(TEXT("town"));TestWait=Elapsed+.3;break;
+        case 18:
+            if(Directory.bDirty||Directory.bPending)return;
+            if(!Directory.bDeveloped||Directory.Stats.FindRef(TEXT("householdTarget"))!=TEXT("31"))
+            {Fail(TEXT("Placed city did not retain its target."));return;}
+            Directory.bOpen=false;bView=false;Action(TEXT("view"),Overlay);TestWait=Elapsed+.65;break;
+        case 19:
+            if(Tinted()||Layers.Count()){Fail(TEXT("Unexpected overlay at start."));return;}
+            Shot(TEXT("OverlayOff.png"));break;
+        case 20:Click(ScreenW-170,18);break;
+        case 21:
+            if(!Layers.bOpen){Fail(TEXT("Overlays menu did not open."));return;}
+            Category(2);break;
+        case 22:case 25:
+            if(Layers.Category!=2){Fail(TEXT("Boundaries menu did not open."));return;}
+            Click(ScreenW-37,228);break;
+        case 23:if(!RefreshLayers(TEXT("ownership")))return;break;
+        case 24:
+            if(!Tinted()){Fail(TEXT("Missing land ownership colors."));return;}
+            Shot(TEXT("OwnershipOn.png"));break;
+        case 26:case 32:case 38:if(!RefreshLayers(TEXT("")))return;break;
+        case 27:
+            if(Tinted()){Fail(TEXT("Land ownership colors remained after deselection."));return;}
+            Category(4);break;
+        case 28:case 31:
+            if(Layers.Category!=4){Fail(TEXT("Terrain menu did not open."));return;}
+            Click(ScreenW-37,168);break;
+        case 29:if(!RefreshLayers(TEXT("fertility")))return;break;
+        case 30:
+            if(!Tinted()){Fail(TEXT("Missing fertility colors."));return;}
+            Shot(TEXT("FertilityOn.png"));break;
+        case 33:
+            if(Tinted()){Fail(TEXT("Fertility colors remained after deselection."));return;}
+            Category(0);break;
+        case 34:case 37:
+            if(Layers.Category!=0){Fail(TEXT("Roads menu did not open."));return;}
+            Click(ScreenW-37,138);break;
+        case 35:if(!RefreshLayers(TEXT("roadnet")))return;break;
+        case 36:
+            if(!County.Shapes.ContainsByPredicate([](const FCountyShape& S){return S.Type==TEXT("stroke");}))
+            {Fail(TEXT("Missing road network strokes."));return;}
+            Shot(TEXT("RoadNetworkOn.png"));break;
+        case 39:
+            if(Speed||County.Seconds!=0||County.Population||Tinted()||
+                County.Shapes.ContainsByPredicate([](const FCountyShape& S){return S.Type==TEXT("stroke");}))
+            {Fail(TEXT("Paused overlay changes affected simulation or left geometry behind."));return;}
+            Shot(TEXT("OverlayRestored.png"));break;
+        case 40:
+            Action(TEXT("tick"),TEXT(""),120.);break;
+        case 41:
+            if(County.Population<=0||County.Population>31*3||County.Seconds!=120.)
+            {Fail(TEXT("The placed city did not develop on the simulation clock."));return;}
+            Shot(TEXT("CityGrowing.png"));break;
         default:
-            FFileHelper::SaveStringToFile(TEXT("PASS towns=2 households=31 speed=0 seconds=0"),*(Dir/TEXT("placement.txt")));
+            FFileHelper::SaveStringToFile(TEXT("PASS towns=2 residents=0 target=31 speed=3 seconds=0 overlays=3"),*(Dir/TEXT("placement.txt")));
             FPlatformMisc::RequestExit(false);return;
         }
         ++TestPhase;return;

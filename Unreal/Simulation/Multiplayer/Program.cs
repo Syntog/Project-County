@@ -110,19 +110,26 @@ try
     Require(guest.Send("load",name:"Private").Roads==offline.Roads,"Guest's local save is intact");
     Console.WriteLine("Clock sync, host disconnect and offline recovery passed.");
 
-    var fresh=host.Send("new",kind:"classic");
+    host.Send("new",kind:"classic");
+    var fresh=host.Send("autofarms",value:0);
     host.Send("host");
     Join(fresh);
     guest.Send("town",x:x,y:y,startingHouseholds:17,ok:false);
     guest.Send("households",value:21,ok:false);
     var founded=host.Send("town",x:x,y:y,startingHouseholds:17);
-    Require(founded.Towns==1&&founded.Population==51,"Host city placement");
+    Require(founded.Towns==1&&founded.Population==0&&founded.Seconds==fresh.Seconds,"Host city placement");
     Wait("city placement",(h,g)=>h.Population==g.Population&&g.Towns==1&&g.Roads==h.Roads);
+    var growing=host.Send("tick",dt:2,value:1);
+    Require(growing.Roads>founded.Roads&&growing.Population<51,"Expected staged construction");
+    Wait("streets under construction",(h,g)=>h.Population==g.Population&&g.Roads==h.Roads);
+    for(int i=0;i<50&&growing.Population<51;i++)growing=host.Send("tick",dt:5,value:5);
+    Require(growing.Population==51,"Host must stop at the target");
+    Wait("released lots",(h,g)=>g.Population==51&&g.Roads==h.Roads);
     guest.Send("disconnect");
-    Join(founded);
+    Join(growing);
     guest.Send("disconnect");
     host.Send("disconnect");
-    Console.WriteLine("Host-only placement, starting households and new streets synced at placement and reconnect.");
+    Console.WriteLine("Host-only placement, gradual construction, completed households and reconnect passed.");
 
     if(args.Contains("--regional"))
     {

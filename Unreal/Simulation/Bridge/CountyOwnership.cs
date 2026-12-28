@@ -46,23 +46,26 @@ public sealed partial class CountyController
     // Rasterize the same centimeter title rings that authorize sales. Work
     // scales with the visible land, without shipping every vertex to Unreal.
     // Later layers replace underlying claims at farmyards and developed lots.
-    void OwnershipTile(Window view,int[] pixels,int side,double pitch,Func<int,int,int> sample)
+    void OwnershipTile(Window view,int[] pixels,int side,double pitch,int[] samples,int grid)
     {
         var box=new FarmBounds(view.West,view.South,view.East,view.North);
         var cuts=new List<double>();
         foreach(var town in Map.Towns.Towns.Values)
             foreach(var d in town.Development.districts)
-                if(d.Bounds.Overlaps(box))Draw(d.Shape,Hash(town.Id,d.id));
+                if(d.Bounds.Overlaps(box))Draw(d.Shape,d.Bounds,Hash(town.Id,d.id));
         foreach(var h in Map.Towns.VisibleHoldings(box))
-            if(!h.Released&&h.Available.Count>0)Draw(h.Available,Hash(h.Holder,7),h.Claimed(Map.Towns.countyTurn));
+            if(!h.Released&&h.Available.Count>0)Draw(h.Available,h.Box,Hash(h.Holder,7),h.Claimed(Map.Towns.countyTurn));
         foreach(var plot in Map.Farms.PlotsIn(view.West,view.South,view.East,view.North))
-            Draw(plot.Paths,Hash(plot.Owner.Id,113));
-        foreach(var farm in Map.Farms.AnnexationYards(box))Draw(Land.Yard(farm.Home),Hash(farm.Id,113));
-        foreach(var claim in Map.Towns.ClaimsIn(box))Draw(claim.Shape,DeedKey(claim));
-
-        void Draw(Paths64 rings,uint owner,bool claimed=true)
+            Draw(plot.Paths,plot.Bounds,Hash(plot.Owner.Id,113));
+        foreach(var farm in Map.Farms.AnnexationYards(box))
         {
-            var bounds=Land.Bounds(rings);
+            var yard=Land.Yard(farm.Home);
+            Draw(yard,Land.Bounds(yard),Hash(farm.Id,113));
+        }
+        foreach(var claim in Map.Towns.ClaimsIn(box))Draw(claim.Shape,claim.Bounds,DeedKey(claim));
+
+        void Draw(Paths64 rings,FarmBounds bounds,uint owner,bool claimed=true)
+        {
             int first=Math.Max(0,(int)Math.Ceiling((bounds.Bottom-view.South)/pitch));
             int last=Math.Min(side-1,(int)Math.Floor((bounds.Top-view.South)/pitch));
             int color=claimed?Blend((int)(owner&0xffffff),0xfff3d8,.23):0x9ba19f;
@@ -84,14 +87,16 @@ public sealed partial class CountyController
                         a=b;
                     }
                 }
-                cuts.Sort();
+                if(cuts.Count<2)continue;
+                if(cuts.Count>2||cuts[0]>cuts[1])cuts.Sort();
+                int row=samples[j]*grid;
                 for(int k=1;k<cuts.Count;k+=2)
                 {
                     int left=Math.Max(0,(int)Math.Ceiling(cuts[k-1]));
                     int right=Math.Min(side,(int)Math.Ceiling(cuts[k]));
                     for(int i=left;i<right;i++)
                     {
-                        int at=sample(i,j);
+                        int at=row+samples[i];
                         if(water[at]<=heights[at])pixels[j*side+i]=value;
                     }
                 }

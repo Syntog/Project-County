@@ -10,10 +10,6 @@ public sealed partial class TownSimulation
 {
     public sealed partial class Town
     {
-        // Limit only the number of households admitted in the crossing
-        // review. Road planning, demand and the rural split use all jobs.
-        internal int LabStartTarget;
-        internal int LabStartRoom=>LabStartTarget>0?Math.Max(0,LabStartTarget-HouseholdCount):int.MaxValue;
         internal int LabBudget,LabFirstHome;
         internal readonly Dictionary<int,int> LabSales=new();
         internal readonly List<int> LabAttempted=new();

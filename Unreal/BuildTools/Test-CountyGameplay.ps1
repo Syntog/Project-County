@@ -13,7 +13,7 @@
     Inspect planning, boundary and survey overlays in a generated settlement.
 .EXAMPLE
     .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -Signal -Placement
-    Change a city target, then place cities with zero and 31 starting households.
+    Place two empty cities with independent targets and toggle three overlays while paused.
 #>
 [CmdletBinding()]
 param(
@@ -67,7 +67,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     if($name -eq 'Placement'){
         $mode='-CountySignalTest'
         $result='placement.txt'
-        $captures=@('CityPlacement','CityPlaced')
+        $captures=@('CityPlacement','CityPlaced','OverlayOff','OwnershipOn','FertilityOn','RoadNetworkOn','OverlayRestored','CityGrowing')
     }
     if($name -eq 'Partition'){
         $mode='-CountyPartitionTest'
@@ -166,7 +166,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
         } finally {$regular.Dispose();$neutral.Dispose()}
     }
     if($name -eq 'Placement'){
-        if($status -ne 'PASS towns=2 households=31 speed=0 seconds=0'){throw "Unexpected placement result $status"}
+        if($status -ne 'PASS towns=2 residents=0 target=31 speed=3 seconds=0 overlays=3'){throw "Unexpected placement result $status"}
     } elseif($status -notmatch '^PASS roads=\d+ farms=\d+ (shapes|residents)=\d+$'){throw "Unexpected test result $status"}
     if($source) {
         foreach($file in $fixture,$item.FullName) {
@@ -196,6 +196,32 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
                 if($letters -lt 400){throw 'Missing Project County title in the Windows player.'}
             }
         } finally { $image.Dispose() }
+    }
+    if($name -eq 'Placement'){
+        # Exclude toolbars and menus. Only count pixels that return to their
+        # original color when all layers are switched off at this same camera.
+        $before=[Drawing.Bitmap]::new("$screens\OverlayOff.png")
+        $after=[Drawing.Bitmap]::new("$screens\OverlayRestored.png")
+        try {
+            foreach($layer in 'OwnershipOn','FertilityOn','RoadNetworkOn'){
+                $selected=[Drawing.Bitmap]::new("$screens\$layer.png")
+                try {
+                    $changed=0
+                    for($y=210;$y -lt 690;$y+=6){for($x=420;$x -lt 1140;$x+=6){
+                        $a=$before.GetPixel($x,$y)
+                        $b=$after.GetPixel($x,$y)
+                        if([Math]::Abs([int]$a.R-$b.R)+[Math]::Abs([int]$a.G-$b.G)+[Math]::Abs([int]$a.B-$b.B) -gt 16){continue}
+                        $c=$selected.GetPixel($x,$y)
+                        if([Math]::Abs([int]$a.R-$c.R)+[Math]::Abs([int]$a.G-$c.G)+[Math]::Abs([int]$a.B-$c.B) -gt 25){$changed++}
+                    }}
+                    # Road strokes occupy a narrow strip. Title and soil
+                    # overlays should be visible across a much larger area.
+                    $minimum=if($layer -eq 'RoadNetworkOn'){6}else{120}
+                    Write-Host "$layer changed and restored $changed terrain samples."
+                    if($changed -lt $minimum){throw "Expected a visible change when toggling $layer."}
+                } finally {$selected.Dispose()}
+            }
+        } finally {$before.Dispose();$after.Dispose()}
     }
     if($name -eq 'OverlayViews'){
         # Same camera over the settlement. Compare equal sample counts in

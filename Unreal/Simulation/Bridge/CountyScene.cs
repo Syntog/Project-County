@@ -79,12 +79,47 @@ public sealed partial class CountyController
         return (Snap(cx),Snap(cy),width,o.grid>200 || (Map.Atlas?.Lab!=null && width>=8192)?505:169);
     }
 
+    // A base belongs to one displayed scene, not just a world seed. Even
+    // another view of the same place must present its last accepted token.
+    int layerBase,nextLayerBase;
+    (double x,double y,double span,int grid,bool horizon) layerWindow;
+    int layerStart;
+
+    void PaintLayers(Snapshot output,Window window,string[] layers,string mode)
+    {
+        if(layers.Length!=0)ApplyOverlays(output,window,layers,mode);
+        if(mode=="ownership")output.detail=OwnershipReport(inspection??game.Focus,output.span);
+        AnalysisTile(output,window,mode=="fertility"||layers.Contains("fertility"),mode=="phases"||layers.Contains("phases"),
+            mode=="ownership"||layers.Contains("ownership"));
+    }
+
+    void NativeLayers(Snapshot output,Window window,string[] layers)
+    {
+        // The road diagnostic reads existing road segments to build its
+        // centerlines. Do not send those source segments a second time.
+        if(output.layerOnly&&(layers.Contains("roadnet")||layers.Contains("structures")))
+            output.shapes.AddRange(tileRoads);
+        int start=output.shapes.Count;
+        PaintLayers(output,window,layers,"");
+        if(output.layerOnly&&start>0)output.shapes.RemoveRange(0,start);
+        // Use the overlay mesh for analysis triangles. Farmland, yards,
+        // buildings and all physical colliders stay on their original mesh.
+        for(int i=output.layerOnly?0:start;i<output.shapes.Count;i++)
+        {
+            var shape=output.shapes[i];
+            if(shape.type=="field"){shape.type="tint";shape.z=.78;}
+        }
+        output.layerBase=layerBase;
+        output.layerStart=layerStart;
+    }
+
     void Capture(Snapshot output,Order o)
     {
         string mode=string.IsNullOrEmpty(o.overlay)&&o.action=="view"?o.kind:o.overlay;
         mode=(mode??"").ToLowerInvariant();
         string[] layers=string.IsNullOrEmpty(o.layers)?[]:
             o.layers.Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+        output.incrementalLayers=o.layerUpdates;
         bool layered=layers.Length>0;
         bool natural=KeepsTerrain(mode,layers);
         bool scenery=mode is "" or "phases" or "ownership" && layers.All(k=>k is "counties" or "states" or "cities" or "contours" or "phases" or "ownership");
@@ -93,6 +128,14 @@ public sealed partial class CountyController
         var (cx,cy,span,grid)=DisplayWindow(o);
         double radius=span*.5;
         var window=new Window(cx-radius,cy-radius,cx+radius,cy+radius);
+        bool native=o.layerUpdates&&output.ok&&natural&&mode==""&&sourceBlock==null&&!recording&&
+            !Session.IsGuest&&!Session.IsHost;
+        var requested=(cx,cy,span,grid,o.horizon);
+        bool patch=native&&o.action=="view"&&layerBase!=0&&o.layerBase==layerBase&&
+            layerWindow==requested&&tileRoads!=null&&tile.map==Map&&tile.revision==game.GroundRevision&&
+            tile.roads==Map.Roads.Revision&&lastWater==game.WaterRevision;
+        if(!patch)layerBase=0;
+        if(native)scenery=true;
         output.cx=cx;output.cy=cy;output.span=span;output.extent=Map.ExtentMetres;
         output.cameraSpan=Math.Clamp(game.Span,28,output.extent);
         double margin=output.cameraSpan*.5;
@@ -127,6 +170,15 @@ public sealed partial class CountyController
             surveyedAt=game.Seconds;
         }
         output.detail=lastDetail;
+        if(patch)
+        {
+            output.layerOnly=output.naturalView=true;
+            output.heights=heights;
+            output.water=water;
+            output.colors=colors;
+            NativeLayers(output,window,layers);
+            return;
+        }
         Terrain(output,window,natural?"":mode);
         output.naturalView=natural;
         if(o.horizon)Horizon(output);
@@ -142,10 +194,7 @@ public sealed partial class CountyController
         if(mode is "roadnet" or "structures")RoadDiagnostic(output,window,mode);
         if(mode=="county")ShowProposals(window,output.shapes);
         if(mode=="streets")ShowStreetPlans(window,output.shapes);
-        if(layered)ApplyOverlays(output,window,layers,mode);
-        if(mode=="ownership")output.detail=OwnershipReport(inspection??game.Focus,span);
-        AnalysisTile(output,window,mode=="fertility"||layers.Contains("fertility"),mode=="phases"||layers.Contains("phases"),
-            mode=="ownership"||layers.Contains("ownership"));
+        if(!native)PaintLayers(output,window,layers,mode);
         // Give line overlays first use of the draped mesh budget. Preserve
         // crops and trees underneath them, including the settlement outlines.
         if((!layered||scenery)&&!analysis)Farmland(output.shapes,window,span);
@@ -160,6 +209,13 @@ public sealed partial class CountyController
         }
         if((!layered||scenery)&&!analysis&&span<=(o.partition?26000:16000))Forest(output.shapes,window,span);
         RegionalRivers(output,window);
+        if(native)
+        {
+            layerWindow=requested;
+            layerBase=nextLayerBase=nextLayerBase==int.MaxValue?1:nextLayerBase+1;
+            layerStart=output.shapes.Count;
+            NativeLayers(output,window,layers);
+        }
     }
 
     // Match each coordinate exactly. Clamping at the map edge can shift a window

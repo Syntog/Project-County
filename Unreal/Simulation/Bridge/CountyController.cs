@@ -57,8 +57,8 @@ public sealed partial class CountyController : IDisposable
     MapPoint? inspection;
     double surveyedAt;
     bool disposed;
-    TerrainMap Map=>game.Map;
-    TerrainSession Session=>game.Session;
+    internal TerrainMap Map=>game.Map;
+    internal TerrainSession Session=>game.Session;
 
     public void Dispose()
     {
@@ -73,6 +73,7 @@ public sealed partial class CountyController : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed,this);
         ArgumentNullException.ThrowIfNull(o);
+        idleSurvey=null;
         string action=(o.action??"").Trim().ToLowerInvariant();
         if(action=="worldpreview")return WorldPreview(o);
         if(game!=null && action=="directory")return DirectoryQuery(o);
@@ -103,7 +104,7 @@ public sealed partial class CountyController : IDisposable
             return hover;
         }
         // Minimap reads must not move the player's camera, advance time, or clear a pending lot preview.
-        if(reviewIndex>=0 || action=="replay")return Review(o,action);
+        if(reviewIndex>=0 || action=="replay"){layerBase=0;return Review(o,action);}
         if(action=="overview")return game==null?new Snapshot{ok=false,status="No county loaded."}:CaptureOverview();
         var result=new Snapshot();
         try
@@ -147,6 +148,19 @@ public sealed partial class CountyController : IDisposable
             result.status=e.GetBaseException().Message;
         }
         if(game==null)return result;
+        // A same-window layer change describes the terrain already on
+        // screen. Accept background water tiles on the next full view or
+        // game tick, so an unrelated distant tile cannot force a rebuild.
+        if(action=="view"&&o.layerUpdates&&layerBase!=0&&o.layerBase==layerBase&&
+            string.IsNullOrEmpty(o.overlay)&&string.IsNullOrEmpty(o.kind))
+        {
+            var window=DisplayWindow(o);
+            if(layerWindow==(window.x,window.z,window.width,window.grid,o.horizon))
+            {
+                Capture(result,o);
+                return result;
+            }
+        }
         game.Water.Update();
         // A Unity workshop frame typically consumes a fraction of a millisecond for water
         // sampling. The Unreal client requests fewer frames, so service a bounded batch.
@@ -506,7 +520,6 @@ public sealed partial class CountyController : IDisposable
             case "town":
                 Require(!Session.IsGuest,"Only the host can place a city.");
                 r.status=Map.Towns.PlacePlannedCity(p,o.startingHouseholds,game.Seconds,Session.WaterCover);
-                if(o.startingHouseholds>0)Advance(0,0);
                 return;
             case "factory":case "plaza":case "grocery":case "tower":
                 var kind=action switch {"factory"=>IndustryKind.Factory,"plaza"=>IndustryKind.Plaza,

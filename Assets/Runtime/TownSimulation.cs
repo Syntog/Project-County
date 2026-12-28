@@ -63,7 +63,13 @@ namespace ProjectCounty.Foundation
         readonly List<Town> schedule=new();
         int nextTurn;
         internal int NextTurn=>nextTurn;
+#if COUNTY_ROAD_PLANNER
+        // The Unreal host batches up to five simulated seconds per pump.
+        // Several complete reviews can share one update on its worker thread.
+        internal double FrameBudgetMilliseconds=65;
+#else
         internal double FrameBudgetMilliseconds=2;
+#endif
         long sampleStarted;
         int serviced;
         internal double ReviewSpeed {get;private set;}
@@ -377,7 +383,11 @@ namespace ProjectCounty.Foundation
                 if(sampleStarted==0||!simulate){sampleStarted=now;serviced=0;ReviewSpeed=0;}
                 else if(now-sampleStarted>=Stopwatch.Frequency)
                 {
+#if COUNTY_ROAD_PLANNER
+                    ReviewSpeed=schedule.Count==0?0:serviced*ReviewSeconds*
+#else
                     ReviewSpeed=schedule.Count==0||TownGrowthRules.Current==null?0:serviced*TownGrowthRules.Current.tuning.version_one.growth_interval_seconds*
+#endif
                         Stopwatch.Frequency/(schedule.Count*(double)(now-sampleStarted));
                     sampleStarted=now;serviced=0;
                 }
@@ -401,11 +411,11 @@ namespace ProjectCounty.Foundation
             }
             currentTime=simulationTime;
             if(TownGrowthRules.Current==null)return;
+#if COUNTY_ROAD_PLANNER
+            AdvanceRegion(simulationTime,wet,deadline,stepLimit);
+#else
             bool background=deadline!=long.MaxValue;
             double interval=TownGrowthRules.Current.tuning.version_one.growth_interval_seconds;
-#if COUNTY_ROAD_PLANNER
-            AdvanceRegion(simulationTime,wet,interval,deadline,stepLimit);
-#else
             AdvanceFounding(wet,interval,deadline);
             if(schedule.Count==0||Stopwatch.GetTimestamp()>=deadline)return;
             int skipped=0,completed=0;

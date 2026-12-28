@@ -47,7 +47,11 @@ public sealed partial class TownSimulation
             released.Add(q.Id);
             report.subdivisionsOpened++;
         }
-        if(Lab.County)GrowCountry(work,wet,turn,built);
+        if(Lab.County&&RuralEnabled)
+        {
+            if(ruralVisited.Count==0)BeginCountyAccess(work,built);
+            else GrowCountry(work,wet,turn,built);
+        }
         report.independentRoadIds=city.openedRoads=built.ToArray();
         report.independentStreets=built.Count;
         report.streetConsidered=true;
@@ -373,7 +377,7 @@ public sealed partial class TownSimulation
         for(int row=0;row<Lab.I("homesPerFront");row++)
         foreach(var q in active)
         {
-            if(Unmet(t)<=reserve||t.LabStartRoom==0)return;
+            if(Unmet(t)<=reserve)return;
             if(!SellOne(q))continue;
             t.LabSales[q.Id]=t.LabSales.GetValueOrDefault(q.Id)+1;
             if(q.FirstHome==0)q.FirstHome=turn;
@@ -397,10 +401,12 @@ public sealed partial class TownSimulation
                     // full review before using that new driveway as well.
                     if(Array.IndexOf(t.Development.openedRoads,parcel.roadId)>=0)break;
                     int units=Town.Units(h.type);
-                    if(units>Math.Min(Unmet(t)-reserve,t.LabStartRoom))break;
+                    if(units>Unmet(t)-reserve)break;
                     if(!InsideTract(q,h)||parcel.LabTract!=q.Id||q.RoadsLeft!=0||q.Released>=turn)
                         throw new InvalidOperationException("Attempted to occupy a restricted neighborhood.");
-                    if(OnCrossing(h))
+                    // A player may have removed a connection since release.
+                    // No new household may move onto a disconnected street.
+                    if(!map.Roads.SameNetwork(grid.Access,site.Road)||OnCrossing(h))
                     {
                         b.Lots.RemoveAt(index);b.Revision++;q.Vacant--;
                         continue;

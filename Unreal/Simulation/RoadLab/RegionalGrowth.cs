@@ -11,6 +11,9 @@ namespace ProjectCounty.Foundation;
 
 public sealed partial class TownSimulation
 {
+    // One whole Road Lab review per tick. The 10x game clock requests 25
+    // reviews per real second, subject to the host's shared work budget.
+    const double ReviewSeconds=.4;
     internal int RoadSeed=>map.World?.Recipe.seed??482951;
     Func<MapPoint,bool> plannerWater;
     internal RoadLab.TrafficView[] TrafficFor(Town town)=>PlannerFor(town)?.Traffic??[];
@@ -29,7 +32,7 @@ public sealed partial class TownSimulation
         if(town==null)throw new InvalidOperationException("Place the city before setting a target.");
         town.policy.manualDemand=true;
         town.policy.targetHouseholds=target;
-        town.Due=time;
+        town.Due=time+ReviewSeconds;
         town.Stalled=false;
         PublishPolicy(town);
         return $"{town.Name} | {town.HouseholdCount:N0} households | Target {target:N0}"+
@@ -38,31 +41,12 @@ public sealed partial class TownSimulation
 
     internal string PlacePlannedCity(MapPoint site,int count,double time,Func<MapPoint,bool> wet)
     {
-        if(count is <0 or >10000)throw new InvalidOperationException("Choose 0 to 10,000 starting households.");
+        if(count is <0 or >99999)throw new InvalidOperationException("Choose 0 to 99,999 households.");
         if(!Dry(site,wet))throw new InvalidOperationException("Place a city on dry ground.");
         if(At(site)!=null)throw new InvalidOperationException("A city is already growing here.");
         var town=StartSettlement(site,count,time,wet);
-        if(count==0)return $"{town.Name} founded | Set a household target in the city directory.";
-        town.LabStartTarget=count;
-        int idle=0;
-        try
-        {
-            // Advance only this planner, never the economy, water, other towns
-            // or regional ownership clock. The new game still starts at day one.
-            while(town.HouseholdCount<count&&idle<96)
-            {
-                int before=town.HouseholdCount;
-                ReviewRegion(town,wet);
-                idle=town.HouseholdCount==before?idle+1:0;
-                if(LabPlanStop!=null&&idle>8)break;
-            }
-        }
-        finally { town.LabStartTarget=0; }
-        town.Due=time+1;
-        Changed?.Invoke(town);
-        RefreshEconomy();
-        return town.HouseholdCount==count?$"{town.Name} | {count:N0} starting households":
-            $"{town.Name} | {town.HouseholdCount:N0} of {count:N0} households | {LabPlanStop??"No more suitable sites yet"}";
+        return count==0?$"{town.Name} founded | Set a household target in the city directory.":
+            $"{town.Name} founded | Target {count:N0} households";
     }
 
     Town StartSettlement(MapPoint center,int target,double time,Func<MapPoint,bool> wet,Road existing=null)
@@ -75,7 +59,7 @@ public sealed partial class TownSimulation
         if(access==null)throw new InvalidOperationException("Could not find dry, buildable street access for "+limits.Name+".");
         RecordExistingTitle(Land.Road(access));
         var id=nextId++;
-        var record=new TownRecord{id=id,x=center.X,z=center.Z,automatic=true,halfSize=200,
+        var record=new TownRecord{id=id,x=center.X,z=center.Z,automatic=true,halfSize=200,wait=ReviewSeconds,
             homes=[],roads=[access.Road.id],municipality=new MunicipalRecord{manualDemand=true,targetHouseholds=target},
             decision=new TownGrowthDecision{townId=id,roadId=access.Road.id,action="Founded",reason="City access established"}};
         var town=new Town(record,time,limits,map);
@@ -123,11 +107,43 @@ public sealed partial class TownSimulation
 
     Road StarterAccess(MapPoint center,JurisdictionMap.Area area,Func<MapPoint,bool> wet)
     {
-        var near=map.Roads.PathsNear(center,480)
-            .Where(r=>!r.Structured&&r.Length is >=120 and <=2200&&HasFrontage(r)&&
-                area.Contains(r.Nearest(center).Point)&&DistanceSquared(r.Nearest(center).Point,center)<480*480)
-            .OrderBy(r=>DistanceSquared(r.Nearest(center).Point,center)).ThenBy(r=>r.Road.id).FirstOrDefault();
-        if(near!=null)return near;
+        // The plat's origin is the midpoint of a straight access street. A
+        // distant midpoint on a long highway would move the entire town.
+        // Reuse a suitable street or tie a local feeder into the actual road.
+        const int reach=640;
+        var nearby=map.Roads.PathsNear(center,reach)
+            .Where(r=>!r.Structured&&!r.Road.farmConnector&&!r.Road.turnaround&&r.Road.type!=RoadType.NarrowLane)
+            .Select(r=>(road:r,at:r.Nearest(center)))
+            .Where(p=>DistanceSquared(p.at.Point,center)<=reach*reach)
+            .OrderBy(p=>DistanceSquared(p.at.Point,center)).ThenBy(p=>p.road.Road.id)
+            .Take(12).ToArray();
+        foreach(var (road,at) in nearby)
+            if(road.Length is >=150 and <=2200&&HasFrontage(road)&&!road.Road.curved&&
+                area.Contains(at.Point)&&DistanceSquared(road.At(road.Length*.5f).Point,center)<=480*480&&
+                !ConflictingCity(area,road))return road;
+
+        foreach(var (road,nearest) in nearby)
+        foreach(float offset in new[]{0f,78f,-78f,155f,-155f})
+        {
+            float station=nearest.Distance+offset;
+            if(station<0||station>road.Length)continue;
+            var at=road.At(station);
+            var toward=Axis(at.Point,center);
+            var normal=LeftOf(at.Direction);
+            if(Vector2.Dot(normal,toward)<0)normal=-normal;
+            // At a dead end the new street can also continue the old one.
+            var direction=(station<1&&Vector2.Dot(at.Direction,toward)<-.8f||
+                station>road.Length-1&&Vector2.Dot(at.Direction,toward)>.8f)?toward:normal;
+            float distance=(float)SpanLength(at.Point,center);
+            foreach(float length in new[]{Math.Clamp(distance*2,464,1000),Math.Max(158,distance+62)})
+            {
+                var end=Move(at.Point,direction,length);
+                if(!Dry(end,wet))continue;
+                var access=Open(at.Point,end,road);
+                if(access!=null)return access;
+            }
+        }
+
         // Terrain and water are sampled by the real game planner, including
         // the final snap, farm and workplace clearances, cut and fill.
         int angle=(int)(SiteSeed(center)%180);
@@ -139,13 +155,19 @@ public sealed partial class TownSimulation
             for(int k=0;k<12;k++)
             {
                 var d=Rotate(Vector2.right,angle+k*75);
-                var request=PlannedStreet.Surveyed(Move(at,d,-length),Move(at,d,length),null,RoadType.LocalStreet);
-                if(!TryStreet(request,area,wet,out var proposal,labStage:"City access"))continue;
-                if(!FitsJunctions(proposal)||!map.Roads.Build(map,request,wet,out _,out int id))continue;
-                return map.Roads.Roads[id];
+                var access=Open(Move(at,d,-length),Move(at,d,length));
+                if(access!=null)return access;
             }
         }
         return null;
+
+        Road Open(MapPoint start,MapPoint end,Road parent=null)
+        {
+            var request=PlannedStreet.Surveyed(start,end,null,RoadType.LocalStreet);
+            if(!TryStreet(request,area,wet,out var proposal,labStage:"City access")||
+                parent!=null&&proposal.Road.startRoadId!=parent.Road.id||!FitsJunctions(proposal))return null;
+            return map.Roads.Build(map,request,wet,out _,out int id)?map.Roads.Roads[id]:null;
+        }
     }
 
     bool AvailableDistrict(Town t,Tract q)
@@ -174,24 +196,37 @@ public sealed partial class TownSimulation
         finally{planningReleasedLots=false;}
     }
 
-    void AdvanceRegion(double time,Func<MapPoint,bool> wet,double interval,long deadline,int stepLimit)
+    void AdvanceRegion(double time,Func<MapPoint,bool> wet,long deadline,int stepLimit)
     {
-        int elapsed=(int)Math.Min(10000,Math.Floor((time-tenureClock)/interval));
-        if(elapsed>0){AdvanceTenure(elapsed);tenureClock+=interval*elapsed;}
-        // One complete permit review is the indivisible simulation unit.
-        // Rotate the first city even if a large review consumed the frame.
+        // A host update can contain several ticks. Visit the next city after
+        // each review, stopping when a full lap has no due work. Carry the
+        // cursor across updates even if one expensive survey uses the budget.
         int remaining=schedule.Count;
-        while(remaining-->0&&LastFrameEvaluationCount<stepLimit&&Stopwatch.GetTimestamp()<deadline)
+        while(remaining-->0&&LastFrameEvaluationCount<stepLimit&&
+            (LastFrameEvaluationCount==0||Stopwatch.GetTimestamp()<deadline))
         {
             var town=schedule[nextTurn];
             nextTurn=(nextTurn+1)%schedule.Count;
-            if(town.Due>time||town.HouseholdCount>=town.HouseholdTarget)continue;
+            if(town.Due>time+1e-8||town.HouseholdCount>=town.HouseholdTarget)continue;
+            AgeRegion(town.Due);
             ReviewRegion(town,wet);
             LastFrameEvaluationCount++;
             CompletedReviews++;
             if(deadline!=long.MaxValue)serviced++;
-            double cadence=town.Cadence(interval);
-            town.Due=Math.Max(town.Due+cadence,time-3*cadence);
+            // Retain up to one full five-second host update of overdue work.
+            town.Due=Math.Max(town.Due+ReviewSeconds,time-5);
+            remaining=schedule.Count;
+        }
+        AgeRegion(time);
+
+        // Land succession follows the simulation clock even when all towns
+        // have met demand. Simultaneous reviews share a single regional tick.
+        void AgeRegion(double through)
+        {
+            int elapsed=(int)Math.Min(10000,Math.Floor((through-tenureClock+1e-8)/ReviewSeconds));
+            if(elapsed<=0)return;
+            AdvanceTenure(elapsed);
+            tenureClock+=ReviewSeconds*elapsed;
         }
     }
 
@@ -224,9 +259,24 @@ public sealed partial class TownSimulation
                 town.plans=[];
                 town.Development=new CityDevelopment{roadsFirst=true,revision=town.Development.revision};
                 RefreshReservations(town);
-                BeginCounty(town,wet);
+                BeginCounty(town);
             }
-            else if(RuralEnabled&&ruralVisited.Count==0)BeginCountyAccess(town,wet);
+            if(town.Redesign)
+            {
+                // A player road or grading edit can unblock an approach.
+                // Retry only unbuilt work. Deed refusals keep their own dates.
+                town.Redesign=false;
+                foreach(var q in tracts)if(!q.Ready)q.Hold=null;
+                foreach(var site in deferredSites.ToArray())
+                    if(!refusedSites.ContainsKey(site)&&(site.X==0||
+                        arrivals.TryGetValue(site,out var entries)&&entries.Count>0))
+                    {
+                        deferredSites.Remove(site);
+                        frontier.Add(site);
+                    }
+                ruralStalls=0;
+                planner.LastApproachSearch=-1;
+            }
             LabBegin(town);
             foreach(var step in GrowPlanned(work,wet))work.Report.steps++;
             FollowNetwork(town);
@@ -234,7 +284,7 @@ public sealed partial class TownSimulation
             town.Stalled=!work.Grew;
             town.Development.revision++;
             town.RecordReview(work.Report,currentTime);
-            if(town.LabStartTarget==0)Changed?.Invoke(town);
+            Changed?.Invoke(town);
         }
         finally{activeRoadPlanner=null;plannerWater=null;}
     }

@@ -8,7 +8,8 @@ using ProjectCounty.Foundation;
 // From Simulation/Bridge run dotnet run -c Release --project Tests/CountyBridgeTests.csproj
 // -- --landscapes includes all generation presets. --loopback explicitly exercises LAN play.
 // -- --tl8 runs only the PCW21 field, preview and play checks across all eight regions.
-// -- --households exercises starting counts and independent settlement targets.
+// -- --households checks empty placement, independent growth, road release and persistence.
+// -- --cityscale follows parallel road construction under a 5,000-household target.
 var root=Directory.CreateTempSubdirectory("CountyBridge-");
 UnityEngine.Application.UseLoopbackProfile(Path.Combine(root.FullName,"TestProfile"));
 try
@@ -39,12 +40,12 @@ try
     }
     if(args.Contains("--cityscale"))
     {
-        HouseholdChecks.Scale(root,order=>Send(order));
+        HouseholdChecks.Scale(root,player,order=>Send(order));
         return;
     }
     if(args.Contains("--households"))
     {
-        HouseholdChecks.Run((order,accepted)=>Send(order,accepted));
+        HouseholdChecks.Run(player,(order,accepted)=>Send(order,accepted));
         return;
     }
 

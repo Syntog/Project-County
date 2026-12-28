@@ -60,7 +60,9 @@ void Send(Snapshot s)
 {
     using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
     {
-        w.Write(0x4D435507);
+        // Keep the original full-frame wire format for other clients.
+        bool incremental=s.layerBase!=0||s.moreLayers;
+        w.Write(incremental?0x4D435508:0x4D435507);
         w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
         Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
         w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
@@ -79,10 +81,18 @@ void Send(Snapshot s)
         int n=s.grid;
         if(n<0 || n>513 || s.heights.Length!=n*n || s.RenderWater.Length!=n*n || s.colors.Length!=n*n)
             throw new InvalidDataException("Invalid map dimensions");
+        if(incremental)
+        {
+            w.Write(s.layerBase);w.Write(s.layerStart);
+            w.Write(s.layerOnly);w.Write(s.moreLayers);
+        }
         w.Write(n);
-        Plane(w,s.heights);
-        Plane(w,s.RenderWater);
-        Plane(w,s.colors);
+        if(!s.layerOnly)
+        {
+            Plane(w,s.heights);
+            Plane(w,s.RenderWater);
+            Plane(w,s.colors);
+        }
         w.Write(s.shapes.Count);
         foreach(var a in s.shapes)
         {
@@ -121,7 +131,14 @@ try
 {
     while(Alive())
     {
-        if (!File.Exists(request) || File.Exists(answer)) { Thread.Sleep(8); continue; }
+        if(!File.Exists(request)||File.Exists(answer))
+        {
+            // A failed preview has no outstanding command to reply to.
+            // Leave recovery to the next request, exactly as for a view.
+            try {if(!controller.ContinuePreview())Thread.Sleep(8);}
+            catch(Exception e){File.AppendAllText(Path.Combine(session,"error.log"),e+Environment.NewLine);}
+            continue;
+        }
         try
         {
             if(new FileInfo(request).Length>65536) throw new InvalidDataException("Oversized command");

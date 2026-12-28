@@ -207,7 +207,7 @@ void ACountyHUD::OverlayTools()
             }
             else if(bActive)Layers.Active.Remove(FString(Item.Id));
             else Layers.Active.Add(FString(Item.Id));
-            bView=true;
+            Layers.bChanged=bView=true;
             return;
         }
         Cursor+=Row;
@@ -235,7 +235,7 @@ void ACountyHUD::OverlayTools()
             {
                 Layers.Active.Remove(FString(Next->Id));
                 Layers.Active.Add(FString(Next->Id));
-                bView=true;
+                Layers.bChanged=bView=true;
             }
             return;
         }
@@ -288,7 +288,7 @@ void ACountyHUD::OverlayTools()
     if(Hit(X,Footer+1,Width,32))
     {
         if(Survey)ChooseTray(-1);
-        Layers.Active.Reset();Overlay.Reset();SurveyPage=0;bView=true;
+        Layers.Active.Reset();Overlay.Reset();SurveyPage=0;Layers.bChanged=bView=true;
     }
 
 }

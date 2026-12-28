@@ -14,19 +14,18 @@ public sealed partial class TownSimulation
     readonly record struct Tip(PlanSite Site,MapPoint At,Vector2 Bearing,int Depth,double SinceFork);
     readonly record struct Spine(int Id,Border Exit);
 
-    // Start with county access in each direction. Additional branches use the
-    // same local survey, so a seeded line and an occupied frontage can meet a
-    // future neighborhood at exactly the point the county crew left behind.
-    internal void BeginCounty(Town town,Func<MapPoint,bool> wet)
+    internal void BeginCounty(Town town)
     {
         if(!Lab.County)return;
         countyTown=town;
         grid=new PlanGrid(RoadSeed,map.Roads.Roads[town.roads[0]]);
         SurveyCounty();
-        if(RuralEnabled)BeginCountyAccess(town,wet);
     }
 
-    void BeginCountyAccess(Town town,Func<MapPoint,bool> wet)
+    // Only the two ends of the access street need to be settled before
+    // surveying the first neighborhood. The regular rural crews pick up
+    // the queued branches on later reviews, including after a save.
+    void BeginCountyAccess(GrowthReview work,List<int> built)
     {
         ruralVisited.Add(new(0,0));
         var access=grid.Access;
@@ -56,33 +55,16 @@ public sealed partial class TownSimulation
                 if(cut.station>grid.HalfAccess+48)
                 {
                     var end=BetweenPoints(cut.x,cut.b.At(.5),.13);
-                    var first=OpenCounty(site,p,end,null,"County road",null);
+                    var first=OpenCounty(site,p,end,null,"County road",work);
                     if(first==null)break;
                     starterEnds[sign]=first.Road.id;
+                    built.Add(first.Road.id);
                     p=first.Road.End;dir=first.Stations[^1].Direction;
                 }
                 QueuePhase(new(next,p,dir,1,0));
                 break;
             }
         }
-        int initial=Math.Clamp((int)Math.Round(5/Lab.D("countySpacing")),2,6);
-        for(int i=0;i<initial&&countyTips.Count>0;i++)ExtendCounty(null);
-        if(Established)
-        {
-            int target=(int)Math.Round(RuralGoal*Lab.Fraction("existingShare"));
-            int attempts=0;
-            for(int n=0;n<Math.Min(150,6+target/3)&&countyTips.Count>0;n++)ExtendCounty(null);
-            while(banks.Count>0&&LabRuralHomes<target&&town.LabStartRoom>0&&attempts++<target*20)
-            {
-                var bank=banks.Dequeue();
-                RuralSale(bank,wet);
-                if(bank.Next<bank.Road.Length-35)banks.Enqueue(bank);
-            }
-            town.LabSales.Clear();town.LabAttempted.Clear();town.LabFirstHome=town.homes.Count;
-        }
-        FollowNetwork(town);
-        SurveyCounty();
-        AssignTraffic();
     }
 
     // Approved alignments are fixed until the street opens. Use the
@@ -262,6 +244,45 @@ public sealed partial class TownSimulation
             frontier.Add(site);
             return true;
         }
+        return FindRoadApproach();
+    }
+
+    // Beyond the lab's isolated starter street, a player or the region may
+    // already have built a way around a refusal. Use the nearest connected
+    // public approach to an adjacent cell. The normal survey still has to
+    // secure the land, fit the junction and connect every street.
+    bool FindRoadApproach()
+    {
+        var roads=map.Roads;
+        if(!Lab.FlowPlans||planner.LastApproachSearch==roads.Revision)return false;
+        var own=countyTown.roads.ToHashSet();
+        var sites=tracts.Select(q=>q.Site).Prepend(new PlanSite(0,0))
+            .SelectMany(site=>FlowLand(site).Sides.Select(edge=>edge.Other))
+            .Where(s=>s.X>0&&!platted.ContainsKey(s)&&!deferredSites.Contains(s)&&
+                (!arrivals.TryGetValue(s,out var links)||links.Count==0))
+            .Distinct().OrderBy(s=>DistanceSquared(FlowLand(s).Center,countyTown.Center)).ThenBy(s=>s.X);
+        foreach(var site in sites)
+        {
+            var cell=FlowLand(site);
+            double radius=cell.Land.Max(p=>SpanLength(p,cell.Center));
+            var options=roads.PathsNear(cell.Center,radius)
+                .Where(p=>!own.Contains(p.Road.id)&&!p.Structured&&!p.Road.farmConnector&&
+                    p.Road.type!=RoadType.NarrowLane&&!p.Road.turnaround)
+                .Select(p=>(road:p,at:p.Nearest(cell.Center)))
+                .Where(p=>DistanceSquared(p.at.Point,cell.Center)<=radius*radius)
+                .OrderBy(p=>DistanceSquared(p.at.Point,cell.Center)).ThenBy(p=>p.road.Road.id);
+            foreach(var (road,at) in options)
+            {
+                if(!roads.SameNetwork(grid.Access,road))continue;
+                var heading=LeftOf(at.Direction);
+                if(Vector2.Dot(heading,Axis(at.Point,cell.Center))<0)heading=-heading;
+                var line=LineBetween(road.Road.Start,road.Road.End,RoadType.Collector,"Existing approach",road.Road.id);
+                arrivals[site]=[new(site,at.Point,heading,RoadType.Collector,10000000+road.Road.id,line)];
+                frontier.Add(site);
+                return true;
+            }
+        }
+        planner.LastApproachSearch=roads.Revision;
         return false;
     }
 

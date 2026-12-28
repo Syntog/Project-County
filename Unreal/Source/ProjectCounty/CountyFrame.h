@@ -10,6 +10,9 @@ struct FCountyShape
 
 struct FCountyFrame
 {
+    // Base shapes precede the replaceable map annotations.
+    int32 LayerBase=0,LayerStart=0;
+    bool LayerOnly=false,MoreLayers=false;
     bool Ok=true, AutoFarms=false, Rural=false;
     FString Status, Detail, Seed, Name, Region, Network;
     double Yaw=-90,Pitch=54;

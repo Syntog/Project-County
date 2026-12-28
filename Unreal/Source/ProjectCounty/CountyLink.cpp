@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435507) return false;
+        if (Magic!=0x4D435507 && Magic!=0x4D435508) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R,&Bytes](FString& Text)
         {
@@ -46,20 +46,30 @@ namespace
         int32 Details=0;R<<Details;
         if(R.IsError() || Details<0 || Details>4096)return false;
         for(int32 I=0;I<Details && !R.IsError();++I) Str(Out.SaveDetails.AddDefaulted_GetRef());
+        if(Magic==0x4D435508)
+        {
+            R<<Out.LayerBase<<Out.LayerStart;
+            Out.LayerOnly=Flag();Out.MoreLayers=Flag();
+            if(Out.LayerStart<0 || Out.LayerStart>300000 || (Out.LayerOnly && !Out.LayerBase))return false;
+        }
         R<<Out.Grid;
         if(R.IsError() || Out.Grid<0 || Out.Grid>513 || (Out.Ok && Out.Grid<3)) return false;
         const int32 N=Out.Grid*Out.Grid;
-        Out.Heights.SetNumUninitialized(N); Out.Water.SetNumUninitialized(N); Out.Colors.SetNumUninitialized(N);
         if(N>0)
         {
             if(!FMath::IsFinite(Out.CX) || !FMath::IsFinite(Out.CY) || !FMath::IsFinite(Out.Span) ||
                 Out.Span<1 || Out.Span>4000000 || !FMath::IsFinite(Out.Extent) || Out.Extent<1) return false;
-            R.Serialize(Out.Heights.GetData(),N*4);
-            R.Serialize(Out.Water.GetData(),N*4);
-            R.Serialize(Out.Colors.GetData(),N*4);
+            if(!Out.LayerOnly)
+            {
+                Out.Heights.SetNumUninitialized(N);Out.Water.SetNumUninitialized(N);Out.Colors.SetNumUninitialized(N);
+                R.Serialize(Out.Heights.GetData(),N*4);
+                R.Serialize(Out.Water.GetData(),N*4);
+                R.Serialize(Out.Colors.GetData(),N*4);
+            }
         }
         int32 Count=0; R<<Count;
         if(R.IsError() || Count<0 || Count>300000 || int64(Count)*88>R.TotalSize()-R.Tell()) return false;
+        if(!Out.LayerOnly && Out.LayerStart>Count)return false;
         Out.Shapes.Reserve(Count);
         for(int32 I=0;I<Count && !R.IsError();++I)
         {
@@ -160,6 +170,8 @@ bool FCountyLink::Dispatch(const FCountyOrder& O)
     J->SetStringField(TEXT("name"),O.Name); J->SetStringField(TEXT("seed"),O.Seed);
     J->SetStringField(TEXT("overlay"),O.Overlay);
     J->SetStringField(TEXT("layers"),O.Layers);
+    J->SetBoolField(TEXT("layerUpdates"),true);
+    J->SetNumberField(TEXT("layerBase"),O.LayerBase);
     J->SetNumberField(TEXT("speed"),O.Speed);J->SetNumberField(TEXT("resumeSpeed"),O.ResumeSpeed);
     J->SetNumberField(TEXT("lift"),O.Lift);J->SetNumberField(TEXT("spacing"),O.Spacing);
     J->SetNumberField(TEXT("continuation"),O.Continuation);J->SetBoolField(TEXT("dragging"),O.Dragging);

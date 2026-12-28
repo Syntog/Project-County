@@ -7,10 +7,10 @@ It does not launch Unity, the benchmark program or either engine editor.
 
 ## Road Lab city growth
 
-1. Open **Cities → Place city**. Enter 0–10,000 starting households or use
-   **0**, **1k**, **3k** or **5k**. Click dry ground. Zero gives the city road
-   access only. Larger counts use the same road and lot checks as live growth.
-   Placement with homes pauses the game and leaves the calendar unchanged.
+1. Open **Cities → Place city**. Pick a household target from 0 to 99,999
+   or use **0**, **1k**, **3k** or **5k**. Click a dry site, including one
+   along an existing street. The city starts with access and zero households.
+   Placement preserves the current speed. A target of zero holds development.
 2. Press **G → Developed**, select the city, enter its **Household target**
    (0–99,999) and click **Set target**. Resume time with **Space**. Lowering
    the target keeps all existing homes. Each city stops when it reaches its
@@ -21,17 +21,23 @@ It does not launch Unity, the benchmark program or either engine editor.
    transfers and inheritance occur throughout the region, including inside
    city limits. Looking at remote land leaves the save unchanged.
 
-Named boundaries in a new region are potential sites. The starting count
-applies only to the city being placed. Cedar Works retains a fixed tutorial
-neighborhood. Existing saves keep their residents and await a new target.
+Named boundaries in a new region stay inactive until you place a city.
+Cedar Works retains a fixed tutorial neighborhood. Existing saves keep
+their residents and targets.
 
-The planner negotiates access, reserves neighborhoods and builds connected
-streets before releasing blocks for home construction. Rural homes share
-the same target. City limits expand to cover approved neighborhoods and city
-streets automatically. A county road alone leaves surrounding land rural.
-Water, steep ground, neighboring cities and landowner refusals can still
-constrain development. If placement falls short, the status shows how many
-homes were built and the city retains its target.
+The planner looks for nearby streets, connecting a feeder where needed.
+As the simulation runs, it negotiates access and builds streets in several
+neighborhoods in parallel. Each neighborhood opens for home construction
+only after its streets are complete. Use **O → City growth → Neighborhood
+street plans** to follow construction. Rural homes share the city's demand.
+City limits expand automatically around approved neighborhoods and city
+streets. A county road alone leaves surrounding land rural. Water, steep
+ground, neighboring cities and landowner refusals can still constrain growth.
+
+The **O** menu can update layers over the displayed terrain while the camera
+stays in the same area. **Planning → Planned properties** shows existing
+parcels while unfinished surveys fill in. Survey previews do not advance
+the clock or release lots for construction.
 
 ## Phase 5 · Towns, farms and local markets
 
@@ -95,8 +101,9 @@ The buildings are procedural Unreal models fitted to the simulated parcels.
 
 ### Verify the player
 
-The `-Placement` check founds two cities with zero and 31 households in a
-generated region. The `-Signal` check changes a target in the directory.
+The `-Placement` check founds two empty cities with targets of zero and 31,
+toggles three overlays, then advances time to verify growth. The `-Signal`
+check changes a target in the directory.
 Run the simulation checks from the Unreal folder with
 
 ```powershell

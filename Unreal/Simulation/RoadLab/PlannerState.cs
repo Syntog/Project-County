@@ -50,7 +50,7 @@ public sealed partial class TownSimulation
         internal readonly Dictionary<int,Service> Services=new();
         internal TrafficView[] Traffic=[];
         internal readonly List<Upgrade> Upgrades=new();
-        internal int LastCount=-1,LastGraph=-1,RemovalStamp=-1;
+        internal int LastCount=-1,LastGraph=-1,RemovalStamp=-1,LastApproachSearch=-1;
         internal bool PendingWork;
     }
 

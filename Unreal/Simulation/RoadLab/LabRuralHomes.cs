@@ -233,7 +233,7 @@ public sealed partial class TownSimulation
             if(banks.Count<fronts*2||available<=capacity*(1-Lab.Fraction("districtOverlap")))
             {ExtendCounty(work);expanded++;}
         }
-        for(int i=0;i<budget&&due>0&&countyTown.LabStartRoom>0&&countyTown.LabSales.Count<crews;i++)
+        for(int i=0;i<budget&&due>0&&countyTown.LabSales.Count<crews;i++)
         {
             if(banks.Count==0)
             {
@@ -243,7 +243,7 @@ public sealed partial class TownSimulation
             var bank=banks.Dequeue();
             int id=bank.Road.Road.id;
             if(!map.Roads.Roads.ContainsKey(id)||!countryRoads.TryGetValue(id,out var source))continue;
-            if(source.Review>=turn||
+            if(source.Review>=turn||!map.Roads.SameNetwork(grid.Access,bank.Road)||
                 countyTown.LabSales.GetValueOrDefault(-id)>=Lab.I("homesPerFront"))
             {banks.Enqueue(bank);continue;}
             if(RuralSale(bank,wet))due--;

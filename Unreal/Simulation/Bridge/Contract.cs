@@ -14,6 +14,8 @@ namespace ProjectCounty.Foundation
         public int speed,resumeSpeed=1;
         public bool horizon;
         public bool partition;
+        public bool layerUpdates;
+        public int layerBase;
         public string layers="";
         public double lift,spacing;
         public int continuation;
@@ -32,6 +34,11 @@ namespace ProjectCounty.Foundation
     public sealed class Snapshot
     {
         public bool ok=true,autofarms,rural;
+        // Opt-in native clients keep the last complete map. A layer-only
+        // response replaces its overlay suffix and analysis pixels together.
+        internal bool incrementalLayers;
+        public bool layerOnly,moreLayers;
+        public int layerBase,layerStart;
         public string status="",detail="",seed="",name="",region="",network="";
         public double cx,cy,span,extent,seconds,yaw,pitch;
         // The native frame may cover more land than the player's view.

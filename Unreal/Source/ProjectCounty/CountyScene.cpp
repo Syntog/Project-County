@@ -1109,6 +1109,28 @@ struct FCountySceneUpdate
     {
         using namespace CountyLandscape;
         const double Started=FPlatformTime::Seconds();
+        if(F.LayerOnly)
+        {
+            // No terrain, collision, instances, partition or horizon work.
+            // Hash just the overlay so a progressive parcel update can keep
+            // the existing ownership texture and vice versa.
+            const uint32 Pixels=HashBuffer(F.Analysis,0x40cb34a5u);
+            RefreshSurvey=Pixels!=SurveyKey;
+            SurveyKey=Pixels;
+            uint32 Marks=0x36c7968du;
+            for(const auto& S:F.Shapes)
+            {
+                const double Values[]={S.X,S.Y,S.Z,S.X2,S.Y2,S.Z2,S.Width,S.Depth,S.Height,S.Yaw};
+                Marks=FCrc::MemCrc32(Values,sizeof(Values),Marks);
+                Marks=FCrc::MemCrc32(&S.Color,sizeof(S.Color),Marks);
+                Marks=FCrc::MemCrc32(*S.Type,S.Type.Len()*sizeof(TCHAR),Marks);
+            }
+            RefreshAnnotations=Marks!=AnnotationKey;
+            AnnotationKey=Marks;
+            BuildParcels(F);
+            PrepareMs=float(1000.*(FPlatformTime::Seconds()-Started));
+            return;
+        }
         const uint32 HeightsHash=HashBuffer(F.Heights,ExcavationKey(F));
         const uint32 SurfaceHash=HashBuffer(F.LabHorizon,HashBuffer(F.LabSurface,HashBuffer(F.HorizonHeights,HeightsHash)));
         const uint32 LandHash=HashBuffer(F.HorizonColors,HashBuffer(F.Colors,HashCombineFast(SurfaceHash,F.NaturalView?1u:0u)));

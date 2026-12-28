@@ -237,6 +237,7 @@ public sealed partial class TownSimulation
             }
             if(!approved)
             {
+                if(ExistingBlocks(t,q,turn) is { } existing)return RegisterTract(t,existing);
                 lastSiteFailure=survey.Problem??"No feasible road layout";
                 if(Lab.County)
                 {
@@ -259,28 +260,58 @@ public sealed partial class TownSimulation
                 RetireForDevelopment(q,survey.Retiring);
                 q.Retired.AddRange(survey.Retiring.Select(p=>p.Road.id));
             }
-            var d=q.District;
-            d.streets=q.Lines.ToArray();
-            d.origin=q.Pattern;
-            t.Development.districts.Add(d);
-            t.Development.nextDistrict=d.id+1;
-            tracts.Add(q);
-            platted.Add(q.Site,q);
-            frontier.Remove(q.Site);
-            if(Lab.County){Adopt(q);AcquireNeighborhood(q);ReleaseSurplus(q);}
-            if(Lab.FlowPlans)RegisterFlow(q);
-            else
-            {
-                foreach(var side in q.Site.Sides)planEdges.TryAdd(side,q);
-                foreach(var neighbor in q.Site.Neighbors)
-                    if(!platted.ContainsKey(neighbor)&&!deferredSites.Contains(neighbor))frontier.Add(neighbor);
-            }
-            // The starter road keeps its existing pavement and both driveways.
-            grid.Access.CollectorRoute=true;
-            t.Development.promoted=[grid.Access.Road.id];
-            lastSiteFailure=null;
-            return q;
+            return RegisterTract(t,q);
         }
         return null;
+    }
+
+    // A town center can already contain a complete street grid. When that
+    // grid prevents a new collector, offer the enclosed blocks themselves
+    // before looking for a distant approach. They still need a connected
+    // release, landowner agreement and the standard lot and driveway survey.
+    Tract ExistingBlocks(Town t,Tract candidate,int turn)
+    {
+        if(!Lab.FlowPlans||candidate.Site!=default||tracts.Count!=0)return null;
+        var faces=Blocks.Select(b=>b.Face).Where(f=>f.Area>=.2&&
+            f.Edges.Any(e=>e.Street==grid.Access)&&f.Edges.All(e=>map.Roads.SameNetwork(grid.Access,e.Street))&&
+            f.Box.Width<=400&&f.Box.Height<=400&&DistanceSquared(f.Box.Center,t.Center)<=400*400).ToArray();
+        if(faces.Length==0)return null;
+        double left=faces.Min(f=>f.Box.Left),right=faces.Max(f=>f.Box.Right);
+        double bottom=faces.Min(f=>f.Box.Bottom),top=faces.Max(f=>f.Box.Top);
+        MapPoint[] corners=[new(left,bottom),new(right,bottom),new(right,top),new(left,top)];
+        if(!corners.All(candidate.District.Contains))return null;
+        var q=new Tract(candidate.Site,corners,candidate.Id,turn)
+        {
+            Excluded=candidate.Excluded,Pattern="Existing connected blocks",
+            Yield=Math.Max(1,(int)(faces.Sum(f=>f.Area)/Lab.D("planLots")))
+        };
+        if(!AvailableDistrict(t,q))return null;
+        q.Shared.AddRange(faces.SelectMany(f=>f.Edges).Select(e=>e.Street.Road.id).Distinct());
+        return q;
+    }
+
+    Tract RegisterTract(Town t,Tract q)
+    {
+        var d=q.District;
+        d.streets=q.Lines.ToArray();
+        d.origin=q.Pattern;
+        t.Development.districts.Add(d);
+        t.Development.nextDistrict=d.id+1;
+        tracts.Add(q);
+        platted.Add(q.Site,q);
+        frontier.Remove(q.Site);
+        if(Lab.County){Adopt(q);AcquireNeighborhood(q);ReleaseSurplus(q);}
+        if(Lab.FlowPlans)RegisterFlow(q);
+        else
+        {
+            foreach(var side in q.Site.Sides)planEdges.TryAdd(side,q);
+            foreach(var neighbor in q.Site.Neighbors)
+                if(!platted.ContainsKey(neighbor)&&!deferredSites.Contains(neighbor))frontier.Add(neighbor);
+        }
+        // The starter road keeps its existing pavement and both driveways.
+        grid.Access.CollectorRoute=true;
+        t.Development.promoted=[grid.Access.Road.id];
+        lastSiteFailure=null;
+        return q;
     }
 }
