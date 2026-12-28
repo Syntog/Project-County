@@ -60,7 +60,7 @@ void Send(Snapshot s)
 {
     using(var w=new BinaryWriter(new FileStream(next,FileMode.Create,FileAccess.Write,FileShare.None,65536)))
     {
-        w.Write(0x4D435506);
+        w.Write(0x4D435507);
         w.Write(s.ok); w.Write(s.autofarms); w.Write(s.rural);
         Text(w,s.status); Text(w,s.detail); Text(w,s.seed); Text(w,s.name); Text(w,s.region);
         w.Write(s.cx); w.Write(s.cy); w.Write(s.span); w.Write(s.extent); w.Write(s.seconds);
@@ -101,6 +101,10 @@ void Send(Snapshot s)
         if(groves>12000||groves%2!=0)throw new InvalidDataException("Invalid distant canopy");
         w.Write(groves);
         Plane(w,s.horizonGroves);
+        int side=(int)Math.Sqrt(s.analysis.Length);
+        if(side>1025||side*side!=s.analysis.Length)throw new InvalidDataException("Invalid analysis tile");
+        w.Write(side);
+        Plane(w,s.analysis);
         bool layers=s.labSurface.Length!=0;
         if(s.labSurface.Length!=(layers?4*n*n:0)||s.labHorizon.Length!=(layers?4*count:0))
             throw new InvalidDataException("Invalid terrain material planes");

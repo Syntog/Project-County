@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace ProjectCounty.Foundation;
 
@@ -7,7 +8,7 @@ public sealed partial class CountyController
 {
     TerrainMap censusMap;
     GovernmentSurvey census;
-    (int[] terrain,int population,int jobs,int farms,int water,int companies,int phases) heatKey;
+    (int[] terrain,int population,int jobs,int farms,int water,int companies,int phases,string mode) heatKey;
     int[] heatColors;
     static readonly int[] ScoreRamp=[0xdd304f,0xff7f26,0xffde4b,0x65ef8b,0x00cae2];
 
@@ -31,20 +32,20 @@ public sealed partial class CountyController
                 s.detail=lead+" | "+GrowthSurvey(s,view,point,mode);
             return true;
         }
-        var key=(colors,s.population,s.jobs,s.farms,game.WaterRevision,Map.Towns.Workplaces.Count,Map.Towns.PhaseRevision);
+        var key=(colors,s.population,s.jobs,s.farms,game.WaterRevision,Map.Towns.Workplaces.Count,Map.Towns.PhaseRevision,mode);
         if(mode is "roadnet" or "structures" or "depth" or "shoreline" or "phases" or "parcels")
         {
-            if(mode is "phases" or "depth" or "shoreline")
+            if(mode is "depth" or "shoreline")
             {
                 if(heatKey!=key)
                 {
-                    heatColors=DiagnosticColors(view,s,mode);
+                    heatColors=DiagnosticColors(s,mode);
                     heatKey=key;
                 }
                 s.colors=heatColors;
             }
             s.detail=lead+" | "+DiagnosticReport(s,view,point,mode);
-            return true;
+            return mode!="phases";
         }
         int dash=mode.IndexOf('-');
         string basis=dash<0?"":mode[(dash+1)..];
@@ -59,7 +60,7 @@ public sealed partial class CountyController
             heatColors=HeatMap(view,s,use,basis,sources);
             heatKey=key;
         }
-        s.colors=heatColors;
+        s.analysis=heatColors;
         if(!view.Contains(point))sources=AreaInfluence.Sources(Map,use).ToArray();
         var site=Map.Suitability.At(point.X,point.Z);
         int property=site.Score(use);
@@ -139,36 +140,106 @@ public sealed partial class CountyController
         return total/(radius*radius*radius*radius);
     }
 
-    // Full site surveys check a 7x7 footprint. Sample a preview lattice and
-    // interpolate scores, never the pinned reading or the game's placement rules.
+    // Blend regional scores between cell centers. Exclude submerged cells
+    // so that a coarse coastline cannot impose square patches on dry land.
+    static int RegionalScore(RegionalSurvey region,LandUse use,double x,double z,int fallback)
+    {
+        const int size=WorldAtlas.Size;
+        x=Math.Clamp(x-.5,0,size-1);z=Math.Clamp(z-.5,0,size-1);
+        int i=Math.Min((int)x,size-2),j=Math.Min((int)z,size-2);
+        double a=x-i,b=z-j;
+        double sum=0,weight=0;
+        void Add(int u,int v,double w)
+        {
+            var cell=region.CellAt(u,v);
+            if(cell.Wet)return;
+            sum+=w*cell.Score(use);
+            weight+=w;
+        }
+        Add(i,j,(1-a)*(1-b));Add(i+1,j,a*(1-b));
+        Add(i,j+1,(1-a)*b);Add(i+1,j+1,a*b);
+        return (int)Math.Round(sum+(1-weight)*fallback);
+    }
+
+    // Grade, soil and regional scores are available across the entire visible
+    // mesh. Only interpolate the correction from expensive footprint walks,
+    // route searches and demand queries. Pinned readings still run every test.
     int[] HeatMap(Window view,Snapshot s,LandUse use,string basis,AreaInfluence[] sources)
     {
-        int n=s.grid,side=Math.Min(25,n);
-        var scores=new int[side*side];
+        int grid=s.grid,n=tileLab!=null?Math.Max(505,grid):grid;
+        double pitch=s.span/(n-1),step=s.span/(grid-1),scale=(grid-1.0)/(n-1);
+        int Grid(int i)=>(int)Math.Round(i*scale);
+        int Ground(int i,int j)=>Grid(j)*grid+Grid(i);
+        var region=Map.World?.Survey;
+        int stride=Math.Max(1,(int)Math.Round(TerrainMap.Spacing/step));
+        float gradeScale=(float)(100/(stride*step));
+        int Score(int area,int property)=>basis switch {"site"=>property,"area"=>area,_=>Combine(area,property)};
+        var pixels=new int[n*n];
+        void RowScores(int j,LabTerrainPoint[] row)
+        {
+            double z=view.South+j*pitch;
+            if(row!=null)tileLab.SampleRow(view.West,z,pitch,pitch>18?pitch:0,row);
+            for(int i=0;i<n;i++)
+            {
+                int x=Grid(i),y=Grid(j),at=y*grid+x;
+                float h=heights[at];
+                if(water[at]>h)continue;
+                var p=new MapPoint(view.West+i*pitch,z);
+                int cell=region?.Index(p.X,p.Z)??0;
+                float east=Math.Max(Math.Abs(heights[at-Math.Min(stride,x)]-h),
+                    Math.Abs(heights[at+Math.Min(stride,grid-1-x)]-h));
+                float north=Math.Max(Math.Abs(heights[at-Math.Min(stride,y)*grid]-h),
+                    Math.Abs(heights[at+Math.Min(stride,grid-1-y)*grid]-h));
+                float grade=MathF.Sqrt(east*east+north*north)*gradeScale;
+                var sample=row?[i]??labPoints?[at];
+                if(sample.HasValue&&step>TerrainMap.Spacing&&h==labPoints[at].Ground)
+                    grade=Math.Max(grade,100*sample.Value.Slope);
+                float soil=sample.HasValue?100*sample.Value.Fertility:Map.Fertility(p);
+                var site=new SiteSurvey(false,grade,(int)MathF.Round(soil),region?.Fresh(cell)??0,
+                    region?.Drainage(cell)??1,region?.Harbor(cell)??false,0,.5f+.5f*(region?.Room(cell)??1),default);
+                int property=site.Score(use);
+                int local=region==null||basis=="site"?property:
+                    RegionalScore(region,use,p.X/Map.Atlas.CellSize,p.Z/Map.Atlas.CellSize,property);
+                pixels[j*n+i]=Score(local,property);
+            }
+        }
+        if(tileLab==null)for(int j=0;j<n;j++)RowScores(j,null);
+        else Parallel.For(0,n,new ParallelOptions{MaxDegreeOfParallelism=8},()=>grid==n?null:new LabTerrainPoint[n],
+            (j,_,row)=>{RowScores(j,row);return row;},_=>{});
+
+        // Align the reference samples to actual vertices. Water contributes
+        // no correction to nearby dry land, including narrow peninsulas.
+        int side=Math.Min(25,n);
+        var correction=new int[side*side];
         var batch=new LandSuitability.SurveyBatch();
         for(int j=0;j<side;j++)
         for(int i=0;i<side;i++)
         {
-            double x=Math.Clamp(view.West+s.span*i/(side-1),0,Map.ExtentMetres);
-            double z=Math.Clamp(view.South+s.span*j/(side-1),0,Map.ExtentMetres);
-            var site=Map.Suitability.At(x,z,batch);
-            int property=site.Score(use);
-            int area=basis=="site"?0:AreaScore(new MapPoint(x,z),use,site,sources);
-            scores[j*side+i]=basis switch {"site"=>property,"area"=>area,_=>Combine(area,property)};
+            int u=(int)Math.Round((double)i*(n-1)/(side-1)),v=(int)Math.Round((double)j*(n-1)/(side-1));
+            int at=Ground(u,v);
+            if(water[at]>heights[at])continue;
+            var p=Bound(new(view.West+u*pitch,view.South+v*pitch));
+            var site=Map.Suitability.At(p.X,p.Z,batch);
+            if(site.Wet)continue;
+            int area=basis=="site"?0:AreaScore(p,use,site,sources);
+            correction[j*side+i]=Score(area,site.Score(use))-pixels[v*n+u];
         }
-        var pixels=new int[n*n];
+        // At continental scales an isolated driveway must not boost the
+        // scores of every parcel for kilometres around it.
+        double influence=Math.Min(1,2*RoadNetwork.MaximumFootprint*(side-1)/s.span);
         for(int j=0;j<n;j++)
         for(int i=0;i<n;i++)
         {
             int at=j*n+i;
-            if(water[at]>heights[at]){pixels[at]=0x48849d;continue;}
+            int ground=Ground(i,j);
+            if(water[ground]>heights[ground])continue;
             double x=(double)i*(side-1)/(n-1),z=(double)j*(side-1)/(n-1);
             int a=Math.Min((int)x,side-2),b=Math.Min((int)z,side-2);
-            double Row(int k)=>scores[k]*(1-(x-a))+scores[k+1]*(x-a);
-            double score=Row(b*side+a)*(1-(z-b))+Row((b+1)*side+a)*(z-b);
+            double Row(int k)=>correction[k]*(1-(x-a))+correction[k+1]*(x-a);
+            double score=pixels[at]+influence*(Row(b*side+a)*(1-(z-b))+Row((b+1)*side+a)*(z-b));
             double t=Math.Clamp(score*.04,0,4);
             int stop=Math.Min((int)t,3);
-            pixels[at]=Blend(s.colors[at],Blend(ScoreRamp[stop],ScoreRamp[stop+1],t-stop),.5);
+            pixels[at]=(117<<24)|Blend(ScoreRamp[stop],ScoreRamp[stop+1],t-stop);
         }
         return pixels;
     }

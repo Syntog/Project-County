@@ -102,6 +102,72 @@ void ACountyHUD::TestTerrain()
     };
     auto Fail=[this](const TCHAR* Reason){Message=Reason;TestPhase=-1;};
     auto Light=[this](int32 I){LightPreset=I;Landscape.SetSun(I);TestWait=Elapsed+.65;};
+    if(FParse::Param(FCommandLine::Get(),TEXT("CountyOverlayViews")))
+    {
+        // Start at the surveyed county seat. Found a town on the generated
+        // road grid so these captures exercise real parcels and driveways.
+        switch(TestPhase)
+        {
+        case 0:
+            IFileManager::Get().MakeDirectory(*Dir,true);
+            bHidden=true;Profile=2;Code=TEXT("360183");bRegional=true;
+            Action(TEXT("new"),TEXT("CO"));++TestPhase;return;
+        case 1:
+            Span=1100.;Tilt=79.;Point=Centre;
+            Action(TEXT("town"));++TestPhase;return;
+        case 2:Point=Centre+FVector2D(0.,-36.);Action(TEXT("grocery"));++TestPhase;return;
+        case 3:Point=Centre+FVector2D(0.,64.);Action(TEXT("factory"));++TestPhase;return;
+        case 4:Action(TEXT("tick"),TEXT(""),520.);++TestPhase;return;
+        }
+        struct FShot {const TCHAR* File;const TCHAR* Keys;double Width;const TCHAR* Required;};
+        static const FShot Shots[]={
+            {TEXT("Town.png"),TEXT(""),1100.,TEXT("house")},
+            {TEXT("Blocks.png"),TEXT("blocks"),1100.,TEXT("tint")},
+            {TEXT("Properties.png"),TEXT("properties"),1100.,TEXT("tint")},
+            {TEXT("Access.png"),TEXT("access"),1100.,TEXT("stroke")},
+            {TEXT("Compliance.png"),TEXT("compliance"),1100.,TEXT("tint")},
+            {TEXT("History.png"),TEXT("history"),1100.,TEXT("tint")},
+            {TEXT("RoadNetwork.png"),TEXT("roadnet"),1100.,TEXT("stroke")},
+            {TEXT("City.png"),TEXT(""),4500.,TEXT("tree")},
+            {TEXT("Phases.png"),TEXT("phases"),4500.,TEXT("tree")},
+            {TEXT("TownLimits.png"),TEXT("cities"),4500.,TEXT("stroke")},
+            {TEXT("Fertility.png"),TEXT("fertility"),21500.,nullptr},
+            {TEXT("Survey.png"),TEXT("survey"),21500.,nullptr},
+            {TEXT("Boundaries.png"),TEXT("counties,states,cities"),185000.,TEXT("stroke")},
+            {TEXT("RegionalFertility.png"),TEXT("fertility"),402336.,nullptr}
+        };
+        const int32 Index=(TestPhase-5)/3;
+        if(Index>=UE_ARRAY_COUNT(Shots))
+        {
+            FFileHelper::SaveStringToFile(FString::Printf(TEXT("PASS roads=%d farms=%d shapes=%d"),
+                County.Roads,County.Farms,County.Shapes.Num()),*(Dir/TEXT("overlayviews.txt")));
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+        const FShot& Shot=Shots[Index];
+        const int32 Phase=(TestPhase++-5)%3;
+        if(Phase==0)
+        {
+            Layers.Decode(Shot.Keys);
+            Overlay=FCString::Strcmp(Shot.Keys,TEXT("survey"))==0?TEXT("agriculture"):TEXT("");
+            Span=Shot.Width;
+            if(Span==County.Extent)Centre=FVector2D(Span*.5,Span*.5);
+            Action(TEXT("view"),Overlay);
+            return;
+        }
+        if(Phase==2){Capture(Shot.File);return;}
+        const bool Raster=!Shot.Required || Layers.Active.Contains(TEXT("phases"));
+        if(!County.UsesLabTerrain() || County.CameraSpan!=Shot.Width || !County.NaturalView ||
+            !Landscape.HasLabScenery() || !County.Towns ||
+            Raster!=County.Analysis.ContainsByPredicate([](int32 Pixel){return Pixel!=0;}) ||
+            (Shot.Required && !County.Shapes.ContainsByPredicate([&](const FCountyShape& S){return S.Type==Shot.Required;})))
+        {
+            Fail(*(FString(TEXT("Missing terrain, scenery or overlay in "))+Shot.File));
+            return;
+        }
+        TestWait=Elapsed+.8;
+        return;
+    }
     if(FParse::Param(FCommandLine::Get(),TEXT("CountyLabViews")))
     {
         // Exercise the generated gameplay scene, including its normal streaming

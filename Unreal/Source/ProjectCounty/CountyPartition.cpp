@@ -289,7 +289,7 @@ void ACountyHUD::TestPartition()
     {
         if(!Settled)return;
         const bool TownLines=County.Shapes.ContainsByPredicate([](const FCountyShape& S)
-            {return S.Type==TEXT("field") && S.Color==0x8cfadb;});
+            {return S.Type==TEXT("stroke") && S.Color==0x8cfadb;});
         if(TownLines!=(TestPhase==33)){Fail(TEXT("Settlement outlines did not toggle."));return;}
         if(!County.NaturalView || !bNativeActive || NativeCoverage!=FirstCoverage || Landscape.RebuiltGround() ||
             !Landscape.HasDetailedGround() ||

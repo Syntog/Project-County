@@ -48,6 +48,8 @@ namespace ProjectCounty.Foundation
         internal float[] riverDisplay;
         public float[] RenderWater=>riverDisplay??water;
         public int[] colors=[];
+        // Optional straight-alpha ARGB tile, sampled independently of the ground.
+        public int[] analysis=[];
         public bool naturalView;
         public double horizonScale;
         public float[] horizonHeights=[],horizonWater=[],horizonGroves=[];

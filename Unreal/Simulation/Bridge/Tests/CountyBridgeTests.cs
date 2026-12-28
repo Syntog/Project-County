@@ -51,8 +51,10 @@ try
         $"Expected a road at the starter center, received {mini.colors[streetPixel]:x6}");
     Require(resumed.cx==x&&resumed.cy==y&&resumed.span==starter.span&&resumed.pitch==starter.pitch&&
         resumed.yaw==starter.yaw&&resumed.seconds==starter.seconds&&resumed.detail==detail,"Minimap moved the camera or reset inspection");
-    foreach(string mode in new[]{"elevation","slope","forest","fertility","water","county"})
+    foreach(string mode in new[]{"elevation","slope","forest","water","county"})
         Require(!Send(new(){action="view",overlay=mode}).colors.SequenceEqual(starter.colors),"Overlay "+mode);
+    var soil=Send(new(){action="view",overlay="fertility"});
+    Require(soil.naturalView&&soil.analysis.Any(c=>c!=0)&&soil.colors.SequenceEqual(starter.colors),"Fertility overlay");
     GradingChecks.Run(root.FullName);
     StreamingChecks.Pan(root.FullName);
     CrossingChecks.Run(root.FullName,args.Contains("--loopback"));
@@ -102,6 +104,15 @@ try
     Send(new(){action="road",kind="5",x=x+250,y=y-490,x2=x+250,y2=y-300});
     Send(new(){action="road",kind="5",x=x+250,y=y-300,x2=x-250,y2=y-300});
     var rectangle=Send(new(){action="road",kind="5",x=x-250,y=y-300,x2=x-250,y2=y-490});
+    foreach(string key in new[]{"blocks","properties","compliance","history"})
+    {
+        var drawing=Send(new(){action="view",layers=key});
+        var fills=drawing.shapes.Where(s=>s.type=="tint").ToArray();
+        Require(fills.Length>0&&fills.All(s=>s.z>0&&s.z<1),key+" translucent fills missing");
+        if(key=="properties")Require(fills.All(s=>s.color is 0xd0d0d0 or 0x949494),"Property fill must be grey");
+        Require(key=="blocks"?drawing.shapes.Any(s=>s.type=="stroke"&&s.x==s.x2&&s.y==s.y2):
+            drawing.shapes.All(s=>s.type!="stroke"),key+" junctions or outlines");
+    }
     BlockLabTests.Check(player,rectangle,x,y);
     Send(new(){action="block",x=x,y=y-340,kind="custom",name="1,12,200,0,0,0,0"},false);
     foreach(var layout in new[]{"auto","compact","suburban","estate","custom"})

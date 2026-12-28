@@ -6,7 +6,7 @@ public sealed partial class CountyController
 {
     // Use the rendered water surface, including local edits and flooding. The
     // Unreal water mesh already shades depth at 1, 3 and 15 metres.
-    int[] DiagnosticColors(Window view,Snapshot s,string mode)
+    int[] DiagnosticColors(Snapshot s,string mode)
     {
         int n=s.grid;
         int[] pixels=new int[colors.Length];
@@ -16,16 +16,7 @@ public sealed partial class CountyController
         {
             int at=j*n+i;
             pixels[at]=Blend(colors[at],0x858d80,.75);
-            if(mode=="phases")
-            {
-                var point=Bound(new(view.West+s.span*i/(n-1),view.South+s.span*j/(n-1)));
-                var city=Map.Jurisdictions.CityAt(point);
-                if(city==null)continue;
-                float phase=Math.Clamp(city.SettlementPhase(point),0,1)*4;
-                int stop=Math.Min((int)phase,3);
-                pixels[at]=Blend(ScoreRamp[stop],ScoreRamp[stop+1],phase-stop);
-            }
-            else if(Wet(at))pixels[at]=Blend(0x65a59b,0x26546a,(water[at]-heights[at])/15);
+            if(Wet(at))pixels[at]=Blend(0x65a59b,0x26546a,(water[at]-heights[at])/15);
             else if(mode=="shoreline"&&(i>0&&Wet(at-1)||i<n-1&&Wet(at+1)||j>0&&Wet(at-n)||j<n-1&&Wet(at+n)))
                 pixels[at]=0xffdb68;
         }
@@ -76,11 +67,13 @@ public sealed partial class CountyController
     void RoadDiagnostic(Snapshot s,Window view,string mode)
     {
         int count=s.shapes.Count;
-        for(int i=0;i<count&&s.shapes.Count<count+18000;i++)
+        double width=OverlayPixel(s)*(mode=="structures"?3.5:3);
+        for(int i=0;i<count;i++)
         {
             var segment=s.shapes[i];
             if(segment.type is not ("road" or "bridge" or "tunnel"))continue;
             if(mode=="structures"&&segment.type=="road")continue;
+            if(!view.Crosses(new(segment.x,segment.y),new(segment.x2,segment.y2),width*.5))continue;
             int ink=mode=="structures"?(segment.type=="bridge"?0x65deff:0xff9266):
                 (RoadType)segment.depth switch
                 {
@@ -88,9 +81,11 @@ public sealed partial class CountyController
                     RoadType.PavedCounty=>0xffe292,RoadType.Arterial=>0xffb268,RoadType.Collector=>0xa1c7ff,
                     RoadType.RuralGravel or RoadType.NarrowLane=>0xddb090,_=>0xf1f5fc
                 };
-            var start=new MapPoint(segment.x,segment.y);
-            var end=new MapPoint(segment.x2,segment.y2);
-            DrawStreetBand(view,s.shapes,start,end,segment.width+Math.Max(5,s.span*.005),ink);
+            // Height=1 tells the draper to clear the engineered grade,
+            // including bridge decks.
+            s.shapes.Add(new Shape{type="stroke",x=segment.x,y=segment.y,z=segment.z,
+                x2=segment.x2,y2=segment.y2,z2=segment.z2,height=1,width=width,color=ink,
+                yaw=mode=="structures"?8:7});
         }
     }
 }

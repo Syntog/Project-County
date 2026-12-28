@@ -506,7 +506,7 @@ struct FDetails
     // Clip convex strips and field triangles to the terrain's exact diagonal.
     // A long quad with just its ends projected can disappear inside a hill.
     template<typename FEmit>
-    void Drape(Vec A,Vec B,Vec C,const Vec* D,const FEmit& Emit)
+    void Drape(Vec A,Vec B,Vec C,const Vec* D,const FEmit& Emit,int32 Budget=MaxFeatureVertices)
     {
         const double Half=F.Span*.5;
         auto Cell=[&](double P){ return FMath::Clamp(FMath::FloorToInt((P+Half)/Step),0,F.Grid-2); };
@@ -547,7 +547,7 @@ struct FDetails
         {
             for (int32 X=X0;X<=X1;++X)
             {
-                if (G.Count()>=MaxFeatureVertices) return;
+                if (G.Count()>=Budget) return;
                 const Vec L(X*Step-Half,Y*Step-Half,0),R=L+Vec(Step,Step,0);
                 const double Shade=(FMath::FloorToInt((L.X+F.CX)/Step)&1) ? .96:1.;
                 const Vec East=L+Vec(Step,0,0),North=L+Vec(0,Step,0);
@@ -556,6 +556,8 @@ struct FDetails
             }
         }
     }
+
+#include "CountyAnnotations.inl"
 
     void Field(const FCountyShape& S)
     {
@@ -659,7 +661,7 @@ struct FDetails
         {
             if (S.Type==TEXT("road") || S.Type==TEXT("bridge") || S.Type==TEXT("tunnel") ||
                 S.Type==TEXT("river") || S.Type==TEXT("pier") || S.Type==TEXT("tree") || S.Type==TEXT("flora") ||
-                S.Type==TEXT("field") || S.Type==TEXT("yard")) continue;
+                S.Type==TEXT("field") || S.Type==TEXT("yard") || S.Type==TEXT("stroke") || S.Type==TEXT("tint")) continue;
             Place(S);
         }
     }
@@ -763,6 +765,33 @@ void FCountyScene::Initialize(AActor* Owner)
     Water=Create(false,false);
     Features=Create(false,true);
     Parcels=Create(false,false);
+    Survey=Create(false,false);
+    Annotations=Create(false,false);
+    if(auto* Ink=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/CountyOverlay.CountyOverlay")))
+    {
+        Survey->SetMaterial(0,UMaterialInstanceDynamic::Create(Ink,Survey.Get()));
+        // White disk with subpixel falloff for both joins and edges. The
+        // center is solid white, so fills use their own vertex RGBA alone.
+        auto* Stroke=UMaterialInstanceDynamic::Create(Ink,Annotations.Get());
+        constexpr int32 N=64;
+        TArray<FColor> Mask;
+        for(int32 Y=0;Y<N;++Y)
+        for(int32 X=0;X<N;++X)
+        {
+            const double R=FVector2D(X+.5-N*.5,Y+.5-N*.5).Size()/(N*.5);
+            Mask.Emplace(255,255,255,uint8(255.*FMath::Clamp((1.-R)/.46,0.,1.)));
+        }
+        const TConstArrayView64<uint8> Bytes(reinterpret_cast<const uint8*>(Mask.GetData()),Mask.Num()*4);
+        auto* Coverage=UTexture2D::CreateTransient(N,N,PF_B8G8R8A8,NAME_None,Bytes);
+        Coverage->SRGB=true;
+        Coverage->Filter=TF_Bilinear;
+        Coverage->AddressX=Coverage->AddressY=TA_Clamp;
+        Coverage->UpdateResource();
+        Stroke->SetTextureParameterValue(TEXT("Analysis"),Coverage);
+        Annotations->SetMaterial(0,Stroke);
+        Survey->SetTranslucentSortPriority(1);
+        Annotations->SetTranslucentSortPriority(2);
+    }
     if(auto* Paint=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"),nullptr,LOAD_NoWarn))
         bInstanceProps=Paint->CheckMaterialUsage_Concurrent(MATUSAGE_InstancedStaticMeshes)
             && LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"),nullptr,LOAD_NoWarn)!=nullptr;
@@ -962,12 +991,15 @@ struct FCountySceneUpdate
     float PrepareMs=0;
     uint64 Revision=0,CutMask=0;
     uint32 GroundKey=0,WaterKey=0,FeatureKey=0,ParcelKey=0,ForestKey=0,GroveKey=0;
+    uint32 SurveyKey=0,AnnotationKey=0;
+    bool RefreshSurvey=false,RefreshAnnotations=false;
     bool Moved=false,Rebuild=false,RefreshWater=false,RefreshFeatures=false,RefreshForest=false;
     bool RefreshGroves=false,RefreshParcels=false;
     bool UsePavement=false,InstanceProps=false,UseNativeMaterial=false;
     int32 Resolution=0,PropCount=0,TreeCount=0;
     TBitArray<> Openings;
     CountyLandscape::FGeometry Land,FarLand,Sea,Groves,Lots,Plots,Hard,Loose,Tracks,Woods;
+    CountyLandscape::FGeometry Sheet,Ink;
     CountyLandscape::FRoadCollision Collision;
     CountyLandscape::LabPlants::FPlacements Plantings,HorizonPlantings;
     bool UseLabPlants=false;
@@ -1021,6 +1053,16 @@ struct FCountySceneUpdate
 
     void BuildParcels(const FCountyFrame& F)
     {
+        if(RefreshAnnotations)
+        {
+            CountyLandscape::FDetails Lines{F,Ink,F.Span/(F.Grid-1),{}};
+            Lines.DrawAnnotations();
+        }
+        if(RefreshSurvey && !F.Analysis.IsEmpty())
+        {
+            CountyLandscape::FDetails Map{F,Sheet,F.Span/(F.Grid-1),{}};
+            Map.DrawSurvey();
+        }
         if(!RefreshParcels)return;
         CountyLandscape::FDetails Beds{F,Plots,F.Span/(F.Grid-1),{}};
         Beds.BuildParcels();
@@ -1078,15 +1120,19 @@ struct FCountySceneUpdate
         GroveKey=GroveHash;
         // A new survey tint or distant stand must not rebuild every tree,
         // building and road collider when its supporting heights are unchanged.
-        uint32 DetailHash=HeightsHash,TreeHash=HeightsHash,PlotHash=HeightsHash;
+        uint32 DetailHash=HeightsHash,TreeHash=HeightsHash,PlotHash=HeightsHash,InkHash=WaterHash;
+        const uint32 SurveyHash=HashBuffer(F.Analysis,HeightsHash);
+        RefreshSurvey=Moved || SurveyHash!=SurveyKey;
+        SurveyKey=SurveyHash;
         for(const auto& S:F.Shapes)
         {
             const bool Tree=S.Type==TEXT("tree") || S.Type==TEXT("flora");
             if(Tree)++TreeCount;
-            // Boundary strokes and filled plots use only the parcel mesh.
+            // Annotations and cultivated fields have independent mesh budgets.
             // A checkbox must not recook the road body or respawn every prop.
             const bool Plot=S.Type==TEXT("field") || S.Type==TEXT("yard");
-            uint32& Hash=Tree?TreeHash:Plot?PlotHash:S.Type==TEXT("river")?WaterHash:DetailHash;
+            const bool Mark=S.Type==TEXT("stroke") || S.Type==TEXT("tint");
+            uint32& Hash=Tree?TreeHash:Plot?PlotHash:Mark?InkHash:S.Type==TEXT("river")?WaterHash:DetailHash;
             const double ShapeValues[]={S.X,S.Y,S.Z,S.X2,S.Y2,S.Z2,S.Width,S.Depth,S.Height,S.Yaw};
             Hash=FCrc::MemCrc32(ShapeValues,sizeof(ShapeValues),Hash);
             Hash=FCrc::MemCrc32(&S.Color,sizeof(S.Color),Hash);
@@ -1096,6 +1142,8 @@ struct FCountySceneUpdate
         WaterKey=WaterHash;
         RefreshFeatures=Moved || DetailHash!=FeatureKey;
         RefreshParcels=Moved || PlotHash!=ParcelKey;
+        RefreshAnnotations=Moved || InkHash!=AnnotationKey;
+        AnnotationKey=InkHash;
         RefreshForest=Moved || TreeHash!=ForestKey;
         FeatureKey=DetailHash;
         ParcelKey=PlotHash;
@@ -1142,6 +1190,8 @@ TSharedPtr<FCountySceneUpdate> FCountyScene::CreateUpdate(const FCountyFrame& Fr
     Update->WaterKey=WaterKey;
     Update->FeatureKey=FeatureKey;
     Update->ParcelKey=ParcelKey;
+    Update->AnnotationKey=AnnotationKey;
+    Update->SurveyKey=SurveyKey;
     Update->ForestKey=ForestKey;
     Update->GroveKey=GroveKey;
     Update->UseNativeMaterial=Covered && Frame.NaturalView && !Frame.UsesLabTerrain() && (Frame.Grid==169 || Frame.Grid==505) &&
@@ -1283,6 +1333,33 @@ void FCountyScene::Apply(const FCountyFrame& F,TSharedPtr<FCountySceneUpdate> Up
             else Water->SetMaterial(0,SurfaceMaterial.Get());
         }
         Update->Sea.Upload(Water.Get());
+    }
+    if(Update->RefreshSurvey)
+    {
+        SurveyKey=Update->SurveyKey;
+        if(auto* Material=Cast<UMaterialInstanceDynamic>(Survey->GetMaterial(0)))
+        {
+            if(F.Analysis.IsEmpty())Material->ClearParameterValues();
+            else
+            {
+                const int32 Size=FMath::RoundToInt(FMath::Sqrt(double(F.Analysis.Num())));
+                const TConstArrayView64<uint8> Bytes(reinterpret_cast<const uint8*>(F.Analysis.GetData()),F.Analysis.Num()*4);
+                if(auto* Tile=UTexture2D::CreateTransient(Size,Size,PF_B8G8R8A8,NAME_None,Bytes))
+                {
+                    Tile->SRGB=true;
+                    Tile->Filter=TF_Bilinear;
+                    Tile->AddressX=Tile->AddressY=TA_Clamp;
+                    Tile->UpdateResource();
+                    Material->SetTextureParameterValue(TEXT("Analysis"),Tile);
+                }
+            }
+            Update->Sheet.Upload(Survey.Get());
+        }
+    }
+    if(Update->RefreshAnnotations)
+    {
+        AnnotationKey=Update->AnnotationKey;
+        Update->Ink.Upload(Annotations.Get());
     }
     if(Update->RefreshParcels)
     {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Clipper2Lib;
 
 namespace ProjectCounty.Foundation;
@@ -12,13 +13,13 @@ public sealed partial class CountyController
     static readonly string[] PlanKeys=["blocks","properties","utilization","access","validation","compliance","history"];
     static readonly string[] GrowthKeys=["arterials","neighborhoods","subdivisions","localplans","pressure","widening"];
 
-    // Only layers that actually supply a ground raster need a tinted surface.
-    // Boundaries, plans and route diagnostics are draped geometry.
+    // Analysis textures and geometry are drawn independently of the ground.
     static bool KeepsTerrain(string mode,string[] layers)
     {
         if(mode is not ("" or "pressure" or "neighborhoods" or "subdivisions" or "arterials" or
-            "widening" or "streets" or "roadnet" or "structures" or "parcels"))return false;
-        return !layers.Any(k=>k is "fertility" or "phases" or "depth" or "shoreline");
+            "widening" or "streets" or "roadnet" or "structures" or "parcels" or "fertility" or "phases") &&
+            !Enum.TryParse<LandUse>(mode.Split('-')[0],true,out _))return false;
+        return !layers.Any(k=>k is "depth" or "shoreline");
     }
 
     static void SaveLayers(GameState state,string layers)
@@ -89,8 +90,7 @@ public sealed partial class CountyController
         {
             for(;first<shapes.Count;first++)shapes[first].yaw=offset;
         }
-        if(On("fertility")||On("phases")||On("depth")||On("shoreline"))
-            LayerColors(s,view,On("fertility"),On("phases"),On("depth"),On("shoreline"));
+        if(On("depth")||On("shoreline"))LayerColors(s,On("depth"),On("shoreline"));
         if(On("parcels")&&mode!="parcels")
         {
             reports["parcels"]=DiagnosticReport(s,view,point,"parcels");
@@ -147,14 +147,13 @@ public sealed partial class CountyController
             s.detail=(inspection.HasValue?"Pin":"Map center")+" | "+report;
     }
 
-    (int[] source,float[] level,bool soil,bool phases,bool depth,bool shore,int phaseRevision) layerKey;
+    (int[] source,float[] level,bool depth,bool shore) layerKey;
     int[] layerColors;
-    void LayerColors(Snapshot s,Window view,bool soil,bool phases,bool depth,bool shore)
+    void LayerColors(Snapshot s,bool depth,bool shore)
     {
-        var key=(s.colors,water,soil,phases,depth,shore,Map.Towns.PhaseRevision);
+        var key=(s.colors,water,depth,shore);
         if(key==layerKey){s.colors=layerColors;return;}
         int n=s.grid;
-        double step=s.span/(n-1);
         var pixels=(int[])s.colors.Clone();
         bool Wet(int k)=>water[k]>heights[k];
         for(int j=0;j<n;j++)
@@ -166,14 +165,6 @@ public sealed partial class CountyController
                 if(depth)pixels[at]=Blend(0x65a59b,0x26546a,(water[at]-heights[at])/15);
                 continue;
             }
-            var p=Bound(new(view.West+i*step,view.South+j*step));
-            if(soil)pixels[at]=ColorAt(p,heights[at],0,"fertility",labPoints?[at]);
-            if(phases&&Map.Jurisdictions.CityAt(p) is {} city)
-            {
-                float t=Math.Clamp(city.SettlementPhase(p),0,1)*4;
-                int k=Math.Min(3,(int)t);
-                pixels[at]=Blend(pixels[at],Blend(ScoreRamp[k],ScoreRamp[k+1],t-k),.65);
-            }
             if(depth)pixels[at]=Blend(pixels[at],0x858d80,.45);
             if(shore&&(i>0&&Wet(at-1)||i<n-1&&Wet(at+1)||j>0&&Wet(at-n)||j<n-1&&Wet(at+n)))
                 pixels[at]=0xffdb68;
@@ -182,15 +173,131 @@ public sealed partial class CountyController
         s.colors=layerColors=pixels;
     }
 
-    // Overlay strips are draped by Field() on the Unreal side. There is no
-    // need to re-sample the procedural world at the corners of every stroke.
+    (float[] ground,float[] level,int[] survey,bool soil,bool phases,int revision) analysisKey;
+    int[] analysisColors;
+    static readonly int[] PhaseRamp=[0xdd304f,0xff8126,0xffdb41,0xa1e571,0x25ce68];
+
+    // Store the overlay separately so that even the transparent area outside
+    // a town keeps its original surface, vegetation, normals and shadows.
+    void AnalysisTile(Snapshot s,Window view,bool soil,bool phases)
+    {
+        if(!soil&&!phases)return;
+        var key=(heights,water,s.analysis,soil,phases,phases?Map.Towns.PhaseRevision:0);
+        if(key==analysisKey){s.analysis=analysisColors;return;}
+        int n=s.grid;
+        int side=phases?1009:tileLab!=null&&soil?(s.span>=8192?1009:505):n;
+        double pitch=s.span/(side-1),scale=(n-1.0)/(side-1);
+        var pixels=new int[side*side];
+        int Index(int i,int j)=>(int)Math.Round(j*scale)*n+(int)Math.Round(i*scale);
+        if(soil||s.analysis.Length>0)
+        {
+            var survey=s.analysis;
+            int surveySide=(int)Math.Sqrt(survey.Length);
+            double surveyScale=(surveySide-1.0)/(side-1);
+            int SurveyAt(int i,int j)
+            {
+                if(surveySide==0)return 0;
+                if(surveySide==side)return survey[j*side+i];
+                double x=i*surveyScale,z=j*surveyScale;
+                int u=Math.Min((int)x,surveySide-2),v=Math.Min((int)z,surveySide-2);
+                int at=v*surveySide+u;
+                int Row(int k)=>Blend(survey[k],survey[k+1],x-u);
+                return (117<<24)|Blend(Row(at),Row(at+surveySide),z-v);
+            }
+            // Read additional soil samples from the immutable terrain field.
+            // Only the controller thread may access a classic editable map.
+            int workers=tileLab!=null?Math.Clamp(Environment.ProcessorCount-1,1,8):1;
+            void Rows(int worker)
+            {
+                var row=soil&&tileLab!=null&&n!=side?new LabTerrainPoint[side]:null;
+                for(int j=worker;j<side;j+=workers)
+                {
+                    double z=view.South+j*pitch;
+                    if(row!=null)tileLab.SampleRow(view.West,z,pitch,pitch>18?pitch:0,row);
+                    for(int i=0;i<side;i++)
+                    {
+                        int at=Index(i,j);
+                        if(water[at]>heights[at])continue;
+                        int value=SurveyAt(i,j);
+                        if(soil)
+                        {
+                            var p=Bound(new(view.West+i*pitch,z));
+                            float f=(row?[i]??labPoints?[at])?.Fertility??Map.Fertility(p)*.01f;
+                            int tint=Blend(0xbb6131,0x189343,f);
+                            value=unchecked((int)0x99000000)|(value==0?tint:Blend(value,tint,.45));
+                        }
+                        pixels[j*side+i]=value;
+                    }
+                }
+            }
+            if(workers==1)Rows(0);else Parallel.For(0,workers,Rows);
+        }
+        if(phases)
+        foreach(var city in Map.Jurisdictions.Areas)
+        {
+            if(!city.IsCity||city.maxX<view.West||city.minX>view.East||city.maxZ<view.South||city.minZ>view.North)continue;
+            int x0=Math.Max(0,(int)Math.Floor((city.minX-view.West)/pitch));
+            int x1=Math.Min(side-1,(int)Math.Ceiling((city.maxX-view.West)/pitch));
+            int y0=Math.Max(0,(int)Math.Floor((city.minZ-view.South)/pitch));
+            int y1=Math.Min(side-1,(int)Math.Ceiling((city.maxZ-view.South)/pitch));
+            void Paint(int j)
+            {
+                // Integrate the actual municipal perimeter across each texel.
+                // A center-only test leaves one visible step per row at bends.
+                var cuts=new List<double>();
+                Span<double> cover=stackalloc double[x1-x0+1];
+                cover.Clear();
+                for(int sub=0;sub<4;sub++)
+                {
+                    double z=view.South+(j+(sub-1.5)*.25)*pitch;
+                    cuts.Clear();
+                    for(int edge=1;edge<city.Perimeter.Count;edge++)
+                    {
+                        var a=city.Perimeter[edge-1];var b=city.Perimeter[edge];
+                        if((a.Z>z)==(b.Z>z))continue;
+                        cuts.Add((a.X+(z-a.Z)*(b.X-a.X)/(b.Z-a.Z)-view.West)/pitch+.5);
+                    }
+                    cuts.Sort();
+                    for(int r=1;r<cuts.Count;r+=2)
+                    {
+                        double left=cuts[r-1],right=cuts[r];
+                        for(int i=Math.Max(x0,(int)Math.Floor(left));i<=x1&&i<right;i++)
+                            cover[i-x0]+=.25*(Math.Min(i+1,right)-Math.Max(i,left));
+                    }
+                }
+                for(int i=x0;i<=x1;i++)
+                {
+                    int opacity=(int)Math.Round(150*cover[i-x0]);
+                    if(opacity==0)continue;
+                    int at=Index(i,j);
+                    if(water[at]>heights[at])continue;
+                    var p=new MapPoint(view.West+i*pitch,view.South+j*pitch);
+                    float t=Math.Clamp(city.SettlementPhase(p),0,1)*4;
+                    int k=Math.Min(3,(int)t);
+                    pixels[j*side+i]=(opacity<<24)|Blend(PhaseRamp[k],PhaseRamp[k+1],t-k);
+                }
+            }
+            if((x1-x0)*(y1-y0)>4096)Parallel.For(y0,y1+1,Paint);
+            else for(int j=y0;j<=y1;j++)Paint(j);
+        }
+        analysisKey=key;
+        s.analysis=analysisColors=pixels;
+    }
+
+    // Metres per pixel at the focus on a 1080p display. Match the orbit in
+    // FCountyZoom, including the pullback near Fit map. The streamed window
+    // has a variable margin and is a poor measure of the visible distance.
+    static double OverlayPixel(Snapshot s)
+    {
+        double fraction=s.cameraSpan/s.extent;
+        return .000261*s.cameraSpan/(1-.826*fraction*fraction);
+    }
+
+    // Send a shared centerline to Unreal. The renderer rounds the ends
+    // where adjacent pieces meet, including the seam of a closed ring.
     static void OverlayStroke(List<Shape> shapes,MapPoint a,MapPoint b,double width,int color,double lift=0)
     {
-        double dx=b.X-a.X,dz=b.Z-a.Z,length=Math.Sqrt(dx*dx+dz*dz);
-        if(length<.001)return;
-        double x=-dz*width*.5/length,z=dx*width*.5/length;
-        shapes.Add(new Shape{type="field",x=a.X-x,y=a.Z-z,x2=b.X-x,y2=b.Z-z,width=b.X+x,depth=b.Z+z,color=color,yaw=lift});
-        shapes.Add(new Shape{type="field",x=a.X-x,y=a.Z-z,x2=b.X+x,y2=b.Z+z,width=a.X+x,depth=a.Z+z,color=color,yaw=lift});
+        shapes.Add(new Shape{type="stroke",x=a.X,y=a.Z,x2=b.X,y2=b.Z,width=width,color=color,yaw=lift});
     }
 
     // Neighborhood schemes include completed subdivision streets. The separate
@@ -199,7 +306,7 @@ public sealed partial class CountyController
     {
         if(s.span>25000)return;
         int limit=s.shapes.Count+12000;
-        double width=Math.Max(.8,s.span*.0016);
+        double width=OverlayPixel(s)*1.9;
         foreach(var town in Map.Towns.Towns.Values)
         {
             if(town.Development is not {} city)continue;
@@ -235,133 +342,169 @@ public sealed partial class CountyController
         var borders=new HashSet<int>();
         var regional=Map.World?.States;
         var catalog=Map.Jurisdictions;
-        int limit=s.shapes.Count+16000;
-        if(states&&regional!=null)foreach(int id in regional.BorderIds)Trace(id,0xa3e2ff,.0035);
+        double pixel=OverlayPixel(s);
+        var runs=new Stack<(int from,int to)>();
+        if(states&&regional!=null)foreach(int id in regional.BorderIds)Trace(id,0xa3e2ff,3.35);
         foreach(var area in catalog.Areas)
         {
             if(area.IsCity?!cities:!counties)continue;
             foreach(int edge in area.Ring)
-                Trace(Math.Abs(edge)-1,area.IsCity?0x8cfadb:0xfccc7a,area.IsCity?.0018:.0026);
+                Trace(Math.Abs(edge)-1,area.IsCity?0x8cfadb:0xfccc7a,area.IsCity?2.65:2.8);
         }
         void Trace(int id,int color,double thickness)
         {
-            if(s.shapes.Count>=limit||!borders.Add(id))return;
+            if(!borders.Add(id))return;
             var points=catalog.BorderPoints(id);
-            var a=points[0].Point;
-            double width=Math.Max(.3,s.span*thickness);
-            for(int i=1;i<points.Count&&s.shapes.Count<limit;i++)
+            if(points.Count<2)return;
+            double width=pixel*thickness;
+            // Simplify each shared survey arc to a quarter pixel of error.
+            // Retain both ends so state/county junctions and ring closures
+            // coincide. A fixed segment cutoff used to drop whole towns.
+            runs.Push((0,points.Count-1));
+            while(runs.TryPop(out var run))
             {
-                var b=points[i].Point;
-                if(i+1<points.Count&&Math.Abs(a.X-b.X)+Math.Abs(a.Z-b.Z)<width*.65)continue;
-                if(view.Crosses(a,b))OverlayStroke(s.shapes,a,b,width,color);
-                a=b;
+                var a=points[run.from].Point;
+                var b=points[run.to].Point;
+                double dx=b.X-a.X,dz=b.Z-a.Z,squared=dx*dx+dz*dz;
+                double worst=pixel*pixel/16;
+                int split=-1;
+                for(int i=run.from+1;i<run.to;i++)
+                {
+                    double x=points[i].x-a.X,z=points[i].z-a.Z;
+                    double t=squared>0?Math.Clamp((x*dx+z*dz)/squared,0,1):0;
+                    x-=dx*t;z-=dz*t;
+                    double error=x*x+z*z;
+                    if(error>worst){split=i;worst=error;}
+                }
+                if(split<0)
+                {
+                    if(view.Crosses(a,b,width*.5))OverlayStroke(s.shapes,a,b,width,color);
+                    continue;
+                }
+                runs.Push((split,run.to));
+                runs.Push((run.from,split));
             }
         }
     }
 
-    // Use the simulator's incremental surveys and its original lot validation.
-    // Polling a visible block must never place a home or reserve land.
+    // A paused Unreal view can be drawn from one snapshot indefinitely. Finish
+    // the visible surveys before sending it, then reuse them until invalidated.
     readonly Dictionary<TownSimulation.Block,BlockDisplay> planningDisplays=new();
+    readonly Dictionary<RoadBlocks.Face,BlockDisplay.Shape> planningFaces=new();
     RoadBlocks planningNetwork;
     static readonly int[] BlockTints=[0xffbdc7,0x99dbff,0xebd4ff,0xffe8a1,0xb0face,0xffc79c,0xb3bfff,0xd6f7a8];
     string PlanningOverlay(Snapshot s,Window view,MapPoint pin,Func<string,bool> on)
     {
         const int good=0x54ff9c,bad=0xff4a4a,large=0x59bdff,gold=0xffd44f,limited=0xff852b;
         var sim=Map.Towns;
-        long until=Environment.TickCount64+12;
-        while(!sim.StepNetwork())if(Environment.TickCount64>=until)return "Checking road connections...";
+        while(!sim.StepNetwork()){}
         if(planningNetwork!=sim.Network)
         {
             planningNetwork=sim.Network;
             planningDisplays.Clear();
+            planningFaces.Clear();
         }
         bool identity=on("blocks"),plots=on("properties"),use=on("utilization"),access=on("access");
         bool errors=on("validation"),compliance=on("compliance"),history=on("history");
-        bool detail=(plots||use||access||errors||compliance)&&s.span<=12000;
+        bool properties=plots||use||access||errors||compliance;
+        bool close=s.cameraSpan<=12000,detail=properties&&close;
         var bounds=new FarmBounds(view.West,view.South,view.East,view.North);
-        var visible=sim.Blocks.Where(b=>b.Face.Box.Overlaps(bounds)).OrderBy(b=>
-            Math.Abs(pin.X-b.Face.Box.Center.X)+Math.Abs(pin.Z-b.Face.Box.Center.Z)).Take(256).ToArray();
+        // County-scale road loops are not buildable city blocks. Their lots
+        // still participate in the roadside pass below.
+        var visible=sim.Blocks.Where(b=>b.Face.Box.Overlaps(bounds)&&!BlockDisplay.OutlineOnly(b.Face)).OrderBy(b=>
+            Math.Abs(pin.X-b.Face.Box.Center.X)+Math.Abs(pin.Z-b.Face.Box.Center.Z)).ToArray();
         if(planningDisplays.Count>300)
-            foreach(var b in planningDisplays.Keys.Where(b=>!visible.Contains(b)).ToArray())planningDisplays.Remove(b);
-        string note=$"{sim.Blocks.Count:N0} blocks | {sim.Network.Gaps.Count:N0} near misses";
-        if(!detail&&s.span>12000)note+=" | Zoom to 12 km for properties";
-        int limit=s.shapes.Count+16000;
-        double width=Math.Max(.24,s.span*.0015);
+            foreach(var b in planningDisplays.Keys.Where(b=>!b.Face.Box.Overlaps(bounds)).ToArray())planningDisplays.Remove(b);
+        var painted=new HashSet<TownParcel>();
+        string note=$"{visible.Length:N0} blocks in view | {sim.Network.Gaps.Count(g=>view.Crosses(g.from,g.to)):N0} near misses";
+        int limit=s.shapes.Count+32000;
+        double pixel=OverlayPixel(s),width=pixel*3.25;
         foreach(var block in visible)
         {
             if(s.shapes.Count>=limit)break;
             var face=block.Face;
             bool selected=face.Contains(pin);
             if(selected)note=$"Block {face.Key:X8} | {face.Area:N2} ac";
-            int tint=history?(block.History.Count<2?large:sim.PlanTime-block.History[0].time<60?gold:0x87e6c4):
-                BlockTints[(int)(face.Key%BlockTints.Length)];
+            if(detail&&!block.Ready)while(!sim.StepPlan(block,Session.WaterCover)){}
             if(identity||history)
             {
-                if(BlockDisplay.OutlineOnly(face))Outline(face.Land,tint,2.5);
-                else Fill(new BlockDisplay.Shape(face.Land),tint,2.5);
+                // The tracer avoids reusing a neighboring block's tint. A
+                // second hash of the face key would defeat that distinction.
+                int tint=history?(block.History.Count<2?large:sim.PlanTime-block.History[0].time<60?gold:0x87e6c4):
+                    BlockTints[face.Tint];
+                if(!planningFaces.TryGetValue(face,out var land))
+                    planningFaces[face]=land=new BlockDisplay.Shape(face.Land);
+                Fill(land,tint,2.5,detail&&(plots||use||compliance) ? .22 : .4);
             }
             if(selected&&history&&block.History.Count>0)
                 note+=$" | {block.History.Count} revisions | {block.History[0].reason}";
-            if(!detail||BlockDisplay.OutlineOnly(face))continue;
-            if(!block.Ready&&Environment.TickCount64<until)
-                while(!sim.StepPlan(block,Session.WaterCover)&&Environment.TickCount64<until){}
+            if(!detail)continue;
             if(!planningDisplays.TryGetValue(block,out var d)||d.Revision!=block.Revision)
             {
-                if(Environment.TickCount64>=until)
-                {
-                    if(selected)note+=" | Surveying properties...";
-                    continue;
-                }
                 d=new BlockDisplay(block);
                 foreach(var _ in d.Build(Map,block)){}
                 planningDisplays[block]=d;
+                planningFaces[face]=d.Land;
             }
             if(selected)note+=$" | {d.Built} built | {block.Lots.Count} planned | {d.Used:N1} ac used | "+
-                (block.Ready?$"{d.Available:N1} ac free | {d.Missing} missing access | {d.Issues} invalid":"Surveying land...");
+                $"{d.Available:N1} ac free | {d.Missing} missing access | {d.Issues} invalid";
             if(use){Fill(d.Farmed,good,3);Fill(d.Free,gold,3);}
             foreach(var gap in d.Isolated)
             {
                 if(use)Fill(gap,limited,3);
                 if(errors)Outline(gap.Rings,gold,4.5);
             }
-            foreach(var lot in d.Lots)DrawLot(lot);
+            // The survey includes clipped fragments from neighboring blocks
+            // for acreage calculations. Paint the complete parcel only once.
+            foreach(var lot in d.Lots)
+                if(lot.Proposed||(face.Contains(lot.Home.Point)&&painted.Add(lot.Home.parcel)))DrawLot(lot);
         }
-        if(detail&&Environment.TickCount64<until)
+        if(detail)
         foreach(var claim in sim.ClaimsIn(bounds))
         {
-            if(Environment.TickCount64>=until||s.shapes.Count>=limit)break;
-            if(claim.Boundary==null||visible.Any(b=>b.Face.Contains(claim.Home.Point)))continue;
+            if(s.shapes.Count>=limit)break;
+            if(claim.Boundary==null||painted.Contains(claim.Home.parcel))continue;
             var lot=new BlockDisplay.Lot(Map,claim);
-            foreach(var neighbor in sim.ClaimsIn(claim.Bounds))
-                if(neighbor!=claim&&FarmPlotGeometry.Overlaps(claim.Shape,neighbor.Shape)){lot.PropertyOverlap=true;break;}
+            if(errors||use)
+                foreach(var neighbor in sim.ClaimsIn(claim.Bounds))
+                    if(neighbor!=claim&&FarmPlotGeometry.Overlaps(claim.Shape,neighbor.Shape)){lot.PropertyOverlap=true;break;}
             DrawLot(lot);
         }
-        if(identity)
+        if(identity&&close)
         {
-            foreach(var p in sim.Network.Nodes)
+            // The face walk omits isolated T and X intersections and includes
+            // straight through-seams. Use registered junctions once each.
+            foreach(var road in Map.Roads.PathsNear(bounds.Center,s.span*.5))
+            foreach(var node in road.Junctions)
             {
                 if(s.shapes.Count>=limit)break;
-                if(view.Contains(p))OverlayStroke(s.shapes,new(p.X-width*2,p.Z),new(p.X+width*2,p.Z),width*4,good,10);
+                if(node.Primary==road&&node.Paved&&view.Contains(node.Point)&&
+                    node.Roads.Keys.Count(r=>!r.Structured&&!r.Road.farmConnector)>=2)Dot(node.Point,good);
             }
             foreach(var gap in sim.Network.Gaps)
             {
                 if(s.shapes.Count>=limit)break;
-                if(view.Crosses(gap.from,gap.to))OverlayStroke(s.shapes,gap.from,gap.to,width*2,gold,10);
+                if(!view.Crosses(gap.from,gap.to))continue;
+                OverlayStroke(s.shapes,gap.from,gap.to,width,gold,10);
+                Dot(gap.from,gold);
             }
         }
+        if(properties&&!close)note+=" | Zoom to 12 km for properties";
         return note;
+
+        void Dot(MapPoint p,int color)=>OverlayStroke(s.shapes,p,p,7.5*pixel,color,10);
 
         void DrawLot(BlockDisplay.Lot lot)
         {
             if(!lot.Box.Overlaps(bounds)||s.shapes.Count>=limit)return;
-            int tint=compliance?lot.Compliance switch {-1=>bad,0=>good,1=>large,_=>0xadc9cc}:
-                lot.Invalid||!lot.Access?bad:lot.Proposed?large:good;
-            if(use||compliance)Fill(lot.Plot,tint,3.5);
-            if(plots)Outline(lot.Plot.Rings,lot.Proposed?large:0xf0fafa,4);
+            // Only one fill per parcel, even when a status layer is stacked
+            // on top of Planned properties.
+            if(compliance)Fill(lot.Plot,lot.Compliance switch {-1=>bad,0=>good,1=>large,_=>0xadc9cc},3.5);
+            else if(use)Fill(lot.Plot,lot.Invalid||!lot.Access?bad:lot.Proposed?large:good,3.5);
+            else if(plots)Fill(lot.Plot,lot.Proposed?0xd0d0d0:0x949494,3.5,.4);
             if(errors&&lot.Invalid)Outline(lot.Plot.Rings,bad,4.5);
             if(!access)return;
             int color=lot.Proposed?large:good;
-            if(!lot.Access)Outline(lot.Plot.Rings,bad,4.5);
             if(lot.Rural!=null)
             {
                 for(int i=0;i<lot.Rural.lanes.Length;i++)
@@ -371,8 +514,9 @@ public sealed partial class CountyController
                         OverlayStroke(s.shapes,points[j-1].Point,points[j].Point,width,lot.Connected(i)?color:bad,5);
                 }
             }
-            else if(lot.Home.parcel!=null)
+            else if(lot.Home.parcel?.roadId>0)
                 OverlayStroke(s.shapes,lot.Home.parcel.Access,lot.Home.Point,width,lot.Access?color:bad,5);
+            else Dot(lot.Home.Point,bad);
         }
         void Outline(Paths64 rings,int tint,double lift)
         {
@@ -385,28 +529,30 @@ public sealed partial class CountyController
                 if(view.Crosses(a,b))OverlayStroke(s.shapes,a,b,width,tint,lift);
             }
         }
-        void Fill(BlockDisplay.Shape shape,int color,double lift)
+        void Fill(BlockDisplay.Shape shape,int color,double lift,double opacity=.36)
         {
             if(shape==null)return;
             var vertices=shape.Fill;
-            for(int i=0;i+3<vertices.Count&&s.shapes.Count<limit;i+=4)
+            if(s.shapes.Count+vertices.Count/2>limit)return;
+            for(int i=0;i+3<vertices.Count;i+=4)
             {
                 var a=vertices[i];var b=vertices[i+1];var c=vertices[i+2];var d=vertices[i+3];
                 Face(a,b,c);
                 if(d.X!=c.X||d.Z!=c.Z)Face(a,c,d);
             }
             void Face(MapPoint a,MapPoint b,MapPoint c)=>s.shapes.Add(new Shape{
-                type="field",x=a.X,y=a.Z,x2=b.X,y2=b.Z,width=c.X,depth=c.Z,color=color,yaw=lift});
+                type="tint",x=a.X,y=a.Z,x2=b.X,y2=b.Z,width=c.X,depth=c.Z,color=color,yaw=lift,z=opacity});
         }
     }
 
-    (float[] ground,float[] surface) contourKey;
+    (float[] ground,float[] surface,double pixel) contourKey;
     readonly List<Shape> contourShapes=new();
     // Trace the contour crossing of each terrain triangle. A half-open height
     // range avoids duplicate lines and keeps flat riverbeds free of stripes.
     void ContourLines(Snapshot s,Window view)
     {
-        if(contourKey==(heights,water)){s.shapes.AddRange(contourShapes);return;}
+        double pixel=OverlayPixel(s);
+        if(contourKey==(heights,water,pixel)){s.shapes.AddRange(contourShapes);return;}
         int interval=s.span>23000?200:s.span>5000?50:10;
         int n=s.grid,stride=Math.Max(1,(n-1+127)/128);
         double step=s.span/(n-1);
@@ -427,7 +573,7 @@ public sealed partial class CountyController
         }
         contourShapes.Clear();
         for(int i=startIndex;i<s.shapes.Count;i++)contourShapes.Add(s.shapes[i]);
-        contourKey=(heights,water);
+        contourKey=(heights,water,pixel);
         MapPoint At(int a,int b,double h)
         {
             double t=(h-heights[a])/(heights[b]-heights[a]);
@@ -447,7 +593,8 @@ public sealed partial class CountyController
                 var start=At(a,c,h);
                 var end=h<=heights[b]?At(a,b,h):At(b,c,h);
                 bool major=k%5==0;
-                OverlayStroke(s.shapes,start,end,s.span*(major?.00145:.0009),major?0x354036:0x515f44);
+                if(start.X!=end.X||start.Z!=end.Z)
+                    OverlayStroke(s.shapes,start,end,pixel*(major?1.75:1.1),major?0x354036:0x515f44);
             }
         }
     }

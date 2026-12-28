@@ -14,7 +14,7 @@ namespace
         FMemoryReader R(Bytes);
         int32 Magic=0;
         R<<Magic;
-        if (Magic!=0x4D435506) return false;
+        if (Magic!=0x4D435507) return false;
         auto Flag=[&R](){uint8 B=0; R<<B; return B!=0;};
         auto Str=[&R,&Bytes](FString& Text)
         {
@@ -95,6 +95,11 @@ namespace
             for(float V:Out.HorizonGroves)
                 if(!FMath::IsFinite(V) || V<0 || V>Out.Extent)return false;
         }
+        int32 Side=0;
+        R<<Side;
+        if(R.IsError() || Side<0 || Side>1025 || R.TotalSize()-R.Tell()<int64(Side)*Side*4+1)return false;
+        Out.Analysis.SetNumUninitialized(Side*Side);
+        if(Side)R.Serialize(Out.Analysis.GetData(),Side*Side*4);
         if(Flag())
         {
             if(!Out.UsesLabTerrain() || R.TotalSize()-R.Tell()!=int64(N+Samples)*16)return false;

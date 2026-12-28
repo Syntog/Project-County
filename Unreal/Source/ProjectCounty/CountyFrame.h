@@ -26,6 +26,7 @@ struct FCountyFrame
     double RoadX=0,RoadY=0;
     TArray<float> Heights,Water;
     TArray<int32> Colors;
+    TArray<int32> Analysis;
     TArray<FCountyShape> Shapes;
     bool NaturalView=false;
     bool UsesLabTerrain() const { return Seed.StartsWith(TEXT("PCW21-")); }

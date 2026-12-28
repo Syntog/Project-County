@@ -18,13 +18,37 @@ int32 UCountySurfaceCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
     const bool Roads=FParse::Param(*Params,TEXT("RoadSurface"));
-    const FString Name=Roads?TEXT("CountyPavement"):TEXT("CountySurface");
+    const bool Overlay=FParse::Param(*Params,TEXT("OverlaySurface"));
+    const FString Name=Overlay?TEXT("CountyOverlay"):Roads?TEXT("CountyPavement"):TEXT("CountySurface");
     UPackage* Pkg=CreatePackage(*(TEXT("/Game/")+Name));
     auto* Mat=NewObject<UMaterial>(Pkg,FName(*Name),RF_Public|RF_Standalone);
     Mat->TwoSided=true;
     auto* VertexColor=NewObject<UMaterialExpressionVertexColor>(Mat);
     Mat->GetExpressionCollection().AddExpression(VertexColor);
-    if(Roads)
+    if(Overlay)
+    {
+        // Geometry uses the white default. The survey layer supplies a tile
+        // texture with its own alpha, leaving the ground material untouched.
+        Mat->BlendMode=BLEND_Translucent;
+        Mat->SetShadingModel(MSM_Unlit);
+        auto* Map=NewObject<UMaterialExpressionTextureSampleParameter2D>(Mat);
+        Map->Texture=LoadObject<UTexture2D>(nullptr,TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+        if(!Map->Texture)return 2;
+        Map->ParameterName=TEXT("Analysis");
+        Map->AutoSetSampleType();
+        Mat->GetExpressionCollection().AddExpression(Map);
+        auto Channel=[&](int32 Output)
+        {
+            auto* Product=NewObject<UMaterialExpressionMultiply>(Mat);
+            Product->A.Connect(Output,Map);
+            Product->B.Connect(Output,VertexColor);
+            Mat->GetExpressionCollection().AddExpression(Product);
+            return Product;
+        };
+        Mat->GetEditorOnlyData()->EmissiveColor.Connect(0,Channel(0));
+        Mat->GetEditorOnlyData()->Opacity.Connect(0,Channel(4));
+    }
+    else if(Roads)
     {
         // Aggregate and polished wheel paths share a packed albedo/roughness
         // texture. The per-vertex tint is independent of the shared grain.

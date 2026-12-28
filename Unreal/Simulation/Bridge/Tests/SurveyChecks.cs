@@ -23,7 +23,9 @@ internal static class SurveyChecks
         {
             var frame=View(use);
             Check(frame.detail.Contains("Pin")&&frame.detail.Contains("Combined")&&frame.detail.Contains("Site"),frame.detail);
-            Check(!frame.colors.SequenceEqual(starter.colors),use+" heat map absent");
+            Check(frame.naturalView&&frame.colors.SequenceEqual(starter.colors)&&
+                frame.analysis.Length==frame.grid*frame.grid&&frame.analysis.Any(c=>(uint)c>>24 is >0 and <255),
+                use+" translucent heat map absent or ground changed");
             var again=View(use);
             // Startup water tiles can finish asynchronously even while paused.
             // Only require a cache hit for two reads of the same inputs.
@@ -33,7 +35,7 @@ internal static class SurveyChecks
                 frame=again;
                 again=View(use);
             }
-            Check(ReferenceEquals(frame.colors,again.colors),use+" cache miss");
+            Check(ReferenceEquals(frame.analysis,again.analysis),use+" cache miss");
             Check(View(use+"-area").detail==frame.detail&&View(use+"-site").detail==frame.detail,use+" pin changed");
         }
         Check(View("government").detail.Contains("Local authority"),"No authority");

@@ -53,14 +53,18 @@ internal static class StreamingChecks
                 borders.shapes.Where(StaticShape).SequenceEqual(baseView.shapes.Where(StaticShape)),
                 "boundaries changed the ground or forest");
             var tint=View(start.cx,start.cy,"cities,fertility");
-            Check(!tint.naturalView&&tint.grid==n&&tint.span==borders.span &&
-                ReferenceEquals(tint.heights,borders.heights)&&!tint.colors.SequenceEqual(colors),
+            Check(tint.naturalView&&tint.grid==n&&tint.span==borders.span &&
+                ReferenceEquals(tint.heights,borders.heights)&&tint.colors.SequenceEqual(colors)&&
+                tint.analysis.Length==n*n&&tint.analysis.Any(c=>c!=0),
                 "soil tint moved the terrain or lost its colors under lines");
+            var roads=View(start.cx,start.cy,"roadnet");
+            Check(roads.shapes.Any(s=>s.type=="stroke"&&s.height==1&&s.yaw==7&&s.width>0&&s.width<roads.cameraSpan*.001),
+                "road diagnostics lost their thin centerlines");
             var slope=Send(new(){action="view",cx=start.cx,cy=start.cy,span=1000,grid=n,partition=true,overlay="slope"});
             Check(!slope.naturalView&&ReferenceEquals(slope.heights,borders.heights)&&
                 !slope.colors.SequenceEqual(tint.colors),"changing survey ramp resampled the ground or lost the tint");
             var restored=View(start.cx,start.cy);
-            Check(restored.naturalView&&ReferenceEquals(restored.heights,borders.heights)&&
+            Check(restored.naturalView&&restored.analysis.Length==0&&ReferenceEquals(restored.heights,borders.heights)&&
                 restored.colors.SequenceEqual(colors),"stale survey after clearing layers");
             var edit=Send(new(){action="raise",x=start.cx,y=start.cy-220,radius=80,grid=n,partition=true});
             Check(!edit.heights.SequenceEqual(restored.heights),"cached a terrain stroke away");

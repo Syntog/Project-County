@@ -12,6 +12,7 @@
 **/*.user
 /Content/*.uasset
 !/Content/CountySurface.uasset
+!/Content/CountyOverlay.uasset
 /Build/Windows/FileOpenOrder/
 /Content/*.umap
 /Content/__ExternalActors__/*

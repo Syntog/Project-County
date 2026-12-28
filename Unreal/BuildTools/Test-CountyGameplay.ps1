@@ -8,6 +8,9 @@
 .EXAMPLE
     .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -LabViews
     Render a new 250-mile coastal world from overview to individual trees.
+.EXAMPLE
+    .\Test-CountyGameplay.ps1 -PlayerRoot $windows -SkipTour -OverlayViews
+    Inspect planning, boundary and survey overlays in a generated settlement.
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +24,8 @@ param(
     [switch]$Settlements,
     [switch]$Partition,
     [switch]$Terrain,
-    [switch]$LabViews
+    [switch]$LabViews,
+    [switch]$OverlayViews
 )
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath "$PSScriptRoot\..").Path
@@ -29,7 +33,7 @@ $bin=(Resolve-Path -LiteralPath "$PlayerRoot\ProjectCounty\Binaries\Win64").Path
 $player=Join-Path $bin 'ProjectCounty-Win64-Shipping.exe'
 $root=Join-Path $base ('Local\Gameplay\Run-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 if(Test-Path -LiteralPath $root){throw 'Scratch run already exists.'}
-if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$LabViews -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
+if($SkipTour -and !$UnitySave.Count -and !$Workshop -and !$Terrain -and !$LabViews -and !$OverlayViews -and !$Partition -and !$Signal -and !$Roads -and !$Settlements){throw 'Select a gameplay test.'}
 if($UnityCapture -and !$UnitySave.Count){throw 'Provide the matching Unity save as the first import.'}
 Write-Host "Writing results to $root"
 
@@ -71,6 +75,12 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
         $result='labviews.txt'
         $captures=@('Overview','Headland','Bay','Shore','Bank','Grove','Mountains','Orbit','Fit','Horizon','LookUp')
     }
+    if($name -eq 'OverlayViews'){
+        $mode='-CountyTerrainTest'
+        $result='overlayviews.txt'
+        $captures=@('Town','Blocks','Properties','Access','Compliance','History','RoadNetwork',
+            'City','Phases','TownLimits','Fertility','Survey','Boundaries','RegionalFertility')
+    }
     if($name -eq 'Workshop'){
         $mode='-CountyWorkshopTest'
         $result='workshop.txt'
@@ -94,7 +104,7 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
     [IO.Directory]::CreateDirectory($test)|Out-Null
     $options=@($mode,'-unattended','-nosound','-nosplash','-windowed','-ResX=1600','-ResY=900',
         '-ForceRes','-RenderOffscreen','-d3d12',('-UserDir="{0}"' -f $test))
-    if($name -eq 'LabViews'){$options+='-CountyLabViews'}
+    if($name -in 'LabViews','OverlayViews'){$options+="-County$name"}
     if($name -eq 'Import-1' -and $UnityCapture){
         # Restrict reads to two known entries. Never extract paths supplied by the archive.
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -175,6 +185,24 @@ function Invoke-CountyScenario([string]$name,[string]$source) {
             }
         } finally { $image.Dispose() }
     }
+    if($name -eq 'OverlayViews'){
+        # Same camera over the settlement. Compare equal sample counts in
+        # town and beyond its limits, tolerating temporal antialiasing.
+        $baseView=[Drawing.Bitmap]::new("$screens\City.png")
+        $phases=[Drawing.Bitmap]::new("$screens\Phases.png")
+        try {
+            $inside=0;$outside=0
+            for($y=250;$y -lt 650;$y+=5){for($x=0;$x -lt 1600;$x+=5){
+                if(($x -ge 200 -and $x -lt 600) -or ($x -ge 1000 -and $x -lt 1400)){continue}
+                $a=$baseView.GetPixel($x,$y);$b=$phases.GetPixel($x,$y)
+                if([Math]::Abs([int]$a.R-$b.R)+[Math]::Abs([int]$a.G-$b.G)+[Math]::Abs([int]$a.B-$b.B) -gt 30){
+                    if($x -ge 600 -and $x -lt 1000){$inside++}else{$outside++}
+                }
+            }}
+            Write-Host "City phases changed $inside central and $outside outlying samples."
+            if($inside -lt 150 -or $outside -gt 640){throw 'Expected a visible phase tint limited to the settlement.'}
+        } finally {$baseView.Dispose();$phases.Dispose()}
+    }
     if($name -eq 'Workshop'){
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $path=Join-Path $saved 'TestCounties\Reports'
@@ -249,6 +277,7 @@ try {
     if($Workshop){Invoke-CountyScenario 'Workshop' ''}
     if($Terrain){Invoke-CountyScenario 'Terrain' ''}
     if($LabViews){Invoke-CountyScenario 'LabViews' ''}
+    if($OverlayViews){Invoke-CountyScenario 'OverlayViews' ''}
     if($Partition){Invoke-CountyScenario 'Partition' ''}
     $index=0
     foreach($file in $UnitySave){$index++; Invoke-CountyScenario "Import-$index" $file}

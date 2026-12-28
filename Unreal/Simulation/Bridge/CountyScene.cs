@@ -87,7 +87,7 @@ public sealed partial class CountyController
             o.layers.Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
         bool layered=layers.Length>0;
         bool natural=KeepsTerrain(mode,layers);
-        bool scenery=mode=="" && (!layered || layers.All(k=>k is "counties" or "states" or "cities" or "contours"));
+        bool scenery=mode is "" or "phases" && layers.All(k=>k is "counties" or "states" or "cities" or "contours" or "phases");
         // Analysis can change the color ramp, never the sampling lattice.
         // Otherwise streets, grades and river widths jump when a box is checked.
         var (cx,cy,span,grid)=DisplayWindow(o);
@@ -143,6 +143,7 @@ public sealed partial class CountyController
         if(mode=="county")ShowProposals(window,output.shapes);
         if(mode=="streets")ShowStreetPlans(window,output.shapes);
         if(layered)ApplyOverlays(output,window,layers,mode);
+        AnalysisTile(output,window,mode=="fertility"||layers.Contains("fertility"),mode=="phases"||layers.Contains("phases"));
         // Give line overlays first use of the draped mesh budget. Preserve
         // crops and trees underneath them, including the settlement outlines.
         if((!layered||scenery)&&!analysis)Farmland(output.shapes,window,span);

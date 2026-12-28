@@ -79,6 +79,7 @@ private:
     bool bUsesNativeMaterial=false;
     TWeakObjectPtr<UProceduralMeshComponent> Water;
     TWeakObjectPtr<UProceduralMeshComponent> Features,Parcels;
+    TWeakObjectPtr<UProceduralMeshComponent> Survey,Annotations;
     TMap<int32,TWeakObjectPtr<UInstancedStaticMeshComponent>> PropBatches;
     int32 PlacedProps=0;
     bool bInstanceProps=false;
@@ -96,6 +97,8 @@ private:
     uint32 WaterKey = 0;
     uint32 FeatureKey = 0;
     uint32 ParcelKey = 0;
+    uint32 SurveyKey = 0;
+    uint32 AnnotationKey = 0;
     uint32 ForestKey = 0;
     uint32 GroveKey = 0;
 };

@@ -185,7 +185,7 @@ sealed class Player:IDisposable
                 if(count<0||count>65536)throw new InvalidDataException("Invalid string in host frame.");
                 return Encoding.UTF8.GetString(r.ReadBytes(count));
             }
-            if(r.ReadInt32()!=0x4D435506)throw new InvalidDataException("Unexpected host protocol.");
+            if(r.ReadInt32()!=0x4D435507)throw new InvalidDataException("Unexpected host protocol.");
             bool accepted=r.ReadBoolean();
             r.ReadBoolean();r.ReadBoolean();
             string status=ReadText();ReadText();
@@ -223,6 +223,9 @@ sealed class Player:IDisposable
             if(groves is <0 or >12000||groves%2!=0||r.BaseStream.Length-r.BaseStream.Position<4L*groves+1)
                 throw new InvalidDataException("Invalid distant canopy payload.");
             r.BaseStream.Seek(4L*groves,SeekOrigin.Current);
+            int side=r.ReadInt32();
+            if(side is <0 or >1025)throw new InvalidDataException("Invalid analysis tile.");
+            r.BaseStream.Seek(4L*side*side,SeekOrigin.Current);
             bool layers=r.ReadBoolean();
             if(r.BaseStream.Length-r.BaseStream.Position!=(layers?16L*(n*n+samples):0L))
                 throw new InvalidDataException("Invalid material payload.");
