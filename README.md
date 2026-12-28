@@ -11,6 +11,10 @@ for the map settings and compatibility details.
 
 ## Play on Windows
 
+For the separate [WorldBLD runtime lab](Unreal/Docs/WorldBLD.md), run
+`Play Windows\WorldBLD Lab.cmd`. Use **1**, **2** and **3** to inspect the
+loop, parcels and road. **Esc** exits the lab.
+
 Open `Play Windows\MilCaminos.exe` for the **Unreal Engine 5.9 Windows build**.
 Your existing Unreal saves use the same directory as in 5.7.1.
 Keep the adjacent `UnrealPlayer` folder intact. The first launch verifies and

@@ -81,6 +81,9 @@ function Confirm-CountyPartitionCook([string]$Windows) {
         Assert-CountyPackage "$content\Lab\T_Lab${layer}_BaseColor.uasset" -Cooked
     }
     Assert-CountyPackage "$content\County\AlpinePass.umap" -Cooked
+    Assert-CountyPackage "$content\Lab\WorldBLDLab.umap" -Cooked
+    Assert-CountyPackage "$Windows\ProjectCounty\Plugins\RoadBLD\Content\RoadBLD\Blueprints\Data\RoadKits_System\RP_DefaultRoadPreset.uasset" -Cooked
+    Assert-CountyPackage "$Windows\ProjectCounty\Plugins\CityBLD\Content\CityBLDSampleContent\Styles\BuildingStyles\BuildingStyle_Lowpoly_AmericanLowrise.uasset" -Cooked
     Assert-CountyPackage "$content\County\M_AlpinePass.uasset" -Cooked
     foreach($name in 'ProjectCounty','Global'){
         Assert-CountyFile "$content\ShaderArchive-$name-PCD3D_SM6-PCD3D_SM6.ushaderbytecode"
@@ -161,8 +164,15 @@ try {
     } else {
         Write-Host 'Reusing the complete Alpine Pass source assets. No source files will be replaced.'
     }
+    if(!(Test-Path -LiteralPath "$base\Content\Lab\WorldBLDLab.umap")){
+        Invoke-CountyEditorStep 'WorldBLDMap' @('-run=CountyWorldBLDMap','-NullRHI')
+    }
+    # Add just the two test presets and their dependencies, not entire libraries.
+    $packages='/Engine/Maps/Entry+/Game/County/AlpinePass+/Game/Lab/WorldBLDLab' +
+        '+/RoadBLD/RoadBLD/Blueprints/Data/RoadKits_System/RP_DefaultRoadPreset' +
+        '+/CityBLD/CityBLDSampleContent/Styles/BuildingStyles/BuildingStyle_Lowpoly_AmericanLowrise'
     Invoke-CountyEditorStep 'Cook' @('-run=Cook','-TargetPlatform=Windows',
-        '-Map=/Engine/Maps/Entry+/Game/County/AlpinePass',('-CookDir="{0}\Content"' -f $base),
+        "-Map=$packages",('-CookDir="{0}\Content"' -f $base),
         ('-OutputDir="{0}\[Platform]"' -f $run),'-SkipZenStore','-unversioned','-CrashForUAT')
     $count=Confirm-CountyPartitionCook "$run\Windows"
     if(Select-String -LiteralPath "$run\Cook.log" -Pattern 'Failed to compile Material|doesn.t have a valid ShaderMap' -Quiet){

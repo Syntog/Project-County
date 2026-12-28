@@ -121,6 +121,12 @@ try {
 
 $archiveHash=(Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $zipBytes=(Get-Item -LiteralPath $zipPath).Length
+# BuildFiles.cs counts all files, including the classic player, against 1 GiB.
+$classic=(Get-ChildItem -LiteralPath "$PSScriptRoot\..\..\Play Windows" -Recurse -File |
+    Where-Object { $_.FullName -notmatch '[\\/]UnrealPlayer[\\/]' -and $_.Name -ne 'MilCaminos.exe' } |
+    Measure-Object Length -Sum).Sum
+# Reserve 1 MiB for the small bootstrap executable and JSON index.
+if($classic+$zipBytes+1MB -gt 1GB){throw 'Combined Windows package exceeds the launcher download limit.'}
 $buffer=[byte[]]::new(2MB)
 $archive=[IO.File]::OpenRead($zipPath)
 try {

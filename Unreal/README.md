@@ -5,6 +5,13 @@ Start `Play Windows\MilCaminos.exe` in the repository. The neighboring `UnrealPl
 folder holds the package and its manifest. The preview includes its own .NET runtime.
 It does not launch Unity, the benchmark program or either engine editor.
 
+## WorldBLD runtime lab
+
+Run **Play Windows → WorldBLD Lab.cmd** to inspect the packaged UE 5.9
+runtime. Press **1** for the loop, **2** for CityBLD parcels, **3** for
+the swept RoadBLD surface or **Esc** to exit. See the
+[runtime results and limitations](Docs/WorldBLD.md) for details.
+
 ## Road Lab city growth
 
 1. Open **Cities → Place city**. Pick a household target from 0 to 99,999
@@ -508,6 +515,9 @@ remain unverified. Keep Unity Classic available for unsupported saves and compar
   dual-engine and Unreal-only packages.
 
 ## Rebuild and test on Windows
+
+Install the licensed [WorldBLD plugins](Docs/WorldBLD.md#reproduce) locally
+before the first build. A player using the Windows package needs no editor.
 
 Project County targets Unreal 5.9.0. The Windows build was verified with the
 MSVC 14.50.35739 x64 compiler, Windows SDK 10.0.26100.0 and x64 .NET 10 SDK.

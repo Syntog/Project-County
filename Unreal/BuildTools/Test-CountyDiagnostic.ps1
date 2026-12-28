@@ -134,6 +134,15 @@ try {
     }
     if($native) {
         Copy-CountyDiagnosticFile $cook 'ProjectCounty/AssetRegistry.bin' 'ProjectCounty/AssetRegistry.bin'
+        # Project-local kit content comes only from the Windows cooker.
+        foreach($kit in 'WorldBLD','RoadBLD','CityBLD','CrowdBLD') {
+            $kitContent="$cook\ProjectCounty\Plugins\$kit\Content"
+            if(!(Test-Path -LiteralPath $kitContent)){continue}
+            foreach($file in Get-ChildItem -LiteralPath $kitContent -File -Recurse) {
+                $path=$file.FullName.Substring($cook.Length+1).Replace('\','/')
+                if($path -match '\.(uasset|umap|uexp|ubulk|uptnl|ufont)$'){Copy-CountyDiagnosticFile $cook $path $path}
+            }
+        }
         foreach($file in Get-ChildItem -LiteralPath "$cook\ProjectCounty\Content" -File -Recurse) {
             $path=$file.FullName.Substring($cook.Length+1).Replace('\','/')
             if($path -match '\.(uasset|umap|uexp|ubulk|uptnl|ufont)$'){Copy-CountyDiagnosticFile $cook $path $path}

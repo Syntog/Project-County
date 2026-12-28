@@ -4,6 +4,11 @@
     "Modules":[{"Name":"ProjectCounty","Type":"Runtime","LoadingPhase":"Default"}],
     "Plugins":[
         {"Name":"ProceduralMeshComponent","Enabled":true},
+        {"Name":"WorldBLD","Enabled":true,"PlatformAllowList":["Win64"]},
+        {"Name":"RoadBLD","Enabled":true,"PlatformAllowList":["Win64"]},
+        {"Name":"CityBLD","Enabled":true,"PlatformAllowList":["Win64"]},
+        {"Name":"CrowdBLD","Enabled":true,"PlatformAllowList":["Win64"]},
+        {"Name":"TwinBLD","Enabled":true,"TargetAllowList":["Editor"],"PlatformAllowList":["Win64"]},
         {"Name":"Water","Enabled":true},
         {"Name":"AndroidFileServer","Enabled":false}
     ]

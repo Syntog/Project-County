@@ -50,6 +50,7 @@ internal static class Preview
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         bool localCheck = args.Length != 0 && args[0] == "--lan-test";
         bool interactiveCheck = args.Length == 1 && args[0] == "--lan-check";
+        bool lab = args.Length == 1 && args[0] == "--worldbld";
         bool test = localCheck || (args.Length != 0 && args[0] == "--test");
         try
         {
@@ -66,7 +67,7 @@ internal static class Preview
             }
             else
             {
-                Require(args.Length == 0 || interactiveCheck, "Run MilCaminos.exe without arguments to play.");
+                Require(args.Length == 0 || interactiveCheck || lab, "Run MilCaminos.exe without arguments to play.");
                 root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mil Caminos");
             }
             string players = Directory.CreateDirectory(Path.Combine(root, "Players")).FullName;
@@ -80,7 +81,7 @@ internal static class Preview
                 string player = Install(players, manifest);
                 Report("Verified " + manifest.files + " player files.");
                 if (localCheck || interactiveCheck) return CheckNetwork(Path.Combine(player, Binary), user, localCheck);
-                Launch(Path.Combine(player, Binary), user, test);
+                Launch(Path.Combine(player, Binary), user, test, lab);
                 if (test) CheckResult(Path.Combine(user, "Saved"), manifest.material);
             }
             return 0;
@@ -276,9 +277,10 @@ internal static class Preview
         }
     }
 
-    private static void Launch(string exe, string user, bool test)
+    private static void Launch(string exe, string user, bool test, bool lab)
     {
         var info = PlayerProcess(exe, user, test);
+        if (lab) info.Arguments += " -WorldBLDLab -windowed -ResX=1440 -ResY=810";
         if (test) info.Arguments += " -CountyTest -RenderOffscreen -d3d12 -unattended -nosound -nosplash -windowed -ResX=1600 -ResY=900 -ForceRes";
         Report("Starting " + exe);
         using (var process = Process.Start(info))

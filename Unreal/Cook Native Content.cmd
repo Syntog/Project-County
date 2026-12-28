@@ -31,7 +31,7 @@ if not exist "%BASE%Content\CountySurface.uasset" (
     )
 )
 echo [2/2] Cooking the Windows entry map, materials and shaders. This may take several minutes.
-"%EDITOR%" "%PROJECT%" -run=Cook -TargetPlatform=Windows -Map=/Engine/Maps/Entry -CookDir="%BASE%Content" -OutputDir="%RUN%\[Platform]" -SkipZenStore -unversioned -unattended -nosound -nosplash -NoLiveCoding -stdout -CrashForUAT -abslog="%RUN%\Cook.log"
+"%EDITOR%" "%PROJECT%" -run=Cook -TargetPlatform=Windows -Map=/Engine/Maps/Entry+/Game/Lab/WorldBLDLab+/RoadBLD/RoadBLD/Blueprints/Data/RoadKits_System/RP_DefaultRoadPreset+/CityBLD/CityBLDSampleContent/Styles/BuildingStyles/BuildingStyle_Lowpoly_AmericanLowrise -CookDir="%BASE%Content" -OutputDir="%RUN%\[Platform]" -SkipZenStore -unversioned -unattended -nosound -nosplash -NoLiveCoding -stdout -CrashForUAT -abslog="%RUN%\Cook.log"
 if errorlevel 1 goto :error
 for %%F in ("Engine\Content\Maps\Entry.umap" "ProjectCounty\AssetRegistry.bin" "ProjectCounty\Content\CountySurface.uasset" "ProjectCounty\Content\ShaderArchive-ProjectCounty-PCD3D_SM6-PCD3D_SM6.ushaderbytecode" "ProjectCounty\Content\ShaderArchive-Global-PCD3D_SM6-PCD3D_SM6.ushaderbytecode") do (
     if not exist "%RUN%\Windows\%%~F" (

@@ -102,6 +102,7 @@ try {
         if($player.ExitCode -ne 0){throw 'Packaged game failed its self-test.'}
         if($NativeCook -and (Test-Path -LiteralPath (Join-Path (Split-Path $NativeCook -Parent) 'partition.txt'))){
             $id=(Get-Content -LiteralPath "$output\UnrealPlayer\package.json" -Raw | ConvertFrom-Json).id
+            & "$base\BuildTools\Test-CountyWorldBLD.ps1" -PlayerRoot "$verify\Players\$id"
             & "$base\BuildTools\Test-CountyGameplay.ps1" -PlayerRoot "$verify\Players\$id" -Partition -Signal -Placement -Roads -Settlements -SkipTour
         }
         Write-Host "Verified player in $output"

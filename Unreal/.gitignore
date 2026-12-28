@@ -21,3 +21,8 @@
 !/Content/__ExternalActors__/County/AlpinePass/
 /Content/__ExternalObjects__/
 /Content/Generated/Landscapes/
+/Plugins/WorldBLD/
+/Plugins/RoadBLD/
+/Plugins/CityBLD/
+/Plugins/CrowdBLD/
+/Plugins/TwinBLD/
